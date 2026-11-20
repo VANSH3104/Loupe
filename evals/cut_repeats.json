@@ -1,0 +1,49 @@
+{
+  "name": "cut_repeated_take",
+  "request": "Remove the retake and filler stutter",
+  "initial_timeline": {
+    "segments": [
+      {
+        "id": "seg_1",
+        "speaker": "host",
+        "start": 0.0,
+        "end": 2.5,
+        "gap_before": 0.0,
+        "energy": "high",
+        "wpm": 130,
+        "fillers": 0,
+        "dupe_of": null,
+        "transcript": "Let's talk about the architecture.",
+        "deleted": false
+      },
+      {
+        "id": "seg_2",
+        "speaker": "host",
+        "start": 3.0,
+        "end": 4.1,
+        "gap_before": 0.5,
+        "energy": "low",
+        "wpm": 80,
+        "fillers": 2,
+        "dupe_of": "seg_3",
+        "transcript": "Um, so first we...",
+        "deleted": false
+      },
+      {
+        "id": "seg_3",
+        "speaker": "host",
+        "start": 4.5,
+        "end": 6.8,
+        "gap_before": 0.4,
+        "energy": "high",
+        "wpm": 145,
+        "fillers": 0,
+        "dupe_of": null,
+        "transcript": "First, we design a single extensible registry.",
+        "deleted": false
+      }
+    ],
+    "text_overlays": []
+  },
+  "expected_ops": ["cut_range"]
+}
