@@ -1,0 +1,91 @@
+import { MediaPanel } from "./MediaPanel";
+import { TemplatesPanel } from "./TemplatesPanel";
+import { AudioPanel } from "./AudioPanel";
+import { SubtitlesPanel } from "./SubtitlesPanel";
+import { TextPanel } from "./TextPanel";
+import { ConnectorsPanel } from "./ConnectorsPanel";
+import { SettingsPanel } from "./SettingsPanel";
+import { X } from "lucide-react";
+import type { SidebarTab, UploadedMedia, AspectRatio } from "@/types/editor";
+
+interface SidebarContainerProps {
+  activeTab: SidebarTab;
+  setActiveTab?: (tab: SidebarTab) => void;
+  mediaList: UploadedMedia[];
+  activeMediaUrl: string | null;
+  onSelectMedia: (m: UploadedMedia) => void;
+  onUploadFiles: (files: FileList | null) => void;
+  onDeleteMedia: (id: string) => void;
+  onAddToTimeline?: (m: UploadedMedia) => void;
+  onToggleCollapse?: () => void;
+  aspectRatio: AspectRatio;
+  setAspectRatio: (aspect: AspectRatio) => void;
+}
+
+export function SidebarContainer({
+  activeTab,
+  mediaList,
+  activeMediaUrl,
+  onSelectMedia,
+  onUploadFiles,
+  onDeleteMedia,
+  onAddToTimeline,
+  onToggleCollapse,
+  aspectRatio,
+  setAspectRatio,
+}: SidebarContainerProps) {
+  const titles: Record<SidebarTab, string> = {
+    media: "Media Pool",
+    templates: "Timeline Presets",
+    audio: "Fairlight Audio",
+    subtitles: "Subtitles & Captions",
+    text: "Titles & Text",
+    connectors: "AI Tools",
+    settings: "Project Settings",
+  };
+
+  return (
+    <div className="w-full h-full flex flex-col bg-[#11131b] select-none">
+      <div className="h-10 px-3.5 border-b border-[#1f2230] flex items-center justify-between bg-[#0e1017]">
+        <span className="font-semibold text-xs tracking-wide text-white uppercase font-mono">
+          {titles[activeTab]}
+        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-mono text-slate-500">
+            {activeTab === "media" ? `${mediaList.length} clips` : "Ready"}
+          </span>
+          {onToggleCollapse && (
+            <button
+              onClick={onToggleCollapse}
+              className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
+              title="Close drawer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-hidden flex flex-col">
+        {activeTab === "media" && (
+          <MediaPanel
+            mediaList={mediaList}
+            activeMediaUrl={activeMediaUrl}
+            onSelectMedia={onSelectMedia}
+            onUploadFiles={onUploadFiles}
+            onDeleteMedia={onDeleteMedia}
+            onAddToTimeline={onAddToTimeline}
+          />
+        )}
+        {activeTab === "templates" && (
+          <TemplatesPanel currentAspect={aspectRatio} onSelectAspect={setAspectRatio} />
+        )}
+        {activeTab === "audio" && <AudioPanel />}
+        {activeTab === "subtitles" && <SubtitlesPanel />}
+        {activeTab === "text" && <TextPanel />}
+        {activeTab === "connectors" && <ConnectorsPanel />}
+        {activeTab === "settings" && <SettingsPanel />}
+      </div>
+    </div>
+  );
+}
