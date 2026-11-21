@@ -1,0 +1,366 @@
+import { useState } from "react";
+import {
+  UploadCloud,
+  FileVideo,
+  Music,
+  Trash2,
+  Plus,
+  LayoutGrid,
+  List,
+  Search,
+  Clock,
+  Sparkles,
+} from "lucide-react";
+import type { UploadedMedia } from "@/types/editor";
+
+interface MediaPanelProps {
+  mediaList: UploadedMedia[];
+  activeMediaUrl: string | null;
+  onSelectMedia: (m: UploadedMedia) => void;
+  onUploadFiles: (files: FileList | null) => void;
+  onDeleteMedia: (id: string) => void;
+  onAddToTimeline?: (m: UploadedMedia) => void;
+}
+
+type MediaFilter = "all" | "video" | "image" | "audio";
+type ViewMode = "grid" | "list";
+
+export function MediaPanel({
+  mediaList,
+  activeMediaUrl,
+  onSelectMedia,
+  onUploadFiles,
+  onDeleteMedia,
+  onAddToTimeline,
+}: MediaPanelProps) {
+  const [filter, setFilter] = useState<MediaFilter>("all");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  // Filtered media
+  const filteredMedia = mediaList.filter((item) => {
+    const matchesFilter = filter === "all" || item.type === filter;
+    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesFilter && matchesSearch;
+  });
+
+  const counts = {
+    all: mediaList.length,
+    video: mediaList.filter((m) => m.type === "video").length,
+    image: mediaList.filter((m) => m.type === "image").length,
+    audio: mediaList.filter((m) => m.type === "audio").length,
+  };
+
+  const formatDuration = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
+  };
+
+  return (
+    <div className="flex-1 flex flex-col p-3 space-y-3 overflow-hidden select-none bg-[#0e1017]">
+      {/* Upload Zone */}
+      <label
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(true);
+        }}
+        onDragLeave={() => setIsDraggingOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(false);
+          onUploadFiles(e.dataTransfer.files);
+        }}
+        className={`border border-dashed rounded-xl p-3.5 flex flex-col items-center justify-center text-center cursor-pointer transition group ${
+          isDraggingOver
+            ? "border-indigo-500 bg-indigo-950/20"
+            : "border-[#232738] hover:border-indigo-500/60 bg-[#12141e]/50 hover:bg-indigo-950/10"
+        }`}
+      >
+        <div className="w-8 h-8 rounded-full bg-[#191c2b] group-hover:bg-indigo-600/20 text-slate-400 group-hover:text-indigo-400 flex items-center justify-center mb-1.5 transition">
+          <UploadCloud className="w-4 h-4" />
+        </div>
+        <div className="text-xs font-medium text-slate-200 group-hover:text-white">
+          Import Media Assets
+        </div>
+        <div className="text-[10px] text-slate-500 mt-0.5">
+          SVG, PNG, JPG, MP4, MOV, WAV, MP3
+        </div>
+        <input
+          type="file"
+          multiple
+          accept="video/*,audio/*,image/*,.svg,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.wav,.mp3,.aac,.m4a"
+          className="hidden"
+          onChange={(e) => onUploadFiles(e.target.files)}
+        />
+      </label>
+
+      {/* Filter Tabs & View Controls */}
+      <div className="flex items-center justify-between gap-1 pt-1">
+        <div className="flex items-center gap-1 bg-[#12141e] p-0.5 rounded-lg border border-[#1e2232] text-[10px]">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "video", label: "Videos" },
+              { id: "image", label: "Images" },
+              { id: "audio", label: "Audio" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setFilter(tab.id)}
+              className={`px-2 py-1 rounded-md transition font-medium cursor-pointer ${
+                filter === tab.id
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]"
+              }`}
+            >
+              {tab.label}{" "}
+              <span className={`text-[9px] ml-0.5 ${filter === tab.id ? "text-indigo-200" : "text-slate-500"}`}>
+                {counts[tab.id]}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {/* View Toggle */}
+        <div className="flex items-center gap-0.5 bg-[#12141e] p-0.5 rounded-lg border border-[#1e2232] text-slate-400">
+          <button
+            onClick={() => setViewMode("grid")}
+            className={`p-1 rounded transition cursor-pointer ${
+              viewMode === "grid" ? "bg-[#1f2334] text-white" : "hover:text-slate-200"
+            }`}
+            title="Grid View"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => setViewMode("list")}
+            className={`p-1 rounded transition cursor-pointer ${
+              viewMode === "list" ? "bg-[#1f2334] text-white" : "hover:text-slate-200"
+            }`}
+            title="List View"
+          >
+            <List className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Search Bar */}
+      <div className="relative">
+        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Filter by name..."
+          className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#12141e] border border-[#1e2232] text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/60 transition"
+        />
+      </div>
+
+      {/* Media Assets Container */}
+      <div className="flex-1 overflow-y-auto pr-0.5">
+        {filteredMedia.length === 0 ? (
+          <div className="text-center py-10 px-4 text-slate-500 text-[11px] flex flex-col items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-white/[0.02] border border-white/[0.04] flex items-center justify-center mb-2 text-slate-600">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            {mediaList.length === 0
+              ? "No assets imported yet. Drop SVGs, images, videos or audio clips above."
+              : "No media matching this filter."}
+          </div>
+        ) : viewMode === "grid" ? (
+          /* GRID VIEW */
+          <div className="grid grid-cols-2 gap-2">
+            {filteredMedia.map((m) => {
+              const isActive = activeMediaUrl === m.url;
+              return (
+                <div
+                  key={m.id}
+                  onClick={() => onSelectMedia(m)}
+                  className={`group relative rounded-lg border overflow-hidden transition cursor-pointer flex flex-col bg-[#12141e] ${
+                    isActive
+                      ? "border-indigo-500 shadow-md ring-1 ring-indigo-500/50"
+                      : "border-[#1e2232] hover:border-[#2f354c]"
+                  }`}
+                >
+                  {/* Thumbnail Container */}
+                  <div className="aspect-video w-full bg-[#0a0b10] relative flex items-center justify-center overflow-hidden">
+                    {m.type === "image" ? (
+                      <div className="w-full h-full p-2 flex items-center justify-center bg-[radial-gradient(#1e2232_1px,transparent_1px)] [background-size:8px_8px]">
+                        <img
+                          src={m.thumbnailUrl || m.url}
+                          alt={m.name}
+                          className="max-w-full max-h-full object-contain pointer-events-none drop-shadow-sm"
+                        />
+                      </div>
+                    ) : m.type === "video" ? (
+                      m.thumbnailUrl ? (
+                        <img
+                          src={m.thumbnailUrl}
+                          alt={m.name}
+                          className="w-full h-full object-cover pointer-events-none"
+                        />
+                      ) : (
+                        <div className="flex items-center justify-center w-full h-full text-indigo-400 bg-indigo-950/20">
+                          <FileVideo className="w-6 h-6 opacity-75" />
+                        </div>
+                      )
+                    ) : (
+                      /* Audio Preview */
+                      <div className="flex flex-col items-center justify-center w-full h-full bg-emerald-950/15 text-emerald-400 gap-1">
+                        <Music className="w-5 h-5 opacity-80" />
+                        <div className="flex items-center gap-0.5 h-3">
+                          <span className="w-0.5 h-1.5 bg-emerald-400/60 rounded-full" />
+                          <span className="w-0.5 h-3 bg-emerald-400 rounded-full" />
+                          <span className="w-0.5 h-2 bg-emerald-400/80 rounded-full" />
+                          <span className="w-0.5 h-2.5 bg-emerald-400 rounded-full" />
+                          <span className="w-0.5 h-1 bg-emerald-400/50 rounded-full" />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Format Badge */}
+                    <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold bg-black/75 text-slate-300 border border-white/10 uppercase">
+                      {m.format || m.type}
+                    </span>
+
+                    {/* Duration or Dimensions Badge */}
+                    <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded text-[8px] font-mono bg-black/75 text-slate-300 border border-white/10">
+                      {m.type === "image"
+                        ? m.dimensions || "IMG"
+                        : formatDuration(m.duration)}
+                    </span>
+
+                    {/* Quick Hover Overlay */}
+                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1.5 backdrop-blur-[1px]">
+                      {onAddToTimeline && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAddToTimeline(m);
+                          }}
+                          className="p-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-sm"
+                          title="Add to Timeline"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteMedia(m.id);
+                        }}
+                        className="p-1.5 rounded-md bg-red-600/80 hover:bg-red-600 text-white transition shadow-sm"
+                        title="Remove Asset"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Metadata Footer */}
+                  <div className="p-1.5 bg-[#12141e] flex flex-col">
+                    <span className="text-[10px] font-medium text-slate-200 truncate leading-tight" title={m.name}>
+                      {m.name}
+                    </span>
+                    <span className="text-[9px] font-mono text-slate-500 mt-0.5">
+                      {m.size}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          /* LIST VIEW */
+          <div className="space-y-1.5">
+            {filteredMedia.map((m) => {
+              const isActive = activeMediaUrl === m.url;
+              return (
+                <div
+                  key={m.id}
+                  onClick={() => onSelectMedia(m)}
+                  className={`p-2 rounded-lg border transition cursor-pointer flex items-center justify-between text-xs group ${
+                    isActive
+                      ? "bg-indigo-950/40 border-indigo-500 text-white shadow-xs"
+                      : "bg-[#12141e] hover:bg-[#161926] border-[#1e2232] text-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded bg-[#0a0b10] border border-white/5 flex items-center justify-center shrink-0 overflow-hidden relative">
+                      {m.type === "image" ? (
+                        <img
+                          src={m.thumbnailUrl || m.url}
+                          alt={m.name}
+                          className="w-full h-full object-contain p-0.5"
+                        />
+                      ) : m.type === "video" ? (
+                        m.thumbnailUrl ? (
+                          <img
+                            src={m.thumbnailUrl}
+                            alt={m.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <FileVideo className="w-4 h-4 text-indigo-400" />
+                        )
+                      ) : (
+                        <Music className="w-4 h-4 text-emerald-400" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="font-medium text-[11px] truncate leading-tight" title={m.name}>
+                        {m.name}
+                      </div>
+                      <div className="flex items-center gap-2 text-[9px] font-mono text-slate-500 mt-0.5">
+                        <span className="px-1 py-0.2 rounded bg-white/5 font-semibold text-slate-400 uppercase">
+                          {m.format || m.type}
+                        </span>
+                        {m.dimensions && <span>{m.dimensions}</span>}
+                        {m.type !== "image" && (
+                          <span className="flex items-center gap-0.5">
+                            <Clock className="w-2.5 h-2.5" />
+                            {formatDuration(m.duration)}
+                          </span>
+                        )}
+                        <span>{m.size}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+                    {onAddToTimeline && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddToTimeline(m);
+                        }}
+                        className="p-1 rounded hover:bg-indigo-600 hover:text-white text-slate-400 transition"
+                        title="Add to Timeline"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteMedia(m.id);
+                      }}
+                      className="p-1 rounded hover:text-red-400 text-slate-500 transition"
+                      title="Remove asset"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
