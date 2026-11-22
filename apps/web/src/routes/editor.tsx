@@ -7,7 +7,8 @@ import { SidebarContainer } from "@/components/sidebar/SidebarContainer";
 import { VideoPlayer } from "@/components/player/VideoPlayer";
 import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import { Timeline } from "@/components/timeline/Timeline";
-import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage } from "@/types/editor";
+import { ExportModal } from "@/components/export/ExportModal";
+import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage, TimelineTrack } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { inspectMediaFile } from "@/lib/media-inspector";
 import { getActiveProject, saveProject, type StudioProject } from "@/lib/project-store";
@@ -22,6 +23,7 @@ function StudioEditorPage() {
   const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
   const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false);
   const [isRightCollapsed, setIsRightCollapsed] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -236,6 +238,8 @@ function StudioEditorPage() {
             navigate({ to: "/" });
           } else if (event.payload === "view_settings") {
             navigate({ to: "/settings" });
+          } else if (event.payload === "export") {
+            setIsExportModalOpen(true);
           }
         });
         return () => {
@@ -254,11 +258,28 @@ function StudioEditorPage() {
     const audio = audioRef.current;
 
     if (isPlaying) {
-      if (video && video.paused) {
+      const cur = currentTimeRef.current;
+      const currentClips = clipsRef.current;
+      const activeVideo = currentClips.find(
+        (c) => c.type === "video" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
+      );
+      const activeAudio = currentClips.find(
+        (c) => c.type === "audio" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
+      );
+
+      if (video && activeVideo && video.paused) {
         video.play().catch(() => {});
       }
-      if (audio && audio.paused && audio.src) {
-        audio.play().catch(() => {});
+
+      if (audio && activeAudio && activeAudio.url) {
+        if (audio.src !== activeAudio.url) {
+          audio.src = activeAudio.url;
+        }
+        const mediaOffset = activeAudio.offset || 0;
+        audio.currentTime = Math.max(0, cur - activeAudio.start + mediaOffset);
+        if (audio.paused) {
+          audio.play().catch(() => {});
+        }
       }
     } else {
       if (video && !video.paused) video.pause();
@@ -266,9 +287,74 @@ function StudioEditorPage() {
     }
   }, [isPlaying]);
 
-  // Scrubbing/Seeking sync effect (Runs ONLY when PAUSED, never while playing)
+  // Live stable references for playback and sync
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+
+  const clipsRef = useRef(clips);
+  clipsRef.current = clips;
+
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+
+  const lastVideoClipIdRef = useRef<string | null>(null);
+
+  // Unified Seek Handler: instantly seeks both <video> and <audio> elements
+  const handleSeek = useCallback(
+    (timeOrFn: number | ((prev: number) => number)) => {
+      const targetTime =
+        typeof timeOrFn === "function"
+          ? Math.max(0, Math.min(totalDuration, timeOrFn(currentTimeRef.current)))
+          : Math.max(0, Math.min(totalDuration, timeOrFn));
+
+      currentTimeRef.current = targetTime;
+      setCurrentTime(targetTime);
+
+      const video = videoRef.current;
+      const audio = audioRef.current;
+      const currentClips = clipsRef.current;
+
+      const activeVideoClip = currentClips.find(
+        (c) => c.type === "video" && targetTime >= c.start && targetTime < c.start + c.duration
+      );
+      const activeAudioClip = currentClips.find(
+        (c) => c.type === "audio" && targetTime >= c.start && targetTime < c.start + c.duration
+      );
+
+      if (video) {
+        if (activeVideoClip) {
+          lastVideoClipIdRef.current = activeVideoClip.id;
+          const mediaOffset = activeVideoClip.offset || 0;
+          const localTime = Math.max(0, targetTime - activeVideoClip.start + mediaOffset);
+          video.currentTime = localTime;
+          video.muted = true;
+        } else {
+          lastVideoClipIdRef.current = null;
+        }
+      }
+
+      if (audio) {
+        if (activeAudioClip && activeAudioClip.url) {
+          if (audio.src !== activeAudioClip.url) {
+            audio.src = activeAudioClip.url;
+          }
+          const mediaOffset = activeAudioClip.offset || 0;
+          const localTime = Math.max(0, targetTime - activeAudioClip.start + mediaOffset);
+          audio.currentTime = localTime;
+          if (isPlayingRef.current && audio.paused) {
+            audio.play().catch(() => {});
+          }
+        } else {
+          if (!audio.paused) audio.pause();
+        }
+      }
+    },
+    [totalDuration]
+  );
+
+  // Scrubbing/Seeking sync effect (Runs when PAUSED to keep elements aligned)
   useEffect(() => {
-    if (isPlaying) return; // Prevent decoder buffer flush jitter during active playback
+    if (isPlaying) return; // Active playback is driven by RAF loop
 
     const video = videoRef.current;
     const audio = audioRef.current;
@@ -280,30 +366,32 @@ function StudioEditorPage() {
       (c) => c.type === "audio" && currentTime >= c.start && currentTime < (c.start + c.duration)
     );
 
-    if (video && activeVideoClip) {
-      const mediaOffset = activeVideoClip.offset || 0;
-      const localTime = Math.max(0, currentTime - activeVideoClip.start + mediaOffset);
-      if (Math.abs(video.currentTime - localTime) > 0.04) {
-        video.currentTime = localTime;
+    if (video) {
+      video.muted = true;
+      if (activeVideoClip) {
+        const mediaOffset = activeVideoClip.offset || 0;
+        const localTime = Math.max(0, currentTime - activeVideoClip.start + mediaOffset);
+        if (Math.abs(video.currentTime - localTime) > 0.04) {
+          video.currentTime = localTime;
+        }
       }
     }
-    if (audio && activeAudioClip && audio.src) {
-      const mediaOffset = activeAudioClip.offset || 0;
-      const localTime = Math.max(0, currentTime - activeAudioClip.start + mediaOffset);
-      if (Math.abs(audio.currentTime - localTime) > 0.04) {
-        audio.currentTime = localTime;
+
+    if (audio) {
+      if (activeAudioClip && activeAudioClip.url) {
+        if (audio.src !== activeAudioClip.url) {
+          audio.src = activeAudioClip.url;
+        }
+        const mediaOffset = activeAudioClip.offset || 0;
+        const localTime = Math.max(0, currentTime - activeAudioClip.start + mediaOffset);
+        if (Math.abs(audio.currentTime - localTime) > 0.04) {
+          audio.currentTime = localTime;
+        }
+      } else {
+        if (!audio.paused) audio.pause();
       }
     }
   }, [currentTime, isPlaying, clips]);
-
-  // Live stable references for RAF loop to prevent stale closures and effect churn
-  const currentTimeRef = useRef(currentTime);
-  currentTimeRef.current = currentTime;
-
-  const clipsRef = useRef(clips);
-  clipsRef.current = clips;
-
-  const lastVideoClipIdRef = useRef<string | null>(null);
 
   // Ultra-Smooth 60fps Hardware Clock & Continuous Audio Sync
   useEffect(() => {
@@ -319,35 +407,50 @@ function StudioEditorPage() {
       const currentClips = clipsRef.current;
 
       const activeVideoClip = currentClips.find(
-        (c) => c.type === "video" && cur >= c.start && cur < (c.start + c.duration)
+        (c) => c.type === "video" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
+      );
+      const activeAudioClip = currentClips.find(
+        (c) => c.type === "audio" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
       );
 
-      // Handle clip boundary transitions seamlessly
-      if (activeVideoClip && video) {
-        if (lastVideoClipIdRef.current !== activeVideoClip.id) {
-          lastVideoClipIdRef.current = activeVideoClip.id;
-          const mediaOffset = activeVideoClip.offset || 0;
-          const desired = Math.max(0, cur - activeVideoClip.start + mediaOffset);
-          video.currentTime = desired;
-          if (video.paused) video.play().catch(() => {});
+      // Handle video visual playback (purely visual, permanently muted)
+      if (video) {
+        video.muted = true;
+        if (activeVideoClip) {
+          if (lastVideoClipIdRef.current !== activeVideoClip.id) {
+            lastVideoClipIdRef.current = activeVideoClip.id;
+            const mediaOffset = activeVideoClip.offset || 0;
+            const desired = Math.max(0, cur - activeVideoClip.start + mediaOffset);
+            if (Math.abs(video.currentTime - desired) > 0.08) {
+              video.currentTime = desired;
+            }
+            if (video.paused && isPlaying) video.play().catch(() => {});
+          }
+        } else {
+          if (!video.paused) video.pause();
+          lastVideoClipIdRef.current = null;
         }
       }
 
-      // Sync dedicated audio track (A1/A2) seamlessly across cuts
-      if (audio) {
-        const activeAudioClip = currentClips.find(
-          (c) => c.type === "audio" && cur >= c.start && cur < (c.start + c.duration)
-        );
+      // Handle audio sound playback (driven by independent MP3 audio clip)
+      if (audio && !audio.seeking) {
         if (activeAudioClip && activeAudioClip.url) {
           if (audio.src !== activeAudioClip.url) {
             audio.src = activeAudioClip.url;
           }
           const mediaOffset = activeAudioClip.offset || 0;
           const desiredAudio = Math.max(0, cur - activeAudioClip.start + mediaOffset);
-          if (Math.abs(audio.currentTime - desiredAudio) > 0.08) {
+          const drift = audio.currentTime - desiredAudio;
+          if (Math.abs(drift) > 0.25) {
             audio.currentTime = desiredAudio;
+            audio.playbackRate = 1.0;
+          } else if (Math.abs(drift) > 0.04) {
+            // Gently micro-nudge playbackRate to re-align smoothly without buffer flushes
+            audio.playbackRate = drift > 0 ? 0.96 : 1.04;
+          } else {
+            audio.playbackRate = 1.0;
           }
-          if (audio.paused) {
+          if (audio.paused && isPlaying) {
             audio.play().catch(() => {});
           }
         } else {
@@ -355,26 +458,39 @@ function StudioEditorPage() {
         }
       }
 
-      // Follow hardware video clock for zero-drift 60fps
-      if (video && !video.paused && activeVideoClip && Number.isFinite(video.currentTime)) {
+      // Audio Master Clock: follow audio hardware clock if playing audio
+      if (audio && !audio.paused && activeAudioClip && Number.isFinite(audio.currentTime) && !audio.seeking) {
+        const mediaOffset = activeAudioClip.offset || 0;
+        const target = activeAudioClip.start + Math.max(0, audio.currentTime - mediaOffset);
+        if (target >= totalDuration) {
+          setIsPlaying(false);
+          handleSeek(0);
+          return;
+        }
+        currentTimeRef.current = target;
+        setCurrentTime(target);
+      } else if (video && !video.paused && activeVideoClip && Number.isFinite(video.currentTime) && !video.seeking) {
+        // Video clock if audio is absent/deleted
         const mediaOffset = activeVideoClip.offset || 0;
         const target = activeVideoClip.start + Math.max(0, video.currentTime - mediaOffset);
         if (target >= totalDuration) {
           setIsPlaying(false);
-          setCurrentTime(0);
+          handleSeek(0);
           return;
         }
+        currentTimeRef.current = target;
         setCurrentTime(target);
       } else {
+        // High-precision delta timer fallback
         const deltaSec = (now - lastTime) / 1000;
-        setCurrentTime((prev) => {
-          const nextTime = prev + deltaSec;
-          if (nextTime >= totalDuration) {
-            setIsPlaying(false);
-            return 0;
-          }
-          return nextTime;
-        });
+        const nextTime = Math.min(totalDuration, currentTimeRef.current + deltaSec);
+        if (nextTime >= totalDuration) {
+          setIsPlaying(false);
+          handleSeek(0);
+          return;
+        }
+        currentTimeRef.current = nextTime;
+        setCurrentTime(nextTime);
       }
 
       lastTime = now;
@@ -383,7 +499,7 @@ function StudioEditorPage() {
 
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
-  }, [isPlaying, totalDuration]);
+  }, [isPlaying, totalDuration, handleSeek]);
 
   // Desktop pro keyboard shortcuts
   useEffect(() => {
@@ -416,16 +532,23 @@ function StudioEditorPage() {
         handleSplitClip();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        handleDeleteClip();
+        if (e.shiftKey) {
+          handleRippleDeleteClip();
+        } else {
+          handleDeleteClip();
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleDuplicateClip();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setCurrentTime((t) => Math.max(0, Number((t - 0.04).toFixed(2))));
+        handleSeek((t) => Math.max(0, Number((t - 0.04).toFixed(2))));
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        setCurrentTime((t) => Math.min(totalDuration, Number((t + 0.04).toFixed(2))));
+        handleSeek((t) => Math.min(totalDuration, Number((t + 0.04).toFixed(2))));
       } else if (e.key === "Home") {
         e.preventDefault();
-        setCurrentTime(0);
+        handleSeek(0);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -517,28 +640,52 @@ function StudioEditorPage() {
     const createdClips: TimelineClip[] = [];
 
     if (isVideo) {
+      const vidId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const audId = `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const audioUrl = m.extractedAudioUrl || m.url;
+      const audioPath = m.extractedAudioPath || m.filePath;
+
       createdClips.push(
         {
-          id: `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          id: vidId,
           name: m.name,
           start: startTime,
           duration: clipDuration,
           trackId: "v1",
           color: "#3b82f6",
           url: m.url,
+          thumbnailUrl: m.thumbnailUrl,
+          filePath: m.filePath,
           type: "video",
         },
         {
-          id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio)`,
+          id: audId,
+          name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
           start: startTime,
           duration: clipDuration,
           trackId: "a1",
           color: "#10b981",
-          url: m.url,
+          url: audioUrl,
+          filePath: audioPath,
           type: "audio",
         }
       );
+
+      if (m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+        import("@tauri-apps/api/core").then(async ({ invoke, convertFileSrc }) => {
+          try {
+            const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: m.filePath });
+            if (mp3Path) {
+              const mp3Url = convertFileSrc(mp3Path);
+              setClips((prev) =>
+                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: mp3Path } : c))
+              );
+            }
+          } catch (err) {
+            console.warn("Background MP3 extraction error:", err);
+          }
+        });
+      }
     } else {
       createdClips.push({
         id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -568,9 +715,15 @@ function StudioEditorPage() {
     if (isVideo) {
       const vTrack = trackId.startsWith("v") ? trackId : "v1";
       const aTrack = trackId.startsWith("a") ? trackId : "a1";
+      const vidId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const audId = `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+
+      const audioUrl = m.extractedAudioUrl || m.url;
+      const audioPath = m.extractedAudioPath || m.filePath;
+
       createdClips.push(
         {
-          id: `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          id: vidId,
           name: m.name,
           start: Number(time.toFixed(2)),
           duration: clipDuration,
@@ -582,17 +735,34 @@ function StudioEditorPage() {
           type: "video",
         },
         {
-          id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio)`,
+          id: audId,
+          name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
           start: Number(time.toFixed(2)),
           duration: clipDuration,
           trackId: aTrack,
           color: "#10b981",
-          url: m.url,
-          filePath: m.filePath,
+          url: audioUrl,
+          filePath: audioPath,
           type: "audio",
         }
       );
+
+      // Extract MP3 in background if not already extracted
+      if (m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+        import("@tauri-apps/api/core").then(async ({ invoke, convertFileSrc }) => {
+          try {
+            const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: m.filePath });
+            if (mp3Path) {
+              const mp3Url = convertFileSrc(mp3Path);
+              setClips((prev) =>
+                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: mp3Path } : c))
+              );
+            }
+          } catch (err) {
+            console.warn("Background MP3 extraction error:", err);
+          }
+        });
+      }
     } else {
       const targetTrack = isAudio
         ? trackId.startsWith("a") ? trackId : "a1"
@@ -649,32 +819,42 @@ function StudioEditorPage() {
   const handleSplitClip = () => {
     recordHistory("Split Scene");
 
-    // If a clip is selected, ONLY split that clicked clip (if playhead intersects it).
-    // If no clip is selected, split all clips that intersect the playhead.
-    const targetClips = selectedClipId
-      ? clips.filter(
-          (c) => c.id === selectedClipId && currentTime > c.start && currentTime < c.start + c.duration
-        )
-      : clips.filter(
-          (c) => currentTime > c.start && currentTime < c.start + c.duration
-        );
+    // Independent splitting: only split explicitly selected clip(s), or intersecting clips under playhead
+    let targetClips: TimelineClip[] = [];
+    const activeSelectedIds = selectedClipIds.length > 0 ? selectedClipIds : (selectedClipId ? [selectedClipId] : []);
+
+    if (activeSelectedIds.length > 0) {
+      for (const id of activeSelectedIds) {
+        const found = clips.find((c) => c.id === id);
+        if (found && currentTime > found.start && currentTime < found.start + found.duration) {
+          targetClips.push(found);
+        }
+      }
+    }
+
+    if (targetClips.length === 0) {
+      targetClips = clips.filter(
+        (c) => currentTime > c.start && currentTime < c.start + c.duration
+      );
+    }
 
     if (targetClips.length === 0) return;
 
+    const splitTime = currentTime;
     let updatedClips = [...clips];
     let newSelectedId: string | null = null;
 
     for (const clip of targetClips) {
-      const part1Duration = Number((currentTime - clip.start).toFixed(2));
-      const part2Duration = Number((clip.duration - part1Duration).toFixed(2));
-      if (part1Duration <= 0.05 || part2Duration <= 0.05) continue;
+      const part1Duration = Number((splitTime - clip.start).toFixed(3));
+      const part2Duration = Number((clip.duration - part1Duration).toFixed(3));
+      if (part1Duration <= 0.02 || part2Duration <= 0.02) continue;
 
       const part1: TimelineClip = { ...clip, duration: part1Duration };
       const part2: TimelineClip = {
         ...clip,
         id: `${clip.type === "audio" ? "aud" : "vid"}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        name: `${clip.name} (Split)`,
-        start: Number(currentTime.toFixed(2)),
+        name: `${clip.name.replace(/\s*\(Split\)/g, "")} (Split)`,
+        start: Number((clip.start + part1Duration).toFixed(3)),
         duration: part2Duration,
         offset: Number(((clip.offset || 0) + part1Duration).toFixed(3)),
       };
@@ -685,6 +865,10 @@ function StudioEditorPage() {
       }
     }
 
+    // Sort chronologically by track and start time for deterministic playback ordering
+    updatedClips.sort((a, b) => a.start - b.start);
+
+    clipsRef.current = updatedClips;
     setClips(updatedClips);
     if (newSelectedId) setSelectedClipId(newSelectedId);
   };
@@ -695,6 +879,48 @@ function StudioEditorPage() {
     const idsToDelete = new Set(selectedClipIds.length > 0 ? selectedClipIds : [selectedClipId!]);
     setClips((prev) => prev.filter((c) => !idsToDelete.has(c.id)));
     setSelectedClipIds([]);
+  };
+
+  const handleRippleDeleteClip = () => {
+    if (selectedClipIds.length === 0 && !selectedClipId) return;
+    recordHistory("Ripple Delete Clip");
+    const targetId = selectedClipId || selectedClipIds[0];
+    const target = clips.find((c) => c.id === targetId);
+    if (!target) return;
+
+    const trackId = target.trackId;
+    const deletedStart = target.start;
+    const deletedDuration = target.duration;
+
+    setClips((prev) =>
+      prev
+        .filter((c) => c.id !== targetId)
+        .map((c) => {
+          if (c.trackId === trackId && c.start >= deletedStart) {
+            return { ...c, start: Math.max(0, Number((c.start - deletedDuration).toFixed(3))) };
+          }
+          return c;
+        })
+    );
+    setSelectedClipIds([]);
+  };
+
+  const handleDuplicateClip = () => {
+    if (!selectedClipId) return;
+    recordHistory("Duplicate Clip");
+    const target = clips.find((c) => c.id === selectedClipId);
+    if (!target) return;
+
+    const newId = `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const copy: TimelineClip = {
+      ...target,
+      id: newId,
+      name: `${target.name.replace(/\s*\(Copy\)/g, "")} (Copy)`,
+      start: Number((target.start + target.duration).toFixed(3)),
+    };
+
+    setClips((prev) => [...prev, copy]);
+    setSelectedClipId(newId);
   };
 
   const handleRelinkFolder = async (files: FileList | null) => {
@@ -960,6 +1186,7 @@ function StudioEditorPage() {
         onToggleRightCollapse={() => setIsRightCollapsed((p) => !p)}
         onUndo={handleUndo}
         onRedo={handleRedo}
+        onExport={() => setIsExportModalOpen(true)}
       />
 
       <StudioWorkspace
@@ -1006,7 +1233,7 @@ function StudioEditorPage() {
             isPlaying={isPlaying}
             setIsPlaying={setIsPlaying}
             currentTime={currentTime}
-            setCurrentTime={setCurrentTime}
+            setCurrentTime={handleSeek}
             totalDuration={totalDuration}
             videoScale={videoScale}
             setVideoScale={setVideoScale}
@@ -1036,10 +1263,12 @@ function StudioEditorPage() {
             onSelectClip={(id) => setSelectedClipId(id)}
             onToggleSelectClip={handleToggleSelectClip}
             currentTime={currentTime}
-            onSeek={(t) => setCurrentTime(t)}
+            onSeek={handleSeek}
             totalDuration={totalDuration}
             onSplitClip={handleSplitClip}
             onDeleteClip={handleDeleteClip}
+            onRippleDelete={handleRippleDeleteClip}
+            onDuplicateClip={handleDuplicateClip}
             isPlaying={isPlaying}
             setIsPlaying={setIsPlaying}
             onAddBlock={handleAddBlock}
@@ -1051,6 +1280,19 @@ function StudioEditorPage() {
       />
       {/* Dedicated HTML5 Audio Player for Timeline Audio Tracks */}
       <audio ref={audioRef} className="hidden" preload="auto" />
+
+      {/* Multitrack FFmpeg Export Modal */}
+      <ExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        projectName={projectName}
+        clips={clips}
+        tracks={[
+          { id: "v1", name: "V1", type: "video" },
+          { id: "a1", name: "A1", type: "audio" },
+        ]}
+        aspectRatio={aspectRatio}
+      />
     </div>
   );
 }
