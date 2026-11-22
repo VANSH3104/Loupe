@@ -73,7 +73,7 @@ export function VideoPlayer({
   const activeVisualClips = useMemo(() => {
     if (!clips || clips.length === 0) return [];
     return clips
-      .filter((c) => c.type !== "audio" && currentTime >= (c.start - 0.005) && currentTime < (c.start + c.duration))
+      .filter((c) => c.trackId !== "ai1" && c.type !== "audio" && currentTime >= (c.start - 0.005) && currentTime < (c.start + c.duration))
       .sort((a, b) => {
         const aTrack = parseInt(a.trackId?.replace(/\D/g, "") || "1", 10);
         const bTrack = parseInt(b.trackId?.replace(/\D/g, "") || "1", 10);

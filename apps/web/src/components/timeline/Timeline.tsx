@@ -353,7 +353,8 @@ export function Timeline({
           {/* AI Region Box Button */}
           {onAddAIRegion && (
             <button
-              onClick={onAddAIRegion}
+              type="button"
+              onClick={() => onAddAIRegion?.()}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-gradient-to-r from-purple-900/60 to-indigo-900/60 hover:from-purple-800/80 hover:to-indigo-800/80 border border-purple-500/50 text-purple-200 hover:text-white transition cursor-pointer font-medium text-[11px] shadow-sm shadow-purple-500/20 active:scale-95"
               title="Add AI Region Box at Playhead: resize and tell AI what to do in this area"
             >
