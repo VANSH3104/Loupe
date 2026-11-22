@@ -97,6 +97,7 @@ mod tests {
             muted: false,
             disabled: false,
             file_path: Some("/tmp/interview.mp4".to_string()),
+            transform: None,
         };
 
         // Add linked 10s audio clip on A1
@@ -115,6 +116,7 @@ mod tests {
             muted: false,
             disabled: false,
             file_path: Some("/tmp/interview.mp4".to_string()),
+            transform: None,
         };
 
         tl.add_clip(vid_clip);

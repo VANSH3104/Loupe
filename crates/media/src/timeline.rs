@@ -44,6 +44,98 @@ impl TimeRange {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BlendMode {
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    ColorDodge,
+}
+
+impl Default for BlendMode {
+    fn default() -> Self {
+        Self::Normal
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct Vec2D {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Vec2D {
+    pub fn new(x: f64, y: f64) -> Self {
+        Self { x, y }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct MirrorOptions {
+    pub horizontal: bool,
+    pub vertical: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct CropOptions {
+    pub top: f64,
+    pub bottom: f64,
+    pub left: f64,
+    pub right: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Keyframe<T> {
+    pub time: f64,
+    pub value: T,
+    pub easing: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TransformKeyframes {
+    #[serde(default)]
+    pub position: Vec<Keyframe<Vec2D>>,
+    #[serde(default)]
+    pub scale: Vec<Keyframe<Vec2D>>,
+    #[serde(default)]
+    pub opacity: Vec<Keyframe<f64>>,
+    #[serde(default)]
+    pub rotation: Vec<Keyframe<f64>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipTransform {
+    pub position: Vec2D,
+    pub scale: Vec2D,
+    pub rotation: f64,
+    pub anchor: Vec2D,
+    pub opacity: f64,
+    pub blend_mode: BlendMode,
+    pub mirror: MirrorOptions,
+    pub crop: Option<CropOptions>,
+    pub keyframes: Option<TransformKeyframes>,
+}
+
+impl Default for ClipTransform {
+    fn default() -> Self {
+        Self {
+            position: Vec2D::new(0.0, 0.0),
+            scale: Vec2D::new(1.0, 1.0),
+            rotation: 0.0,
+            anchor: Vec2D::new(0.5, 0.5),
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            mirror: MirrorOptions::default(),
+            crop: None,
+            keyframes: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineClip {
     pub id: String,
@@ -65,6 +157,9 @@ pub struct TimelineClip {
     pub muted: bool,
     pub disabled: bool,
     pub file_path: Option<String>,
+    /// Reactive 2D spatial transform, scale, mirroring, opacity, and keyframes
+    #[serde(default)]
+    pub transform: Option<ClipTransform>,
 }
 
 impl TimelineClip {
@@ -209,6 +304,7 @@ impl NleTimeline {
             muted: clip.muted,
             disabled: clip.disabled,
             file_path: clip.file_path.clone(),
+            transform: clip.transform.clone(),
         };
 
         let part1_id = part1.id.clone();
@@ -324,6 +420,7 @@ impl NleTimeline {
             muted: original.muted,
             disabled: original.disabled,
             file_path: original.file_path,
+            transform: original.transform,
         };
 
         self.clips.insert(new_id.clone(), copy);
