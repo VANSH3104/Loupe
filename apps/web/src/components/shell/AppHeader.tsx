@@ -1,16 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { SlidersHorizontal, HardDrive } from "lucide-react";
 import { getCustomSaveDirectory } from "@/lib/project-store";
-import { isMacOS } from "@/lib/platform";
+import { useIsMacOS } from "@/lib/platform";
 
 export function AppHeader() {
   const currentSaveDir = getCustomSaveDirectory();
+  const isMac = useIsMacOS();
 
   return (
     <header
       data-tauri-drag-region
-      className={`h-[40px] border-b border-[#1b1e2a] bg-[#0c0d12] pr-3.5 flex items-center justify-between text-xs shrink-0 z-30 select-none titlebar-drag font-sans ${
-        isMacOS ? "pl-[78px]" : "pl-3.5"
+      className={`h-[40px] border-b border-[#1b1e2a] bg-[#0c0d12] pr-3.5 flex items-center justify-between text-xs shrink-0 z-30 select-none titlebar-drag font-sans transition-all duration-75 ${
+        isMac ? "pl-[82px]" : "pl-3.5"
       }`}
     >
       {/* Left: App Identity */}
@@ -19,7 +20,9 @@ export function AppHeader() {
           <div className="w-5 h-5 rounded bg-gradient-to-tr from-[#06b6d4] via-[#3b82f6] to-[#10b981] flex items-center justify-center text-black font-extrabold text-[9px] tracking-tight shadow-sm font-sans group-hover:scale-105 transition-transform">
             VK
           </div>
-          <span className="font-semibold text-white text-xs tracking-wide">VK Video Studio</span>
+          <span className="font-semibold text-white text-xs tracking-wide">
+            VK Video Studio
+          </span>
         </Link>
       </div>
 

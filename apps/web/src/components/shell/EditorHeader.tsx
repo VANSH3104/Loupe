@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
-import { getPlatform, isMacOS } from "@/lib/platform";
+import { getPlatform, useIsMacOS, isMacOS } from "@/lib/platform";
 import {
   RotateCcw,
   RotateCw,
@@ -58,6 +58,7 @@ export function EditorHeader({
   onExport,
 }: EditorHeaderProps) {
   const platform = getPlatform();
+  const isMac = useIsMacOS();
 
   // Dropdown menus
   const [aspectOpen, setAspectOpen] = useState(false);
@@ -101,7 +102,7 @@ export function EditorHeader({
     <header
       data-tauri-drag-region
       className={`h-[44px] border-b border-[#181a24] bg-[#090a0f] pr-3 flex items-center justify-between text-xs shrink-0 z-30 titlebar-drag select-none ${
-        isMacOS ? "pl-[78px]" : "pl-3"
+        isMac ? "pl-[82px]" : "pl-3"
       }`}
     >
       {/* Left: Back to Projects + Avatar Pill + Editable Project Name */}
