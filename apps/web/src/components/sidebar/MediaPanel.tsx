@@ -105,18 +105,20 @@ export function MediaPanel({
         className="hidden"
       />
 
-      {/* Relink Folder Quick Bar */}
+      {/* Relink Folder Quick Bar (Only shows when offline media exists) */}
       <div className="flex items-center justify-between px-1 text-[11px]">
         <span className="text-slate-400 font-medium">Assets & Media</span>
-        <button
-          type="button"
-          onClick={() => folderRelinkInputRef.current?.click()}
-          className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#161826] hover:bg-indigo-600/20 text-slate-300 hover:text-indigo-300 border border-[#232738] hover:border-indigo-500/40 text-[10px] font-medium transition cursor-pointer"
-          title="Relink all offline clips from a single folder in one click"
-        >
-          <FolderSearch className="w-3 h-3 text-indigo-400" />
-          <span>Relink Folder...</span>
-        </button>
+        {mediaList.some((m) => m.offline) && (
+          <button
+            type="button"
+            onClick={() => folderRelinkInputRef.current?.click()}
+            className="flex items-center gap-1.5 px-2 py-1 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-medium transition cursor-pointer"
+            title="Relink all offline clips from a single folder in one click"
+          >
+            <FolderSearch className="w-3 h-3 text-amber-400" />
+            <span>Relink Folder...</span>
+          </button>
+        )}
       </div>
 
       {/* Upload Zone */}
@@ -254,7 +256,7 @@ export function MediaPanel({
                 >
                   {/* Thumbnail Container */}
                   <div className="aspect-video w-full bg-[#0a0b10] relative flex items-center justify-center overflow-hidden">
-                    {brokenMediaIds.has(m.id) || m.offline ? (
+                    {m.offline ? (
                       <div className="w-full h-full flex flex-col items-center justify-center bg-red-950/25 border border-red-500/20 text-red-400 p-2 text-center">
                         <AlertTriangle className="w-4 h-4 text-red-400 mb-0.5" />
                         <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-red-300">Offline</span>
@@ -277,16 +279,14 @@ export function MediaPanel({
                         <img
                           src={m.thumbnailUrl || m.url}
                           alt={m.name}
-                          onError={() => setBrokenMediaIds((prev) => new Set(prev).add(m.id))}
                           className="max-w-full max-h-full object-contain pointer-events-none drop-shadow-sm"
                         />
                       </div>
                     ) : m.type === "video" ? (
-                      m.thumbnailUrl ? (
+                      m.thumbnailUrl && !m.thumbnailUrl.endsWith(".mov") && !m.thumbnailUrl.endsWith(".mp4") ? (
                         <img
                           src={m.thumbnailUrl}
                           alt={m.name}
-                          onError={() => setBrokenMediaIds((prev) => new Set(prev).add(m.id))}
                           className="w-full h-full object-cover pointer-events-none"
                         />
                       ) : (
