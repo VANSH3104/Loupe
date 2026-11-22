@@ -16,6 +16,7 @@ import {
   FolderSearch,
 } from "lucide-react";
 import type { AspectRatio, TimelineClip } from "@/types/editor";
+import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 
 interface VideoPlayerProps {
@@ -291,6 +292,35 @@ export function VideoPlayer({
                 clip.type === "image" ||
                 Boolean(clip.url && (clip.url.endsWith(".jpg") || clip.url.endsWith(".png") || clip.url.endsWith(".webp") || clip.url.endsWith(".svg") || clip.url.includes("data:image")));
 
+              const clipT = clip.transform || defaultClipTransform();
+              
+              // Effective transform: combine clip.transform with any inspector overrides
+              const posX = clipT.position.x * 50 + (isSelected ? transform.positionX : 0);
+              const posY = clipT.position.y * 50 + (isSelected ? transform.positionY : 0);
+              let effScaleX = clipT.scale.x * (clipT.mirror?.horizontal ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
+              let effScaleY = clipT.scale.y * (clipT.mirror?.vertical ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
+              const effRot = clipT.rotation + (isSelected ? transform.rotation : 0);
+              const effOpacity = (clipT.opacity ?? 1) * (isSelected && transform.opacity !== undefined ? transform.opacity : 1);
+
+              // Dynamic keyframe interpolation for animated zooms/pacing
+              if (clipT.keyframes?.scale && clipT.keyframes.scale.length >= 2) {
+                const elapsed = Math.max(0, currentTime - clip.start);
+                const progress = Math.min(1, Math.max(0, elapsed / (clip.duration || 1)));
+                const startVal = clipT.keyframes.scale[0].value;
+                const endVal = clipT.keyframes.scale[1].value;
+                const curX = startVal.x + (endVal.x - startVal.x) * progress;
+                const curY = startVal.y + (endVal.y - startVal.y) * progress;
+                effScaleX = curX * (clipT.mirror?.horizontal ? -1 : 1) * videoScale;
+                effScaleY = curY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
+              }
+
+              const visualStyle: React.CSSProperties = {
+                transform: `translate(${posX}%, ${posY}%) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
+                opacity: effOpacity,
+                mixBlendMode: clipT.blendMode && clipT.blendMode !== "normal" ? clipT.blendMode : undefined,
+                zIndex: 10 + idx,
+              };
+
               if (isImg && clip.url) {
                 return (
                   <img
@@ -298,14 +328,8 @@ export function VideoPlayer({
                     src={clip.url}
                     alt={clip.name}
                     onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
-                    style={{
-                      transform: isSelected
-                        ? `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`
-                        : `scale(${videoScale})`,
-                      opacity: transform.opacity ?? 1,
-                      zIndex: 10 + idx,
-                    }}
-                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
+                    style={visualStyle}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
                   />
                 );
               }
@@ -313,18 +337,14 @@ export function VideoPlayer({
               if (clip.url && clip.type === "video") {
                 return (
                   <video
-                    key="primary-video-monitor"
+                    key={clip.id}
                     ref={isTop ? videoRef : undefined}
                     src={clip.url}
                     playsInline
                     muted={isMuted}
                     onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
-                    style={{
-                      transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
-                      opacity: transform.opacity ?? 1,
-                      zIndex: 10 + idx,
-                    }}
-                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
+                    style={visualStyle}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
                   />
                 );
               }

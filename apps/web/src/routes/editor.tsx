@@ -12,6 +12,8 @@ import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage,
 import type { ClipTransform } from "@/types/models";
 import { inspectMediaFile } from "@/lib/media-inspector";
 import { getActiveProject, saveProject, type StudioProject } from "@/lib/project-store";
+import { executeEngineCommand } from "@/lib/engine-bus";
+import { parseUserPromptToCommands } from "@/lib/ai-intent";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
@@ -1106,46 +1108,32 @@ function StudioEditorPage() {
     const lower = text.toLowerCase();
     const executedCommands: string[] = [];
 
-    // AI Canvas Manipulation
-    if (lower.includes("punch") || lower.includes("zoom in") || lower.includes("1.25")) {
-      setActiveTransform((prev) => ({ ...prev, scale: 1.25 }));
-      executedCommands.push("set_clip_transform({ scale: 1.25 })");
-    } else if (lower.includes("zoom out") || lower.includes("0.75")) {
-      setActiveTransform((prev) => ({ ...prev, scale: 0.75 }));
-      executedCommands.push("set_clip_transform({ scale: 0.75 })");
-    } else if (lower.includes("rotate") || lower.includes("90")) {
-      setActiveTransform((prev) => ({ ...prev, rotation: (prev.rotation + 90) % 360 }));
-      executedCommands.push("set_clip_transform({ rotation: +90deg })");
-    } else if (lower.includes("reset") || lower.includes("fit") || lower.includes("center")) {
-      setActiveTransform({ scale: 1.0, positionX: 0, positionY: 0, rotation: 0, opacity: 1.0 });
-      executedCommands.push("reset_transforms({ scale: 1.0, x: 0, y: 0 })");
-    }
-
-    // AI Aspect Ratio Manipulation
-    if (lower.includes("9:16") || lower.includes("vertical") || lower.includes("reel") || lower.includes("tiktok")) {
+    // 1. Aspect ratio handling
+    if (lower.includes("9:16") || lower.includes("vertical") || lower.includes("reel") || lower.includes("tiktok") || lower.includes("shorts")) {
       setAspectRatio("9:16");
       executedCommands.push("set_aspect_ratio({ aspectRatio: '9:16' })");
     } else if (lower.includes("16:9") || lower.includes("horizontal") || lower.includes("youtube")) {
       setAspectRatio("16:9");
       executedCommands.push("set_aspect_ratio({ aspectRatio: '16:9' })");
-    } else if (lower.includes("1:1") || lower.includes("square")) {
+    } else if (lower.includes("1:1") || lower.includes("square") || lower.includes("post")) {
       setAspectRatio("1:1");
       executedCommands.push("set_aspect_ratio({ aspectRatio: '1:1' })");
     }
 
-    // AI Timeline Dead Air / Silence Trimming
-    if (lower.includes("silence") || lower.includes("dead air") || lower.includes("pause")) {
-      setClips((prev) =>
-        prev.map((c, i) => ({
-          ...c,
-          duration: Math.max(1, Number((c.duration * 0.85).toFixed(2))),
-          start: i * 8.5,
-        }))
-      );
-      executedCommands.push("cut_silence({ minPauseSeconds: 0.4 })");
-    }
+    // 2. Parse natural language intent into strongly typed EngineCommands
+    const { commands, summary } = parseUserPromptToCommands(text, clips, currentTime, selectedClipId);
+    let workingClips = [...clips];
 
-    if (executedCommands.length === 0) {
+    if (commands.length > 0) {
+      for (const cmd of commands) {
+        const res = executeEngineCommand(cmd, workingClips, currentTime, selectedClipId);
+        if (res.success) {
+          workingClips = res.updatedClips;
+          executedCommands.push(...res.executedCommands);
+        }
+      }
+      setClips(workingClips);
+    } else if (executedCommands.length === 0) {
       executedCommands.push(`Parsed intent: "${text}"`, "Applied sequence optimization");
     }
 
@@ -1160,7 +1148,7 @@ function StudioEditorPage() {
       {
         id: `a_${Date.now()}`,
         role: "assistant",
-        text: `Operation applied: "${text}".`,
+        text: summary || `Operation applied: "${text}".`,
         commands: executedCommands,
         timestamp: "Now",
       },

@@ -371,7 +371,46 @@ export function CopilotPanel({
         {/* ASSISTANT TAB - ALWAYS ACCESSIBLE */}
         {(activeTab === "assistant" || !selectedClip) && (
           <div className="flex flex-col h-full space-y-3">
-            <div className="flex-1 space-y-2 text-xs">
+            {/* Quick AI Presets */}
+            <div className="space-y-1.5">
+              <span className="text-[10px] uppercase font-mono text-slate-400 tracking-wider">Quick AI Actions</span>
+              <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={() => onSendMessage("Cut all silences and dead air")}
+                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
+                >
+                  <span>✂️</span>
+                  <span className="truncate font-medium">Remove Silences</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSendMessage("Make picture in picture bottom right")}
+                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
+                >
+                  <span>🪟</span>
+                  <span className="truncate font-medium">PiP Overlay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSendMessage("Mirror clip horizontally")}
+                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
+                >
+                  <span>↔️</span>
+                  <span className="truncate font-medium">Mirror / Flip</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSendMessage("Add smooth Ken Burns dynamic zoom")}
+                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
+                >
+                  <span>🔍</span>
+                  <span className="truncate font-medium">Ken Burns Zoom</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 text-xs pr-0.5">
               {messages.map((msg) => (
                 <div
                   key={msg.id}
@@ -381,10 +420,23 @@ export function CopilotPanel({
                       : "bg-[#13151f] border-[#202332] text-slate-300"
                   }`}
                 >
-                  <div className="text-[9px] font-mono text-slate-500 mb-1">
-                    {msg.role === "assistant" ? "AI Studio Engine" : "You"}
+                  <div className="text-[9px] font-mono text-slate-500 mb-1 flex items-center justify-between">
+                    <span>{msg.role === "assistant" ? "AI Studio Engine" : "You"}</span>
+                    <span>{msg.timestamp}</span>
                   </div>
                   <div>{msg.text}</div>
+                  {msg.commands && msg.commands.length > 0 && (
+                    <div className="mt-2 space-y-1 pt-1.5 border-t border-white/5">
+                      {msg.commands.map((cmd, cIdx) => (
+                        <div
+                          key={cIdx}
+                          className="text-[9.5px] font-mono text-indigo-400 bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-500/20 truncate"
+                        >
+                          ▶ {cmd}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -395,7 +447,7 @@ export function CopilotPanel({
                   rows={2}
                   value={promptInput}
                   onChange={(e) => setPromptInput(e.target.value)}
-                  placeholder="Ask agent: 'Zoom in 1.2x', 'Trim pauses', 'Split scene'..."
+                  placeholder="Ask agent: 'Remove silences', 'Make PiP', 'Mirror', 'Zoom in'..."
                   className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none resize-none"
                 />
                 <div className="flex items-center justify-between pt-1 border-t border-white/5">

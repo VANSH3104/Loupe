@@ -1,0 +1,326 @@
+import type { TimelineClip, ClipTransform, EngineCommand, BlendMode } from "@/types/editor";
+import { defaultClipTransform } from "@/types/editor";
+
+export interface ExecutionResult {
+  success: boolean;
+  message: string;
+  updatedClips: TimelineClip[];
+  executedCommands: string[];
+}
+
+/**
+ * Executes a strongly-typed EngineCommand against current timeline clips.
+ * Guaranteed atomic: returns either the complete updated clips state or the unchanged state.
+ */
+export function executeEngineCommand(
+  cmd: EngineCommand,
+  clips: TimelineClip[],
+  currentTime: number,
+  selectedClipId?: string | null
+): ExecutionResult {
+  const executedCommands: string[] = [];
+
+  switch (cmd.type) {
+    case "CLIP_TRANSFORM": {
+      const targetId = cmd.clipId || selectedClipId;
+      if (!targetId) {
+        return { success: false, message: "No clip targeted for transform", updatedClips: clips, executedCommands: [] };
+      }
+
+      const updatedClips = clips.map((clip) => {
+        if (clip.id !== targetId) return clip;
+        const currentTransform = clip.transform || defaultClipTransform();
+        return {
+          ...clip,
+          transform: {
+            ...currentTransform,
+            ...cmd.transform,
+            position: {
+              ...currentTransform.position,
+              ...(cmd.transform.position || {}),
+            },
+            scale: {
+              ...currentTransform.scale,
+              ...(cmd.transform.scale || {}),
+            },
+            mirror: {
+              ...currentTransform.mirror,
+              ...(cmd.transform.mirror || {}),
+            },
+          },
+        };
+      });
+
+      executedCommands.push(`set_transform(clip="${targetId}", scale=[${cmd.transform.scale?.x ?? 1}, ${cmd.transform.scale?.y ?? 1}])`);
+      return { success: true, message: `Updated transform for clip ${targetId}`, updatedClips, executedCommands };
+    }
+
+    case "CLIP_MIRROR": {
+      const targetId = cmd.clipId || selectedClipId;
+      if (!targetId) {
+        return { success: false, message: "No clip targeted to mirror", updatedClips: clips, executedCommands: [] };
+      }
+
+      const updatedClips = clips.map((clip) => {
+        if (clip.id !== targetId) return clip;
+        const currentTransform = clip.transform || defaultClipTransform();
+        const horiz = cmd.horizontal !== undefined ? cmd.horizontal : !currentTransform.mirror.horizontal;
+        const vert = cmd.vertical !== undefined ? cmd.vertical : currentTransform.mirror.vertical;
+        return {
+          ...clip,
+          transform: {
+            ...currentTransform,
+            mirror: { horizontal: horiz, vertical: vert },
+          },
+        };
+      });
+
+      executedCommands.push(`mirror_clip(clip="${targetId}", horizontal=${cmd.horizontal ?? true})`);
+      return { success: true, message: `Mirrored clip ${targetId}`, updatedClips, executedCommands };
+    }
+
+    case "CLIP_FUSE": {
+      const targetId = cmd.topClipId || selectedClipId;
+      if (!targetId) {
+        return { success: false, message: "No clip targeted for fusion", updatedClips: clips, executedCommands: [] };
+      }
+
+      const updatedClips = clips.map((clip) => {
+        if (clip.id !== targetId) return clip;
+        const currentTransform = clip.transform || defaultClipTransform();
+        return {
+          ...clip,
+          transform: {
+            ...currentTransform,
+            blendMode: cmd.blendMode,
+            opacity: cmd.opacity ?? currentTransform.opacity,
+          },
+        };
+      });
+
+      executedCommands.push(`fuse_clip(clip="${targetId}", blendMode="${cmd.blendMode}", opacity=${cmd.opacity})`);
+      return { success: true, message: `Fused clip ${targetId} with ${cmd.blendMode}`, updatedClips, executedCommands };
+    }
+
+    case "APPLY_PIP": {
+      const targetId = cmd.clipId || selectedClipId;
+      if (!targetId) {
+        return { success: false, message: "No clip targeted for Picture-in-Picture", updatedClips: clips, executedCommands: [] };
+      }
+
+      // Pre-calculated coordinates for corner placements
+      const cornerCoords: Record<string, { x: number; y: number }> = {
+        "bottom-right": { x: 0.65, y: 0.65 },
+        "top-right": { x: 0.65, y: -0.65 },
+        "bottom-left": { x: -0.65, y: 0.65 },
+        "top-left": { x: -0.65, y: -0.65 },
+      };
+
+      const pos = cornerCoords[cmd.corner] || cornerCoords["bottom-right"];
+      const pipScale = cmd.scale || 0.28;
+
+      const updatedClips = clips.map((clip) => {
+        if (clip.id !== targetId) return clip;
+        const currentTransform = clip.transform || defaultClipTransform();
+        return {
+          ...clip,
+          trackId: clip.trackId === "v1" ? "v2" : clip.trackId, // Move to overlay track if on base track
+          transform: {
+            ...currentTransform,
+            scale: { x: pipScale, y: pipScale },
+            position: pos,
+            opacity: 1.0,
+          },
+        };
+      });
+
+      executedCommands.push(`apply_pip(clip="${targetId}", corner="${cmd.corner}", scale=${pipScale})`);
+      return { success: true, message: `Applied Picture-in-Picture to ${targetId}`, updatedClips, executedCommands };
+    }
+
+    case "APPLY_KEN_BURNS": {
+      const targetId = cmd.clipId || selectedClipId;
+      if (!targetId) {
+        return { success: false, message: "No clip targeted for Ken Burns", updatedClips: clips, executedCommands: [] };
+      }
+
+      const updatedClips = clips.map((clip) => {
+        if (clip.id !== targetId) return clip;
+        const currentTransform = clip.transform || defaultClipTransform();
+        return {
+          ...clip,
+          transform: {
+            ...currentTransform,
+            keyframes: {
+              scale: [
+                { time: 0, value: { x: cmd.startScale, y: cmd.startScale }, easing: "ease-in-out" },
+                { time: cmd.duration || clip.duration, value: { x: cmd.endScale, y: cmd.endScale }, easing: "ease-in-out" },
+              ],
+            },
+          },
+        };
+      });
+
+      executedCommands.push(`apply_ken_burns(clip="${targetId}", start=${cmd.startScale}, end=${cmd.endScale})`);
+      return { success: true, message: `Applied Ken Burns animation to ${targetId}`, updatedClips, executedCommands };
+    }
+
+    case "CLIP_SPLIT": {
+      const splitTime = cmd.splitTime ?? currentTime;
+      const targetClip = clips.find(
+        (c) => (cmd.clipId ? c.id === cmd.clipId : splitTime > c.start && splitTime < c.start + c.duration)
+      );
+
+      if (!targetClip) {
+        return { success: false, message: "No clip intersects split time", updatedClips: clips, executedCommands: [] };
+      }
+
+      const part1Duration = Number((splitTime - targetClip.start).toFixed(3));
+      const part2Duration = Number((targetClip.duration - part1Duration).toFixed(3));
+
+      if (part1Duration <= 0.05 || part2Duration <= 0.05) {
+        return { success: false, message: "Split point too close to edge", updatedClips: clips, executedCommands: [] };
+      }
+
+      const part1: TimelineClip = { ...targetClip, duration: part1Duration };
+      const sourceIn = targetClip.sourceIn ?? targetClip.offset ?? 0;
+      const part2: TimelineClip = {
+        ...targetClip,
+        id: `${targetClip.id}_cut_${Date.now()}`,
+        name: `${targetClip.name} (Cut)`,
+        start: splitTime,
+        duration: part2Duration,
+        sourceIn: sourceIn + part1Duration,
+        offset: sourceIn + part1Duration,
+      };
+
+      const updatedClips = clips.flatMap((c) => (c.id === targetClip.id ? [part1, part2] : [c]));
+      executedCommands.push(`split_clip(id="${targetClip.id}", time=${splitTime.toFixed(2)})`);
+      return { success: true, message: `Split clip at ${splitTime.toFixed(2)}s`, updatedClips, executedCommands };
+    }
+
+    case "RIPPLE_DELETE": {
+      if (!cmd.ranges || cmd.ranges.length === 0) {
+        return { success: false, message: "No ranges to delete", updatedClips: clips, executedCommands: [] };
+      }
+
+      // Sort ranges chronologically
+      const sortedRanges = [...cmd.ranges].sort((a, b) => a.start - b.start);
+      let workingClips = [...clips];
+
+      for (const range of sortedRanges) {
+        const cutDuration = range.end - range.start;
+        if (cutDuration <= 0.05) continue;
+
+        const nextClips: TimelineClip[] = [];
+        for (const clip of workingClips) {
+          const clipEnd = clip.start + clip.duration;
+
+          // 1. Clip completely before range -> unaffected
+          if (clipEnd <= range.start + 0.001) {
+            nextClips.push(clip);
+          }
+          // 2. Clip completely after range -> shift left by cutDuration
+          else if (clip.start >= range.end - 0.001) {
+            nextClips.push({
+              ...clip,
+              start: Number(Math.max(0, clip.start - cutDuration).toFixed(3)),
+            });
+          }
+          // 3. Clip overlaps range
+          else {
+            // Trim or split as necessary
+            if (clip.start < range.start && clipEnd > range.end) {
+              // Range falls in the middle: split into two parts with gap removed
+              const part1Duration = range.start - clip.start;
+              const part2Duration = clipEnd - range.end;
+              const sourceIn = clip.sourceIn ?? clip.offset ?? 0;
+
+              nextClips.push({ ...clip, duration: Number(part1Duration.toFixed(3)) });
+              nextClips.push({
+                ...clip,
+                id: `${clip.id}_rip_${Date.now()}`,
+                start: Number(range.start.toFixed(3)),
+                duration: Number(part2Duration.toFixed(3)),
+                sourceIn: sourceIn + part1Duration + cutDuration,
+                offset: sourceIn + part1Duration + cutDuration,
+              });
+            } else if (clip.start < range.start) {
+              // Ends inside range
+              nextClips.push({ ...clip, duration: Number((range.start - clip.start).toFixed(3)) });
+            } else if (clipEnd > range.end) {
+              // Starts inside range
+              const removedPortion = range.end - clip.start;
+              const sourceIn = clip.sourceIn ?? clip.offset ?? 0;
+              nextClips.push({
+                ...clip,
+                start: Number(range.start.toFixed(3)),
+                duration: Number((clip.duration - removedPortion).toFixed(3)),
+                sourceIn: sourceIn + removedPortion,
+                offset: sourceIn + removedPortion,
+              });
+            }
+          }
+        }
+        workingClips = nextClips;
+        executedCommands.push(`ripple_delete(start=${range.start.toFixed(2)}, end=${range.end.toFixed(2)})`);
+      }
+
+      return { success: true, message: `Ripple-deleted ${cmd.ranges.length} range(s)`, updatedClips: workingClips, executedCommands };
+    }
+
+    default:
+      return { success: false, message: "Unhandled command", updatedClips: clips, executedCommands: [] };
+  }
+}
+
+/**
+ * Intelligent Silence Detection: Scans extracted waveform peaks to find dead-air intervals.
+ */
+export function detectSilenceRanges(
+  waveform: number[] | undefined,
+  totalDuration: number,
+  threshold: number = 0.08,
+  minDurationSec: number = 0.4
+): Array<{ start: number; end: number }> {
+  if (!waveform || waveform.length === 0 || totalDuration <= 0) return [];
+
+  const silenceRanges: Array<{ start: number; end: number }> = [];
+  const samplesPerSec = waveform.length / totalDuration;
+  const minSamples = Math.floor(minDurationSec * samplesPerSec);
+
+  let inSilence = false;
+  let silenceStartSample = 0;
+
+  for (let i = 0; i < waveform.length; i++) {
+    const val = waveform[i];
+    if (val < threshold) {
+      if (!inSilence) {
+        inSilence = true;
+        silenceStartSample = i;
+      }
+    } else {
+      if (inSilence) {
+        inSilence = false;
+        const silenceLen = i - silenceStartSample;
+        if (silenceLen >= minSamples) {
+          const start = Number((silenceStartSample / samplesPerSec).toFixed(3));
+          const end = Number((i / samplesPerSec).toFixed(3));
+          silenceRanges.push({ start, end });
+        }
+      }
+    }
+  }
+
+  // Check end of stream
+  if (inSilence) {
+    const silenceLen = waveform.length - silenceStartSample;
+    if (silenceLen >= minSamples) {
+      const start = Number((silenceStartSample / samplesPerSec).toFixed(3));
+      const end = Number(totalDuration.toFixed(3));
+      silenceRanges.push({ start, end });
+    }
+  }
+
+  return silenceRanges;
+}
