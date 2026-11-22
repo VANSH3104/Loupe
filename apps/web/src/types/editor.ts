@@ -22,21 +22,50 @@ export interface UploadedMedia {
   filePath?: string;
   offline?: boolean;
   createdAt?: number;
+  fps?: number;
+  codec?: string;
+  sampleRate?: number;
+  channels?: number;
+  isVfr?: boolean;
+  extractedAudioUrl?: string;
+  extractedAudioPath?: string;
+}
+
+export interface TimelineTrack {
+  id: string;
+  name: string;
+  type: "video" | "audio";
+  index?: number;
+  muted?: boolean;
+  solo?: boolean;
+  locked?: boolean;
+  hidden?: boolean;
+  volume?: number;
 }
 
 export interface TimelineClip {
   id: string;
   name: string;
-  start: number;
+  start: number; // timelineIn
   duration: number;
   trackId: string;
   color: string;
   url?: string;
   type?: "video" | "audio" | "image" | "text";
-  offset?: number;
+  offset?: number; // sourceIn
   filePath?: string;
   thumbnailUrl?: string;
   offline?: boolean;
+  sourceIn?: number;
+  sourceOut?: number;
+  timelineIn?: number;
+  timelineOut?: number;
+  speed?: number;
+  volume?: number;
+  linkedClipId?: string;
+  muted?: boolean;
+  disabled?: boolean;
+  waveform?: number[];
 }
 
 export interface ChatMessage {

@@ -1,3 +1,5 @@
+import { useState, useEffect } from "react";
+
 /**
  * Cross-platform detection and OS-specific integration utilities.
  * Supports Web, macOS (Darwin), Windows (Win32), and Linux.
@@ -5,16 +7,29 @@
 
 export type Platform = "macos" | "windows" | "linux" | "web";
 
+export function checkIsMacOS(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = window.navigator.userAgent || "";
+  const plat =
+    (window.navigator as any).userAgentData?.platform ||
+    window.navigator.platform ||
+    "";
+  return /Mac|iPhone|iPod|iPad/i.test(ua) || /Mac/i.test(plat);
+}
+
 export function getPlatform(): Platform {
   if (typeof window === "undefined") return "web";
 
-  // Check userAgent / navigator platform
-  const ua = window.navigator.userAgent.toLowerCase();
-  const plat = (window.navigator as any).userAgentData?.platform?.toLowerCase() || window.navigator.platform?.toLowerCase() || "";
-
-  if (plat.includes("mac") || ua.includes("macintosh") || ua.includes("mac os x")) {
+  if (checkIsMacOS()) {
     return "macos";
   }
+
+  const ua = window.navigator.userAgent.toLowerCase();
+  const plat =
+    (window.navigator as any).userAgentData?.platform?.toLowerCase() ||
+    window.navigator.platform?.toLowerCase() ||
+    "";
+
   if (plat.includes("win") || ua.includes("windows")) {
     return "windows";
   }
@@ -24,8 +39,22 @@ export function getPlatform(): Platform {
   return "web";
 }
 
-export const isMacOS = typeof window !== "undefined" && getPlatform() === "macos";
+export const isMacOS = typeof window !== "undefined" && checkIsMacOS();
 export const isWindows = typeof window !== "undefined" && getPlatform() === "windows";
+
+export function useIsMacOS(): boolean {
+  const [isMac, setIsMac] = useState(() => checkIsMacOS());
+
+  useEffect(() => {
+    setIsMac(checkIsMacOS());
+  }, []);
+
+  return isMac;
+}
+
+export function isDesktopApp(): boolean {
+  return typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__);
+}
 
 /**
  * Returns OS modifier key symbol ("⌘" on macOS, "Ctrl" on Windows/Linux)
