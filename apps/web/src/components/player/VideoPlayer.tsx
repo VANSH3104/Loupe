@@ -72,7 +72,7 @@ export function VideoPlayer({
   const activeVisualClips = useMemo(() => {
     if (!clips || clips.length === 0) return [];
     return clips
-      .filter((c) => c.type !== "audio" && currentTime >= c.start && currentTime < (c.start + c.duration))
+      .filter((c) => c.type !== "audio" && currentTime >= (c.start - 0.005) && currentTime < (c.start + c.duration))
       .sort((a, b) => {
         const aTrack = parseInt(a.trackId?.replace(/\D/g, "") || "1", 10);
         const bTrack = parseInt(b.trackId?.replace(/\D/g, "") || "1", 10);
@@ -320,9 +320,7 @@ export function VideoPlayer({
                     muted={isMuted}
                     onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
                     style={{
-                      transform: isSelected
-                        ? `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`
-                        : `scale(${videoScale})`,
+                      transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
                       opacity: transform.opacity ?? 1,
                       zIndex: 10 + idx,
                     }}
