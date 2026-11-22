@@ -19,6 +19,7 @@ interface SidebarContainerProps {
   onAddToTimeline?: (m: UploadedMedia) => void;
   onToggleCollapse?: () => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
+  onRelinkFolder?: (files: FileList | null) => void;
   aspectRatio: AspectRatio;
   setAspectRatio: (aspect: AspectRatio) => void;
 }
@@ -33,6 +34,7 @@ export function SidebarContainer({
   onAddToTimeline,
   onToggleCollapse,
   onRelinkMedia,
+  onRelinkFolder,
   aspectRatio,
   setAspectRatio,
 }: SidebarContainerProps) {
@@ -78,6 +80,7 @@ export function SidebarContainer({
             onDeleteMedia={onDeleteMedia}
             onAddToTimeline={onAddToTimeline}
             onRelinkMedia={onRelinkMedia}
+            onRelinkFolder={onRelinkFolder}
           />
         )}
         {activeTab === "templates" && (

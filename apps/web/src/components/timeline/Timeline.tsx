@@ -42,12 +42,16 @@ interface TimelineProps {
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onAddMediaClipAt?: (media: any, trackId: string, time: number) => void;
   onDropFiles?: (files: FileList | null) => void;
+  selectedClipIds?: string[];
+  onToggleSelectClip?: (id: string, isMulti: boolean) => void;
 }
 
 export function Timeline({
   clips,
   selectedClipId,
+  selectedClipIds = [],
   onSelectClip,
+  onToggleSelectClip,
   currentTime,
   onSeek,
   totalDuration,
@@ -126,7 +130,12 @@ export function Timeline({
   const handleClipDragStart = (e: React.PointerEvent, clip: TimelineClip) => {
     e.stopPropagation();
     e.preventDefault();
-    onSelectClip(clip.id);
+    const isMulti = e.metaKey || e.ctrlKey;
+    if (onToggleSelectClip) {
+      onToggleSelectClip(clip.id, isMulti);
+    } else {
+      onSelectClip(clip.id);
+    }
     setActiveDragClipId(clip.id);
 
     const startX = e.clientX;
@@ -604,7 +613,7 @@ export function Timeline({
                   }`}
                 >
                   {trackClips.map((clip) => {
-                    const isSelected = selectedClipId === clip.id;
+                    const isSelected = selectedClipIds.length > 0 ? selectedClipIds.includes(clip.id) : selectedClipId === clip.id;
                     const clipLeft = clip.start * pixelsPerSecond;
                     const clipWidth = Math.max(30, clip.duration * pixelsPerSecond);
 

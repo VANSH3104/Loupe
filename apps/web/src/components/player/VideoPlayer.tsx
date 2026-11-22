@@ -13,6 +13,7 @@ import {
   Crosshair,
   AlertTriangle,
   Link2,
+  FolderSearch,
 } from "lucide-react";
 import type { AspectRatio, TimelineClip } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
@@ -37,6 +38,7 @@ interface VideoPlayerProps {
   onUpdateTransform?: (t: Partial<ClipTransform>) => void;
   onDropFiles: (files: FileList | null) => void;
   onRelinkMedia?: (file: File) => void;
+  onRelinkFolder?: (files: FileList | null) => void;
 }
 
 export function VideoPlayer({
@@ -56,6 +58,7 @@ export function VideoPlayer({
   transform = { scale: 1, positionX: 0, positionY: 0, rotation: 0, opacity: 1 },
   onDropFiles,
   onRelinkMedia,
+  onRelinkFolder,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -63,6 +66,7 @@ export function VideoPlayer({
   const [showSafeAreas, setShowSafeAreas] = useState(false);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
+  const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
 
   // Multitrack Compositor: Find visual clips active at currentTime (ordered base v1 to top overlays)
   const activeVisualClips = useMemo(() => {
@@ -220,6 +224,19 @@ export function VideoPlayer({
             }}
             className="hidden"
           />
+          <input
+            type="file"
+            ref={folderRelinkInputRef}
+            {...({ webkitdirectory: "", directory: "" } as any)}
+            multiple
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onRelinkFolder?.(e.target.files);
+                setFailedUrls(new Set());
+              }
+            }}
+            className="hidden"
+          />
 
           {/* MULTITRACK COMPOSITOR: Render active clips intersecting playhead */}
           {activeVisualClips.length > 0 ? (
@@ -245,17 +262,27 @@ export function VideoPlayer({
                       {clip.name}
                     </span>
                     <p className="text-[10px] text-slate-500 mt-0.5 max-w-xs">
-                      Session expired or file moved on disk. Relink to restore.
+                      Session expired or file moved on disk. Relink single file or entire folder.
                     </p>
 
-                    <button
-                      type="button"
-                      onClick={() => relinkInputRef.current?.click()}
-                      className="mt-3.5 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/30 transition cursor-pointer active:scale-95"
-                    >
-                      <Link2 className="w-3.5 h-3.5" />
-                      <span>Relink Media...</span>
-                    </button>
+                    <div className="flex items-center gap-2 mt-3.5">
+                      <button
+                        type="button"
+                        onClick={() => relinkInputRef.current?.click()}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181a26] hover:bg-[#232738] text-slate-300 font-semibold text-xs border border-white/10 transition cursor-pointer active:scale-95"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>Relink File</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => folderRelinkInputRef.current?.click()}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/30 transition cursor-pointer active:scale-95"
+                      >
+                        <FolderSearch className="w-3.5 h-3.5" />
+                        <span>Relink Folder...</span>
+                      </button>
+                    </div>
                   </div>
                 );
               }

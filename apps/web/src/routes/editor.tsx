@@ -32,7 +32,19 @@ function StudioEditorPage() {
   const [activeVideoUrl, setActiveVideoUrl] = useState<string | null>(null);
   const [activeMediaItem, setActiveMediaItem] = useState<UploadedMedia | null>(null);
   const [clips, setClips] = useState<TimelineClip[]>([]);
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+  const selectedClipId = selectedClipIds[selectedClipIds.length - 1] || null;
+  const setSelectedClipId = useCallback((id: string | null) => {
+    setSelectedClipIds(id ? [id] : []);
+  }, []);
+  const handleToggleSelectClip = useCallback((id: string, isMulti: boolean) => {
+    setSelectedClipIds((prev) => {
+      if (isMulti) {
+        return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      }
+      return [id];
+    });
+  }, []);
 
   // Dynamic Total Duration based on actual video & audio clips
   const totalDuration = useMemo(() => {
@@ -609,7 +621,29 @@ function StudioEditorPage() {
   };
 
   const handleDeleteMedia = (id: string) => {
+    recordHistory("Delete Media Asset");
+    const target = uploadedMedia.find((m) => m.id === id);
+    if (!target) return;
+
+    // 1. Remove from Media Pool
     setUploadedMedia((prev) => prev.filter((m) => m.id !== id));
+
+    // 2. Cascade delete from Timeline: remove all clips that reference this media
+    setClips((prev) =>
+      prev.filter((c) => {
+        if (target.url && c.url === target.url) return false;
+        if (c.name === target.name) return false;
+        const baseTarget = target.name.replace(/\.[^/.]+$/, "");
+        if (c.name.startsWith(baseTarget)) return false;
+        return true;
+      })
+    );
+
+    // 3. Clear active monitor preview if this media was playing
+    if (activeMediaItem?.id === id || activeVideoUrl === target.url) {
+      setActiveMediaItem(null);
+      setActiveVideoUrl("");
+    }
   };
 
   const handleSplitClip = () => {
@@ -656,10 +690,81 @@ function StudioEditorPage() {
   };
 
   const handleDeleteClip = () => {
-    if (!selectedClipId) return;
-    recordHistory("Delete Clip");
-    setClips((prev) => prev.filter((c) => c.id !== selectedClipId));
-    setSelectedClipId(null);
+    if (selectedClipIds.length === 0 && !selectedClipId) return;
+    recordHistory("Delete Selected Clips");
+    const idsToDelete = new Set(selectedClipIds.length > 0 ? selectedClipIds : [selectedClipId!]);
+    setClips((prev) => prev.filter((c) => !idsToDelete.has(c.id)));
+    setSelectedClipIds([]);
+  };
+
+  const handleRelinkFolder = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    recordHistory("Batch Relink Folder");
+    const fileList = Array.from(files);
+
+    const relinkPromises = fileList.map(async (file) => {
+      try {
+        return await inspectMediaFile(file);
+      } catch {
+        return null;
+      }
+    });
+
+    const inspectedFiles = (await Promise.all(relinkPromises)).filter(Boolean) as UploadedMedia[];
+    if (inspectedFiles.length === 0) return;
+
+    const inspectedMap = new Map<string, UploadedMedia>();
+    for (const item of inspectedFiles) {
+      inspectedMap.set(item.name.toLowerCase(), item);
+      const baseName = item.name.replace(/\.[^/.]+$/, "").toLowerCase();
+      inspectedMap.set(baseName, item);
+    }
+
+    setUploadedMedia((prev) =>
+      prev.map((m) => {
+        const match =
+          inspectedMap.get(m.name.toLowerCase()) ||
+          inspectedMap.get(m.name.replace(/\.[^/.]+$/, "").toLowerCase());
+        if (match) {
+          return {
+            ...m,
+            url: match.url,
+            thumbnailUrl: match.thumbnailUrl,
+            filePath: match.filePath,
+            offline: false,
+          };
+        }
+        return m;
+      })
+    );
+
+    setClips((prev) =>
+      prev.map((c) => {
+        const cleanName = c.name.replace(/\s*\(Audio\)|\s*\(Split\)/gi, "").trim().toLowerCase();
+        const match =
+          inspectedMap.get(c.name.toLowerCase()) ||
+          inspectedMap.get(cleanName) ||
+          inspectedMap.get(c.name.replace(/\.[^/.]+$/, "").toLowerCase());
+        if (match) {
+          return {
+            ...c,
+            url: match.url,
+            thumbnailUrl: match.thumbnailUrl,
+            filePath: match.filePath,
+            offline: false,
+          };
+        }
+        return c;
+      })
+    );
+
+    if (activeMediaItem) {
+      const match = inspectedMap.get(activeMediaItem.name.toLowerCase());
+      if (match) {
+        setActiveMediaItem(match);
+        setActiveVideoUrl(match.url);
+      }
+    }
   };
 
   const handleUpdateClip = (id: string, updates: Partial<TimelineClip>) => {
@@ -884,6 +989,7 @@ function StudioEditorPage() {
             onDeleteMedia={handleDeleteMedia}
             onAddToTimeline={handleAddToTimeline}
             onRelinkMedia={handleRelinkMedia}
+            onRelinkFolder={handleRelinkFolder}
             onToggleCollapse={() => setIsLeftCollapsed((p) => !p)}
             aspectRatio={aspectRatio}
             setAspectRatio={setAspectRatio}
@@ -910,6 +1016,7 @@ function StudioEditorPage() {
             onUpdateTransform={handleUpdateTransform}
             onDropFiles={handleUploadFiles}
             onRelinkMedia={(f) => handleRelinkMedia(null, f)}
+            onRelinkFolder={handleRelinkFolder}
           />
         }
         rightPanel={
@@ -925,7 +1032,9 @@ function StudioEditorPage() {
           <Timeline
             clips={clips}
             selectedClipId={selectedClipId}
+            selectedClipIds={selectedClipIds}
             onSelectClip={(id) => setSelectedClipId(id)}
+            onToggleSelectClip={handleToggleSelectClip}
             currentTime={currentTime}
             onSeek={(t) => setCurrentTime(t)}
             totalDuration={totalDuration}

@@ -12,6 +12,7 @@ import {
   Sparkles,
   AlertTriangle,
   Link2,
+  FolderSearch,
 } from "lucide-react";
 import type { UploadedMedia } from "@/types/editor";
 
@@ -23,6 +24,7 @@ interface MediaPanelProps {
   onDeleteMedia: (id: string) => void;
   onAddToTimeline?: (m: UploadedMedia) => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
+  onRelinkFolder?: (files: FileList | null) => void;
 }
 
 type MediaFilter = "all" | "video" | "image" | "audio";
@@ -36,6 +38,7 @@ export function MediaPanel({
   onDeleteMedia,
   onAddToTimeline,
   onRelinkMedia,
+  onRelinkFolder,
 }: MediaPanelProps) {
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
@@ -43,6 +46,7 @@ export function MediaPanel({
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [brokenMediaIds, setBrokenMediaIds] = useState<Set<string>>(new Set());
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
+  const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
   const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);
 
   // Filtered media
@@ -85,6 +89,35 @@ export function MediaPanel({
         }}
         className="hidden"
       />
+
+      {/* Hidden file input for DaVinci Resolve style Batch Folder Relinking */}
+      <input
+        type="file"
+        ref={folderRelinkInputRef}
+        {...({ webkitdirectory: "", directory: "" } as any)}
+        multiple
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onRelinkFolder?.(e.target.files);
+            setBrokenMediaIds(new Set());
+          }
+        }}
+        className="hidden"
+      />
+
+      {/* Relink Folder Quick Bar */}
+      <div className="flex items-center justify-between px-1 text-[11px]">
+        <span className="text-slate-400 font-medium">Assets & Media</span>
+        <button
+          type="button"
+          onClick={() => folderRelinkInputRef.current?.click()}
+          className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#161826] hover:bg-indigo-600/20 text-slate-300 hover:text-indigo-300 border border-[#232738] hover:border-indigo-500/40 text-[10px] font-medium transition cursor-pointer"
+          title="Relink all offline clips from a single folder in one click"
+        >
+          <FolderSearch className="w-3 h-3 text-indigo-400" />
+          <span>Relink Folder...</span>
+        </button>
+      </div>
 
       {/* Upload Zone */}
       <label
