@@ -186,7 +186,7 @@ export function MediaPanel({
       </div>
 
       {/* Media Assets Container */}
-      <div className="flex-1 overflow-y-auto pr-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto pr-1 scrollbar-thin">
         {filteredMedia.length === 0 ? (
           <div className="text-center py-10 px-4 text-slate-500 text-[11px] flex flex-col items-center justify-center">
             <div className="w-8 h-8 rounded-full bg-white/[0.02] border border-white/[0.04] flex items-center justify-center mb-2 text-slate-600">

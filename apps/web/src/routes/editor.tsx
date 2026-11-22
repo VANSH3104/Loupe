@@ -291,7 +291,9 @@ function StudioEditorPage() {
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
 
-  // Ultra-Smooth 60fps Hardware Clock
+  const lastVideoClipIdRef = useRef<string | null>(null);
+
+  // Ultra-Smooth 60fps Hardware Clock & Continuous Audio Sync
   useEffect(() => {
     if (!isPlaying) return;
 
@@ -300,12 +302,46 @@ function StudioEditorPage() {
 
     const tick = (now: number) => {
       const video = videoRef.current;
+      const audio = audioRef.current;
       const cur = currentTimeRef.current;
       const currentClips = clipsRef.current;
 
       const activeVideoClip = currentClips.find(
         (c) => c.type === "video" && cur >= c.start && cur < (c.start + c.duration)
       );
+
+      // Handle clip boundary transitions seamlessly
+      if (activeVideoClip && video) {
+        if (lastVideoClipIdRef.current !== activeVideoClip.id) {
+          lastVideoClipIdRef.current = activeVideoClip.id;
+          const mediaOffset = activeVideoClip.offset || 0;
+          const desired = Math.max(0, cur - activeVideoClip.start + mediaOffset);
+          video.currentTime = desired;
+          if (video.paused) video.play().catch(() => {});
+        }
+      }
+
+      // Sync dedicated audio track (A1/A2) seamlessly across cuts
+      if (audio) {
+        const activeAudioClip = currentClips.find(
+          (c) => c.type === "audio" && cur >= c.start && cur < (c.start + c.duration)
+        );
+        if (activeAudioClip && activeAudioClip.url) {
+          if (audio.src !== activeAudioClip.url) {
+            audio.src = activeAudioClip.url;
+          }
+          const mediaOffset = activeAudioClip.offset || 0;
+          const desiredAudio = Math.max(0, cur - activeAudioClip.start + mediaOffset);
+          if (Math.abs(audio.currentTime - desiredAudio) > 0.08) {
+            audio.currentTime = desiredAudio;
+          }
+          if (audio.paused) {
+            audio.play().catch(() => {});
+          }
+        } else {
+          if (!audio.paused) audio.pause();
+        }
+      }
 
       // Follow hardware video clock for zero-drift 60fps
       if (video && !video.paused && activeVideoClip && Number.isFinite(video.currentTime)) {
@@ -579,10 +615,15 @@ function StudioEditorPage() {
   const handleSplitClip = () => {
     recordHistory("Split Scene");
 
-    // Split all clips intersecting the playhead (both video and audio)
-    const targetClips = clips.filter(
-      (c) => currentTime > c.start && currentTime < c.start + c.duration
-    );
+    // If a clip is selected, ONLY split that clicked clip (if playhead intersects it).
+    // If no clip is selected, split all clips that intersect the playhead.
+    const targetClips = selectedClipId
+      ? clips.filter(
+          (c) => c.id === selectedClipId && currentTime > c.start && currentTime < c.start + c.duration
+        )
+      : clips.filter(
+          (c) => currentTime > c.start && currentTime < c.start + c.duration
+        );
 
     if (targetClips.length === 0) return;
 

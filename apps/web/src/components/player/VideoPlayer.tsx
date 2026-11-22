@@ -100,11 +100,19 @@ export function VideoPlayer({
   );
 
   const toggleFullscreen = () => {
-    const container = document.getElementById("canvas-viewport");
-    if (!container) return;
+    if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+      import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+        const win = getCurrentWindow();
+        win.isFullscreen().then((isFs) => {
+          win.setFullscreen(!isFs);
+          setIsFullscreen(!isFs);
+        });
+      });
+      return;
+    }
 
     if (!document.fullscreenElement) {
-      container.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
     } else {
       document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
     }
@@ -278,7 +286,7 @@ export function VideoPlayer({
               if (clip.url && clip.type === "video") {
                 return (
                   <video
-                    key={clip.id}
+                    key="primary-video-monitor"
                     ref={isTop ? videoRef : undefined}
                     src={clip.url}
                     playsInline

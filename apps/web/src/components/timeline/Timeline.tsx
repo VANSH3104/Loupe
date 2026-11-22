@@ -556,6 +556,11 @@ export function Timeline({
                   key={track.id}
                   data-track-lane-id={track.id}
                   data-track-lane-type={track.type}
+                  onPointerDown={(e) => {
+                    if (e.target === e.currentTarget) {
+                      onSelectClip("");
+                    }
+                  }}
                   onDragOver={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
