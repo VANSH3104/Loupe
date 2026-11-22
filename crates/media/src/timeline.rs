@@ -1,0 +1,355 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackType {
+    Video,
+    Audio,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Track {
+    pub id: String,
+    pub name: String,
+    pub track_type: TrackType,
+    pub index: usize,
+    pub muted: bool,
+    pub solo: bool,
+    pub locked: bool,
+    pub visible: bool,
+    pub volume: f32, // 0.0 to 2.0 (1.0 = unity)
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct TimeRange {
+    pub start: f64,
+    pub duration: f64,
+}
+
+impl TimeRange {
+    pub fn new(start: f64, duration: f64) -> Self {
+        Self {
+            start: start.max(0.0),
+            duration: duration.max(0.0),
+        }
+    }
+
+    pub fn end(&self) -> f64 {
+        self.start + self.duration
+    }
+
+    pub fn contains(&self, time: f64) -> bool {
+        time >= self.start && time < self.end()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimelineClip {
+    pub id: String,
+    pub name: String,
+    pub asset_id: String,
+    pub track_id: String,
+    pub clip_type: TrackType,
+    /// Non-destructive placement on the project timeline (timeline_in, duration)
+    pub timeline_range: TimeRange,
+    /// Non-destructive window into the original source asset (source_in, duration)
+    pub source_range: TimeRange,
+    /// Speed multiplier (1.0 = normal, 2.0 = 2x fast, 0.5 = slow mo)
+    pub speed: f64,
+    /// Audio gain for this clip (1.0 = 100%)
+    pub volume: f32,
+    /// Link ID pairing this video clip with its companion audio clip (or vice-versa)
+    pub linked_clip_id: Option<String>,
+    pub color: String,
+    pub muted: bool,
+    pub disabled: bool,
+    pub file_path: Option<String>,
+}
+
+impl TimelineClip {
+    /// Maps a global timeline timestamp to the exact source media timestamp
+    pub fn source_time_at(&self, timeline_time: f64) -> Option<f64> {
+        if !self.timeline_range.contains(timeline_time) {
+            return None;
+        }
+        let delta = timeline_time - self.timeline_range.start;
+        let source_time = self.source_range.start + (delta * self.speed);
+        Some(source_time)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NleTimeline {
+    pub id: String,
+    pub name: String,
+    pub timebase_fps: f64,
+    pub tracks: Vec<Track>,
+    pub clips: HashMap<String, TimelineClip>,
+}
+
+impl Default for NleTimeline {
+    fn default() -> Self {
+        Self {
+            id: format!("tl_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()),
+            name: "Sequence 1".to_string(),
+            timebase_fps: 30.0,
+            tracks: vec![
+                Track {
+                    id: "v1".to_string(),
+                    name: "Video 1".to_string(),
+                    track_type: TrackType::Video,
+                    index: 0,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    visible: true,
+                    volume: 1.0,
+                },
+                Track {
+                    id: "a1".to_string(),
+                    name: "Audio 1".to_string(),
+                    track_type: TrackType::Audio,
+                    index: 0,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    visible: true,
+                    volume: 1.0,
+                },
+            ],
+            clips: HashMap::new(),
+        }
+    }
+}
+
+impl NleTimeline {
+    pub fn new(fps: f64) -> Self {
+        let mut tl = Self::default();
+        tl.timebase_fps = if fps > 0.0 { fps } else { 30.0 };
+        tl
+    }
+
+    pub fn total_duration(&self) -> f64 {
+        self.clips
+            .values()
+            .map(|c| c.timeline_range.end())
+            .fold(0.0, f64::max)
+    }
+
+    pub fn add_track(&mut self, track_type: TrackType, name: Option<String>) -> String {
+        let prefix = match track_type {
+            TrackType::Video => "v",
+            TrackType::Audio => "a",
+        };
+        let count = self.tracks.iter().filter(|t| t.track_type == track_type).count() + 1;
+        let id = format!("{}{}", prefix, count);
+        let default_name = match track_type {
+            TrackType::Video => format!("Video {}", count),
+            TrackType::Audio => format!("Audio {}", count),
+        };
+
+        self.tracks.push(Track {
+            id: id.clone(),
+            name: name.unwrap_or(default_name),
+            track_type,
+            index: count - 1,
+            muted: false,
+            solo: false,
+            locked: false,
+            visible: true,
+            volume: 1.0,
+        });
+
+        id
+    }
+
+    /// Adds a clip non-destructively to the timeline
+    pub fn add_clip(&mut self, clip: TimelineClip) {
+        self.clips.insert(clip.id.clone(), clip);
+    }
+
+    /// Non-destructively splits a clip at a given timeline position into two parts
+    pub fn split_clip(&mut self, clip_id: &str, timeline_time: f64) -> Result<(String, String), String> {
+        let clip = self.clips.get(clip_id).ok_or_else(|| format!("Clip not found: {}", clip_id))?.clone();
+
+        if timeline_time <= clip.timeline_range.start || timeline_time >= clip.timeline_range.end() {
+            return Err("Split point is outside clip boundaries".to_string());
+        }
+
+        let delta = timeline_time - clip.timeline_range.start;
+        let part1_duration = delta;
+        let part2_duration = clip.timeline_range.duration - delta;
+
+        if part1_duration < 0.02 || part2_duration < 0.02 {
+            return Err("Split segments are too small".to_string());
+        }
+
+        let source_delta = delta * clip.speed;
+
+        // Part 1
+        let mut part1 = clip.clone();
+        part1.timeline_range.duration = part1_duration;
+        part1.source_range.duration = source_delta;
+
+        // Part 2
+        let part2_id = format!("{}_split_{}", clip.id, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+        let part2 = TimelineClip {
+            id: part2_id.clone(),
+            name: format!("{} (Cut)", clip.name),
+            asset_id: clip.asset_id.clone(),
+            track_id: clip.track_id.clone(),
+            clip_type: clip.clip_type,
+            timeline_range: TimeRange::new(timeline_time, part2_duration),
+            source_range: TimeRange::new(clip.source_range.start + source_delta, clip.source_range.duration - source_delta),
+            speed: clip.speed,
+            volume: clip.volume,
+            linked_clip_id: None,
+            color: clip.color.clone(),
+            muted: clip.muted,
+            disabled: clip.disabled,
+            file_path: clip.file_path.clone(),
+        };
+
+        let part1_id = part1.id.clone();
+        self.clips.insert(part1_id.clone(), part1);
+        self.clips.insert(part2_id.clone(), part2);
+
+        Ok((part1_id, part2_id))
+    }
+
+    /// Splits both a clip and its linked counterpart (e.g. video & audio together)
+    pub fn split_linked_pair(
+        &mut self,
+        clip_id: &str,
+        timeline_time: f64,
+    ) -> Result<(String, String, Option<String>, Option<String>), String> {
+        let (p1, p2) = self.split_clip(clip_id, timeline_time)?;
+        
+        let linked_id = self.clips.get(clip_id).and_then(|c| c.linked_clip_id.clone());
+        let mut lp1 = None;
+        let mut lp2 = None;
+
+        if let Some(ref l_id) = linked_id {
+            if let Ok((lp1_res, lp2_res)) = self.split_clip(l_id, timeline_time) {
+                // Relink Part 1
+                if let Some(c1) = self.clips.get_mut(&p1) {
+                    c1.linked_clip_id = Some(lp1_res.clone());
+                }
+                if let Some(lc1) = self.clips.get_mut(&lp1_res) {
+                    lc1.linked_clip_id = Some(p1.clone());
+                }
+
+                // Relink Part 2
+                if let Some(c2) = self.clips.get_mut(&p2) {
+                    c2.linked_clip_id = Some(lp2_res.clone());
+                }
+                if let Some(lc2) = self.clips.get_mut(&lp2_res) {
+                    lc2.linked_clip_id = Some(p2.clone());
+                }
+
+                lp1 = Some(lp1_res);
+                lp2 = Some(lp2_res);
+            }
+        }
+
+        Ok((p1, p2, lp1, lp2))
+    }
+
+    /// Non-destructively trims the in-point of a clip
+    pub fn trim_clip_in(&mut self, clip_id: &str, new_timeline_in: f64) -> Result<(), String> {
+        let clip = self.clips.get_mut(clip_id).ok_or_else(|| format!("Clip not found: {}", clip_id))?;
+        if new_timeline_in >= clip.timeline_range.end() - 0.05 {
+            return Err("Trim-in cannot exceed clip end point".to_string());
+        }
+
+        let delta = new_timeline_in - clip.timeline_range.start;
+        clip.timeline_range.start = new_timeline_in;
+        clip.timeline_range.duration -= delta;
+        clip.source_range.start += delta * clip.speed;
+        clip.source_range.duration -= delta * clip.speed;
+
+        Ok(())
+    }
+
+    /// Non-destructively trims the out-point of a clip
+    pub fn trim_clip_out(&mut self, clip_id: &str, new_timeline_out: f64) -> Result<(), String> {
+        let clip = self.clips.get_mut(clip_id).ok_or_else(|| format!("Clip not found: {}", clip_id))?;
+        if new_timeline_out <= clip.timeline_range.start + 0.05 {
+            return Err("Trim-out cannot precede clip start point".to_string());
+        }
+
+        let new_duration = new_timeline_out - clip.timeline_range.start;
+        clip.timeline_range.duration = new_duration;
+        clip.source_range.duration = new_duration * clip.speed;
+
+        Ok(())
+    }
+
+    /// Ripple deletes a clip: removes it and shifts all subsequent clips on the same track backward
+    pub fn ripple_delete(&mut self, clip_id: &str) -> Result<(), String> {
+        let removed = self.clips.remove(clip_id).ok_or_else(|| format!("Clip not found: {}", clip_id))?;
+        let track_id = removed.track_id;
+        let deleted_start = removed.timeline_range.start;
+        let deleted_duration = removed.timeline_range.duration;
+
+        // Shift subsequent clips on the same track to close the gap
+        for clip in self.clips.values_mut() {
+            if clip.track_id == track_id && clip.timeline_range.start >= deleted_start {
+                clip.timeline_range.start = (clip.timeline_range.start - deleted_duration).max(0.0);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Duplicates a clip non-destructively and places it adjacent to the original
+    pub fn duplicate_clip(&mut self, clip_id: &str, target_start: Option<f64>) -> Result<String, String> {
+        let original = self.clips.get(clip_id).ok_or_else(|| format!("Clip not found: {}", clip_id))?.clone();
+        let new_id = format!("{}_copy_{}", clip_id, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+        let start = target_start.unwrap_or(original.timeline_range.end());
+
+        let copy = TimelineClip {
+            id: new_id.clone(),
+            name: format!("{} Copy", original.name),
+            asset_id: original.asset_id,
+            track_id: original.track_id,
+            clip_type: original.clip_type,
+            timeline_range: TimeRange::new(start, original.timeline_range.duration),
+            source_range: original.source_range,
+            speed: original.speed,
+            volume: original.volume,
+            linked_clip_id: None,
+            color: original.color,
+            muted: original.muted,
+            disabled: original.disabled,
+            file_path: original.file_path,
+        };
+
+        self.clips.insert(new_id.clone(), copy);
+        Ok(new_id)
+    }
+
+    /// Finds all active clips intersecting a timeline timestamp
+    pub fn find_active_clips_at(&self, time: f64) -> (Vec<&TimelineClip>, Vec<&TimelineClip>) {
+        let mut active_videos = Vec::new();
+        let mut active_audios = Vec::new();
+
+        for clip in self.clips.values() {
+            if clip.disabled {
+                continue;
+            }
+            if clip.timeline_range.contains(time) {
+                match clip.clip_type {
+                    TrackType::Video => active_videos.push(clip),
+                    TrackType::Audio => active_audios.push(clip),
+                }
+            }
+        }
+
+        active_videos.sort_by_key(|c| c.track_id.clone());
+        active_audios.sort_by_key(|c| c.track_id.clone());
+
+        (active_videos, active_audios)
+    }
+}
