@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   UploadCloud,
   FileVideo,
@@ -10,6 +10,8 @@ import {
   Search,
   Clock,
   Sparkles,
+  AlertTriangle,
+  Link2,
 } from "lucide-react";
 import type { UploadedMedia } from "@/types/editor";
 
@@ -20,6 +22,7 @@ interface MediaPanelProps {
   onUploadFiles: (files: FileList | null) => void;
   onDeleteMedia: (id: string) => void;
   onAddToTimeline?: (m: UploadedMedia) => void;
+  onRelinkMedia?: (mediaId: string, file: File) => void;
 }
 
 type MediaFilter = "all" | "video" | "image" | "audio";
@@ -32,11 +35,15 @@ export function MediaPanel({
   onUploadFiles,
   onDeleteMedia,
   onAddToTimeline,
+  onRelinkMedia,
 }: MediaPanelProps) {
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [searchQuery, setSearchQuery] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [brokenMediaIds, setBrokenMediaIds] = useState<Set<string>>(new Set());
+  const relinkInputRef = useRef<HTMLInputElement | null>(null);
+  const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);
 
   // Filtered media
   const filteredMedia = mediaList.filter((item) => {
@@ -60,6 +67,25 @@ export function MediaPanel({
 
   return (
     <div className="flex-1 flex flex-col p-3 space-y-3 overflow-hidden select-none bg-[#0e1017]">
+      {/* Hidden file input for DaVinci Resolve style Media Relinking */}
+      <input
+        type="file"
+        ref={relinkInputRef}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && relinkTargetId) {
+            onRelinkMedia?.(relinkTargetId, f);
+            setBrokenMediaIds((prev) => {
+              const n = new Set(prev);
+              n.delete(relinkTargetId);
+              return n;
+            });
+            setRelinkTargetId(null);
+          }
+        }}
+        className="hidden"
+      />
+
       {/* Upload Zone */}
       <label
         onDragOver={(e) => {
@@ -178,8 +204,16 @@ export function MediaPanel({
               return (
                 <div
                   key={m.id}
+                  draggable
+                  onDragStart={(e) => {
+                    const payload = JSON.stringify(m);
+                    e.dataTransfer.setData("application/json", payload);
+                    e.dataTransfer.setData("text/plain", payload);
+                    e.dataTransfer.setData("text", payload);
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}
                   onClick={() => onSelectMedia(m)}
-                  className={`group relative rounded-lg border overflow-hidden transition cursor-pointer flex flex-col bg-[#12141e] ${
+                  className={`group relative rounded-lg border overflow-hidden transition cursor-grab active:cursor-grabbing flex flex-col bg-[#12141e] ${
                     isActive
                       ? "border-indigo-500 shadow-md ring-1 ring-indigo-500/50"
                       : "border-[#1e2232] hover:border-[#2f354c]"
@@ -187,11 +221,30 @@ export function MediaPanel({
                 >
                   {/* Thumbnail Container */}
                   <div className="aspect-video w-full bg-[#0a0b10] relative flex items-center justify-center overflow-hidden">
-                    {m.type === "image" ? (
+                    {brokenMediaIds.has(m.id) || m.offline ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-red-950/25 border border-red-500/20 text-red-400 p-2 text-center">
+                        <AlertTriangle className="w-4 h-4 text-red-400 mb-0.5" />
+                        <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-red-300">Offline</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRelinkTargetId(m.id);
+                            relinkInputRef.current?.click();
+                          }}
+                          className="mt-1 px-1.5 py-0.5 rounded bg-red-600/30 hover:bg-red-600/50 text-[9px] text-red-200 border border-red-500/30 flex items-center gap-1 transition cursor-pointer"
+                          title="Relink missing media file"
+                        >
+                          <Link2 className="w-2.5 h-2.5" />
+                          <span>Relink</span>
+                        </button>
+                      </div>
+                    ) : m.type === "image" ? (
                       <div className="w-full h-full p-2 flex items-center justify-center bg-[radial-gradient(#1e2232_1px,transparent_1px)] [background-size:8px_8px]">
                         <img
                           src={m.thumbnailUrl || m.url}
                           alt={m.name}
+                          onError={() => setBrokenMediaIds((prev) => new Set(prev).add(m.id))}
                           className="max-w-full max-h-full object-contain pointer-events-none drop-shadow-sm"
                         />
                       </div>
@@ -200,6 +253,7 @@ export function MediaPanel({
                         <img
                           src={m.thumbnailUrl}
                           alt={m.name}
+                          onError={() => setBrokenMediaIds((prev) => new Set(prev).add(m.id))}
                           className="w-full h-full object-cover pointer-events-none"
                         />
                       ) : (
@@ -234,25 +288,27 @@ export function MediaPanel({
                     </span>
 
                     {/* Quick Hover Overlay */}
-                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1.5 backdrop-blur-[1px]">
+                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1.5 backdrop-blur-[1px] pointer-events-none">
                       {onAddToTimeline && (
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onAddToTimeline(m);
                           }}
-                          className="p-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-sm"
+                          className="p-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-sm pointer-events-auto cursor-pointer"
                           title="Add to Timeline"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
                       )}
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onDeleteMedia(m.id);
                         }}
-                        className="p-1.5 rounded-md bg-red-600/80 hover:bg-red-600 text-white transition shadow-sm"
+                        className="p-1.5 rounded-md bg-red-600/80 hover:bg-red-600 text-white transition shadow-sm pointer-events-auto cursor-pointer"
                         title="Remove Asset"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -281,8 +337,16 @@ export function MediaPanel({
               return (
                 <div
                   key={m.id}
+                  draggable
+                  onDragStart={(e) => {
+                    const payload = JSON.stringify(m);
+                    e.dataTransfer.setData("application/json", payload);
+                    e.dataTransfer.setData("text/plain", payload);
+                    e.dataTransfer.setData("text", payload);
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}
                   onClick={() => onSelectMedia(m)}
-                  className={`p-2 rounded-lg border transition cursor-pointer flex items-center justify-between text-xs group ${
+                  className={`p-2 rounded-lg border transition cursor-grab active:cursor-grabbing flex items-center justify-between text-xs group ${
                     isActive
                       ? "bg-indigo-950/40 border-indigo-500 text-white shadow-xs"
                       : "bg-[#12141e] hover:bg-[#161926] border-[#1e2232] text-slate-300"

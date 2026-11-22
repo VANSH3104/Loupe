@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
-import { getPlatform } from "@/lib/platform";
+import { getPlatform, isMacOS } from "@/lib/platform";
 import {
   RotateCcw,
   RotateCw,
@@ -69,6 +69,10 @@ export function EditorHeader({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleValue, setTitleValue] = useState(projectName);
 
+  useEffect(() => {
+    setTitleValue(projectName);
+  }, [projectName]);
+
   const handleTitleSubmit = () => {
     setIsEditingTitle(false);
     if (onUpdateProjectName && titleValue.trim()) {
@@ -94,17 +98,14 @@ export function EditorHeader({
   ];
 
   return (
-    <header className="h-[44px] border-b border-[#181a24] bg-[#090a0f] px-3 flex items-center justify-between text-xs shrink-0 z-30 titlebar-drag select-none">
-      {/* Left: Window Controls + Back to Projects + Avatar Pill + Editable Project Name */}
+    <header
+      data-tauri-drag-region
+      className={`h-[44px] border-b border-[#181a24] bg-[#090a0f] pr-3 flex items-center justify-between text-xs shrink-0 z-30 titlebar-drag select-none ${
+        isMacOS ? "pl-[78px]" : "pl-3"
+      }`}
+    >
+      {/* Left: Back to Projects + Avatar Pill + Editable Project Name */}
       <div className="flex items-center gap-2.5 titlebar-no-drag">
-        {platform === "macos" && (
-          <div className="flex items-center gap-1.5 mr-1">
-            <span className="w-3 h-3 rounded-full bg-[#ff5f56] border border-[#e0443e] inline-block shadow-xs" />
-            <span className="w-3 h-3 rounded-full bg-[#ffbd2e] border border-[#dea123] inline-block shadow-xs" />
-            <span className="w-3 h-3 rounded-full bg-[#27c93f] border border-[#1aab29] inline-block shadow-xs" />
-          </div>
-        )}
-
         <Link
           to="/"
           className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition"

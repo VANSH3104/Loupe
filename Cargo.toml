@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/engine",
+  "apps/web/src-tauri",
 ]
 
 [workspace.package]

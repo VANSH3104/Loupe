@@ -1,5 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useState, useRef, useEffect } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { EditorHeader } from "@/components/shell/EditorHeader";
 import { StudioWorkspace } from "@/components/layout/StudioWorkspace";
 import { NavRail } from "@/components/sidebar/NavRail";
@@ -10,10 +10,12 @@ import { Timeline } from "@/components/timeline/Timeline";
 import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { inspectMediaFile } from "@/lib/media-inspector";
+import { getActiveProject, saveProject, type StudioProject } from "@/lib/project-store";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
 function StudioEditorPage() {
+  const navigate = useNavigate();
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
   const [videoScale, setVideoScale] = useState(1.0);
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>("media");
@@ -24,7 +26,6 @@ function StudioEditorPage() {
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0.0);
-  const totalDuration = 30.0;
 
   // Media & Timeline
   const [uploadedMedia, setUploadedMedia] = useState<UploadedMedia[]>([]);
@@ -32,6 +33,13 @@ function StudioEditorPage() {
   const [activeMediaItem, setActiveMediaItem] = useState<UploadedMedia | null>(null);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+
+  // Dynamic Total Duration based on actual video & audio clips
+  const totalDuration = useMemo(() => {
+    if (clips.length === 0) return 30.0;
+    const maxEnd = Math.max(...clips.map((c) => c.start + c.duration));
+    return Math.max(5.0, Number((maxEnd + 2.0).toFixed(2)));
+  }, [clips]);
 
   // Canvas Transform State (Position, Scale, Rotation - shared with Moveable & AI)
   const [activeTransform, setActiveTransform] = useState<ClipTransform>({
@@ -56,41 +64,277 @@ function StudioEditorPage() {
     },
   ]);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const timerRef = useRef<number | null>(null);
+  // Active Project State
+  const [currentProject, setCurrentProject] = useState<StudioProject | null>(null);
+  const [projectName, setProjectName] = useState("New Project");
 
-  // Playhead Sync with HTML5 Video
+  // Load initial state from active project
   useEffect(() => {
-    if (videoRef.current) {
-      if (Math.abs(videoRef.current.currentTime - currentTime) > 0.3) {
-        videoRef.current.currentTime = currentTime;
+    try {
+      const active = getActiveProject();
+      if (active) {
+        setCurrentProject(active);
+        setProjectName(active.name);
+        setAspectRatio(active.aspectRatio || "16:9");
+        if (active.clips && active.clips.length > 0) {
+          setClips(active.clips);
+        }
+        if (active.uploadedMedia && active.uploadedMedia.length > 0) {
+          setUploadedMedia(active.uploadedMedia);
+          const firstVideo = active.uploadedMedia.find((m) => m.type === "video");
+          if (firstVideo) {
+            setActiveVideoUrl(firstVideo.url);
+            setActiveMediaItem(firstVideo);
+          }
+        }
       }
-      if (isPlaying && videoRef.current.paused) {
-        videoRef.current.play().catch(() => {});
-      } else if (!isPlaying && !videoRef.current.paused) {
-        videoRef.current.pause();
+    } catch (e) {
+      console.warn("Could not load saved project state", e);
+    }
+  }, []);
+
+  const handleUpdateProjectName = (name: string) => {
+    setProjectName(name);
+    if (currentProject) {
+      const updated = { ...currentProject, name };
+      setCurrentProject(updated);
+      saveProject(updated);
+    }
+  };
+
+  // Undo / Redo History Stack (Robust multi-step reversible architecture)
+  interface HistorySnapshot {
+    clips: TimelineClip[];
+    aspectRatio: AspectRatio;
+    transform: ClipTransform;
+    actionName: string;
+  }
+
+  const [, setHistory] = useState<{
+    past: HistorySnapshot[];
+    future: HistorySnapshot[];
+  }>({ past: [], future: [] });
+
+  const recordHistory = useCallback(
+    (actionName: string) => {
+      setHistory((prev) => ({
+        past: [
+          ...prev.past.slice(-30),
+          {
+            clips: JSON.parse(JSON.stringify(clips)),
+            aspectRatio,
+            transform: { ...activeTransform },
+            actionName,
+          },
+        ],
+        future: [],
+      }));
+    },
+    [clips, aspectRatio, activeTransform]
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistory((prev) => {
+      if (prev.past.length === 0) return prev;
+      const last = prev.past[prev.past.length - 1];
+      const newPast = prev.past.slice(0, -1);
+
+      const currentSnapshot: HistorySnapshot = {
+        clips: JSON.parse(JSON.stringify(clips)),
+        aspectRatio,
+        transform: { ...activeTransform },
+        actionName: "Current",
+      };
+
+      setClips(last.clips);
+      setAspectRatio(last.aspectRatio);
+      setActiveTransform(last.transform);
+
+      return {
+        past: newPast,
+        future: [currentSnapshot, ...prev.future],
+      };
+    });
+  }, [clips, aspectRatio, activeTransform]);
+
+  const handleRedo = useCallback(() => {
+    setHistory((prev) => {
+      if (prev.future.length === 0) return prev;
+      const next = prev.future[0];
+      const newFuture = prev.future.slice(1);
+
+      const currentSnapshot: HistorySnapshot = {
+        clips: JSON.parse(JSON.stringify(clips)),
+        aspectRatio,
+        transform: { ...activeTransform },
+        actionName: "Current",
+      };
+
+      setClips(next.clips);
+      setAspectRatio(next.aspectRatio);
+      setActiveTransform(next.transform);
+
+      return {
+        past: [...prev.past, currentSnapshot],
+        future: newFuture,
+      };
+    });
+  }, [clips, aspectRatio, activeTransform]);
+
+  // Debounced auto-save changes to disk & localStorage (400ms buffer keeps interactions 120fps smooth)
+  useEffect(() => {
+    if (!currentProject) return;
+    const timer = setTimeout(() => {
+      try {
+        const updatedProject: StudioProject = {
+          ...currentProject,
+          name: projectName,
+          aspectRatio,
+          clips,
+          uploadedMedia,
+          duration: totalDuration,
+        };
+        saveProject(updatedProject);
+      } catch (e) {
+        console.warn("Could not auto-save state", e);
+      }
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [clips, uploadedMedia, aspectRatio, projectName, totalDuration]);
+
+  // Listen to native macOS / OS menu actions
+  useEffect(() => {
+    if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+      import("@tauri-apps/api/event").then(({ listen }) => {
+        const unlisten = listen<string>("menu_action", (event) => {
+          if (event.payload === "play_pause") {
+            setIsPlaying((p) => !p);
+          } else if (event.payload === "undo") {
+            handleUndo();
+          } else if (event.payload === "redo") {
+            handleRedo();
+          } else if (event.payload === "toggle_left_sidebar") {
+            setIsLeftCollapsed((p) => !p);
+          } else if (event.payload === "toggle_timeline") {
+            setIsTimelineCollapsed((p) => !p);
+          } else if (event.payload === "toggle_right_sidebar") {
+            setIsRightCollapsed((p) => !p);
+          } else if (event.payload === "view_projects") {
+            navigate({ to: "/" });
+          } else if (event.payload === "view_settings") {
+            navigate({ to: "/settings" });
+          }
+        });
+        return () => {
+          unlisten.then((fn) => fn());
+        };
+      });
+    }
+  }, [navigate, handleUndo, handleRedo]);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Play / Pause state transition (Zero re-rendering overhead during 60fps playback)
+  useEffect(() => {
+    const video = videoRef.current;
+    const audio = audioRef.current;
+
+    if (isPlaying) {
+      if (video && video.paused) {
+        video.play().catch(() => {});
+      }
+      if (audio && audio.paused && audio.src) {
+        audio.play().catch(() => {});
+      }
+    } else {
+      if (video && !video.paused) video.pause();
+      if (audio && !audio.paused) audio.pause();
+    }
+  }, [isPlaying]);
+
+  // Scrubbing/Seeking sync effect (Runs ONLY when PAUSED, never while playing)
+  useEffect(() => {
+    if (isPlaying) return; // Prevent decoder buffer flush jitter during active playback
+
+    const video = videoRef.current;
+    const audio = audioRef.current;
+
+    const activeVideoClip = clips.find(
+      (c) => c.type === "video" && currentTime >= c.start && currentTime < (c.start + c.duration)
+    );
+    const activeAudioClip = clips.find(
+      (c) => c.type === "audio" && currentTime >= c.start && currentTime < (c.start + c.duration)
+    );
+
+    if (video && activeVideoClip) {
+      const mediaOffset = activeVideoClip.offset || 0;
+      const localTime = Math.max(0, currentTime - activeVideoClip.start + mediaOffset);
+      if (Math.abs(video.currentTime - localTime) > 0.04) {
+        video.currentTime = localTime;
       }
     }
-  }, [currentTime, isPlaying]);
+    if (audio && activeAudioClip && audio.src) {
+      const mediaOffset = activeAudioClip.offset || 0;
+      const localTime = Math.max(0, currentTime - activeAudioClip.start + mediaOffset);
+      if (Math.abs(audio.currentTime - localTime) > 0.04) {
+        audio.currentTime = localTime;
+      }
+    }
+  }, [currentTime, isPlaying, clips]);
 
-  // Playback Timer Loop
+  // Live stable references for RAF loop to prevent stale closures and effect churn
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+
+  const clipsRef = useRef(clips);
+  clipsRef.current = clips;
+
+  // Ultra-Smooth 60fps Hardware Clock
   useEffect(() => {
-    if (isPlaying) {
-      timerRef.current = window.setInterval(() => {
+    if (!isPlaying) return;
+
+    let frameId: number;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const video = videoRef.current;
+      const cur = currentTimeRef.current;
+      const currentClips = clipsRef.current;
+
+      const activeVideoClip = currentClips.find(
+        (c) => c.type === "video" && cur >= c.start && cur < (c.start + c.duration)
+      );
+
+      // Follow hardware video clock for zero-drift 60fps
+      if (video && !video.paused && activeVideoClip && Number.isFinite(video.currentTime)) {
+        const mediaOffset = activeVideoClip.offset || 0;
+        const target = activeVideoClip.start + Math.max(0, video.currentTime - mediaOffset);
+        if (target >= totalDuration) {
+          setIsPlaying(false);
+          setCurrentTime(0);
+          return;
+        }
+        setCurrentTime(target);
+      } else {
+        const deltaSec = (now - lastTime) / 1000;
         setCurrentTime((prev) => {
-          if (prev >= totalDuration) {
+          const nextTime = prev + deltaSec;
+          if (nextTime >= totalDuration) {
             setIsPlaying(false);
             return 0;
           }
-          return Math.min(totalDuration, Number((prev + 0.1).toFixed(2)));
+          return nextTime;
         });
-      }, 100);
-    } else if (timerRef.current) {
-      clearInterval(timerRef.current);
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
+      }
+
+      lastTime = now;
+      frameId = requestAnimationFrame(tick);
     };
+
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
   }, [isPlaying, totalDuration]);
 
   // Desktop pro keyboard shortcuts
@@ -99,6 +343,23 @@ function StudioEditorPage() {
       if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) {
         return;
       }
+
+      // Undo / Redo
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
       if (e.code === "Space") {
         e.preventDefault();
         setIsPlaying((p) => !p);
@@ -121,7 +382,7 @@ function StudioEditorPage() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [totalDuration, selectedClipId, clips, currentTime]);
+  }, [totalDuration, selectedClipId, clips, currentTime, handleUndo, handleRedo]);
 
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -141,22 +402,55 @@ function StudioEditorPage() {
         return current;
       });
 
-      // Add to timeline
+      // Add to timeline - Auto-split Video into Visual Track (V1) and Audio Track (A1)
+      const isVideo = item.type === "video";
       const isAudio = item.type === "audio";
       const isImage = item.type === "image";
-      const newClip: TimelineClip = {
-        id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        name: item.name,
-        start: clips.length === 0 ? 0 : Math.max(...clips.map((c) => c.start + c.duration)),
-        duration: item.duration || 5.0,
-        trackId: isAudio ? "a1" : "v1",
-        color: item.type === "video" ? "#3b82f6" : isImage ? "#8b5cf6" : "#10b981",
-        url: item.url,
-        type: item.type,
-      };
+      const startTime = clips.length === 0 ? 0 : Math.max(...clips.map((c) => c.start + c.duration));
+      const clipDuration = item.duration || 5.0;
 
-      setClips((prev) => [...prev, newClip]);
-      setSelectedClipId(newClip.id);
+      const createdClips: TimelineClip[] = [];
+
+      if (isVideo) {
+        // 1. Visual Stream on V1
+        const videoClip: TimelineClip = {
+          id: `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: item.name,
+          start: startTime,
+          duration: clipDuration,
+          trackId: "v1",
+          color: "#3b82f6",
+          url: item.url,
+          type: "video",
+        };
+        // 2. Extracted Audio Stream on A1
+        const audioClip: TimelineClip = {
+          id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: `${item.name.replace(/\.[^/.]+$/, "")} (Audio)`,
+          start: startTime,
+          duration: clipDuration,
+          trackId: "a1",
+          color: "#10b981",
+          url: item.url,
+          type: "audio",
+        };
+        createdClips.push(videoClip, audioClip);
+      } else {
+        const singleClip: TimelineClip = {
+          id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: item.name,
+          start: startTime,
+          duration: clipDuration,
+          trackId: isAudio ? "a1" : "v1",
+          color: isImage ? "#8b5cf6" : "#10b981",
+          url: item.url,
+          type: item.type,
+        };
+        createdClips.push(singleClip);
+      }
+
+      setClips((prev) => [...prev, ...createdClips]);
+      setSelectedClipId(createdClips[0].id);
     }
   };
 
@@ -166,20 +460,116 @@ function StudioEditorPage() {
   };
 
   const handleAddToTimeline = (m: UploadedMedia) => {
+    const isVideo = m.type === "video";
     const isAudio = m.type === "audio";
     const isImage = m.type === "image";
-    const newClip: TimelineClip = {
-      id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      name: m.name,
-      start: clips.length === 0 ? 0 : Math.max(...clips.map((c) => c.start + c.duration)),
-      duration: m.duration || 5.0,
-      trackId: isAudio ? "a1" : "v1",
-      color: m.type === "video" ? "#3b82f6" : isImage ? "#8b5cf6" : "#10b981",
-      url: m.url,
-      type: m.type,
-    };
-    setClips((prev) => [...prev, newClip]);
-    setSelectedClipId(newClip.id);
+    const startTime = clips.length === 0 ? 0 : Math.max(...clips.map((c) => c.start + c.duration));
+    const clipDuration = m.duration || 5.0;
+
+    const createdClips: TimelineClip[] = [];
+
+    if (isVideo) {
+      createdClips.push(
+        {
+          id: `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: m.name,
+          start: startTime,
+          duration: clipDuration,
+          trackId: "v1",
+          color: "#3b82f6",
+          url: m.url,
+          type: "video",
+        },
+        {
+          id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio)`,
+          start: startTime,
+          duration: clipDuration,
+          trackId: "a1",
+          color: "#10b981",
+          url: m.url,
+          type: "audio",
+        }
+      );
+    } else {
+      createdClips.push({
+        id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        name: m.name,
+        start: startTime,
+        duration: clipDuration,
+        trackId: isAudio ? "a1" : "v1",
+        color: isImage ? "#8b5cf6" : "#10b981",
+        url: m.url,
+        type: m.type,
+      });
+    }
+
+    setClips((prev) => [...prev, ...createdClips]);
+    setSelectedClipId(createdClips[0].id);
+  };
+
+  const handleAddMediaClipAt = (m: UploadedMedia, trackId: string, time: number) => {
+    recordHistory("Add Clip to Timeline");
+    const isVideo = m.type === "video";
+    const isAudio = m.type === "audio";
+    const isImage = m.type === "image";
+    const clipDuration = m.duration || 5.0;
+
+    const createdClips: TimelineClip[] = [];
+
+    if (isVideo) {
+      const vTrack = trackId.startsWith("v") ? trackId : "v1";
+      const aTrack = trackId.startsWith("a") ? trackId : "a1";
+      createdClips.push(
+        {
+          id: `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: m.name,
+          start: Number(time.toFixed(2)),
+          duration: clipDuration,
+          trackId: vTrack,
+          color: "#3b82f6",
+          url: m.url,
+          thumbnailUrl: m.thumbnailUrl,
+          filePath: m.filePath,
+          type: "video",
+        },
+        {
+          id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio)`,
+          start: Number(time.toFixed(2)),
+          duration: clipDuration,
+          trackId: aTrack,
+          color: "#10b981",
+          url: m.url,
+          filePath: m.filePath,
+          type: "audio",
+        }
+      );
+    } else {
+      const targetTrack = isAudio
+        ? trackId.startsWith("a") ? trackId : "a1"
+        : trackId.startsWith("v") ? trackId : "v1";
+
+      createdClips.push({
+        id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        name: m.name,
+        start: Number(time.toFixed(2)),
+        duration: clipDuration,
+        trackId: targetTrack,
+        color: isAudio ? "#10b981" : isImage ? "#8b5cf6" : "#3b82f6",
+        url: m.url,
+        thumbnailUrl: m.thumbnailUrl,
+        filePath: m.filePath,
+        type: m.type,
+      });
+    }
+
+    setClips((prev) => [...prev, ...createdClips]);
+    setSelectedClipId(createdClips[0].id);
+    if (!activeVideoUrl && m.url) {
+      setActiveVideoUrl(m.url);
+      setActiveMediaItem(m);
+    }
   };
 
   const handleDeleteMedia = (id: string) => {
@@ -187,29 +577,60 @@ function StudioEditorPage() {
   };
 
   const handleSplitClip = () => {
-    if (!selectedClipId) return;
-    const clip = clips.find((c) => c.id === selectedClipId);
-    if (!clip) return;
-    if (currentTime > clip.start && currentTime < clip.start + clip.duration) {
-      const part1Duration = Number((currentTime - clip.start).toFixed(2));
-      const part2Duration = Number((clip.duration - part1Duration).toFixed(2));
+    recordHistory("Split Scene");
+    // If a clip is selected, also split any synchronized audio/video clip at the same range
+    const targetClips = selectedClipId
+      ? clips.filter((c) => {
+          if (c.id === selectedClipId) return true;
+          const sel = clips.find((s) => s.id === selectedClipId);
+          if (
+            sel &&
+            sel.url &&
+            c.url === sel.url &&
+            Math.abs(c.start - sel.start) < 0.1 &&
+            Math.abs(c.duration - sel.duration) < 0.1
+          ) {
+            return true;
+          }
+          return false;
+        })
+      : clips.filter((c) => currentTime > c.start && currentTime < c.start + c.duration);
 
-      const part1: TimelineClip = { ...clip, duration: part1Duration };
-      const part2: TimelineClip = {
-        ...clip,
-        id: `clip_${Date.now()}`,
-        name: `${clip.name} (Split)`,
-        start: currentTime,
-        duration: part2Duration,
-      };
+    if (targetClips.length === 0) return;
 
-      setClips((prev) => prev.map((c) => (c.id === clip.id ? part1 : c)).concat(part2));
-      setSelectedClipId(part2.id);
+    let updatedClips = [...clips];
+    let newSelectedId: string | null = null;
+
+    for (const clip of targetClips) {
+      if (currentTime > clip.start && currentTime < clip.start + clip.duration) {
+        const part1Duration = Number((currentTime - clip.start).toFixed(2));
+        const part2Duration = Number((clip.duration - part1Duration).toFixed(2));
+        if (part1Duration <= 0.05 || part2Duration <= 0.05) continue;
+
+        const part1: TimelineClip = { ...clip, duration: part1Duration };
+        const part2: TimelineClip = {
+          ...clip,
+          id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: `${clip.name} (Split)`,
+          start: currentTime,
+          duration: part2Duration,
+          offset: Number(((clip.offset || 0) + part1Duration).toFixed(3)),
+        };
+
+        updatedClips = updatedClips.map((c) => (c.id === clip.id ? part1 : c)).concat(part2);
+        if (!newSelectedId || clip.id === selectedClipId) {
+          newSelectedId = part2.id;
+        }
+      }
     }
+
+    setClips(updatedClips);
+    if (newSelectedId) setSelectedClipId(newSelectedId);
   };
 
   const handleDeleteClip = () => {
     if (!selectedClipId) return;
+    recordHistory("Delete Clip");
     setClips((prev) => prev.filter((c) => c.id !== selectedClipId));
     setSelectedClipId(null);
   };
@@ -218,7 +639,62 @@ function StudioEditorPage() {
     setClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
   };
 
+  const handleRelinkMedia = async (targetIdOrFile: string | File | null, maybeFile?: File) => {
+    const file = maybeFile instanceof File ? maybeFile : (targetIdOrFile instanceof File ? targetIdOrFile : null);
+    const targetMediaId = typeof targetIdOrFile === "string" ? targetIdOrFile : null;
+    if (!file) return;
+
+    try {
+      recordHistory("Relink Media");
+      const inspected = await inspectMediaFile(file);
+
+      setUploadedMedia((prev) => {
+        const target = targetMediaId
+          ? prev.find((m) => m.id === targetMediaId)
+          : prev.find((m) => m.name === file.name) || activeMediaItem || prev[0];
+
+        if (!target) return [...prev, inspected];
+
+        return prev.map((m) =>
+          m.id === target.id
+            ? {
+                ...m,
+                url: inspected.url,
+                thumbnailUrl: inspected.thumbnailUrl,
+                filePath: inspected.filePath,
+                offline: false,
+              }
+            : m
+        );
+      });
+
+      setClips((prev) =>
+        prev.map((c) => {
+          const isMatch =
+            (activeMediaItem && c.url === activeMediaItem.url) ||
+            c.name.includes(file.name.replace(/\.[^/.]+$/, "")) ||
+            file.name.includes(c.name.replace(/\.[^/.]+$/, ""));
+          if (isMatch) {
+            return {
+              ...c,
+              url: inspected.url,
+              filePath: inspected.filePath,
+              offline: false,
+            };
+          }
+          return c;
+        })
+      );
+
+      setActiveVideoUrl(inspected.url);
+      setActiveMediaItem(inspected);
+    } catch (err) {
+      console.error("Relink media failed", err);
+    }
+  };
+
   const handleAddBlock = (trackType: "visual" | "audio") => {
+    recordHistory("Add Block");
     if (trackType === "visual") {
       const visualClips = clips.filter((c) => c.trackId === "v1" || c.trackId === "v2" || !c.trackId);
       const start = visualClips.length === 0 ? 0 : Math.max(...visualClips.map((c) => c.start + c.duration));
@@ -268,6 +744,7 @@ function StudioEditorPage() {
   };
 
   const handleSendPrompt = (text: string) => {
+    recordHistory("AI Edit: " + text);
     const lower = text.toLowerCase();
     const executedCommands: string[] = [];
 
@@ -337,7 +814,8 @@ function StudioEditorPage() {
   return (
     <div className="flex flex-col h-screen w-screen bg-[#090a0f] text-[#f2f2f4] overflow-hidden">
       <EditorHeader
-        projectName="New Project"
+        projectName={projectName}
+        onUpdateProjectName={handleUpdateProjectName}
         aspectRatio={aspectRatio}
         setAspectRatio={setAspectRatio}
         videoScale={videoScale}
@@ -348,6 +826,8 @@ function StudioEditorPage() {
         onToggleTimelineCollapse={() => setIsTimelineCollapsed((p) => !p)}
         isRightCollapsed={isRightCollapsed}
         onToggleRightCollapse={() => setIsRightCollapsed((p) => !p)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
       />
 
       <StudioWorkspace
@@ -376,6 +856,7 @@ function StudioEditorPage() {
             onUploadFiles={handleUploadFiles}
             onDeleteMedia={handleDeleteMedia}
             onAddToTimeline={handleAddToTimeline}
+            onRelinkMedia={handleRelinkMedia}
             onToggleCollapse={() => setIsLeftCollapsed((p) => !p)}
             aspectRatio={aspectRatio}
             setAspectRatio={setAspectRatio}
@@ -387,6 +868,8 @@ function StudioEditorPage() {
             videoRef={videoRef}
             mediaType={activeMediaItem?.type || "video"}
             mediaName={activeMediaItem?.name}
+            clips={clips}
+            selectedClipId={selectedClipId}
             isPlaying={isPlaying}
             setIsPlaying={setIsPlaying}
             currentTime={currentTime}
@@ -399,6 +882,7 @@ function StudioEditorPage() {
             transform={activeTransform}
             onUpdateTransform={handleUpdateTransform}
             onDropFiles={handleUploadFiles}
+            onRelinkMedia={(f) => handleRelinkMedia(null, f)}
           />
         }
         rightPanel={
@@ -424,9 +908,13 @@ function StudioEditorPage() {
             setIsPlaying={setIsPlaying}
             onAddBlock={handleAddBlock}
             onUpdateClip={handleUpdateClip}
+            onAddMediaClipAt={handleAddMediaClipAt}
+            onDropFiles={handleUploadFiles}
           />
         }
       />
+      {/* Dedicated HTML5 Audio Player for Timeline Audio Tracks */}
+      <audio ref={audioRef} className="hidden" preload="auto" />
     </div>
   );
 }

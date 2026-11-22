@@ -19,6 +19,8 @@ export interface UploadedMedia {
   size: string;
   dimensions?: string;
   thumbnailUrl?: string;
+  filePath?: string;
+  offline?: boolean;
   createdAt?: number;
 }
 
@@ -31,6 +33,10 @@ export interface TimelineClip {
   color: string;
   url?: string;
   type?: "video" | "audio" | "image" | "text";
+  offset?: number;
+  filePath?: string;
+  thumbnailUrl?: string;
+  offline?: boolean;
 }
 
 export interface ChatMessage {

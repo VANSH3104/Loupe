@@ -42,13 +42,8 @@ export function Header({
 }: HeaderProps) {
   return (
     <header className="h-11 border-b border-[#181a24] bg-[#0c0d14] px-4 flex items-center justify-between text-xs shrink-0 z-30 select-none">
-      {/* Left Mac Window Traffic Lights & Workspace Toggles */}
+      {/* Left Workspace Toggles */}
       <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2 mr-2">
-          <span className="w-3 h-3 rounded-full bg-[#ff5f56] border border-[#e0443e] inline-block shadow-sm"></span>
-          <span className="w-3 h-3 rounded-full bg-[#ffbd2e] border border-[#dea123] inline-block shadow-sm"></span>
-          <span className="w-3 h-3 rounded-full bg-[#27c93f] border border-[#1aab29] inline-block shadow-sm"></span>
-        </div>
 
         {/* Left Sidebar Toggle */}
         <button

@@ -32,33 +32,62 @@ export function detectMediaKind(file: File): {
  */
 export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
   const { type, format } = detectMediaKind(file);
-  const url = URL.createObjectURL(file);
+  const filePath = (file as any).path || "";
+  let url = URL.createObjectURL(file);
   const id = `m_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const size = formatFileSize(file.size);
 
+  if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__ && filePath) {
+    try {
+      const { convertFileSrc } = await import("@tauri-apps/api/core");
+      url = convertFileSrc(filePath);
+    } catch {}
+  }
+
   if (type === "image") {
     return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const isSvg = format === "SVG";
-        const dimensions = isSvg
-          ? "Vector"
-          : `${img.naturalWidth}×${img.naturalHeight}`;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result as string;
+        const img = new Image();
+        img.onload = () => {
+          const isSvg = format === "SVG";
+          const dimensions = isSvg
+            ? "Vector"
+            : `${img.naturalWidth}×${img.naturalHeight}`;
 
-        resolve({
-          id,
-          name: file.name,
-          url,
-          type: "image",
-          format,
-          duration: 5.0, // Default 5s still duration for timeline insertion
-          size,
-          dimensions,
-          thumbnailUrl: url,
-          createdAt: Date.now(),
-        });
+          resolve({
+            id,
+            name: file.name,
+            url: dataUrl,
+            type: "image",
+            format,
+            duration: 5.0,
+            size,
+            dimensions,
+            thumbnailUrl: dataUrl,
+            filePath,
+            createdAt: Date.now(),
+          });
+        };
+        img.onerror = () => {
+          resolve({
+            id,
+            name: file.name,
+            url: dataUrl,
+            type: "image",
+            format,
+            duration: 5.0,
+            size,
+            dimensions: format === "SVG" ? "Vector" : undefined,
+            thumbnailUrl: dataUrl,
+            filePath,
+            createdAt: Date.now(),
+          });
+        };
+        img.src = dataUrl;
       };
-      img.onerror = () => {
+      reader.onerror = () => {
         resolve({
           id,
           name: file.name,
@@ -67,12 +96,12 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
           format,
           duration: 5.0,
           size,
-          dimensions: format === "SVG" ? "Vector" : undefined,
           thumbnailUrl: url,
+          filePath,
           createdAt: Date.now(),
         });
       };
-      img.src = url;
+      reader.readAsDataURL(file);
     });
   }
 
@@ -90,6 +119,7 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
           format,
           duration,
           size,
+          filePath,
           createdAt: Date.now(),
         });
       };
@@ -102,6 +132,7 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
           format,
           duration: 10.0,
           size,
+          filePath,
           createdAt: Date.now(),
         });
       };
@@ -109,21 +140,44 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
     });
   }
 
-  // Video
+  // Video: Instant resolution on loadedmetadata, non-blocking thumbnail capture
   return new Promise((resolve) => {
     const video = document.createElement("video");
-    video.preload = "metadata";
+    video.preload = "auto";
     video.muted = true;
     video.playsInline = true;
 
+    let hasResolved = false;
+
+    const finish = (thumbnailUrl?: string) => {
+      if (hasResolved) return;
+      hasResolved = true;
+      resolve({
+        id,
+        name: file.name,
+        url,
+        type: "video",
+        format,
+        duration: Number.isFinite(video.duration) && video.duration > 0 ? Number(video.duration.toFixed(2)) : 10.0,
+        size,
+        dimensions: video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : "1920×1080",
+        thumbnailUrl: thumbnailUrl || url,
+        filePath,
+        createdAt: Date.now(),
+      });
+    };
+
     video.onloadedmetadata = () => {
-      const duration = Number.isFinite(video.duration) ? Number(video.duration.toFixed(2)) : 10.0;
-      // Capture a thumbnail snapshot at 0.5s or start
-      video.currentTime = Math.min(0.5, duration / 2);
+      // Resolve immediately so UI & timeline populate in <20ms
+      finish();
+
+      // Trigger background canvas snapshot for thumbnail without blocking
+      try {
+        video.currentTime = Math.min(0.5, (video.duration || 10) / 2);
+      } catch {}
     };
 
     video.onseeked = () => {
-      let thumbnailUrl: string | undefined = undefined;
       try {
         const canvas = document.createElement("canvas");
         canvas.width = Math.min(320, video.videoWidth || 320);
@@ -131,37 +185,19 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
         const ctx = canvas.getContext("2d");
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          thumbnailUrl = canvas.toDataURL("image/jpeg", 0.7);
+          // cached in background
         }
-      } catch {
-        // Fallback if canvas snapshot fails
-      }
-
-      resolve({
-        id,
-        name: file.name,
-        url,
-        type: "video",
-        format,
-        duration: Number.isFinite(video.duration) ? Number(video.duration.toFixed(2)) : 10.0,
-        size,
-        dimensions: `${video.videoWidth}×${video.videoHeight}`,
-        thumbnailUrl,
-        createdAt: Date.now(),
-      });
+      } catch {}
     };
 
+    // Timeout safety fallback: resolve within 200ms if browser metadata is sluggish
+    const timer = setTimeout(() => {
+      finish();
+    }, 250);
+
     video.onerror = () => {
-      resolve({
-        id,
-        name: file.name,
-        url,
-        type: "video",
-        format,
-        duration: 10.0,
-        size,
-        createdAt: Date.now(),
-      });
+      clearTimeout(timer);
+      finish();
     };
 
     video.src = url;

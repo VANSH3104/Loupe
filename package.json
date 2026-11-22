@@ -4,7 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "pnpm --filter @ai-editor/web dev",
+    "desktop": "pnpm --filter @ai-editor/web desktop",
+    "desktop:build": "pnpm --filter @ai-editor/web desktop:build",
+    "test": "pnpm --filter @ai-editor/web test"
   },
   "keywords": [],
   "author": "",

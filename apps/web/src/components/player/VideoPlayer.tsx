@@ -1,4 +1,4 @@
-import { useState, useCallback, type RefObject } from "react";
+import { useState, useCallback, useMemo, useRef, type RefObject } from "react";
 import {
   Play,
   Pause,
@@ -11,9 +11,10 @@ import {
   RotateCcw,
   Grid,
   Crosshair,
-  Music,
+  AlertTriangle,
+  Link2,
 } from "lucide-react";
-import type { AspectRatio } from "@/types/editor";
+import type { AspectRatio, TimelineClip } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 
 interface VideoPlayerProps {
@@ -21,6 +22,8 @@ interface VideoPlayerProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   mediaType?: "video" | "audio" | "image";
   mediaName?: string;
+  clips?: TimelineClip[];
+  selectedClipId?: string | null;
   isPlaying: boolean;
   setIsPlaying: (p: boolean | ((prev: boolean) => boolean)) => void;
   currentTime: number;
@@ -33,6 +36,7 @@ interface VideoPlayerProps {
   transform?: ClipTransform;
   onUpdateTransform?: (t: Partial<ClipTransform>) => void;
   onDropFiles: (files: FileList | null) => void;
+  onRelinkMedia?: (file: File) => void;
 }
 
 export function VideoPlayer({
@@ -40,6 +44,8 @@ export function VideoPlayer({
   videoRef,
   mediaType = "video",
   mediaName,
+  clips = [],
+  selectedClipId,
   isPlaying,
   setIsPlaying,
   currentTime,
@@ -49,11 +55,26 @@ export function VideoPlayer({
   aspectRatio,
   transform = { scale: 1, positionX: 0, positionY: 0, rotation: 0, opacity: 1 },
   onDropFiles,
+  onRelinkMedia,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
   const [showSafeAreas, setShowSafeAreas] = useState(false);
+  const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
+  const relinkInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Multitrack Compositor: Find visual clips active at currentTime (ordered base v1 to top overlays)
+  const activeVisualClips = useMemo(() => {
+    if (!clips || clips.length === 0) return [];
+    return clips
+      .filter((c) => c.type !== "audio" && currentTime >= c.start && currentTime < (c.start + c.duration))
+      .sort((a, b) => {
+        const aTrack = parseInt(a.trackId?.replace(/\D/g, "") || "1", 10);
+        const bTrack = parseInt(b.trackId?.replace(/\D/g, "") || "1", 10);
+        return aTrack - bTrack;
+      });
+  }, [clips, currentTime]);
 
   // Timecode (MM:SS.FF at 24fps)
   const formatTimecode = useCallback((sec: number) => {
@@ -178,56 +199,153 @@ export function VideoPlayer({
           onClick={() => setIsPlaying((prev) => !prev)}
           className={`relative rounded-lg border-2 border-[#9d87f5]/80 bg-black shadow-[0_0_24px_rgba(157,135,245,0.18)] overflow-hidden flex items-center justify-center transition-all duration-150 cursor-pointer ${getAspectClass()}`}
         >
-          {videoUrl && mediaType === "image" && (
-            <img
-              src={videoUrl}
-              alt={mediaName || "Image Canvas"}
-              style={{
-                transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
-                opacity: transform.opacity ?? 1,
-              }}
-              className="w-full h-full object-contain pointer-events-none origin-center"
-            />
-          )}
+          {/* Hidden file input for DaVinci Resolve style Media Relinking */}
+          <input
+            type="file"
+            ref={relinkInputRef}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                onRelinkMedia?.(f);
+                setFailedUrls(new Set());
+              }
+            }}
+            className="hidden"
+          />
 
-          {videoUrl && mediaType === "audio" && (
-            <div className="w-full h-full flex flex-col items-center justify-center bg-[#0a0c14] text-slate-400 p-6 select-none">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-950/40 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-3 shadow-lg">
-                <Music className="w-7 h-7" />
-              </div>
-              <span className="text-xs font-semibold text-white tracking-wide truncate max-w-[80%]">
-                {mediaName || "Audio Master Track"}
-              </span>
-              <span className="text-[10px] font-mono text-emerald-400 mt-1">
-                48kHz • 24-bit PCM Master
-              </span>
-              <div className="flex items-center gap-1 mt-4 h-6">
-                {[12, 24, 18, 30, 16, 28, 22, 14, 26, 18, 32, 20, 15, 25].map((h, i) => (
-                  <span
-                    key={i}
+          {/* MULTITRACK COMPOSITOR: Render active clips intersecting playhead */}
+          {activeVisualClips.length > 0 ? (
+            activeVisualClips.map((clip, idx) => {
+              const isTop = idx === activeVisualClips.length - 1;
+              const isSelected = selectedClipId === clip.id;
+              const isOffline = (clip.url && failedUrls.has(clip.url)) || clip.offline;
+
+              if (isOffline) {
+                return (
+                  <div
+                    key={clip.id}
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute inset-0 bg-[#0d0f17] flex flex-col items-center justify-center p-6 text-center select-none border border-red-500/30 z-30"
+                  >
+                    <div className="w-14 h-14 rounded-2xl bg-red-950/50 border border-red-500/50 flex items-center justify-center text-red-400 mb-2.5 shadow-xl">
+                      <AlertTriangle className="w-7 h-7" />
+                    </div>
+                    <span className="text-sm font-bold text-red-400 tracking-wider uppercase font-mono">
+                      MEDIA OFFLINE
+                    </span>
+                    <span className="text-xs text-slate-300 mt-1 font-mono max-w-[280px] truncate">
+                      {clip.name}
+                    </span>
+                    <p className="text-[10px] text-slate-500 mt-0.5 max-w-xs">
+                      Session expired or file moved on disk. Relink to restore.
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => relinkInputRef.current?.click()}
+                      className="mt-3.5 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/30 transition cursor-pointer active:scale-95"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>Relink Media...</span>
+                    </button>
+                  </div>
+                );
+              }
+
+              const isImg =
+                clip.type === "image" ||
+                Boolean(clip.url && (clip.url.endsWith(".jpg") || clip.url.endsWith(".png") || clip.url.endsWith(".webp") || clip.url.endsWith(".svg") || clip.url.includes("data:image")));
+
+              if (isImg && clip.url) {
+                return (
+                  <img
+                    key={clip.id}
+                    src={clip.url}
+                    alt={clip.name}
+                    onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
                     style={{
-                      height: isPlaying ? `${Math.max(6, h * 0.9)}px` : "6px",
-                      transition: "height 150ms ease",
+                      transform: isSelected
+                        ? `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`
+                        : `scale(${videoScale})`,
+                      opacity: transform.opacity ?? 1,
+                      zIndex: 10 + idx,
                     }}
-                    className="w-1 bg-emerald-400/80 rounded-full"
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
                   />
-                ))}
-              </div>
-            </div>
-          )}
+                );
+              }
 
-          {videoUrl && mediaType === "video" && (
-            <video
-              ref={videoRef}
-              src={videoUrl}
-              playsInline
-              muted={isMuted}
-              style={{
-                transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
-                opacity: transform.opacity ?? 1,
-              }}
-              className="w-full h-full object-contain pointer-events-none origin-center"
-            />
+              if (clip.url && clip.type === "video") {
+                return (
+                  <video
+                    key={clip.id}
+                    ref={isTop ? videoRef : undefined}
+                    src={clip.url}
+                    playsInline
+                    muted={isMuted}
+                    onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
+                    style={{
+                      transform: isSelected
+                        ? `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`
+                        : `scale(${videoScale})`,
+                      opacity: transform.opacity ?? 1,
+                      zIndex: 10 + idx,
+                    }}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
+                  />
+                );
+              }
+
+              // Visual placeholder block (e.g. Scene Block 1, Scene Block 2)
+              return (
+                <div
+                  key={clip.id}
+                  style={{ zIndex: 10 + idx }}
+                  className="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#101322] to-[#0c0d16] border border-white/10 text-slate-300 p-6 select-none"
+                >
+                  <div className="w-12 h-12 rounded-xl bg-indigo-950/60 border border-indigo-500/40 flex items-center justify-center text-indigo-400 mb-2 shadow-lg">
+                    <Grid className="w-6 h-6" />
+                  </div>
+                  <span className="text-sm font-semibold tracking-wide text-white">{clip.name}</span>
+                  <span className="text-[10px] font-mono text-indigo-400 mt-1 uppercase">
+                    TRACK {clip.trackId?.toUpperCase() || "V1"} • ACTIVE SCENE
+                  </span>
+                </div>
+              );
+            })
+          ) : videoUrl && clips.length === 0 ? (
+            /* Fallback single media preview when timeline has 0 clips */
+            mediaType === "image" ? (
+              <img
+                src={videoUrl}
+                alt={mediaName || "Image Canvas"}
+                style={{
+                  transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
+                  opacity: transform.opacity ?? 1,
+                }}
+                className="w-full h-full object-contain pointer-events-none origin-center"
+              />
+            ) : mediaType === "video" ? (
+              <video
+                ref={videoRef}
+                src={videoUrl}
+                playsInline
+                muted={isMuted}
+                style={{
+                  transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
+                  opacity: transform.opacity ?? 1,
+                }}
+                className="w-full h-full object-contain pointer-events-none origin-center"
+              />
+            ) : null
+          ) : (
+            /* Black studio monitor when playhead is outside clips */
+            <div className="w-full h-full flex flex-col items-center justify-center bg-[#07080d] text-slate-500 p-6 select-none">
+              <span className="text-xs font-mono text-slate-400">00:00:00:00 • NO CLIP AT PLAYHEAD</span>
+              <span className="text-[10px] text-slate-600 mt-1">
+                Playhead ({formatTimecode(currentTime)}) is outside visual clip bounds
+              </span>
+            </div>
           )}
 
           {/* Action Safe (93%) & Title Safe (90%) Guides */}

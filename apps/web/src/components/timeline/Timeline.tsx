@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback } from "react";
 import {
   Play,
   Pause,
@@ -13,8 +13,8 @@ import {
   Plus,
   ZoomIn,
   ZoomOut,
-  ChevronDown,
   Layers,
+  Film,
 } from "lucide-react";
 import type { TimelineClip } from "@/types/editor";
 
@@ -40,6 +40,8 @@ interface TimelineProps {
   setIsPlaying?: (p: boolean | ((prev: boolean) => boolean)) => void;
   onAddBlock?: (trackType: "visual" | "audio", trackId?: string) => void;
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
+  onAddMediaClipAt?: (media: any, trackId: string, time: number) => void;
+  onDropFiles?: (files: FileList | null) => void;
 }
 
 export function Timeline({
@@ -55,18 +57,19 @@ export function Timeline({
   setIsPlaying,
   onAddBlock,
   onUpdateClip,
+  onAddMediaClipAt,
+  onDropFiles,
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 40px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(40);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [activeDragClipId, setActiveDragClipId] = useState<string | null>(null);
+  const [hoverDropTrackId, setHoverDropTrackId] = useState<string | null>(null);
 
-  // Dynamic Multitrack Setup (V2, V1, A1, A2)
+  // Dynamic Multitrack Setup - Starts clean with V1 and A1 as requested
   const [tracks, setTracks] = useState<TimelineTrack[]>([
-    { id: "v2", name: "V2 Overlay", type: "video" },
-    { id: "v1", name: "V1 Base", type: "video" },
-    { id: "a1", name: "A1 Voice", type: "audio" },
-    { id: "a2", name: "A2 Music", type: "audio" },
+    { id: "v1", name: "V1", type: "video" },
+    { id: "a1", name: "A1", type: "audio" },
   ]);
 
   const tracksScrollRef = useRef<HTMLDivElement | null>(null);
@@ -117,7 +120,9 @@ export function Timeline({
     window.addEventListener("pointerup", onPointerUp);
   };
 
-  // Free Clip Drag (Move horizontal start position)
+  const lanesContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Free Clip Drag (Move horizontal start position AND shift across tracks)
   const handleClipDragStart = (e: React.PointerEvent, clip: TimelineClip) => {
     e.stopPropagation();
     e.preventDefault();
@@ -126,17 +131,57 @@ export function Timeline({
 
     const startX = e.clientX;
     const initialStart = clip.start;
+    const clipType = clip.type === "audio" ? "audio" : "video";
+    let rafId: number | null = null;
+    let pendingUpdates: { start: number; trackId?: string } | null = null;
 
     const onPointerMove = (ev: PointerEvent) => {
       const deltaX = ev.clientX - startX;
       const deltaSec = deltaX / pixelsPerSecond;
       const nextStart = Math.max(0, Number((initialStart + deltaSec).toFixed(2)));
 
-      onUpdateClip?.(clip.id, { start: nextStart });
+      // Mathematically detect which track lane the pointer is hovering over
+      let targetTrackId: string | null = null;
+      if (lanesContainerRef.current) {
+        const containerRect = lanesContainerRef.current.getBoundingClientRect();
+        const relativeY = ev.clientY - containerRect.top;
+
+        let accumulatedY = 0;
+        for (const track of tracks) {
+          const laneHeight = track.type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
+          if (relativeY >= accumulatedY - 10 && relativeY <= accumulatedY + laneHeight + 10) {
+            if (track.type === clipType) {
+              targetTrackId = track.id;
+              break;
+            }
+          }
+          accumulatedY += laneHeight;
+        }
+      }
+
+      setHoverDropTrackId(targetTrackId);
+      pendingUpdates = {
+        start: nextStart,
+        ...(targetTrackId ? { trackId: targetTrackId } : {}),
+      };
+
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          if (pendingUpdates) {
+            onUpdateClip?.(clip.id, pendingUpdates);
+          }
+          rafId = null;
+        });
+      }
     };
 
     const onPointerUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (pendingUpdates) {
+        onUpdateClip?.(clip.id, pendingUpdates);
+      }
       setActiveDragClipId(null);
+      setHoverDropTrackId(null);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
     };
@@ -187,27 +232,56 @@ export function Timeline({
     window.addEventListener("pointerup", onPointerUp);
   };
 
-  // Add Dynamic Track (V3 or A3)
+  // Add Dynamic Track (creates V2, V3 etc. above V1, or A2, A3 below A1)
   const handleAddTrack = (type: "video" | "audio") => {
     if (type === "video") {
       const videoTracks = tracks.filter((t) => t.type === "video");
       const nextIdx = videoTracks.length + 1;
       const newTrack: TimelineTrack = {
         id: `v${nextIdx}`,
-        name: `V${nextIdx} Layer`,
+        name: `V${nextIdx}`,
         type: "video",
       };
-      setTracks((prev) => [newTrack, ...prev]);
+      setTracks((prev) => {
+        const video = prev.filter((t) => t.type === "video");
+        const audio = prev.filter((t) => t.type === "audio");
+        return [newTrack, ...video, ...audio];
+      });
     } else {
       const audioTracks = tracks.filter((t) => t.type === "audio");
       const nextIdx = audioTracks.length + 1;
       const newTrack: TimelineTrack = {
         id: `a${nextIdx}`,
-        name: `A${nextIdx} Audio`,
+        name: `A${nextIdx}`,
         type: "audio",
       };
-      setTracks((prev) => [...prev, newTrack]);
+      setTracks((prev) => {
+        const video = prev.filter((t) => t.type === "video");
+        const audio = prev.filter((t) => t.type === "audio");
+        return [...video, ...audio, newTrack];
+      });
     }
+  };
+
+  // Remove Dynamic Track
+  const handleRemoveTrack = (trackId: string) => {
+    const trackToRemove = tracks.find((t) => t.id === trackId);
+    if (!trackToRemove) return;
+
+    const sameTypeTracks = tracks.filter((t) => t.type === trackToRemove.type);
+    if (sameTypeTracks.length <= 1) {
+      // Keep at least one visual and one audio track
+      return;
+    }
+
+    const fallbackTrack = sameTypeTracks.find((t) => t.id !== trackId) || sameTypeTracks[0];
+
+    // Reassign clips on this track to fallback track
+    clips
+      .filter((c) => c.trackId === trackId)
+      .forEach((c) => onUpdateClip?.(c.id, { trackId: fallbackTrack.id }));
+
+    setTracks((prev) => prev.filter((t) => t.id !== trackId));
   };
 
   // Toggle Track Mute/Lock
@@ -339,14 +413,30 @@ export function Timeline({
                     </span>
                   </div>
 
-                  {/* Add Block to THIS track */}
-                  <button
-                    onClick={() => onAddBlock?.(isVideo ? "visual" : "audio", track.id)}
-                    className="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white transition"
-                    title={`Add block to ${track.name}`}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
+                  {/* Action buttons (Add Block & Delete Track) */}
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => onAddBlock?.(isVideo ? "visual" : "audio", track.id)}
+                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+                      title={`Add block to ${track.name}`}
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+
+                    {/* Delete Track (shown when more than 1 track of this type exists) */}
+                    {tracks.filter((t) => t.type === track.type).length > 1 && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveTrack(track.id);
+                        }}
+                        className="p-1 rounded hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition cursor-pointer"
+                        title={`Delete track ${track.name}`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Track controls (Lock, Mute, Visibility) */}
@@ -422,6 +512,36 @@ export function Timeline({
             </div>
 
             {/* TRACK LANES */}
+            <div
+              ref={lanesContainerRef}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "copy";
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setHoverDropTrackId(null);
+                const rawData =
+                  e.dataTransfer.getData("application/json") ||
+                  e.dataTransfer.getData("text/plain") ||
+                  e.dataTransfer.getData("text");
+                if (rawData) {
+                  try {
+                    const item = JSON.parse(rawData);
+                    const dropTime = getTimeFromPointer(e.clientX);
+                    const defaultTrack = item.type === "audio" ? "a1" : "v1";
+                    onAddMediaClipAt?.(item, defaultTrack, dropTime);
+                    return;
+                  } catch (err) {
+                    console.warn(err);
+                  }
+                }
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                  onDropFiles?.(e.dataTransfer.files);
+                }
+              }}
+              className="flex flex-col relative w-full"
+            >
             {tracks.map((track) => {
               const isVideo = track.type === "video";
               const laneHeight = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
@@ -434,15 +554,56 @@ export function Timeline({
               return (
                 <div
                   key={track.id}
+                  data-track-lane-id={track.id}
+                  data-track-lane-type={track.type}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = "copy";
+                    setHoverDropTrackId(track.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setHoverDropTrackId(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setHoverDropTrackId(null);
+                    const rawData =
+                      e.dataTransfer.getData("application/json") ||
+                      e.dataTransfer.getData("text/plain") ||
+                      e.dataTransfer.getData("text");
+                    if (rawData) {
+                      try {
+                        const item = JSON.parse(rawData);
+                        const dropTime = getTimeFromPointer(e.clientX);
+                        onAddMediaClipAt?.(item, track.id, dropTime);
+                        return;
+                      } catch (err) {
+                        console.error(err);
+                      }
+                    }
+                    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                      onDropFiles?.(e.dataTransfer.files);
+                    }
+                  }}
                   style={{ height: `${laneHeight}px` }}
-                  className={`border-b border-[#161824] relative flex items-center ${
-                    isVideo ? "bg-[#0c0d16]/30" : "bg-[#090e10]/30"
+                  className={`border-b border-[#161824] relative flex items-center transition-colors ${
+                    hoverDropTrackId === track.id
+                      ? "bg-indigo-950/40 ring-1 ring-indigo-500/80"
+                      : isVideo
+                      ? "bg-[#0c0d16]/30"
+                      : "bg-[#090e10]/30"
                   }`}
                 >
                   {trackClips.map((clip) => {
                     const isSelected = selectedClipId === clip.id;
                     const clipLeft = clip.start * pixelsPerSecond;
                     const clipWidth = Math.max(30, clip.duration * pixelsPerSecond);
+
+                    const isDragging = activeDragClipId === clip.id;
 
                     return (
                       <div
@@ -454,6 +615,8 @@ export function Timeline({
                           height: `${laneHeight - 8}px`,
                         }}
                         className={`absolute rounded-lg overflow-hidden border cursor-grab active:cursor-grabbing transition-shadow flex items-center group ${
+                          isDragging ? "opacity-90 shadow-2xl scale-[1.01]" : ""
+                        } ${
                           isSelected
                             ? isVideo
                               ? "border-[#9d87f5] ring-2 ring-[#9d87f5]/80 shadow-[0_0_20px_rgba(157,135,245,0.35)] bg-slate-900 z-30"
@@ -469,41 +632,47 @@ export function Timeline({
                           <div className="w-0.5 h-4 bg-white/80 rounded-full" />
                         </div>
 
-                        {/* Filmstrip / Waveform Body */}
+                        {/* Filmstrip / Waveform Body (Lightweight GPU-accelerated) */}
                         {isVideo ? (
-                          <div className="w-full h-full flex overflow-hidden pointer-events-none select-none opacity-85">
-                            {clip.url ? (
-                              Array.from({ length: Math.max(1, Math.ceil(clipWidth / (laneHeight - 8))) }).map((_, fIdx) => (
-                                <div
-                                  key={fIdx}
-                                  className="h-full aspect-square border-r border-black/40 overflow-hidden shrink-0 bg-black"
-                                >
-                                  <img
-                                    src={clip.url}
-                                    alt={clip.name}
-                                    className="w-full h-full object-cover"
-                                  />
-                                </div>
-                              ))
+                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-[#0a0c14] flex items-center">
+                            {clip.thumbnailUrl ? (
+                              <img
+                                src={clip.thumbnailUrl}
+                                alt={clip.name}
+                                className="w-full h-full object-cover opacity-80"
+                              />
+                            ) : clip.type === "image" && clip.url ? (
+                              <img
+                                src={clip.url}
+                                alt={clip.name}
+                                className="w-full h-full object-cover opacity-80"
+                              />
                             ) : (
-                              <div className="w-full h-full bg-indigo-950/30 flex items-center px-2 text-[10px] font-medium text-white">
-                                {clip.name}
+                              <div className="w-full h-full bg-gradient-to-r from-indigo-950/60 via-[#131626] to-indigo-950/40 flex items-center px-2.5 gap-1.5">
+                                <div className="w-4 h-4 rounded bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center shrink-0">
+                                  <Film className="w-2.5 h-2.5 text-indigo-300" />
+                                </div>
+                                <span className="text-[10px] font-mono font-medium text-slate-200 truncate">
+                                  {clip.name}
+                                </span>
                               </div>
                             )}
                           </div>
                         ) : (
-                          /* Audio Waveform */
-                          <div className="w-full flex items-center gap-0.5 h-4 px-2 overflow-hidden pointer-events-none opacity-80">
-                            {Array.from({ length: Math.max(10, Math.floor(clipWidth / 4)) }).map((_, wIdx) => {
-                              const h = 4 + ((wIdx * 7) % 10);
-                              return (
-                                <span
-                                  key={wIdx}
-                                  style={{ height: `${h}px` }}
-                                  className="w-0.5 bg-emerald-400/90 rounded-full shrink-0"
-                                />
-                              );
-                            })}
+                          /* High-performance CSS repeating waveform (0 DOM thrashing) */
+                          <div
+                            className="w-full h-full flex items-center px-2 pointer-events-none opacity-85 select-none"
+                            style={{
+                              backgroundImage:
+                                "repeating-linear-gradient(90deg, #34d399 0px, #34d399 2px, transparent 2px, transparent 5px)",
+                              backgroundSize: "5px 65%",
+                              backgroundRepeat: "repeat-x",
+                              backgroundPosition: "center",
+                            }}
+                          >
+                            <span className="text-[9px] font-mono font-medium text-emerald-300 drop-shadow truncate z-10">
+                              {clip.name}
+                            </span>
                           </div>
                         )}
 
@@ -525,6 +694,7 @@ export function Timeline({
                 </div>
               );
             })}
+            </div>
           </div>
         </div>
       </div>
