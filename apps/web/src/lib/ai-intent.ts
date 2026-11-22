@@ -21,6 +21,47 @@ export function parseUserPromptToCommands(
   const selected = clips.find((c) => c.id === selectedClipId);
   const targetId = selected?.id || clips[0]?.id;
 
+  // Extract explicit range e.g. "range 2.5s to 6.0s" (set by AI Region Box or user)
+  const rangeMatch = prompt.match(/range\s+([0-9.]+)\s*s?\s+to\s+([0-9.]+)\s*s?/i);
+  const explicitRange: { start: number; end: number } | null = rangeMatch
+    ? { start: parseFloat(rangeMatch[1]), end: parseFloat(rangeMatch[2]) }
+    : null;
+
+  // Range-specific actions from AI Region Box
+  if (explicitRange) {
+    if (lower.includes("cut") || lower.includes("delete") || lower.includes("silence") || lower.includes("pause")) {
+      commands.push({
+        type: "RIPPLE_DELETE",
+        ranges: [explicitRange],
+      });
+      return {
+        commands,
+        summary: `Ripple-deleted defined AI box range (${explicitRange.start.toFixed(1)}s to ${explicitRange.end.toFixed(1)}s)`,
+      };
+    }
+
+    if (lower.includes("zoom") || lower.includes("punch")) {
+      // Find the visual clip that intersects this range
+      const intersectingClip = clips.find(
+        (c) => c.trackId !== "ai1" && c.type !== "audio" && c.start <= explicitRange.start && c.start + c.duration >= explicitRange.end
+      ) || selected;
+
+      if (intersectingClip) {
+        commands.push({
+          type: "CLIP_TRANSFORM",
+          clipId: intersectingClip.id,
+          transform: {
+            scale: { x: 1.35, y: 1.35 },
+          },
+        });
+        return {
+          commands,
+          summary: `Zoomed in visual clip "${intersectingClip.name}" inside AI box (${explicitRange.start.toFixed(1)}s - ${explicitRange.end.toFixed(1)}s)`,
+        };
+      }
+    }
+  }
+
   // 1. Picture in Picture (PiP)
   if (lower.includes("pip") || lower.includes("picture in picture") || lower.includes("corner") || lower.includes("minimize")) {
     const corner = lower.includes("top-left")

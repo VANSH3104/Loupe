@@ -132,6 +132,74 @@ export function CopilotPanel({
         {/* DESIGN TAB - ONLY SHOWN WHEN REAL CLIP IS SELECTED */}
         {selectedClip && activeTab === "design" && (
           <>
+            {/* SPECIALIZED CARD: AI Region Box Controller */}
+            {selectedClip.trackId === "ai1" && (
+              <div className="rounded-xl bg-gradient-to-br from-purple-950/60 to-indigo-950/40 border border-purple-500/40 p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-purple-200 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                    AI Action Box
+                  </span>
+                  <span className="text-[9px] font-mono text-purple-300 bg-purple-900/60 px-1.5 py-0.5 rounded border border-purple-500/30">
+                    {selectedClip.start.toFixed(1)}s – {(selectedClip.start + selectedClip.duration).toFixed(1)}s
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-300 leading-relaxed">
+                  Drag & resize this box over any speech or scene. Tell AI what to apply specifically to this area:
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSendMessage(
+                        `Cut silences inside range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
+                      )
+                    }
+                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
+                  >
+                    <span>✂️</span>
+                    <span className="truncate">Cut Silences</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSendMessage(
+                        `Apply dynamic zoom inside range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
+                      )
+                    }
+                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
+                  >
+                    <span>🔍</span>
+                    <span className="truncate">Zoom In Here</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSendMessage(
+                        `Make picture in picture for range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
+                      )
+                    }
+                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
+                  >
+                    <span>🪟</span>
+                    <span className="truncate">PiP Overlay</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSendMessage(
+                        `Mirror video for range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
+                      )
+                    }
+                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
+                  >
+                    <span>↔️</span>
+                    <span className="truncate">Mirror Video</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* CARD 1: Selected Media Info & Controls */}
             <div className="rounded-xl bg-[#13151f] border border-[#202332] p-3 space-y-3">
               <span className="text-[11px] font-semibold text-slate-200 block">

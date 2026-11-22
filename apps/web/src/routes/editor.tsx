@@ -1103,6 +1103,25 @@ function StudioEditorPage() {
     }
   };
 
+  const handleAddAIRegion = (prompt?: string) => {
+    recordHistory("Add AI Region Box");
+    const aiClips = clips.filter((c) => c.trackId === "ai1");
+    const boxNum = aiClips.length + 1;
+
+    const newClip: TimelineClip = {
+      id: `ai_box_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      name: prompt || `AI Action Box ${boxNum}`,
+      start: Number(currentTime.toFixed(2)),
+      duration: 3.5,
+      trackId: "ai1",
+      color: "#a855f7",
+      type: "video",
+    };
+
+    setClips((prev) => [...prev, newClip]);
+    setSelectedClipId(newClip.id);
+  };
+
   const handleSendPrompt = (text: string) => {
     recordHistory("AI Edit: " + text);
     const lower = text.toLowerCase();
@@ -1260,6 +1279,7 @@ function StudioEditorPage() {
             isPlaying={isPlaying}
             setIsPlaying={setIsPlaying}
             onAddBlock={handleAddBlock}
+            onAddAIRegion={handleAddAIRegion}
             onUpdateClip={handleUpdateClip}
             onAddMediaClipAt={handleAddMediaClipAt}
             onDropFiles={handleUploadFiles}

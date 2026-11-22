@@ -17,6 +17,8 @@ import {
   Film,
   Copy,
   ArrowLeftToLine,
+  Sparkles,
+  Wand2,
 } from "lucide-react";
 import type { TimelineClip } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
@@ -44,6 +46,7 @@ interface TimelineProps {
   isPlaying?: boolean;
   setIsPlaying?: (p: boolean | ((prev: boolean) => boolean)) => void;
   onAddBlock?: (trackType: "visual" | "audio", trackId?: string) => void;
+  onAddAIRegion?: () => void;
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onAddMediaClipAt?: (media: any, trackId: string, time: number) => void;
   onDropFiles?: (files: FileList | null) => void;
@@ -67,6 +70,7 @@ export function Timeline({
   isPlaying = false,
   setIsPlaying,
   onAddBlock,
+  onAddAIRegion,
   onUpdateClip,
   onAddMediaClipAt,
   onDropFiles,
@@ -77,8 +81,9 @@ export function Timeline({
   const [activeDragClipId, setActiveDragClipId] = useState<string | null>(null);
   const [hoverDropTrackId, setHoverDropTrackId] = useState<string | null>(null);
 
-  // Dynamic Multitrack Setup - Starts clean with V1 and A1 as requested
+  // Dedicated AI Track (AI1) + Clean V1 and A1
   const [tracks, setTracks] = useState<TimelineTrack[]>([
+    { id: "ai1", name: "AI 1", type: "video" },
     { id: "v1", name: "V1", type: "video" },
     { id: "a1", name: "A1", type: "audio" },
   ]);
@@ -345,6 +350,18 @@ export function Timeline({
 
           <div className="h-3.5 w-px bg-white/10" />
 
+          {/* AI Region Box Button */}
+          {onAddAIRegion && (
+            <button
+              onClick={onAddAIRegion}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-gradient-to-r from-purple-900/60 to-indigo-900/60 hover:from-purple-800/80 hover:to-indigo-800/80 border border-purple-500/50 text-purple-200 hover:text-white transition cursor-pointer font-medium text-[11px] shadow-sm shadow-purple-500/20 active:scale-95"
+              title="Add AI Region Box at Playhead: resize and tell AI what to do in this area"
+            >
+              <Sparkles className="w-3 h-3 text-purple-300" />
+              <span>+ AI Box</span>
+            </button>
+          )}
+
           {/* Razor Split Button */}
           <button
             onClick={onSplitClip}
@@ -429,37 +446,43 @@ export function Timeline({
           {/* Render Each Track Header in Stack */}
           {tracks.map((track) => {
             const isVideo = track.type === "video";
+            const isAITrack = track.id === "ai1";
             const height = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
 
             return (
               <div
                 key={track.id}
                 style={{ height: `${height}px` }}
-                className="border-b border-[#181a24] px-2 py-1.5 flex flex-col justify-between bg-[#0e1017] hover:bg-[#12141e] transition select-none"
+                className={`border-b border-[#181a24] px-2 py-1.5 flex flex-col justify-between transition select-none ${
+                  isAITrack ? "bg-[#140f24] hover:bg-[#1a1430]" : "bg-[#0e1017] hover:bg-[#12141e]"
+                }`}
               >
                 {/* Track ID badge + Name */}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 truncate">
                     <span
-                      className={`px-1 rounded text-[9px] font-mono font-bold ${
-                        isVideo
+                      className={`px-1 rounded text-[9px] font-mono font-bold flex items-center gap-0.5 ${
+                        isAITrack
+                          ? "bg-purple-600/30 text-purple-300 border border-purple-500/40"
+                          : isVideo
                           ? "bg-indigo-600/30 text-indigo-300 border border-indigo-500/30"
                           : "bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
                       }`}
                     >
+                      {isAITrack && <Sparkles className="w-2.5 h-2.5 text-purple-400" />}
                       {track.id.toUpperCase()}
                     </span>
                     <span className="text-[11px] font-medium text-slate-200 truncate">
-                      {track.name}
+                      {isAITrack ? "AI Directives" : track.name}
                     </span>
                   </div>
 
                   {/* Action buttons (Add Block & Delete Track) */}
                   <div className="flex items-center gap-1">
                     <button
-                      onClick={() => onAddBlock?.(isVideo ? "visual" : "audio", track.id)}
+                      onClick={() => (isAITrack ? onAddAIRegion?.() : onAddBlock?.(isVideo ? "visual" : "audio", track.id))}
                       className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
-                      title={`Add block to ${track.name}`}
+                      title={isAITrack ? "Add AI Region Box" : `Add block to ${track.name}`}
                     >
                       <Plus className="w-3 h-3" />
                     </button>
@@ -661,8 +684,8 @@ export function Timeline({
                     const isSelected = selectedClipIds.length > 0 ? selectedClipIds.includes(clip.id) : selectedClipId === clip.id;
                     const clipLeft = clip.start * pixelsPerSecond;
                     const clipWidth = Math.max(30, clip.duration * pixelsPerSecond);
-
                     const isDragging = activeDragClipId === clip.id;
+                    const isAIClip = track.id === "ai1" || clip.trackId === "ai1";
 
                     return (
                       <div
@@ -677,9 +700,13 @@ export function Timeline({
                           isDragging ? "opacity-90 shadow-2xl scale-[1.01]" : ""
                         } ${
                           isSelected
-                            ? isVideo
+                            ? isAIClip
+                              ? "border-purple-400 ring-2 ring-purple-400/80 shadow-[0_0_20px_rgba(168,85,247,0.45)] bg-purple-950/40 z-30"
+                              : isVideo
                               ? "border-[#9d87f5] ring-2 ring-[#9d87f5]/80 shadow-[0_0_20px_rgba(157,135,245,0.35)] bg-slate-900 z-30"
                               : "border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(52,211,153,0.35)] bg-emerald-950/40 z-30"
+                            : isAIClip
+                            ? "border-purple-500/50 hover:border-purple-400/80 bg-[#171028] z-10 shadow-sm shadow-purple-950/50"
                             : "border-[#202436] hover:border-[#353c58] bg-[#12141f] z-10"
                         }`}
                       >
@@ -691,8 +718,22 @@ export function Timeline({
                           <div className="w-0.5 h-4 bg-white/80 rounded-full" />
                         </div>
 
-                        {/* Professional NLE Video Track Block */}
-                        {isVideo ? (
+                        {/* Rendering: AI Region Box vs Video Block vs Audio Waveform */}
+                        {isAIClip ? (
+                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-purple-950/90 via-[#21143a] to-purple-950/80 flex items-center px-2.5 gap-2 border-l-2 border-purple-400">
+                            <div className="w-4 h-4 rounded bg-purple-600/40 border border-purple-400/50 flex items-center justify-center shrink-0">
+                              <Sparkles className="w-2.5 h-2.5 text-purple-300" />
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-[10px] font-mono font-bold text-purple-200 truncate">
+                                {clip.name}
+                              </span>
+                              <span className="text-[7.5px] font-mono text-purple-400/90 tracking-wider uppercase">
+                                AI REGION BOX
+                              </span>
+                            </div>
+                          </div>
+                        ) : isVideo ? (
                           <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-indigo-950/85 via-[#15192b] to-indigo-950/70 flex items-center px-2.5 gap-2 border-l-2 border-indigo-500/80">
                             <div className="w-4 h-4 rounded bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center shrink-0">
                               <Film className="w-2.5 h-2.5 text-indigo-300" />
