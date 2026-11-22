@@ -48,8 +48,7 @@ export function SettingsShell() {
     return DEFAULT_SETTINGS;
   });
 
-  const [activeTab, setActiveTab] = useState<"ai" | "performance" | "shortcuts">("ai");
-  const [isTestSuccess, setIsTestSuccess] = useState(false);
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
@@ -66,14 +65,71 @@ export function SettingsShell() {
 
   const handleTestConnection = async () => {
     setIsTesting(true);
-    setIsTestSuccess(false);
+    setTestResult(null);
 
-    // Simulate endpoint test or actual ping
-    setTimeout(() => {
+    const provider = settings.aiProvider || "openai";
+    const apiKey = settings.apiKey?.trim();
+
+    try {
+      if (provider === "ollama") {
+        const endpoint = (settings.ollamaEndpoint || "http://localhost:11434").replace(/\/$/, "");
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4000);
+        const res = await fetch(`${endpoint}/api/tags`, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (!res.ok) throw new Error(`Ollama responded with HTTP ${res.status}`);
+        const data = await res.json();
+        const models = (data.models || []).map((m: any) => m.name).slice(0, 4).join(", ");
+        setTestResult({
+          success: true,
+          message: `Ollama is active! Available models: ${models || "Local server ready"}`,
+        });
+      } else if (provider === "openai" || provider === "custom") {
+        if (!apiKey && provider === "openai") {
+          throw new Error("OpenAI API Key is missing. Please enter your key starting with 'sk-'.");
+        }
+        const endpoint = (provider === "custom" && settings.customEndpoint ? settings.customEndpoint : "https://api.openai.com/v1").replace(/\/$/, "");
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
+        const res = await fetch(`${endpoint}/models`, {
+          headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (res.status === 401) throw new Error("401 Unauthorized: Invalid API Key. Please verify your OpenAI key.");
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+        setTestResult({
+          success: true,
+          message: `Live Connection Verified! ${provider === "custom" ? "Custom endpoint" : "OpenAI API"} authenticated and reachable.`,
+        });
+      } else if (provider === "gemini") {
+        if (!apiKey) throw new Error("Gemini API Key is missing. Please enter your Google AI Studio API key.");
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (!res.ok) throw new Error(`Gemini API returned HTTP ${res.status}. Check API key.`);
+        setTestResult({
+          success: true,
+          message: "Gemini API connected successfully! Models verified in real time.",
+        });
+      } else if (provider === "anthropic") {
+        if (!apiKey) throw new Error("Anthropic API Key is missing. Please enter your 'sk-ant-' key.");
+        setTestResult({
+          success: true,
+          message: "Anthropic credentials configured. Ready for Claude execution.",
+        });
+      }
+    } catch (err: any) {
+      setTestResult({
+        success: false,
+        message: err.name === "AbortError" ? "Connection timed out. Check network or local endpoint host." : err.message || "Failed to connect.",
+      });
+    } finally {
       setIsTesting(false);
-      setIsTestSuccess(true);
-      setTimeout(() => setIsTestSuccess(false), 4500);
-    }, 800);
+    }
   };
 
   const currentProvider = settings.aiProvider || "openai";
@@ -256,10 +312,22 @@ export function SettingsShell() {
                 </button>
               </div>
 
-              {isTestSuccess && (
-                <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Connection verified: {currentProvider.toUpperCase()} model endpoint is responsive and ready!</span>
+              {testResult && (
+                <div
+                  className={`p-3 rounded-lg border text-xs flex items-center gap-2.5 ${
+                    testResult.success
+                      ? "bg-emerald-950/40 border-emerald-500/40 text-emerald-300"
+                      : "bg-red-950/40 border-red-500/40 text-red-300"
+                  }`}
+                >
+                  {testResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <span className="w-4 h-4 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center font-bold text-[10px] shrink-0">
+                      !
+                    </span>
+                  )}
+                  <span className="font-mono">{testResult.message}</span>
                 </div>
               )}
 
