@@ -578,23 +578,11 @@ function StudioEditorPage() {
 
   const handleSplitClip = () => {
     recordHistory("Split Scene");
-    // If a clip is selected, also split any synchronized audio/video clip at the same range
-    const targetClips = selectedClipId
-      ? clips.filter((c) => {
-          if (c.id === selectedClipId) return true;
-          const sel = clips.find((s) => s.id === selectedClipId);
-          if (
-            sel &&
-            sel.url &&
-            c.url === sel.url &&
-            Math.abs(c.start - sel.start) < 0.1 &&
-            Math.abs(c.duration - sel.duration) < 0.1
-          ) {
-            return true;
-          }
-          return false;
-        })
-      : clips.filter((c) => currentTime > c.start && currentTime < c.start + c.duration);
+
+    // Split all clips intersecting the playhead (both video and audio)
+    const targetClips = clips.filter(
+      (c) => currentTime > c.start && currentTime < c.start + c.duration
+    );
 
     if (targetClips.length === 0) return;
 
@@ -602,25 +590,23 @@ function StudioEditorPage() {
     let newSelectedId: string | null = null;
 
     for (const clip of targetClips) {
-      if (currentTime > clip.start && currentTime < clip.start + clip.duration) {
-        const part1Duration = Number((currentTime - clip.start).toFixed(2));
-        const part2Duration = Number((clip.duration - part1Duration).toFixed(2));
-        if (part1Duration <= 0.05 || part2Duration <= 0.05) continue;
+      const part1Duration = Number((currentTime - clip.start).toFixed(2));
+      const part2Duration = Number((clip.duration - part1Duration).toFixed(2));
+      if (part1Duration <= 0.05 || part2Duration <= 0.05) continue;
 
-        const part1: TimelineClip = { ...clip, duration: part1Duration };
-        const part2: TimelineClip = {
-          ...clip,
-          id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          name: `${clip.name} (Split)`,
-          start: currentTime,
-          duration: part2Duration,
-          offset: Number(((clip.offset || 0) + part1Duration).toFixed(3)),
-        };
+      const part1: TimelineClip = { ...clip, duration: part1Duration };
+      const part2: TimelineClip = {
+        ...clip,
+        id: `${clip.type === "audio" ? "aud" : "vid"}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        name: `${clip.name} (Split)`,
+        start: Number(currentTime.toFixed(2)),
+        duration: part2Duration,
+        offset: Number(((clip.offset || 0) + part1Duration).toFixed(3)),
+      };
 
-        updatedClips = updatedClips.map((c) => (c.id === clip.id ? part1 : c)).concat(part2);
-        if (!newSelectedId || clip.id === selectedClipId) {
-          newSelectedId = part2.id;
-        }
+      updatedClips = updatedClips.map((c) => (c.id === clip.id ? part1 : c)).concat(part2);
+      if (clip.id === selectedClipId || !newSelectedId) {
+        newSelectedId = part2.id;
       }
     }
 
