@@ -134,69 +134,19 @@ export function CopilotPanel({
           <>
             {/* SPECIALIZED CARD: AI Region Box Controller */}
             {selectedClip.trackId === "ai1" && (
-              <div className="rounded-xl bg-gradient-to-br from-purple-950/60 to-indigo-950/40 border border-purple-500/40 p-3 space-y-2.5">
+              <div className="rounded-xl bg-gradient-to-br from-purple-950/40 via-[#161226] to-[#100e1c] border border-purple-500/30 p-3 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-purple-200 flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-purple-200 flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                    AI Action Box
+                    AI Region Box
                   </span>
-                  <span className="text-[9px] font-mono text-purple-300 bg-purple-900/60 px-1.5 py-0.5 rounded border border-purple-500/30">
-                    {selectedClip.start.toFixed(1)}s – {(selectedClip.start + selectedClip.duration).toFixed(1)}s
+                  <span className="text-[9px] font-mono text-purple-300 bg-purple-900/40 px-2 py-0.5 rounded border border-purple-500/30 font-medium">
+                    {selectedClip.start.toFixed(1)}s – {(selectedClip.start + selectedClip.duration).toFixed(1)}s ({selectedClip.duration.toFixed(1)}s)
                   </span>
                 </div>
-                <p className="text-[10px] text-slate-300 leading-relaxed">
-                  Drag & resize this box over any speech or scene. Tell AI what to apply specifically to this area:
+                <p className="text-[10px] text-slate-400 leading-relaxed font-mono">
+                  Region targeted: Type any custom prompt below or in chat to edit this section.
                 </p>
-                <div className="grid grid-cols-2 gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSendMessage(
-                        `Cut silences inside range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
-                      )
-                    }
-                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
-                  >
-                    <span>✂️</span>
-                    <span className="truncate">Cut Silences</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSendMessage(
-                        `Apply dynamic zoom inside range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
-                      )
-                    }
-                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
-                  >
-                    <span>🔍</span>
-                    <span className="truncate">Zoom In Here</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSendMessage(
-                        `Make picture in picture for range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
-                      )
-                    }
-                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
-                  >
-                    <span>🪟</span>
-                    <span className="truncate">PiP Overlay</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSendMessage(
-                        `Mirror video for range ${selectedClip.start.toFixed(1)}s to ${(selectedClip.start + selectedClip.duration).toFixed(1)}s`
-                      )
-                    }
-                    className="px-2 py-1.5 rounded-lg bg-purple-900/30 hover:bg-purple-800/40 border border-purple-500/30 text-purple-200 hover:text-white text-[10px] font-medium transition cursor-pointer text-left flex items-center gap-1"
-                  >
-                    <span>↔️</span>
-                    <span className="truncate">Mirror Video</span>
-                  </button>
-                </div>
               </div>
             )}
 
@@ -439,45 +389,6 @@ export function CopilotPanel({
         {/* ASSISTANT TAB - ALWAYS ACCESSIBLE */}
         {(activeTab === "assistant" || !selectedClip) && (
           <div className="flex flex-col h-full space-y-3">
-            {/* Quick AI Presets */}
-            <div className="space-y-1.5">
-              <span className="text-[10px] uppercase font-mono text-slate-400 tracking-wider">Quick AI Actions</span>
-              <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
-                <button
-                  type="button"
-                  onClick={() => onSendMessage("Cut all silences and dead air")}
-                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
-                >
-                  <span>✂️</span>
-                  <span className="truncate font-medium">Remove Silences</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendMessage("Make picture in picture bottom right")}
-                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
-                >
-                  <span>🪟</span>
-                  <span className="truncate font-medium">PiP Overlay</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendMessage("Mirror clip horizontally")}
-                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
-                >
-                  <span>↔️</span>
-                  <span className="truncate font-medium">Mirror / Flip</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendMessage("Add smooth Ken Burns dynamic zoom")}
-                  className="px-2 py-1.5 rounded-lg bg-[#161824] hover:bg-[#202436] border border-white/5 hover:border-indigo-500/30 text-slate-300 hover:text-white transition cursor-pointer text-left flex items-center gap-1.5"
-                >
-                  <span>🔍</span>
-                  <span className="truncate font-medium">Ken Burns Zoom</span>
-                </button>
-              </div>
-            </div>
-
             <div className="flex-1 overflow-y-auto space-y-2 text-xs pr-0.5">
               {messages.map((msg) => (
                 <div

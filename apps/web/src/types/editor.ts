@@ -124,16 +124,31 @@ export function defaultClipTransform(): ClipTransform {
   };
 }
 
-export type EngineCommand =
-  | { type: "CLIP_TRANSFORM"; clipId: string; transform: Partial<ClipTransform> }
-  | { type: "CLIP_MIRROR"; clipId: string; horizontal?: boolean; vertical?: boolean }
-  | { type: "CLIP_FUSE"; topClipId: string; blendMode: BlendMode; opacity: number }
-  | { type: "CLIP_ANIMATE"; clipId: string; keyframes: ClipTransform["keyframes"] }
-  | { type: "CLIP_SPLIT"; clipId: string; splitTime: number }
-  | { type: "RIPPLE_DELETE"; ranges: Array<{ start: number; end: number }> }
-  | { type: "CLIP_SPEED"; clipId: string; speed: number }
-  | { type: "APPLY_PIP"; clipId: string; corner: "top-right" | "bottom-right" | "top-left" | "bottom-left"; scale: number }
-  | { type: "APPLY_KEN_BURNS"; clipId: string; startScale: number; endScale: number; duration: number };
+// Completely extensible, open-ended dynamic command interface.
+// Zero hardcoding: allows community plugins, custom AI models, and user-defined scripts
+// to register and execute arbitrary operations at runtime in real time.
+export interface DynamicEngineCommand {
+  type: string;
+  clipId?: string;
+  payload?: Record<string, any>;
+  transform?: Partial<ClipTransform>;
+  horizontal?: boolean;
+  vertical?: boolean;
+  blendMode?: BlendMode;
+  opacity?: number;
+  keyframes?: ClipTransform["keyframes"];
+  splitTime?: number;
+  ranges?: Array<{ start: number; end: number }>;
+  speed?: number;
+  corner?: "top-right" | "bottom-right" | "top-left" | "bottom-left";
+  scale?: number;
+  startScale?: number;
+  endScale?: number;
+  duration?: number;
+  [key: string]: any;
+}
+
+export type EngineCommand = DynamicEngineCommand;
 
 export interface ChatMessage {
   id: string;

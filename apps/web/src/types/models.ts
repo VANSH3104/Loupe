@@ -126,9 +126,16 @@ export interface AIOperation {
 }
 
 export interface UserSettings {
-  modelProvider: "ollama" | "lm_studio" | "vllm" | "cloud";
+  modelProvider: "ollama" | "lm_studio" | "vllm" | "cloud" | "openai" | "anthropic" | "gemini" | "custom";
+  aiProvider?: "openai" | "anthropic" | "gemini" | "ollama" | "custom";
+  apiKey?: string;
+  modelName?: string;
+  customEndpoint?: string;
   ollamaEndpoint: string;
   whisperEndpoint: string;
+  whisperProvider?: "local" | "openai" | "groq";
+  whisperApiKey?: string;
+  temperature?: number;
   hardwareAcceleration: boolean;
   autoSaveIntervalSeconds: number;
   defaultFps: FrameRate;

@@ -697,40 +697,44 @@ export function Timeline({
                           width: `${clipWidth}px`,
                           height: `${laneHeight - 8}px`,
                         }}
-                        className={`absolute rounded-lg overflow-hidden border cursor-grab active:cursor-grabbing transition-shadow flex items-center group ${
+                        className={`absolute rounded-lg overflow-hidden border cursor-grab active:cursor-grabbing transition-all duration-150 flex items-center group select-none ${
                           isDragging ? "opacity-90 shadow-2xl scale-[1.01]" : ""
                         } ${
                           isSelected
                             ? isAIClip
-                              ? "border-purple-400 ring-2 ring-purple-400/80 shadow-[0_0_20px_rgba(168,85,247,0.45)] bg-purple-950/40 z-30"
+                              ? "border-purple-400 ring-2 ring-purple-400/80 shadow-[0_0_24px_rgba(168,85,247,0.45)] bg-[#1e1038] z-30"
                               : isVideo
                               ? "border-[#9d87f5] ring-2 ring-[#9d87f5]/80 shadow-[0_0_20px_rgba(157,135,245,0.35)] bg-slate-900 z-30"
                               : "border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(52,211,153,0.35)] bg-emerald-950/40 z-30"
                             : isAIClip
-                            ? "border-purple-500/50 hover:border-purple-400/80 bg-[#171028] z-10 shadow-sm shadow-purple-950/50"
+                            ? "border-purple-500/40 hover:border-purple-400/70 bg-[#160d29] z-10 shadow-sm shadow-purple-950/60"
                             : "border-[#202436] hover:border-[#353c58] bg-[#12141f] z-10"
                         }`}
                       >
                         {/* Left Trim Handle */}
                         <div
                           onPointerDown={(e) => handleTrimStart(e, clip, "left")}
-                          className="absolute left-0 top-0 bottom-0 w-2.5 z-20 cursor-ew-resize hover:bg-white/40 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
+                          className="absolute left-0 top-0 bottom-0 w-3 z-20 cursor-ew-resize hover:bg-purple-400/30 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
                         >
-                          <div className="w-0.5 h-4 bg-white/80 rounded-full" />
+                          <div className="w-0.5 h-4 bg-purple-300 rounded-full shadow-xs" />
                         </div>
 
                         {/* Rendering: AI Region Box vs Video Block vs Audio Waveform */}
                         {isAIClip ? (
-                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-purple-950/90 via-[#21143a] to-purple-950/80 flex items-center px-2.5 gap-2 border-l-2 border-purple-400">
-                            <div className="w-4 h-4 rounded bg-purple-600/40 border border-purple-400/50 flex items-center justify-center shrink-0">
-                              <Sparkles className="w-2.5 h-2.5 text-purple-300" />
+                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-purple-950/90 via-[#22133e] to-indigo-950/80 flex items-center px-2.5 gap-2.5 border-t border-purple-400/30">
+                            {/* Glowing Top Accent Line */}
+                            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-purple-400 via-pink-400 to-indigo-400 opacity-80" />
+
+                            <div className="w-5 h-5 rounded-md bg-purple-500/20 border border-purple-400/40 flex items-center justify-center shrink-0 shadow-sm shadow-purple-500/20">
+                              <Sparkles className="w-3 h-3 text-purple-300" />
                             </div>
                             <div className="flex flex-col min-w-0">
-                              <span className="text-[10px] font-mono font-bold text-purple-200 truncate">
+                              <span className="text-[11px] font-semibold text-purple-100 truncate tracking-tight">
                                 {clip.name}
                               </span>
-                              <span className="text-[7.5px] font-mono text-purple-400/90 tracking-wider uppercase">
-                                AI REGION BOX
+                              <span className="text-[7.5px] font-mono text-purple-300/80 tracking-wider uppercase flex items-center gap-1">
+                                <span className="w-1 h-1 rounded-full bg-purple-400 animate-pulse" />
+                                AI REGION
                               </span>
                             </div>
                           </div>
@@ -758,17 +762,27 @@ export function Timeline({
                           </div>
                         )}
 
-                        {/* Clip Duration Pill at Bottom-Left */}
-                        <span className="absolute bottom-1 left-2 px-1 py-0.2 rounded text-[8px] font-mono font-bold bg-black/80 text-white border border-white/10 z-10">
+                        {/* Clip Duration Pill at Bottom-Right or Left */}
+                        <span
+                          className={`absolute bottom-1 right-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border z-10 ${
+                            isAIClip
+                              ? "bg-purple-950/90 text-purple-200 border-purple-500/40"
+                              : "bg-black/80 text-white border-white/10"
+                          }`}
+                        >
                           {clip.duration.toFixed(1)}s
                         </span>
 
                         {/* Right Trim Handle */}
                         <div
                           onPointerDown={(e) => handleTrimStart(e, clip, "right")}
-                          className="absolute right-0 top-0 bottom-0 w-2.5 z-20 cursor-ew-resize hover:bg-white/40 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
+                          className="absolute right-0 top-0 bottom-0 w-3 z-20 cursor-ew-resize hover:bg-purple-400/30 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
                         >
-                          <div className="w-0.5 h-4 bg-white/80 rounded-full" />
+                          <div
+                            className={`w-0.5 h-4 rounded-full shadow-xs ${
+                              isAIClip ? "bg-purple-300" : "bg-white/80"
+                            }`}
+                          />
                         </div>
                       </div>
                     );
