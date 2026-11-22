@@ -15,8 +15,11 @@ import {
   ZoomOut,
   Layers,
   Film,
+  Copy,
+  ArrowLeftToLine,
 } from "lucide-react";
 import type { TimelineClip } from "@/types/editor";
+import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
 
 export interface TimelineTrack {
   id: string;
@@ -36,6 +39,8 @@ interface TimelineProps {
   totalDuration: number;
   onSplitClip: () => void;
   onDeleteClip: () => void;
+  onRippleDelete?: () => void;
+  onDuplicateClip?: () => void;
   isPlaying?: boolean;
   setIsPlaying?: (p: boolean | ((prev: boolean) => boolean)) => void;
   onAddBlock?: (trackType: "visual" | "audio", trackId?: string) => void;
@@ -57,6 +62,8 @@ export function Timeline({
   totalDuration,
   onSplitClip,
   onDeleteClip,
+  onRippleDelete,
+  onDuplicateClip,
   isPlaying = false,
   setIsPlaying,
   onAddBlock,
@@ -349,6 +356,31 @@ export function Timeline({
             <span>Split Scene</span>
           </button>
 
+          {/* Ripple Delete Button */}
+          {onRippleDelete && (
+            <button
+              onClick={onRippleDelete}
+              disabled={!selectedClipId}
+              className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#161824] hover:bg-amber-950/40 text-slate-400 hover:text-amber-400 border border-[#25293d] hover:border-amber-500/30 transition disabled:opacity-30 cursor-pointer text-[11px]"
+              title="Ripple Delete: delete and close gap (Shift+Backspace)"
+            >
+              <ArrowLeftToLine className="w-3 h-3 text-amber-400" />
+              <span>Ripple</span>
+            </button>
+          )}
+
+          {/* Duplicate Clip Button */}
+          {onDuplicateClip && (
+            <button
+              onClick={onDuplicateClip}
+              disabled={!selectedClipId}
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-400 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer"
+              title="Duplicate Clip (Cmd/Ctrl+D)"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           {/* Delete Button */}
           <button
             onClick={onDeleteClip}
@@ -467,13 +499,26 @@ export function Timeline({
                       {track.hidden ? <EyeOff className="w-3 h-3 text-red-400" /> : <Eye className="w-3 h-3" />}
                     </button>
                   ) : (
-                    <button
-                      onClick={() => toggleTrackProperty(track.id, "muted")}
-                      className="hover:text-white transition"
-                      title="Mute track audio"
-                    >
-                      {track.muted ? <VolumeX className="w-3 h-3 text-red-400" /> : <Volume2 className="w-3 h-3" />}
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => toggleTrackProperty(track.id, "solo" as any)}
+                        className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition ${
+                          (track as any).solo
+                            ? "bg-amber-500 text-black shadow-xs shadow-amber-500/50"
+                            : "text-slate-500 hover:text-white"
+                        }`}
+                        title="Solo track audio"
+                      >
+                        S
+                      </button>
+                      <button
+                        onClick={() => toggleTrackProperty(track.id, "muted")}
+                        className="hover:text-white transition"
+                        title="Mute track audio"
+                      >
+                        {track.muted ? <VolumeX className="w-3 h-3 text-red-400" /> : <Volume2 className="w-3 h-3" />}
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -646,45 +691,26 @@ export function Timeline({
                           <div className="w-0.5 h-4 bg-white/80 rounded-full" />
                         </div>
 
-                        {/* Filmstrip / Waveform Body (Lightweight GPU-accelerated) */}
+                        {/* Professional NLE Video Track Block */}
                         {isVideo ? (
-                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-[#0a0c14] flex items-center">
-                            {clip.thumbnailUrl ? (
-                              <img
-                                src={clip.thumbnailUrl}
-                                alt={clip.name}
-                                className="w-full h-full object-cover opacity-80"
-                              />
-                            ) : clip.type === "image" && clip.url ? (
-                              <img
-                                src={clip.url}
-                                alt={clip.name}
-                                className="w-full h-full object-cover opacity-80"
-                              />
-                            ) : (
-                              <div className="w-full h-full bg-gradient-to-r from-indigo-950/60 via-[#131626] to-indigo-950/40 flex items-center px-2.5 gap-1.5">
-                                <div className="w-4 h-4 rounded bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center shrink-0">
-                                  <Film className="w-2.5 h-2.5 text-indigo-300" />
-                                </div>
-                                <span className="text-[10px] font-mono font-medium text-slate-200 truncate">
-                                  {clip.name}
-                                </span>
-                              </div>
-                            )}
+                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-indigo-950/85 via-[#15192b] to-indigo-950/70 flex items-center px-2.5 gap-2 border-l-2 border-indigo-500/80">
+                            <div className="w-4 h-4 rounded bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center shrink-0">
+                              <Film className="w-2.5 h-2.5 text-indigo-300" />
+                            </div>
+                            <span className="text-[10px] font-mono font-medium text-slate-200 truncate">
+                              {clip.name}
+                            </span>
                           </div>
                         ) : (
-                          /* High-performance CSS repeating waveform (0 DOM thrashing) */
-                          <div
-                            className="w-full h-full flex items-center px-2 pointer-events-none opacity-85 select-none"
-                            style={{
-                              backgroundImage:
-                                "repeating-linear-gradient(90deg, #34d399 0px, #34d399 2px, transparent 2px, transparent 5px)",
-                              backgroundSize: "5px 65%",
-                              backgroundRepeat: "repeat-x",
-                              backgroundPosition: "center",
-                            }}
-                          >
-                            <span className="text-[9px] font-mono font-medium text-emerald-300 drop-shadow truncate z-10">
+                          /* Real Dynamic Waveform Canvas / Pro Audio Peak Display */
+                          <div className="w-full h-full relative flex items-center px-2 pointer-events-none select-none bg-emerald-950/20 overflow-hidden">
+                            <AudioWaveformCanvas
+                              clip={clip}
+                              width={clipWidth}
+                              height={laneHeight - 8}
+                              barColor={isSelected ? "#6ee7b7" : "#10b981"}
+                            />
+                            <span className="text-[9px] font-mono font-medium text-emerald-300 drop-shadow truncate z-10 pl-1">
                               {clip.name}
                             </span>
                           </div>
