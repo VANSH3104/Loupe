@@ -28,6 +28,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-editor-media"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "alloc-no-stdlib"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -79,6 +89,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "ai-editor-engine",
+ "ai-editor-media",
  "log",
  "serde",
  "serde_json",
