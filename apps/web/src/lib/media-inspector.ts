@@ -39,9 +39,65 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
 
   if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__ && filePath) {
     try {
-      const { convertFileSrc } = await import("@tauri-apps/api/core");
+      const { convertFileSrc, invoke } = await import("@tauri-apps/api/core");
       url = convertFileSrc(filePath);
-    } catch {}
+
+      // Probe media streams via native FFprobe service
+      const asset = await invoke<any>("register_media_asset", {
+        filePath,
+        customName: file.name,
+      });
+
+      if (asset && asset.metadata) {
+        const meta = asset.metadata;
+        const vStream = meta.primary_video || meta.video_streams?.[0];
+        const aStream = meta.primary_audio || meta.audio_streams?.[0];
+        const dimensions = vStream ? `${vStream.width}×${vStream.height}` : undefined;
+        const fps = vStream ? Number(vStream.fps.toFixed(2)) : undefined;
+        const codec = vStream ? vStream.codec : aStream ? aStream.codec : undefined;
+        const sampleRate = aStream ? aStream.sample_rate : undefined;
+        const channels = aStream ? aStream.channels : undefined;
+
+        let extractedAudioPath: string | undefined = undefined;
+        let extractedAudioUrl: string | undefined = undefined;
+
+        if (meta.has_audio) {
+          try {
+            const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath });
+            if (mp3Path) {
+              extractedAudioPath = mp3Path;
+              extractedAudioUrl = convertFileSrc(mp3Path);
+            }
+          } catch (audioErr) {
+            console.warn("Audio extraction to MP3 skipped/failed:", audioErr);
+          }
+        }
+
+        return {
+          id: asset.id,
+          name: asset.name,
+          url,
+          type: asset.kind as any,
+          format: meta.format_name,
+          duration: meta.duration > 0 ? Number(meta.duration.toFixed(2)) : 10.0,
+          size,
+          dimensions,
+          fps,
+          codec,
+          sampleRate,
+          channels,
+          isVfr: meta.is_vfr,
+          thumbnailUrl: asset.thumbnail_path ? convertFileSrc(asset.thumbnail_path) : undefined,
+          filePath,
+          offline: false,
+          createdAt: Date.now(),
+          extractedAudioPath,
+          extractedAudioUrl,
+        };
+      }
+    } catch (err) {
+      console.warn("Native FFprobe inspection skipped, using browser probe:", err);
+    }
   }
 
   if (type === "image") {
@@ -161,7 +217,7 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
         duration: Number.isFinite(video.duration) && video.duration > 0 ? Number(video.duration.toFixed(2)) : 10.0,
         size,
         dimensions: video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : "1920×1080",
-        thumbnailUrl: thumbnailUrl || url,
+        thumbnailUrl: thumbnailUrl || undefined,
         filePath,
         createdAt: Date.now(),
       });
