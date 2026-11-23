@@ -1,12 +1,13 @@
 import { MediaPanel } from "./MediaPanel";
 import { TemplatesPanel } from "./TemplatesPanel";
+import { ColorPanel } from "./ColorPanel";
 import { AudioPanel } from "./AudioPanel";
 import { SubtitlesPanel } from "./SubtitlesPanel";
 import { TextPanel } from "./TextPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import { X } from "lucide-react";
-import type { SidebarTab, UploadedMedia, AspectRatio } from "@/types/editor";
+import type { SidebarTab, UploadedMedia, AspectRatio, TimelineClip } from "@/types/editor";
 
 interface SidebarContainerProps {
   activeTab: SidebarTab;
@@ -22,6 +23,8 @@ interface SidebarContainerProps {
   onRelinkFolder?: (files: FileList | null) => void;
   aspectRatio: AspectRatio;
   setAspectRatio: (aspect: AspectRatio) => void;
+  selectedClip?: TimelineClip | null;
+  onUpdateColorGrade?: (grade: any) => void;
 }
 
 export function SidebarContainer({
@@ -37,10 +40,13 @@ export function SidebarContainer({
   onRelinkFolder,
   aspectRatio,
   setAspectRatio,
+  selectedClip,
+  onUpdateColorGrade,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Media Pool",
     templates: "Timeline Presets",
+    color: "Color Grading & Wheels",
     audio: "Fairlight Audio",
     subtitles: "Subtitles & Captions",
     text: "Titles & Text",
@@ -85,6 +91,12 @@ export function SidebarContainer({
         )}
         {activeTab === "templates" && (
           <TemplatesPanel currentAspect={aspectRatio} onSelectAspect={setAspectRatio} />
+        )}
+        {activeTab === "color" && (
+          <ColorPanel
+            selectedClip={selectedClip || null}
+            onUpdateColorGrade={onUpdateColorGrade || (() => {})}
+          />
         )}
         {activeTab === "audio" && <AudioPanel />}
         {activeTab === "subtitles" && <SubtitlesPanel />}

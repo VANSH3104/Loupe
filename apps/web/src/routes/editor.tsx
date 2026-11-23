@@ -11,7 +11,7 @@ import { ExportModal } from "@/components/export/ExportModal";
 import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { inspectMediaFile } from "@/lib/media-inspector";
-import { getActiveProject, saveProject, type StudioProject } from "@/lib/project-store";
+import { getActiveProject, createNewProject, saveProject, type StudioProject } from "@/lib/project-store";
 import { executeEngineCommand } from "@/lib/engine-bus";
 import { executeAiEditorPrompt } from "@/lib/ai-service";
 import { defaultClipTransform } from "@/types/editor";
@@ -70,6 +70,43 @@ function StudioEditorPage() {
 
   const handleUpdateTransform = (delta: Partial<ClipTransform>) => {
     setActiveTransform((prev) => ({ ...prev, ...delta }));
+
+    if (selectedClipId) {
+      setClips((prevClips) =>
+        prevClips.map((c) => {
+          if (c.id !== selectedClipId) return c;
+          const curr = c.transform || defaultClipTransform();
+          return {
+            ...c,
+            transform: {
+              ...curr,
+              scale: delta.scale !== undefined ? { x: delta.scale, y: delta.scale } : curr.scale,
+              position: {
+                x: delta.positionX !== undefined ? delta.positionX / 50 : curr.position.x,
+                y: delta.positionY !== undefined ? delta.positionY / 50 : curr.position.y,
+              },
+              rotation: delta.rotation !== undefined ? delta.rotation : curr.rotation,
+              opacity: delta.opacity !== undefined ? delta.opacity : curr.opacity,
+            },
+          };
+        })
+      );
+    }
+  };
+
+  const handleUpdateColorGrade = (grade: any) => {
+    const targetId = selectedClipId || clips.find((c) => c.type === "video")?.id;
+    if (!targetId) return;
+
+    setClips((prevClips) =>
+      prevClips.map((c) => {
+        if (c.id !== targetId) return c;
+        return {
+          ...c,
+          colorGrade: grade,
+        };
+      })
+    );
   };
 
   // Assistant Feed
@@ -89,21 +126,22 @@ function StudioEditorPage() {
   // Load initial state from active project
   useEffect(() => {
     try {
-      const active = getActiveProject();
-      if (active) {
-        setCurrentProject(active);
-        setProjectName(active.name);
-        setAspectRatio(active.aspectRatio || "16:9");
-        if (active.clips && active.clips.length > 0) {
-          setClips(active.clips);
-        }
-        if (active.uploadedMedia && active.uploadedMedia.length > 0) {
-          setUploadedMedia(active.uploadedMedia);
-          const firstVideo = active.uploadedMedia.find((m) => m.type === "video");
-          if (firstVideo) {
-            setActiveVideoUrl(firstVideo.url);
-            setActiveMediaItem(firstVideo);
-          }
+      let active = getActiveProject();
+      if (!active) {
+        active = createNewProject("Untitled Project", "16:9");
+      }
+      setCurrentProject(active);
+      setProjectName(active.name);
+      setAspectRatio(active.aspectRatio || "16:9");
+      if (active.clips && active.clips.length > 0) {
+        setClips(active.clips);
+      }
+      if (active.uploadedMedia && active.uploadedMedia.length > 0) {
+        setUploadedMedia(active.uploadedMedia);
+        const firstVideo = active.uploadedMedia.find((m) => m.type === "video");
+        if (firstVideo) {
+          setActiveVideoUrl(firstVideo.url);
+          setActiveMediaItem(firstVideo);
         }
       }
     } catch (e) {
@@ -201,17 +239,20 @@ function StudioEditorPage() {
 
   // Debounced auto-save changes to disk & localStorage (400ms buffer keeps interactions 120fps smooth)
   useEffect(() => {
-    if (!currentProject) return;
     const timer = setTimeout(() => {
       try {
+        const proj = currentProject || createNewProject(projectName || "Untitled Project", aspectRatio);
         const updatedProject: StudioProject = {
-          ...currentProject,
+          ...proj,
           name: projectName,
           aspectRatio,
           clips,
           uploadedMedia,
           duration: totalDuration,
         };
+        if (!currentProject) {
+          setCurrentProject(proj);
+        }
         saveProject(updatedProject);
       } catch (e) {
         console.warn("Could not auto-save state", e);
@@ -219,7 +260,7 @@ function StudioEditorPage() {
     }, 400);
 
     return () => clearTimeout(timer);
-  }, [clips, uploadedMedia, aspectRatio, projectName, totalDuration]);
+  }, [clips, uploadedMedia, aspectRatio, projectName, totalDuration, currentProject]);
 
   // Listen to native macOS / OS menu actions
   useEffect(() => {
@@ -1273,6 +1314,8 @@ function StudioEditorPage() {
             onToggleCollapse={() => setIsLeftCollapsed((p) => !p)}
             aspectRatio={aspectRatio}
             setAspectRatio={setAspectRatio}
+            selectedClip={selectedClip}
+            onUpdateColorGrade={handleUpdateColorGrade}
           />
         }
         centerCanvas={

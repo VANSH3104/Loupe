@@ -1,6 +1,7 @@
 import {
   FolderClosed,
   LayoutGrid,
+  Palette,
   Type,
   Music,
   Subtitles,
@@ -27,6 +28,7 @@ export function NavRail({
   const navItems: Array<{ id: SidebarTab; label: string; icon: React.ReactNode }> = [
     { id: "media", label: "Media", icon: <FolderClosed className="w-4 h-4" /> },
     { id: "templates", label: "Templates", icon: <LayoutGrid className="w-4 h-4" /> },
+    { id: "color", label: "Color", icon: <Palette className="w-4 h-4" /> },
     { id: "text", label: "Text", icon: <Type className="w-4 h-4" /> },
     { id: "audio", label: "Audio", icon: <Music className="w-4 h-4" /> },
     { id: "subtitles", label: "Captions", icon: <Subtitles className="w-4 h-4" /> },

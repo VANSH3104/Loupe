@@ -3,6 +3,7 @@ export type AspectRatio = "16:9" | "9:16" | "1:1" | "21:9";
 export type SidebarTab =
   | "media"
   | "templates"
+  | "color"
   | "audio"
   | "subtitles"
   | "text"
@@ -67,6 +68,17 @@ export interface TimelineClip {
   disabled?: boolean;
   waveform?: number[];
   transform?: ClipTransform;
+  colorGrade?: {
+    presetName?: string;
+    temperature?: number; // -100 to +100
+    tint?: number;        // -100 to +100
+    contrast?: number;    // -100 to +100
+    saturation?: number;  // 0 to 200
+    exposure?: number;    // -5 to +5
+    lutName?: string;
+    lutIntensity?: number;
+    filterCss?: string;
+  };
 }
 
 export type BlendMode =

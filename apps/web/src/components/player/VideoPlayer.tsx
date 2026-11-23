@@ -308,7 +308,9 @@ export function VideoPlayer({
       <div className="flex-1 w-full flex items-center justify-center min-h-0 relative z-10 py-1">
         <div
           onClick={() => setIsPlaying((prev) => !prev)}
-          className={`relative rounded-lg border-2 border-[#9d87f5]/80 bg-black shadow-[0_0_24px_rgba(157,135,245,0.18)] overflow-hidden flex items-center justify-center transition-all duration-150 cursor-pointer ${getAspectClass()}`}
+          className={`relative bg-black overflow-hidden flex items-center justify-center transition-all duration-150 cursor-pointer ${getAspectClass()} ${
+            isFullscreen ? "w-full h-full max-w-none max-h-none rounded-none border-0 shadow-none" : "rounded-md border border-[#161822]"
+          }`}
         >
           {/* Hidden file input for DaVinci Resolve style Media Relinking */}
           <input
@@ -414,35 +416,51 @@ export function VideoPlayer({
                   effScaleY = curY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
                 }
 
+                // Compute real-time Color Grading filter from clip.colorGrade
+                const cg = clip.colorGrade;
+                let filterCss: string | undefined = undefined;
+                if (cg) {
+                  const temp = cg.temperature || 0;
+                  const contrast = (cg.contrast || 0) + 100;
+                  const saturation = cg.saturation !== undefined ? cg.saturation : 100;
+                  const exposure = cg.exposure || 0;
+                  const brightness = Math.max(0, 100 + exposure * 25);
+                  const sepia = Math.max(0, temp * 0.3);
+                  const hueRotate = cg.tint ? cg.tint * 0.5 : 0;
+                  filterCss = `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%) sepia(${sepia}%) hue-rotate(${hueRotate}deg)`;
+                }
+
                 const visualStyle: React.CSSProperties = {
                   transform: `translate(${posX}%, ${posY}%) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
                   opacity: effOpacity,
+                  filter: filterCss,
                   mixBlendMode: clipT.blendMode && clipT.blendMode !== "normal" ? clipT.blendMode : undefined,
                   zIndex: 10 + idx,
                 };
 
                 const isRegion = clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url);
 
-                const renderGizmo = isSelected && !isRegion && (
+                // Gizmo ONLY visible when paused, not fullscreen, and explicitly selected
+                const renderGizmo = isSelected && !isRegion && !isFullscreen && !isPlaying && (
                   <div
                     key={`gizmo_${clip.id}`}
                     style={visualStyle}
-                    className="absolute inset-0 pointer-events-auto border-2 border-dashed border-indigo-400/90 shadow-[0_0_15px_rgba(99,102,241,0.35)]"
+                    className="absolute inset-0 pointer-events-auto border border-indigo-400/40"
                   >
                     {/* Center Move Handle */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "move")}
-                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-indigo-600/90 hover:bg-indigo-500 border border-white text-white flex items-center justify-center cursor-move shadow-lg transition active:scale-95"
+                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-indigo-600/80 hover:bg-indigo-500 border border-white/80 text-white flex items-center justify-center cursor-move shadow-sm transition active:scale-95"
                       title="Drag to Reposition"
                     >
-                      <Move className="w-4 h-4" />
+                      <Move className="w-3.5 h-3.5" />
                     </div>
 
                     {/* Top Rotate Handle */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "rotate")}
-                      className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#12141d] hover:bg-indigo-600 border border-indigo-400 text-[10px] font-mono text-slate-200 flex items-center gap-1 cursor-ew-resize shadow-md transition"
-                      title="Drag left/right to rotate"
+                      className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-[#12141d]/90 hover:bg-indigo-600 border border-indigo-400/60 text-[9px] font-mono text-slate-200 flex items-center gap-1 cursor-ew-resize shadow-sm transition"
+                      title="Drag to rotate"
                     >
                       <RotateCw className="w-2.5 h-2.5" />
                       <span>{Math.round(effRot)}°</span>
@@ -451,29 +469,24 @@ export function VideoPlayer({
                     {/* Corner Resize Handles */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -top-1.5 -left-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nwse-resize shadow-md hover:scale-125 transition"
+                      className="absolute -top-1 -left-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition"
                       title="Drag to Scale"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nesw-resize shadow-md hover:scale-125 transition"
+                      className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition"
                       title="Drag to Scale"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -bottom-1.5 -left-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nesw-resize shadow-md hover:scale-125 transition"
+                      className="absolute -bottom-1 -left-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition"
                       title="Drag to Scale"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nwse-resize shadow-md hover:scale-125 transition"
+                      className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition"
                       title="Drag to Scale"
                     />
-
-                    {/* Floating Info Badge */}
-                    <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[9px] font-mono text-slate-300 pointer-events-none whitespace-nowrap shadow-sm">
-                      Scale: {Math.round(effScaleX * 100)}% • Pos: ({Math.round(posX)}%, {Math.round(posY)}%)
-                    </div>
                   </div>
                 );
 
