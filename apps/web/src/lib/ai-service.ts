@@ -165,7 +165,7 @@ You MUST respond ONLY with a valid JSON object matching this schema:
   "aspectRatio": "16:9" | "9:16" | "1:1" | null,
   "commands": [
     {
-      "type": "CLIP_TRANSFORM" | "CLIP_MIRROR" | "CLIP_SPLIT" | "RIPPLE_DELETE" | "APPLY_PIP" | "APPLY_KEN_BURNS" | "CLIP_SPEED" | "SET_ASPECT_RATIO" | "DYNAMIC_OPERATION",
+      "type": "CLIP_TRANSFORM" | "CLIP_MIRROR" | "CLIP_SPLIT" | "RIPPLE_DELETE" | "APPLY_PIP" | "APPLY_KEN_BURNS" | "CLIP_SPEED" | "SET_ASPECT_RATIO" | "APPLY_TEMPLATE" | "DYNAMIC_OPERATION",
       "clipId": "clip_id_string (optional, defaults to selected or first relevant clip)",
       "transform": { "scale": { "x": 1.25, "y": 1.25 }, "position": { "x": 0, "y": 0 } },
       "splitTime": 4.5,
@@ -175,20 +175,22 @@ You MUST respond ONLY with a valid JSON object matching this schema:
       "corner": "top-right" | "bottom-right" | "top-left" | "bottom-left",
       "scale": 0.28,
       "speed": 1.5,
-      "aspectRatio": "9:16"
+      "aspectRatio": "9:16",
+      "templateId": "alex_hormozi_viral" | "cinematic_documentary" | "clean_podcast"
     }
   ]
 }
 
 Available Operations:
-1. "CLIP_TRANSFORM": Scales, zooms, or repositions visual clips. E.g. Zoom in: scale {x: 1.35, y: 1.35}. Zoom out: scale {x: 0.8, y: 0.8}.
-2. "CLIP_MIRROR": Flips clip horizontally or vertically.
-3. "CLIP_SPLIT": Cuts clip at splitTime (in seconds).
-4. "RIPPLE_DELETE": Deletes specified time ranges across the timeline and shifts subsequent clips left. E.g. silence or pause cutting.
-5. "APPLY_PIP": Shrinks clip and docks it into a corner (e.g. "top-right", scale: 0.28).
-6. "APPLY_KEN_BURNS": Applies slow cinematic zoom/pan across clip duration.
-7. "CLIP_SPEED": Changes playback speed (e.g. 0.5 for slow-mo, 1.5 or 2.0 for fast).
-8. "SET_ASPECT_RATIO": Sets frame aspect ratio ("9:16" for Reels/Shorts/TikTok, "16:9" for YouTube/Cinema, "1:1" for Square).
+1. "APPLY_TEMPLATE": Applies full styling/pacing template: "alex_hormozi_viral" (fast cuts, bold center pop captions, 1.35x zoom), "cinematic_documentary" (16:9 teal/orange, slow drift), "clean_podcast" (clarity, silence cut, ducking).
+2. "CLIP_TRANSFORM": Scales, zooms, or repositions visual clips. E.g. Zoom in: scale {x: 1.35, y: 1.35}. Zoom out: scale {x: 0.8, y: 0.8}.
+3. "CLIP_MIRROR": Flips clip horizontally or vertically.
+4. "CLIP_SPLIT": Cuts clip at splitTime (in seconds).
+5. "RIPPLE_DELETE": Deletes specified time ranges across the timeline and shifts subsequent clips left. E.g. silence or pause cutting.
+6. "APPLY_PIP": Shrinks clip and docks it into a corner (e.g. "top-right", scale: 0.28).
+7. "APPLY_KEN_BURNS": Applies slow cinematic zoom/pan across clip duration.
+8. "CLIP_SPEED": Changes playback speed (e.g. 0.5 for slow-mo, 1.5 or 2.0 for fast).
+9. "SET_ASPECT_RATIO": Sets frame aspect ratio ("9:16" for Reels/Shorts/TikTok, "16:9" for YouTube/Cinema, "1:1" for Square).
 
 Guidelines:
 - Match the user's intent precisely.

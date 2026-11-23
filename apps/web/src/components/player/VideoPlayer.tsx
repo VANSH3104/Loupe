@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, type RefObject } from "react";
+import { useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
 import {
   Play,
   Pause,
@@ -9,6 +9,8 @@ import {
   Volume2,
   VolumeX,
   RotateCcw,
+  RotateCw,
+  Move,
   Grid,
   Crosshair,
   AlertTriangle,
@@ -57,6 +59,7 @@ export function VideoPlayer({
   videoScale,
   aspectRatio,
   transform = { scale: 1, positionX: 0, positionY: 0, rotation: 0, opacity: 1 },
+  onUpdateTransform,
   onDropFiles,
   onRelinkMedia,
   onRelinkFolder,
@@ -105,23 +108,114 @@ export function VideoPlayer({
   );
 
   const toggleFullscreen = () => {
+    const nextState = !isFullscreen;
+    setIsFullscreen(nextState);
+
+    // If running in Tauri desktop environment, also toggle the window fullscreen state
     if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-      import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
-        const win = getCurrentWindow();
-        win.isFullscreen().then((isFs) => {
-          win.setFullscreen(!isFs);
-          setIsFullscreen(!isFs);
-        });
-      });
-      return;
+      import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => {
+          const win = getCurrentWindow();
+          win.setFullscreen(nextState).catch(() => {});
+        })
+        .catch(() => {});
     }
 
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
-    } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
+    // Try standard HTML5 Fullscreen API on document
+    try {
+      if (nextState) {
+        if (!document.fullscreenElement) {
+          const docEl = document.documentElement as any;
+          if (docEl.requestFullscreen) {
+            docEl.requestFullscreen().catch(() => {});
+          } else if (docEl.webkitRequestFullscreen) {
+            docEl.webkitRequestFullscreen();
+          }
+        }
+      } else {
+        if (document.fullscreenElement) {
+          const doc = document as any;
+          if (doc.exitFullscreen) {
+            doc.exitFullscreen().catch(() => {});
+          } else if (doc.webkitExitFullscreen) {
+            doc.webkitExitFullscreen();
+          }
+        }
+      }
+    } catch {
+      // DOM fallback state (fixed inset-0 z-50) handles fullscreen seamlessly
     }
   };
+
+  // Keyboard shortcut to exit fullscreen on Escape
+  useEffect(() => {
+    const handleFsKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isFullscreen) {
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener("keydown", handleFsKey);
+    return () => window.removeEventListener("keydown", handleFsKey);
+  }, [isFullscreen]);
+
+  // Interactive on-canvas Bounding Box transform dragging (Move, Scale, Rotate)
+  const [activeDrag, setActiveDrag] = useState<{
+    type: "move" | "scale" | "rotate";
+    startX: number;
+    startY: number;
+    initialPosX: number;
+    initialPosY: number;
+    initialScale: number;
+    initialRot: number;
+  } | null>(null);
+
+  const startCanvasDrag = (e: React.MouseEvent, type: "move" | "scale" | "rotate") => {
+    e.stopPropagation();
+    e.preventDefault();
+    setActiveDrag({
+      type,
+      startX: e.clientX,
+      startY: e.clientY,
+      initialPosX: transform.positionX,
+      initialPosY: transform.positionY,
+      initialScale: transform.scale,
+      initialRot: transform.rotation,
+    });
+  };
+
+  useEffect(() => {
+    if (!activeDrag) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const dx = e.clientX - activeDrag.startX;
+      const dy = e.clientY - activeDrag.startY;
+
+      if (activeDrag.type === "move") {
+        onUpdateTransform?.({
+          positionX: Math.round(activeDrag.initialPosX + dx * 0.25),
+          positionY: Math.round(activeDrag.initialPosY + dy * 0.25),
+        });
+      } else if (activeDrag.type === "scale") {
+        const deltaScale = (dx - dy) * 0.005;
+        const newScale = Math.max(0.2, Math.min(4.0, activeDrag.initialScale + deltaScale));
+        onUpdateTransform?.({ scale: Number(newScale.toFixed(2)) });
+      } else if (activeDrag.type === "rotate") {
+        const deltaRot = dx * 0.5;
+        onUpdateTransform?.({ rotation: Math.round(activeDrag.initialRot + deltaRot) });
+      }
+    };
+
+    const handleMouseUp = () => {
+      setActiveDrag(null);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [activeDrag, onUpdateTransform]);
 
   const getAspectClass = () => {
     switch (aspectRatio) {
@@ -145,7 +239,11 @@ export function VideoPlayer({
         e.preventDefault();
         onDropFiles(e.dataTransfer.files);
       }}
-      className="flex-1 w-full h-full bg-[#090a0f] flex flex-col items-center justify-between p-3 relative overflow-hidden select-none"
+      className={`w-full bg-[#090a0f] flex flex-col items-center justify-between p-3 select-none transition-all duration-150 ${
+        isFullscreen
+          ? "fixed inset-0 z-50 h-screen w-screen max-w-none max-h-none overflow-hidden"
+          : "flex-1 h-full relative overflow-hidden"
+      }`}
     >
       {/* Top Utility Bar: Guides, Grid, Clean Timecode, Fullscreen */}
       <div className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-mono text-slate-400 shrink-0 z-30">
@@ -323,36 +421,95 @@ export function VideoPlayer({
                   zIndex: 10 + idx,
                 };
 
+                const isRegion = clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url);
+
+                const renderGizmo = isSelected && !isRegion && (
+                  <div
+                    key={`gizmo_${clip.id}`}
+                    style={visualStyle}
+                    className="absolute inset-0 pointer-events-auto border-2 border-dashed border-indigo-400/90 shadow-[0_0_15px_rgba(99,102,241,0.35)]"
+                  >
+                    {/* Center Move Handle */}
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "move")}
+                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-indigo-600/90 hover:bg-indigo-500 border border-white text-white flex items-center justify-center cursor-move shadow-lg transition active:scale-95"
+                      title="Drag to Reposition"
+                    >
+                      <Move className="w-4 h-4" />
+                    </div>
+
+                    {/* Top Rotate Handle */}
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "rotate")}
+                      className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#12141d] hover:bg-indigo-600 border border-indigo-400 text-[10px] font-mono text-slate-200 flex items-center gap-1 cursor-ew-resize shadow-md transition"
+                      title="Drag left/right to rotate"
+                    >
+                      <RotateCw className="w-2.5 h-2.5" />
+                      <span>{Math.round(effRot)}°</span>
+                    </div>
+
+                    {/* Corner Resize Handles */}
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                      className="absolute -top-1.5 -left-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nwse-resize shadow-md hover:scale-125 transition"
+                      title="Drag to Scale"
+                    />
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                      className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nesw-resize shadow-md hover:scale-125 transition"
+                      title="Drag to Scale"
+                    />
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                      className="absolute -bottom-1.5 -left-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nesw-resize shadow-md hover:scale-125 transition"
+                      title="Drag to Scale"
+                    />
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                      className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-indigo-600 cursor-nwse-resize shadow-md hover:scale-125 transition"
+                      title="Drag to Scale"
+                    />
+
+                    {/* Floating Info Badge */}
+                    <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[9px] font-mono text-slate-300 pointer-events-none whitespace-nowrap shadow-sm">
+                      Scale: {Math.round(effScaleX * 100)}% • Pos: ({Math.round(posX)}%, {Math.round(posY)}%)
+                    </div>
+                  </div>
+                );
+
                 if (isImg && clip.url) {
                   return (
-                    <img
-                      key={clip.id}
-                      src={clip.url}
-                      alt={clip.name}
-                      onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
-                      style={visualStyle}
-                      className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
-                    />
+                    <div key={clip.id} className="contents">
+                      <img
+                        src={clip.url}
+                        alt={clip.name}
+                        onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
+                        style={visualStyle}
+                        className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
+                      />
+                      {renderGizmo}
+                    </div>
                   );
                 }
 
                 if (clip.url && clip.type === "video") {
                   return (
-                    <video
-                      key={clip.id}
-                      ref={clip.id === topVideoClip?.id ? videoRef : undefined}
-                      src={clip.url}
-                      playsInline
-                      muted={isMuted}
-                      onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
-                      style={visualStyle}
-                      className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
-                    />
+                    <div key={clip.id} className="contents">
+                      <video
+                        ref={clip.id === topVideoClip?.id ? videoRef : undefined}
+                        src={clip.url}
+                        playsInline
+                        muted={isMuted}
+                        onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
+                        style={visualStyle}
+                        className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
+                      />
+                      {renderGizmo}
+                    </div>
                   );
                 }
 
                 // AI Region / Scoped Adjustment Layer Overlay (Non-blocking, translucent)
-                const isRegion = clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url);
                 if (isRegion) {
                   return (
                     <div

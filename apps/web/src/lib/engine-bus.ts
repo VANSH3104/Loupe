@@ -1,5 +1,6 @@
 import type { TimelineClip, EngineCommand } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
+import { BUILTIN_TEMPLATES, applyTemplateToClips } from "@/lib/template-engine";
 
 export interface ExecutionResult {
   success: boolean;
@@ -31,6 +32,42 @@ export function listRegisteredOperations(): string[] {
 }
 
 /**
+ * Ensures visual operations (transform, zoom, mirror, pip) resolve strictly
+ * to a video clip on V1/V2, NEVER an audio clip or a dummy region clip.
+ */
+function resolveVisualTargetId(
+  requestedId: string | null | undefined,
+  clips: TimelineClip[],
+  currentTime: number
+): string | null {
+  const isRegionOrAudio = (c: TimelineClip) =>
+    c.name.toLowerCase().includes("region") ||
+    c.type === "audio" ||
+    (c.trackId === "v2" && !c.url);
+
+  if (requestedId) {
+    const direct = clips.find((c) => c.id === requestedId);
+    if (direct && !isRegionOrAudio(direct)) {
+      return direct.id;
+    }
+  }
+
+  // Find visual video clip intersecting currentTime on visual track V1
+  const visualAtPlayhead = clips.find(
+    (c) =>
+      !isRegionOrAudio(c) &&
+      c.type !== "audio" &&
+      c.start <= currentTime &&
+      c.start + c.duration >= currentTime
+  );
+  if (visualAtPlayhead) return visualAtPlayhead.id;
+
+  // Otherwise, find any visual video clip
+  const anyVisual = clips.find((c) => !isRegionOrAudio(c) && c.type !== "audio");
+  return anyVisual ? anyVisual.id : requestedId || null;
+}
+
+/**
  * Executes a dynamic EngineCommand against current timeline clips.
  * Guaranteed atomic, extensible, and completely open (never hardcoded).
  */
@@ -50,9 +87,9 @@ export function executeEngineCommand(
 
   switch (cmd.type) {
     case "CLIP_TRANSFORM": {
-      const targetId = cmd.clipId || selectedClipId;
+      const targetId = resolveVisualTargetId(cmd.clipId || selectedClipId, clips, currentTime);
       if (!targetId) {
-        return { success: false, message: "No clip targeted for transform", updatedClips: clips, executedCommands: [] };
+        return { success: false, message: "No visual clip targeted for transform", updatedClips: clips, executedCommands: [] };
       }
 
       const transformUpdate = cmd.transform || {};
@@ -85,9 +122,9 @@ export function executeEngineCommand(
     }
 
     case "CLIP_MIRROR": {
-      const targetId = cmd.clipId || selectedClipId;
+      const targetId = resolveVisualTargetId(cmd.clipId || selectedClipId, clips, currentTime);
       if (!targetId) {
-        return { success: false, message: "No clip targeted to mirror", updatedClips: clips, executedCommands: [] };
+        return { success: false, message: "No visual clip targeted to mirror", updatedClips: clips, executedCommands: [] };
       }
 
       const updatedClips = clips.map((clip) => {
@@ -132,9 +169,9 @@ export function executeEngineCommand(
     }
 
     case "APPLY_PIP": {
-      const targetId = cmd.clipId || selectedClipId;
+      const targetId = resolveVisualTargetId(cmd.clipId || selectedClipId, clips, currentTime);
       if (!targetId) {
-        return { success: false, message: "No clip targeted for Picture-in-Picture", updatedClips: clips, executedCommands: [] };
+        return { success: false, message: "No visual clip targeted for Picture-in-Picture", updatedClips: clips, executedCommands: [] };
       }
 
       // Pre-calculated coordinates for corner placements
@@ -169,9 +206,9 @@ export function executeEngineCommand(
     }
 
     case "APPLY_KEN_BURNS": {
-      const targetId = cmd.clipId || selectedClipId;
+      const targetId = resolveVisualTargetId(cmd.clipId || selectedClipId, clips, currentTime);
       if (!targetId) {
-        return { success: false, message: "No clip targeted for Ken Burns", updatedClips: clips, executedCommands: [] };
+        return { success: false, message: "No visual clip targeted for Ken Burns", updatedClips: clips, executedCommands: [] };
       }
 
       const updatedClips = clips.map((clip) => {
@@ -297,6 +334,21 @@ export function executeEngineCommand(
       }
 
       return { success: true, message: `Ripple-deleted ${cmd.ranges.length} range(s)`, updatedClips: workingClips, executedCommands };
+    }
+
+    case "APPLY_TEMPLATE": {
+      const templateId = (cmd as any).templateId || "alex_hormozi_viral";
+      const tmpl =
+        BUILTIN_TEMPLATES.find((t) => t.id === templateId || t.name.toLowerCase().includes(templateId.toLowerCase())) ||
+        BUILTIN_TEMPLATES[0];
+      const result = applyTemplateToClips(tmpl, clips);
+      executedCommands.push(`apply_template(name="${tmpl.name}", ratio="${tmpl.aspectRatio}")`);
+      return {
+        success: true,
+        message: `Applied ${tmpl.name} editing template`,
+        updatedClips: result.updatedClips,
+        executedCommands,
+      };
     }
 
     default: {

@@ -1,14 +1,22 @@
+pub mod audio_dsp;
+pub mod color;
 pub mod eval;
 pub mod executor;
+pub mod geom;
 pub mod op;
 pub mod ops;
 pub mod prompt;
+pub mod time;
 pub mod timeline;
 
+pub use audio_dsp::{AudioDucking, AudioMasterChain, LoudnessStandard, SpeechEnhancer};
+pub use color::{BasicColorCorrection, ColorGrade, ColorWheels, RgbColor};
 pub use eval::{AgentClient, AgentLoop, TestCase};
 pub use executor::{AgentResponse, ExecutionResult, Executor, RawOpCall};
+pub use geom::{Affine, MaskPath, MaskVertex, Rect, Vec2};
 pub use op::{Inverse, Operation, OperationEntry};
 pub use prompt::PromptBuilder;
+pub use time::{Tick, TimeRange, TICKS_PER_SECOND};
 pub use timeline::{Energy, Segment, TextOverlay, Timeline};
 
 #[cfg(test)]

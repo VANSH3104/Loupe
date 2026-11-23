@@ -1,5 +1,6 @@
 import type { EngineCommand, TimelineClip } from "@/types/editor";
 import { detectSilenceRanges } from "./engine-bus";
+import { BUILTIN_TEMPLATES } from "./template-engine";
 
 export interface ParsedIntent {
   commands: EngineCommand[];
@@ -18,8 +19,45 @@ export function parseUserPromptToCommands(
 ): ParsedIntent {
   const lower = prompt.toLowerCase();
   const commands: EngineCommand[] = [];
+
+  // 0. Template Directives (e.g. "apply template hormozi", "cinematic template", "podcast style")
+  if (lower.includes("template") || lower.includes("hormozi") || lower.includes("preset") || lower.includes("vibe")) {
+    const tmplId = lower.includes("cinematic") || lower.includes("doc")
+      ? "cinematic_documentary"
+      : lower.includes("podcast") || lower.includes("interview")
+      ? "clean_podcast"
+      : "alex_hormozi_viral";
+
+    const tmpl = BUILTIN_TEMPLATES.find((t) => t.id === tmplId) || BUILTIN_TEMPLATES[0];
+    commands.push({
+      type: "APPLY_TEMPLATE" as any,
+      templateId: tmpl.id,
+    } as any);
+
+    return {
+      commands,
+      summary: `Applied "${tmpl.name}" shareable template (Pacing: ${tmpl.pacing.punchZoomScale}x punch-cuts, ${tmpl.colorGrade.presetName}, Audio target: ${tmpl.audio.targetLufs} LUFS)`,
+    };
+  }
+
+  const isRegionOrAudio = (c: TimelineClip) =>
+    c.name.toLowerCase().includes("region") ||
+    c.type === "audio" ||
+    (c.trackId === "v2" && !c.url);
+
   const selected = clips.find((c) => c.id === selectedClipId);
-  const targetId = selected?.id || clips[0]?.id;
+  const visualClip =
+    selected && !isRegionOrAudio(selected)
+      ? selected
+      : clips.find(
+          (c) =>
+            !isRegionOrAudio(c) &&
+            c.type !== "audio" &&
+            c.start <= currentTime &&
+            c.start + c.duration >= currentTime
+        ) || clips.find((c) => !isRegionOrAudio(c) && c.type !== "audio");
+
+  const targetId = visualClip?.id || selected?.id || clips[0]?.id;
 
   // Extract explicit range e.g. "range 2.5s to 6.0s" (set by AI Region Box or user)
   const rangeMatch = prompt.match(/range\s+([0-9.]+)\s*s?\s+to\s+([0-9.]+)\s*s?/i);
@@ -29,10 +67,9 @@ export function parseUserPromptToCommands(
 
   // Range-specific actions from Scoped Region Box
   if (explicitRange) {
-    const isRegionClip = (c: TimelineClip) => c.name?.toLowerCase().includes("region") || (c.trackId === "v2" && !c.url);
     const targetVisual = clips.find(
-      (c) => !isRegionClip(c) && c.type !== "audio" && c.start <= explicitRange.start && c.start + c.duration >= explicitRange.end
-    ) || clips.find((c) => !isRegionClip(c) && c.type !== "audio") || selected;
+      (c) => !isRegionOrAudio(c) && c.type !== "audio" && c.start <= explicitRange.start && c.start + c.duration >= explicitRange.end
+    ) || clips.find((c) => !isRegionOrAudio(c) && c.type !== "audio") || selected;
 
     if (lower.includes("cut") || lower.includes("delete") || lower.includes("silence") || lower.includes("pause")) {
       commands.push({
@@ -45,18 +82,28 @@ export function parseUserPromptToCommands(
       };
     }
 
-    if (lower.includes("zoom") || lower.includes("punch")) {
+    if (lower.includes("zoom") || lower.includes("punch") || lower.includes("scale") || lower.includes("bada")) {
       if (targetVisual) {
+        let scaleVal = 1.35;
+        const numMatch = lower.match(/(?:to\s+|by\s+|in\s+|at\s+)?([0-9]+(?:\.[0-9]+)?)\s*(%|x)?/i);
+        if (numMatch) {
+          const parsed = parseFloat(numMatch[1]);
+          if (numMatch[2] === "%" || parsed > 3) {
+            scaleVal = Number((parsed / 100).toFixed(2));
+          } else {
+            scaleVal = Number(parsed.toFixed(2));
+          }
+        }
         commands.push({
           type: "CLIP_TRANSFORM",
           clipId: targetVisual.id,
           transform: {
-            scale: { x: 1.35, y: 1.35 },
+            scale: { x: scaleVal, y: scaleVal },
           },
         });
         return {
           commands,
-          summary: `Zoomed in visual clip "${targetVisual.name}" inside region (${explicitRange.start.toFixed(1)}s - ${explicitRange.end.toFixed(1)}s)`,
+          summary: `Zoomed visual clip "${targetVisual.name}" inside region (${explicitRange.start.toFixed(1)}s - ${explicitRange.end.toFixed(1)}s) to ${Math.round(scaleVal * 100)}%`,
         };
       }
     }
@@ -130,31 +177,37 @@ export function parseUserPromptToCommands(
   }
 
   // 3. Zoom / Scale / Maximize
-  if (lower.includes("zoom in") || lower.includes("punch") || lower.includes("maximize") || lower.includes("bada")) {
-    commands.push({
-      type: "CLIP_TRANSFORM",
-      clipId: targetId,
-      transform: {
-        scale: { x: 1.35, y: 1.35 },
-      },
-    });
-    return {
-      commands,
-      summary: "Zoomed in clip to 135% focus",
-    };
-  }
+  if (
+    lower.includes("zoom") ||
+    lower.includes("scale") ||
+    lower.includes("punch") ||
+    lower.includes("maximize") ||
+    lower.includes("bada") ||
+    lower.includes("chhota")
+  ) {
+    let scaleVal = 1.35;
+    const numMatch = lower.match(/(?:to\s+|by\s+|in\s+|at\s+)?([0-9]+(?:\.[0-9]+)?)\s*(%|x)?/i);
+    if (numMatch) {
+      const parsed = parseFloat(numMatch[1]);
+      if (numMatch[2] === "%" || parsed > 3) {
+        scaleVal = Number((parsed / 100).toFixed(2));
+      } else {
+        scaleVal = Number(parsed.toFixed(2));
+      }
+    } else if (lower.includes("out") || lower.includes("chhota")) {
+      scaleVal = 0.8;
+    }
 
-  if (lower.includes("zoom out") || lower.includes("chhota")) {
     commands.push({
       type: "CLIP_TRANSFORM",
       clipId: targetId,
       transform: {
-        scale: { x: 0.8, y: 0.8 },
+        scale: { x: scaleVal, y: scaleVal },
       },
     });
     return {
       commands,
-      summary: "Scaled down clip to 80%",
+      summary: `Zoomed visual clip to ${Math.round(scaleVal * 100)}% focus`,
     };
   }
 

@@ -13,9 +13,6 @@ import {
   Loader2,
   Cpu,
   RefreshCw,
-  Scissors,
-  ZoomIn,
-  Maximize2,
 } from "lucide-react";
 import type { ChatMessage, TimelineClip } from "@/types/editor";
 import {
@@ -281,52 +278,20 @@ export function CopilotPanel({
 
           {/* Clean Input Area with Model Selection Under Chat */}
           <div className="p-2.5 border-t border-[#181a24] bg-[#0c0d14] shrink-0 pb-4 space-y-2">
-            {/* If a Region is selected, show scoped helper banner & quick test pills */}
-            {isSelectedRegion && selectedClip && (
-              <div className="p-2 rounded-lg bg-indigo-950/40 border border-indigo-500/30 space-y-1.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-semibold text-indigo-200 flex items-center gap-1.5">
-                    <SlidersHorizontal className="w-3 h-3 text-indigo-400" />
-                    <span>{selectedClip.name} Active ({selectedClip.start.toFixed(1)}s - {(selectedClip.start + selectedClip.duration).toFixed(1)}s)</span>
-                  </span>
-                  <span className="font-mono text-[9px] text-indigo-300 bg-indigo-900/60 px-1.5 py-0.5 rounded">
-                    Scoped AI Directive
+            {/* Context Scope Indicator (Prompt Focused, No Quick Actions) */}
+            {selectedClip && (
+              <div className="px-2.5 py-1.5 rounded-md bg-[#12141d] border border-white/5 flex items-center justify-between text-[10.5px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
+                  <span className="text-slate-400">Target Scope:</span>
+                  <span className="text-slate-200 font-medium truncate max-w-[130px]">{selectedClip.name}</span>
+                  <span className="text-[9px] font-mono text-slate-500 uppercase px-1 py-0.5 bg-white/5 rounded">
+                    {selectedClip.type === "audio" ? "Audio A1" : isSelectedRegion ? "Region Span" : "Video V1"}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
-                  <button
-                    type="button"
-                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: cut silences and pauses`)}
-                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
-                  >
-                    <Scissors className="w-2.5 h-2.5 text-amber-400" />
-                    <span>Cut silences</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: zoom in 1.35x`)}
-                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
-                  >
-                    <ZoomIn className="w-2.5 h-2.5 text-indigo-400" />
-                    <span>Zoom 1.35x</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: apply picture in picture top-right`)}
-                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
-                  >
-                    <Maximize2 className="w-2.5 h-2.5 text-emerald-400" />
-                    <span>PiP Corner</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: mirror video horizontally`)}
-                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
-                  >
-                    <FlipHorizontal className="w-2.5 h-2.5 text-purple-400" />
-                    <span>Mirror</span>
-                  </button>
-                </div>
+                <span className="font-mono text-[9.5px] text-slate-400 shrink-0">
+                  {selectedClip.start.toFixed(1)}s - {(selectedClip.start + selectedClip.duration).toFixed(1)}s
+                </span>
               </div>
             )}
 
@@ -425,70 +390,27 @@ export function CopilotPanel({
                   </div>
                 </div>
 
-                {/* Direct Action Testing Buttons */}
-                <div className="p-3 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2.5">
-                  <div>
-                    <span className="text-xs font-semibold text-slate-200 block">
-                      Region AI Actions
-                    </span>
-                    <span className="text-[10px] text-slate-400 block mt-0.5">
-                      Apply any action specifically to the video inside this region:
-                    </span>
+                {/* AI Range Prompt Guidelines */}
+                <div className="p-3 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2">
+                  <div className="text-xs font-semibold text-slate-200">
+                    Prompt-Driven Regional Directives
                   </div>
-
-                  <div className="space-y-1.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: cut silences and pauses`)}
-                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Scissors className="w-3.5 h-3.5 text-amber-400" />
-                        <span className="font-medium">Ripple Cut / Delete Silences</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-500">Auto Cut</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: zoom in 1.35x`)}
-                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
-                    >
-                      <div className="flex items-center gap-2">
-                        <ZoomIn className="w-3.5 h-3.5 text-indigo-400" />
-                        <span className="font-medium">Zoom In (Punch-in 1.35x)</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-500">Focus</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: apply picture in picture top-right`)}
-                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Maximize2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span className="font-medium">Picture-in-Picture (PiP)</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-500">Corner</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: mirror video horizontally`)}
-                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
-                    >
-                      <div className="flex items-center gap-2">
-                        <FlipHorizontal className="w-3.5 h-3.5 text-purple-400" />
-                        <span className="font-medium">Mirror / Flip Video</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-500">Horizontal</span>
-                    </button>
+                  <div className="text-[11px] text-slate-400 leading-relaxed space-y-1.5">
+                    <p>
+                      Any instruction entered in the <span className="text-indigo-300 font-medium">Chat</span> tab while this region is active will automatically target the video/audio within <span className="font-mono text-slate-300">{selectedClip.start.toFixed(1)}s - {(selectedClip.start + selectedClip.duration).toFixed(1)}s</span>.
+                    </p>
+                    <div className="p-2 rounded bg-black/30 border border-white/5 space-y-1 font-mono text-[10px] text-slate-300">
+                      <div className="text-indigo-400 font-sans font-medium text-[10.5px]">Example test prompts:</div>
+                      <div>• &quot;zoom this frame to 150&quot;</div>
+                      <div>• &quot;cut silence in this region&quot;</div>
+                      <div>• &quot;mirror video horizontally&quot;</div>
+                      <div>• &quot;picture in picture top-right&quot;</div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="p-3 rounded-lg bg-[#0e1017] border border-white/5 text-[11px] text-slate-400 leading-relaxed">
-                  💡 <span className="text-slate-200 font-medium">How it works:</span> Drag the left or right edges of <span className="text-indigo-300 font-mono">{selectedClip.name}</span> on the timeline to resize it over any speech or scene. Then click any button above or type what you want in Chat!
+                <div className="p-2.5 rounded-lg bg-[#0e1017] border border-white/5 text-[11px] text-slate-400 leading-relaxed">
+                  💡 <span className="text-slate-200 font-medium">Tip:</span> Resize this region by dragging its edges on the timeline to target any exact sequence.
                 </div>
               </div>
             ) : (
