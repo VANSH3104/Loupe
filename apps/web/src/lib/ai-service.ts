@@ -3,6 +3,119 @@ import type { UserSettings } from "@/types/models";
 import { parseUserPromptToCommands } from "./ai-intent";
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
+const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
+
+export const DEFAULT_PROVIDER_MODELS: Record<string, string[]> = {
+  openai: ["gpt-4o", "gpt-4o-mini", "o3-mini", "gpt-4-turbo", "gpt-3.5-turbo"],
+  anthropic: [
+    "claude-3-7-sonnet-latest",
+    "claude-3-5-sonnet-20241022",
+    "claude-3-5-haiku-20241022",
+    "claude-3-opus-20240229",
+  ],
+  gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-1.5-pro"],
+  ollama: ["llama3.3:latest", "mistral-small:latest", "qwen2.5:latest", "deepseek-r1:latest", "phi3:latest"],
+  custom: ["custom-model-id", "mistralai/mistral-large-2407", "meta-llama/llama-3.3-70b-instruct"],
+};
+
+export function getDiscoveredModels(provider?: string): string[] {
+  const settings = getStoredUserSettings();
+  const currentProv = provider || settings.aiProvider || "openai";
+  try {
+    const raw = localStorage.getItem(DISCOVERED_MODELS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed[currentProv]) && parsed[currentProv].length > 0) {
+        return parsed[currentProv];
+      }
+    }
+  } catch (e) {
+    console.warn("Could not read discovered models", e);
+  }
+  return DEFAULT_PROVIDER_MODELS[currentProv] || ["default"];
+}
+
+export function saveDiscoveredModels(provider: string, models: string[]) {
+  try {
+    const raw = localStorage.getItem(DISCOVERED_MODELS_STORAGE_KEY);
+    const existing = raw ? JSON.parse(raw) : {};
+    existing[provider] = models;
+    localStorage.setItem(DISCOVERED_MODELS_STORAGE_KEY, JSON.stringify(existing));
+  } catch (e) {
+    console.warn("Could not save discovered models", e);
+  }
+}
+
+export function updateActiveModel(modelName: string) {
+  try {
+    const settings = getStoredUserSettings();
+    settings.modelName = modelName;
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    // Dispatch storage event so other components update synchronously
+    window.dispatchEvent(new Event("storage"));
+  } catch (e) {
+    console.warn("Could not update model in settings", e);
+  }
+}
+
+export async function fetchAvailableModels(
+  provider: string,
+  apiKey?: string,
+  endpoint?: string
+): Promise<{ success: boolean; models: string[]; error?: string }> {
+  try {
+    if (provider === "ollama") {
+      const cleanEndpoint = (endpoint || "http://localhost:11434").replace(/\/$/, "");
+      const res = await fetch(`${cleanEndpoint}/api/tags`);
+      if (!res.ok) throw new Error(`Ollama responded with HTTP ${res.status}`);
+      const data = await res.json();
+      const models = (data.models || []).map((m: any) => m.name);
+      const list = models.length > 0 ? models : DEFAULT_PROVIDER_MODELS.ollama;
+      saveDiscoveredModels("ollama", list);
+      return { success: true, models: list };
+    }
+
+    if (provider === "gemini") {
+      if (!apiKey) throw new Error("Gemini API key is required");
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
+      if (!res.ok) throw new Error(`Gemini responded with HTTP ${res.status}`);
+      const data = await res.json();
+      const models = (data.models || [])
+        .filter((m: any) => m.supportedGenerationMethods?.includes("generateContent"))
+        .map((m: any) => m.name.replace(/^models\//, ""));
+      const list = models.length > 0 ? models : DEFAULT_PROVIDER_MODELS.gemini;
+      saveDiscoveredModels("gemini", list);
+      return { success: true, models: list };
+    }
+
+    if (provider === "openai" || provider === "custom") {
+      const base = (provider === "custom" && endpoint ? endpoint : "https://api.openai.com/v1").replace(/\/$/, "");
+      const headers: Record<string, string> = {};
+      if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+      const res = await fetch(`${base}/models`, { headers });
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      const data = await res.json();
+      let models: string[] = (data.data || []).map((m: any) => m.id);
+      if (provider === "openai") {
+        const filtered = models.filter((id) => id.includes("gpt") || id.includes("o1") || id.includes("o3"));
+        if (filtered.length > 0) models = filtered;
+      }
+      const list = models.length > 0 ? models.sort() : DEFAULT_PROVIDER_MODELS[provider] || ["default"];
+      saveDiscoveredModels(provider, list);
+      return { success: true, models: list };
+    }
+
+    if (provider === "anthropic") {
+      const list = DEFAULT_PROVIDER_MODELS.anthropic;
+      saveDiscoveredModels("anthropic", list);
+      return { success: true, models: list };
+    }
+
+    return { success: false, models: DEFAULT_PROVIDER_MODELS[provider] || [], error: "Unsupported provider" };
+  } catch (err: any) {
+    return { success: false, models: DEFAULT_PROVIDER_MODELS[provider] || [], error: err.message || "Failed to fetch models" };
+  }
+}
 
 export interface AiEditorResponse {
   explanation: string;

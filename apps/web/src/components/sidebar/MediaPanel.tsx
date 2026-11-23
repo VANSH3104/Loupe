@@ -44,7 +44,7 @@ export function MediaPanel({
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [searchQuery, setSearchQuery] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [brokenMediaIds, setBrokenMediaIds] = useState<Set<string>>(new Set());
+  const [, setBrokenMediaIds] = useState<Set<string>>(new Set());
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
   const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
   const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);

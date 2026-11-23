@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
-import { getPlatform, useIsMacOS, isMacOS } from "@/lib/platform";
+import { getPlatform, useIsMacOS } from "@/lib/platform";
 import {
   RotateCcw,
   RotateCw,

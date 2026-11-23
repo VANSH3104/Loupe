@@ -8,12 +8,11 @@ import { VideoPlayer } from "@/components/player/VideoPlayer";
 import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
-import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage, TimelineTrack } from "@/types/editor";
+import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { inspectMediaFile } from "@/lib/media-inspector";
 import { getActiveProject, saveProject, type StudioProject } from "@/lib/project-store";
 import { executeEngineCommand } from "@/lib/engine-bus";
-import { parseUserPromptToCommands } from "@/lib/ai-intent";
 import { executeAiEditorPrompt } from "@/lib/ai-service";
 import { defaultClipTransform } from "@/types/editor";
 

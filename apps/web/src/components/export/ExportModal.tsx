@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { X, Film, CheckCircle2, AlertCircle, Loader2, Sparkles, Folder } from "lucide-react";
+import { X, Film, CheckCircle2, AlertCircle, Loader2, Sparkles } from "lucide-react";
 import { exportTimelineNative, type ExportSettings } from "@/lib/media-engine";
 import { isDesktopApp } from "@/lib/platform";
 import type { TimelineClip, TimelineTrack } from "@/types/editor";
@@ -24,7 +24,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [resolution, setResolution] = useState<"1080p" | "4k" | "720p" | "vertical">("1080p");
   const [fps, setFps] = useState<number>(30);
   const [codec, setCodec] = useState<"h264" | "prores" | "vp9">("h264");
-  const [bitrate, setBitrate] = useState<number>(8000);
+  const [bitrate] = useState<number>(8000);
   const [outputPath, setOutputPath] = useState<string>(() => {
     const cleanName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
     return `/tmp/${cleanName}_export.mp4`;

@@ -7,17 +7,20 @@ import {
   SlidersHorizontal,
   Bot,
   User,
-  Check,
   FlipHorizontal,
   FlipVertical,
-  Volume2,
-  Clock,
-  Layers,
   Settings as SettingsIcon,
   Loader2,
+  Cpu,
+  RefreshCw,
 } from "lucide-react";
 import type { ChatMessage, TimelineClip } from "@/types/editor";
-import { getStoredUserSettings } from "@/lib/ai-service";
+import {
+  getStoredUserSettings,
+  getDiscoveredModels,
+  updateActiveModel,
+  fetchAvailableModels,
+} from "@/lib/ai-service";
 
 interface CopilotPanelProps {
   messages: ChatMessage[];
@@ -45,19 +48,51 @@ export function CopilotPanel({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Read saved provider and model for display badge
+  // Active provider & model
   const [modelBadge, setModelBadge] = useState<{ provider: string; model: string }>({
     provider: "openai",
     model: "gpt-4o",
   });
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [isRefreshingModels, setIsRefreshingModels] = useState(false);
+
+  const syncSettingsAndModels = () => {
+    const s = getStoredUserSettings();
+    const provider = s.aiProvider || "openai";
+    const currentModel = s.modelName || (provider === "gemini" ? "gemini-2.5-flash" : "gpt-4o");
+    setModelBadge({ provider, model: currentModel });
+    const discovered = getDiscoveredModels(provider);
+    if (!discovered.includes(currentModel) && currentModel) {
+      setAvailableModels([currentModel, ...discovered]);
+    } else {
+      setAvailableModels(discovered);
+    }
+  };
 
   useEffect(() => {
-    const s = getStoredUserSettings();
-    setModelBadge({
-      provider: s.aiProvider || "openai",
-      model: s.modelName || (s.aiProvider === "gemini" ? "gemini-2.5-flash" : "gpt-4o"),
-    });
+    syncSettingsAndModels();
+    const handleStorage = () => syncSettingsAndModels();
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
   }, [messages]);
+
+  const handleModelSelect = (newModel: string) => {
+    updateActiveModel(newModel);
+    setModelBadge((prev) => ({ ...prev, model: newModel }));
+  };
+
+  const handleRefreshModels = async () => {
+    setIsRefreshingModels(true);
+    const s = getStoredUserSettings();
+    const provider = s.aiProvider || "openai";
+    const apiKey = s.apiKey?.trim();
+    const endpoint = provider === "custom" ? s.customEndpoint : s.ollamaEndpoint;
+    const res = await fetchAvailableModels(provider, apiKey, endpoint);
+    if (res.success && res.models.length > 0) {
+      setAvailableModels(res.models);
+    }
+    setIsRefreshingModels(false);
+  };
 
   // Automatically scroll chat on new message or thinking state
   useEffect(() => {
@@ -110,16 +145,16 @@ export function CopilotPanel({
           </span>
         </div>
 
-        {/* Model Badge */}
+        {/* Model Badge with Direct Settings Link */}
         <button
           onClick={onOpenSettings}
-          className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 hover:text-slate-200 bg-[#12141d] hover:bg-[#181b26] border border-[#222638] px-2 py-0.5 rounded transition cursor-pointer"
+          className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 hover:text-slate-200 bg-[#12141d] hover:bg-[#181b26] border border-[#222638] px-2 py-0.5 rounded transition cursor-pointer max-w-[170px] truncate"
           title="Click to configure AI Model in Settings"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80" />
-          <span className="capitalize">{modelBadge.provider}:</span>
-          <span className="text-slate-200 font-medium">{modelBadge.model}</span>
-          <SettingsIcon className="w-2.5 h-2.5 text-slate-500 ml-0.5" />
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 shrink-0" />
+          <span className="capitalize shrink-0">{modelBadge.provider}:</span>
+          <span className="text-slate-200 font-medium truncate">{modelBadge.model}</span>
+          <SettingsIcon className="w-2.5 h-2.5 text-slate-500 ml-0.5 shrink-0" />
         </button>
       </div>
 
@@ -236,9 +271,9 @@ export function CopilotPanel({
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Clean Input Area */}
-          <div className="p-2.5 border-t border-[#181a24] bg-[#0c0d14] shrink-0">
-            <div className="rounded-lg bg-[#12141e] border border-[#202538] focus-within:border-indigo-500/80 transition p-2">
+          {/* Clean Input Area with Model Selection Under Chat */}
+          <div className="p-2.5 border-t border-[#181a24] bg-[#0c0d14] shrink-0 pb-4">
+            <div className="rounded-lg bg-[#12141e] border border-[#202538] focus-within:border-indigo-500/80 transition p-2 space-y-2">
               <textarea
                 ref={textareaRef}
                 rows={2}
@@ -246,20 +281,44 @@ export function CopilotPanel({
                 onChange={(e) => setPromptInput(e.target.value)}
                 onKeyDown={handleKeyDown}
                 disabled={isAiThinking}
-                placeholder="Ask Copilot to edit (e.g. Cut silences, Zoom in 1.3x, Split)..."
+                placeholder="Ask Copilot to edit (Enter to send, Shift+Enter newline)..."
                 className="w-full bg-transparent text-xs text-slate-200 placeholder-slate-500 focus:outline-none resize-none leading-relaxed font-sans"
               />
 
-              <div className="flex items-center justify-between pt-1.5 border-t border-white/5">
-                <span className="text-[9px] font-mono text-slate-500">
-                  <span className="text-slate-400">Enter</span> to send • <span className="text-slate-400">Shift+Enter</span> newline
-                </span>
+              {/* Dynamic Model Selector Under Chat */}
+              <div className="flex items-center justify-between pt-1.5 border-t border-white/[0.06] gap-2">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <Cpu className="w-3 h-3 text-indigo-400 shrink-0" />
+                  <div className="relative flex-1 min-w-0">
+                    <select
+                      value={modelBadge.model}
+                      onChange={(e) => handleModelSelect(e.target.value)}
+                      className="w-full bg-[#161826] hover:bg-[#1a1e30] border border-[#22273c] hover:border-[#353d5c] rounded px-2 py-0.5 text-[10.5px] font-mono text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer truncate"
+                      title="Select active model discovered from connected API"
+                    >
+                      {availableModels.map((m) => (
+                        <option key={m} value={m} className="bg-[#12141e] text-slate-200">
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRefreshModels}
+                    disabled={isRefreshingModels}
+                    className="p-1 rounded hover:bg-white/[0.06] text-slate-400 hover:text-white transition cursor-pointer shrink-0"
+                    title="Refresh / Discover models from connected API"
+                  >
+                    <RefreshCw className={`w-2.5 h-2.5 ${isRefreshingModels ? "animate-spin text-indigo-400" : ""}`} />
+                  </button>
+                </div>
 
                 <button
                   type="button"
                   onClick={handleSend}
                   disabled={!promptInput.trim() || isAiThinking}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:bg-[#181a24] text-white disabled:text-slate-600 transition cursor-pointer disabled:cursor-not-allowed text-xs font-medium active:scale-95"
+                  className="flex items-center gap-1 px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:bg-[#181a24] text-white disabled:text-slate-600 transition cursor-pointer disabled:cursor-not-allowed text-xs font-medium active:scale-95 shrink-0"
                 >
                   <span>Send</span>
                   <Send className="w-2.5 h-2.5" />

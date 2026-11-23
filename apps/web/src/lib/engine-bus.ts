@@ -1,4 +1,4 @@
-import type { TimelineClip, ClipTransform, EngineCommand, BlendMode } from "@/types/editor";
+import type { TimelineClip, EngineCommand } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
 
 export interface ExecutionResult {
@@ -55,6 +55,7 @@ export function executeEngineCommand(
         return { success: false, message: "No clip targeted for transform", updatedClips: clips, executedCommands: [] };
       }
 
+      const transformUpdate = cmd.transform || {};
       const updatedClips = clips.map((clip) => {
         if (clip.id !== targetId) return clip;
         const currentTransform = clip.transform || defaultClipTransform();
@@ -62,24 +63,24 @@ export function executeEngineCommand(
           ...clip,
           transform: {
             ...currentTransform,
-            ...cmd.transform,
+            ...transformUpdate,
             position: {
               ...currentTransform.position,
-              ...(cmd.transform.position || {}),
+              ...(transformUpdate.position || {}),
             },
             scale: {
               ...currentTransform.scale,
-              ...(cmd.transform.scale || {}),
+              ...(transformUpdate.scale || {}),
             },
             mirror: {
               ...currentTransform.mirror,
-              ...(cmd.transform.mirror || {}),
+              ...(transformUpdate.mirror || {}),
             },
           },
         };
       });
 
-      executedCommands.push(`set_transform(clip="${targetId}", scale=[${cmd.transform.scale?.x ?? 1}, ${cmd.transform.scale?.y ?? 1}])`);
+      executedCommands.push(`set_transform(clip="${targetId}", scale=[${transformUpdate.scale?.x ?? 1}, ${transformUpdate.scale?.y ?? 1}])`);
       return { success: true, message: `Updated transform for clip ${targetId}`, updatedClips, executedCommands };
     }
 
@@ -120,14 +121,14 @@ export function executeEngineCommand(
           ...clip,
           transform: {
             ...currentTransform,
-            blendMode: cmd.blendMode,
+            blendMode: cmd.blendMode || "normal",
             opacity: cmd.opacity ?? currentTransform.opacity,
           },
         };
       });
 
-      executedCommands.push(`fuse_clip(clip="${targetId}", blendMode="${cmd.blendMode}", opacity=${cmd.opacity})`);
-      return { success: true, message: `Fused clip ${targetId} with ${cmd.blendMode}`, updatedClips, executedCommands };
+      executedCommands.push(`fuse_clip(clip="${targetId}", blendMode="${cmd.blendMode || "normal"}", opacity=${cmd.opacity})`);
+      return { success: true, message: `Fused clip ${targetId} with ${cmd.blendMode || "normal"}`, updatedClips, executedCommands };
     }
 
     case "APPLY_PIP": {
@@ -144,7 +145,8 @@ export function executeEngineCommand(
         "top-left": { x: -0.65, y: -0.65 },
       };
 
-      const pos = cornerCoords[cmd.corner] || cornerCoords["bottom-right"];
+      const cornerKey = cmd.corner || "bottom-right";
+      const pos = cornerCoords[cornerKey] || cornerCoords["bottom-right"];
       const pipScale = cmd.scale || 0.28;
 
       const updatedClips = clips.map((clip) => {
@@ -181,8 +183,8 @@ export function executeEngineCommand(
             ...currentTransform,
             keyframes: {
               scale: [
-                { time: 0, value: { x: cmd.startScale, y: cmd.startScale }, easing: "ease-in-out" },
-                { time: cmd.duration || clip.duration, value: { x: cmd.endScale, y: cmd.endScale }, easing: "ease-in-out" },
+                { time: 0, value: { x: cmd.startScale ?? 1, y: cmd.startScale ?? 1 }, easing: "ease-in-out" as const },
+                { time: cmd.duration || clip.duration, value: { x: cmd.endScale ?? 1.25, y: cmd.endScale ?? 1.25 }, easing: "ease-in-out" as const },
               ],
             },
           },
