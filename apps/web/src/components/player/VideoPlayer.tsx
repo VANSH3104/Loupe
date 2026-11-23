@@ -241,131 +241,158 @@ export function VideoPlayer({
 
           {/* MULTITRACK COMPOSITOR: Render active clips intersecting playhead */}
           {activeVisualClips.length > 0 ? (
-            activeVisualClips.map((clip, idx) => {
-              const isTop = idx === activeVisualClips.length - 1;
-              const isSelected = selectedClipId === clip.id;
-              const isOffline = (clip.url && failedUrls.has(clip.url)) || clip.offline;
+            (() => {
+              const topVideoClip = [...activeVisualClips].reverse().find((c) => c.url && c.type === "video");
 
-              if (isOffline) {
+              return activeVisualClips.map((clip, idx) => {
+                const isSelected = selectedClipId === clip.id;
+                const isOffline = (clip.url && failedUrls.has(clip.url)) || clip.offline;
+
+                if (isOffline) {
+                  return (
+                    <div
+                      key={clip.id}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute inset-0 bg-[#0d0f17] flex flex-col items-center justify-center p-6 text-center select-none border border-red-500/30 z-30"
+                    >
+                      <div className="w-14 h-14 rounded-2xl bg-red-950/50 border border-red-500/50 flex items-center justify-center text-red-400 mb-2.5 shadow-xl">
+                        <AlertTriangle className="w-7 h-7" />
+                      </div>
+                      <span className="text-sm font-bold text-red-400 tracking-wider uppercase font-mono">
+                        MEDIA OFFLINE
+                      </span>
+                      <span className="text-xs text-slate-300 mt-1 font-mono max-w-[280px] truncate">
+                        {clip.name}
+                      </span>
+                      <p className="text-[10px] text-slate-500 mt-0.5 max-w-xs">
+                        Session expired or file moved on disk. Relink single file or entire folder.
+                      </p>
+
+                      <div className="flex items-center gap-2 mt-3.5">
+                        <button
+                          type="button"
+                          onClick={() => relinkInputRef.current?.click()}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181a26] hover:bg-[#232738] text-slate-300 font-semibold text-xs border border-white/10 transition cursor-pointer active:scale-95"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Relink File</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => folderRelinkInputRef.current?.click()}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/30 transition cursor-pointer active:scale-95"
+                        >
+                          <FolderSearch className="w-3.5 h-3.5" />
+                          <span>Relink Folder...</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const isImg =
+                  clip.type === "image" ||
+                  Boolean(clip.url && (clip.url.endsWith(".jpg") || clip.url.endsWith(".png") || clip.url.endsWith(".webp") || clip.url.endsWith(".svg") || clip.url.includes("data:image")));
+
+                const clipT = clip.transform || defaultClipTransform();
+                
+                // Effective transform: combine clip.transform with any inspector overrides
+                const posX = clipT.position.x * 50 + (isSelected ? transform.positionX : 0);
+                const posY = clipT.position.y * 50 + (isSelected ? transform.positionY : 0);
+                let effScaleX = clipT.scale.x * (clipT.mirror?.horizontal ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
+                let effScaleY = clipT.scale.y * (clipT.mirror?.vertical ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
+                const effRot = clipT.rotation + (isSelected ? transform.rotation : 0);
+                const effOpacity = (clipT.opacity ?? 1) * (isSelected && transform.opacity !== undefined ? transform.opacity : 1);
+
+                // Dynamic keyframe interpolation for animated zooms/pacing
+                if (clipT.keyframes?.scale && clipT.keyframes.scale.length >= 2) {
+                  const elapsed = Math.max(0, currentTime - clip.start);
+                  const progress = Math.min(1, Math.max(0, elapsed / (clip.duration || 1)));
+                  const startVal = clipT.keyframes.scale[0].value;
+                  const endVal = clipT.keyframes.scale[1].value;
+                  const curX = startVal.x + (endVal.x - startVal.x) * progress;
+                  const curY = startVal.y + (endVal.y - startVal.y) * progress;
+                  effScaleX = curX * (clipT.mirror?.horizontal ? -1 : 1) * videoScale;
+                  effScaleY = curY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
+                }
+
+                const visualStyle: React.CSSProperties = {
+                  transform: `translate(${posX}%, ${posY}%) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
+                  opacity: effOpacity,
+                  mixBlendMode: clipT.blendMode && clipT.blendMode !== "normal" ? clipT.blendMode : undefined,
+                  zIndex: 10 + idx,
+                };
+
+                if (isImg && clip.url) {
+                  return (
+                    <img
+                      key={clip.id}
+                      src={clip.url}
+                      alt={clip.name}
+                      onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
+                      style={visualStyle}
+                      className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
+                    />
+                  );
+                }
+
+                if (clip.url && clip.type === "video") {
+                  return (
+                    <video
+                      key={clip.id}
+                      ref={clip.id === topVideoClip?.id ? videoRef : undefined}
+                      src={clip.url}
+                      playsInline
+                      muted={isMuted}
+                      onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
+                      style={visualStyle}
+                      className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
+                    />
+                  );
+                }
+
+                // AI Region / Scoped Adjustment Layer Overlay (Non-blocking, translucent)
+                const isRegion = clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url);
+                if (isRegion) {
+                  return (
+                    <div
+                      key={clip.id}
+                      className={`absolute inset-0 pointer-events-none transition-all ${
+                        isSelected
+                          ? "border-2 border-indigo-400/80 bg-indigo-500/[0.04]"
+                          : "border border-indigo-400/30"
+                      }`}
+                      style={{ zIndex: 30 + idx }}
+                    >
+                      <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono text-indigo-300 flex items-center gap-1.5 shadow-sm">
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
+                        <span className="font-semibold">{clip.name}</span>
+                        <span className="text-slate-400 font-sans">
+                          [{clip.start.toFixed(1)}s - {(clip.start + clip.duration).toFixed(1)}s]
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
+
+                // Fallback Scene Block
                 return (
                   <div
                     key={clip.id}
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute inset-0 bg-[#0d0f17] flex flex-col items-center justify-center p-6 text-center select-none border border-red-500/30 z-30"
+                    style={{ zIndex: 10 + idx }}
+                    className="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-[#101322]/80 border border-white/10 text-slate-300 p-6 select-none"
                   >
-                    <div className="w-14 h-14 rounded-2xl bg-red-950/50 border border-red-500/50 flex items-center justify-center text-red-400 mb-2.5 shadow-xl">
-                      <AlertTriangle className="w-7 h-7" />
+                    <div className="w-12 h-12 rounded-xl bg-indigo-950/60 border border-indigo-500/40 flex items-center justify-center text-indigo-400 mb-2 shadow-lg">
+                      <Grid className="w-6 h-6" />
                     </div>
-                    <span className="text-sm font-bold text-red-400 tracking-wider uppercase font-mono">
-                      MEDIA OFFLINE
+                    <span className="text-sm font-semibold tracking-wide text-white">{clip.name}</span>
+                    <span className="text-[10px] font-mono text-indigo-400 mt-1 uppercase">
+                      TRACK {clip.trackId?.toUpperCase() || "V1"} • ACTIVE SCENE
                     </span>
-                    <span className="text-xs text-slate-300 mt-1 font-mono max-w-[280px] truncate">
-                      {clip.name}
-                    </span>
-                    <p className="text-[10px] text-slate-500 mt-0.5 max-w-xs">
-                      Session expired or file moved on disk. Relink single file or entire folder.
-                    </p>
-
-                    <div className="flex items-center gap-2 mt-3.5">
-                      <button
-                        type="button"
-                        onClick={() => relinkInputRef.current?.click()}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181a26] hover:bg-[#232738] text-slate-300 font-semibold text-xs border border-white/10 transition cursor-pointer active:scale-95"
-                      >
-                        <Link2 className="w-3.5 h-3.5" />
-                        <span>Relink File</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => folderRelinkInputRef.current?.click()}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/30 transition cursor-pointer active:scale-95"
-                      >
-                        <FolderSearch className="w-3.5 h-3.5" />
-                        <span>Relink Folder...</span>
-                      </button>
-                    </div>
                   </div>
                 );
-              }
-
-              const isImg =
-                clip.type === "image" ||
-                Boolean(clip.url && (clip.url.endsWith(".jpg") || clip.url.endsWith(".png") || clip.url.endsWith(".webp") || clip.url.endsWith(".svg") || clip.url.includes("data:image")));
-
-              const clipT = clip.transform || defaultClipTransform();
-              
-              // Effective transform: combine clip.transform with any inspector overrides
-              const posX = clipT.position.x * 50 + (isSelected ? transform.positionX : 0);
-              const posY = clipT.position.y * 50 + (isSelected ? transform.positionY : 0);
-              let effScaleX = clipT.scale.x * (clipT.mirror?.horizontal ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
-              let effScaleY = clipT.scale.y * (clipT.mirror?.vertical ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
-              const effRot = clipT.rotation + (isSelected ? transform.rotation : 0);
-              const effOpacity = (clipT.opacity ?? 1) * (isSelected && transform.opacity !== undefined ? transform.opacity : 1);
-
-              // Dynamic keyframe interpolation for animated zooms/pacing
-              if (clipT.keyframes?.scale && clipT.keyframes.scale.length >= 2) {
-                const elapsed = Math.max(0, currentTime - clip.start);
-                const progress = Math.min(1, Math.max(0, elapsed / (clip.duration || 1)));
-                const startVal = clipT.keyframes.scale[0].value;
-                const endVal = clipT.keyframes.scale[1].value;
-                const curX = startVal.x + (endVal.x - startVal.x) * progress;
-                const curY = startVal.y + (endVal.y - startVal.y) * progress;
-                effScaleX = curX * (clipT.mirror?.horizontal ? -1 : 1) * videoScale;
-                effScaleY = curY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
-              }
-
-              const visualStyle: React.CSSProperties = {
-                transform: `translate(${posX}%, ${posY}%) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
-                opacity: effOpacity,
-                mixBlendMode: clipT.blendMode && clipT.blendMode !== "normal" ? clipT.blendMode : undefined,
-                zIndex: 10 + idx,
-              };
-
-              if (isImg && clip.url) {
-                return (
-                  <img
-                    key={clip.id}
-                    src={clip.url}
-                    alt={clip.name}
-                    onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
-                    style={visualStyle}
-                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
-                  />
-                );
-              }
-
-              if (clip.url && clip.type === "video") {
-                return (
-                  <video
-                    key={clip.id}
-                    ref={isTop ? videoRef : undefined}
-                    src={clip.url}
-                    playsInline
-                    muted={isMuted}
-                    onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
-                    style={visualStyle}
-                    className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
-                  />
-                );
-              }
-
-              // Visual placeholder block (e.g. Scene Block 1, Scene Block 2)
-              return (
-                <div
-                  key={clip.id}
-                  style={{ zIndex: 10 + idx }}
-                  className="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#101322] to-[#0c0d16] border border-white/10 text-slate-300 p-6 select-none"
-                >
-                  <div className="w-12 h-12 rounded-xl bg-indigo-950/60 border border-indigo-500/40 flex items-center justify-center text-indigo-400 mb-2 shadow-lg">
-                    <Grid className="w-6 h-6" />
-                  </div>
-                  <span className="text-sm font-semibold tracking-wide text-white">{clip.name}</span>
-                  <span className="text-[10px] font-mono text-indigo-400 mt-1 uppercase">
-                    TRACK {clip.trackId?.toUpperCase() || "V1"} • ACTIVE SCENE
-                  </span>
-                </div>
-              );
-            })
+              });
+            })()
           ) : videoUrl && clips.length === 0 ? (
             /* Fallback single media preview when timeline has 0 clips */
             mediaType === "image" ? (

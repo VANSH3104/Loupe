@@ -27,8 +27,13 @@ export function parseUserPromptToCommands(
     ? { start: parseFloat(rangeMatch[1]), end: parseFloat(rangeMatch[2]) }
     : null;
 
-  // Range-specific actions from AI Region Box
+  // Range-specific actions from Scoped Region Box
   if (explicitRange) {
+    const isRegionClip = (c: TimelineClip) => c.name?.toLowerCase().includes("region") || (c.trackId === "v2" && !c.url);
+    const targetVisual = clips.find(
+      (c) => !isRegionClip(c) && c.type !== "audio" && c.start <= explicitRange.start && c.start + c.duration >= explicitRange.end
+    ) || clips.find((c) => !isRegionClip(c) && c.type !== "audio") || selected;
+
     if (lower.includes("cut") || lower.includes("delete") || lower.includes("silence") || lower.includes("pause")) {
       commands.push({
         type: "RIPPLE_DELETE",
@@ -36,27 +41,52 @@ export function parseUserPromptToCommands(
       });
       return {
         commands,
-        summary: `Ripple-deleted defined AI box range (${explicitRange.start.toFixed(1)}s to ${explicitRange.end.toFixed(1)}s)`,
+        summary: `Ripple-deleted defined region (${explicitRange.start.toFixed(1)}s to ${explicitRange.end.toFixed(1)}s)`,
       };
     }
 
     if (lower.includes("zoom") || lower.includes("punch")) {
-      // Find the visual clip that intersects this range
-      const intersectingClip = clips.find(
-        (c) => c.trackId !== "ai1" && c.type !== "audio" && c.start <= explicitRange.start && c.start + c.duration >= explicitRange.end
-      ) || selected;
-
-      if (intersectingClip) {
+      if (targetVisual) {
         commands.push({
           type: "CLIP_TRANSFORM",
-          clipId: intersectingClip.id,
+          clipId: targetVisual.id,
           transform: {
             scale: { x: 1.35, y: 1.35 },
           },
         });
         return {
           commands,
-          summary: `Zoomed in visual clip "${intersectingClip.name}" inside AI box (${explicitRange.start.toFixed(1)}s - ${explicitRange.end.toFixed(1)}s)`,
+          summary: `Zoomed in visual clip "${targetVisual.name}" inside region (${explicitRange.start.toFixed(1)}s - ${explicitRange.end.toFixed(1)}s)`,
+        };
+      }
+    }
+
+    if (lower.includes("mirror") || lower.includes("flip")) {
+      if (targetVisual) {
+        commands.push({
+          type: "CLIP_MIRROR",
+          clipId: targetVisual.id,
+          horizontal: true,
+          vertical: false,
+        });
+        return {
+          commands,
+          summary: `Mirrored visual clip "${targetVisual.name}" in region (${explicitRange.start.toFixed(1)}s - ${explicitRange.end.toFixed(1)}s)`,
+        };
+      }
+    }
+
+    if (lower.includes("pip") || lower.includes("picture in picture") || lower.includes("corner")) {
+      if (targetVisual) {
+        commands.push({
+          type: "APPLY_PIP",
+          clipId: targetVisual.id,
+          corner: "top-right",
+          scale: 0.28,
+        });
+        return {
+          commands,
+          summary: `Applied Picture-in-Picture to "${targetVisual.name}" in region (${explicitRange.start.toFixed(1)}s - ${explicitRange.end.toFixed(1)}s)`,
         };
       }
     }

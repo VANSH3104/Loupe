@@ -13,6 +13,9 @@ import {
   Loader2,
   Cpu,
   RefreshCw,
+  Scissors,
+  ZoomIn,
+  Maximize2,
 } from "lucide-react";
 import type { ChatMessage, TimelineClip } from "@/types/editor";
 import {
@@ -124,6 +127,11 @@ export function CopilotPanel({
       .toString()
       .padStart(2, "0")}`;
   };
+
+  const isSelectedRegion = Boolean(
+    selectedClip &&
+    (selectedClip.name?.toLowerCase().includes("region") || (selectedClip.trackId === "v2" && !selectedClip.url))
+  );
 
   return (
     <aside className="w-full h-full bg-[#0a0b10] border-l border-[#191b26] flex flex-col select-none text-slate-300 overflow-hidden font-sans">
@@ -272,7 +280,56 @@ export function CopilotPanel({
           </div>
 
           {/* Clean Input Area with Model Selection Under Chat */}
-          <div className="p-2.5 border-t border-[#181a24] bg-[#0c0d14] shrink-0 pb-4">
+          <div className="p-2.5 border-t border-[#181a24] bg-[#0c0d14] shrink-0 pb-4 space-y-2">
+            {/* If a Region is selected, show scoped helper banner & quick test pills */}
+            {isSelectedRegion && selectedClip && (
+              <div className="p-2 rounded-lg bg-indigo-950/40 border border-indigo-500/30 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-indigo-200 flex items-center gap-1.5">
+                    <SlidersHorizontal className="w-3 h-3 text-indigo-400" />
+                    <span>{selectedClip.name} Active ({selectedClip.start.toFixed(1)}s - {(selectedClip.start + selectedClip.duration).toFixed(1)}s)</span>
+                  </span>
+                  <span className="font-mono text-[9px] text-indigo-300 bg-indigo-900/60 px-1.5 py-0.5 rounded">
+                    Scoped AI Directive
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+                  <button
+                    type="button"
+                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: cut silences and pauses`)}
+                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
+                  >
+                    <Scissors className="w-2.5 h-2.5 text-amber-400" />
+                    <span>Cut silences</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: zoom in 1.35x`)}
+                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
+                  >
+                    <ZoomIn className="w-2.5 h-2.5 text-indigo-400" />
+                    <span>Zoom 1.35x</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: apply picture in picture top-right`)}
+                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
+                  >
+                    <Maximize2 className="w-2.5 h-2.5 text-emerald-400" />
+                    <span>PiP Corner</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: mirror video horizontally`)}
+                    className="px-2 py-1 rounded bg-[#161a29] hover:bg-[#20273d] border border-indigo-500/30 text-[10px] text-slate-200 hover:text-white transition whitespace-nowrap cursor-pointer flex items-center gap-1"
+                  >
+                    <FlipHorizontal className="w-2.5 h-2.5 text-purple-400" />
+                    <span>Mirror</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="rounded-lg bg-[#12141e] border border-[#202538] focus-within:border-indigo-500/80 transition p-2 space-y-2">
               <textarea
                 ref={textareaRef}
@@ -281,7 +338,11 @@ export function CopilotPanel({
                 onChange={(e) => setPromptInput(e.target.value)}
                 onKeyDown={handleKeyDown}
                 disabled={isAiThinking}
-                placeholder="Ask Copilot to edit (Enter to send, Shift+Enter newline)..."
+                placeholder={
+                  isSelectedRegion
+                    ? `Ask Copilot what to do in ${selectedClip?.name} (Enter to send)...`
+                    : "Ask Copilot to edit (Enter to send, Shift+Enter newline)..."
+                }
                 className="w-full bg-transparent text-xs text-slate-200 placeholder-slate-500 focus:outline-none resize-none leading-relaxed font-sans"
               />
 
@@ -333,86 +394,185 @@ export function CopilotPanel({
       {activeTab === "inspector" && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3 bg-[#08090e]">
           {selectedClip ? (
-            <>
-              {/* Clip Metadata Block */}
-              <div className="p-2.5 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white truncate max-w-[180px]">
-                    {selectedClip.name}
-                  </span>
-                  <span className="text-[9px] font-mono bg-white/5 px-2 py-0.5 rounded text-slate-400 uppercase">
-                    {selectedClip.trackId?.toUpperCase() || "V1"}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5 text-xs font-mono pt-1">
-                  <div className="p-1.5 rounded bg-black/40 border border-white/5">
-                    <span className="text-[8.5px] text-slate-500 block uppercase">In</span>
-                    <span className="text-slate-200">{formatSMPTE(selectedClip.start)}</span>
-                  </div>
-                  <div className="p-1.5 rounded bg-black/40 border border-white/5">
-                    <span className="text-[8.5px] text-slate-500 block uppercase">Dur</span>
-                    <span className="text-slate-200">{selectedClip.duration.toFixed(2)}s</span>
-                  </div>
-                  <div className="p-1.5 rounded bg-black/40 border border-white/5">
-                    <span className="text-[8.5px] text-slate-500 block uppercase">Out</span>
-                    <span className="text-slate-200">{formatSMPTE(selectedClip.start + selectedClip.duration)}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Transform Scale */}
-              {selectedClip.trackId !== "a1" && selectedClip.trackId !== "a2" && (
-                <div className="p-2.5 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-300">Scale / Zoom</span>
-                    <span className="font-mono text-slate-400 text-[10px]">
-                      {selectedClip.transform?.scale?.x ? `${selectedClip.transform.scale.x}x` : "1.0x"}
+            isSelectedRegion ? (
+              /* DEDICATED AI SCOPED REGION INSPECTOR */
+              <div className="space-y-3">
+                {/* Region Metadata Block */}
+                <div className="p-3 rounded-lg bg-[#11131c] border border-indigo-500/30 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>{selectedClip.name}</span>
+                    </span>
+                    <span className="text-[9px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded uppercase">
+                      AI Region
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1">
-                    {[1.0, 1.25, 1.5, 2.0].map((scale) => (
-                      <button
-                        key={scale}
-                        onClick={() => onUpdateClipZoom?.(scale)}
-                        className="py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 font-mono transition cursor-pointer"
-                      >
-                        {scale}x
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-3 gap-1.5 text-xs font-mono pt-1">
+                    <div className="p-1.5 rounded bg-black/40 border border-white/5">
+                      <span className="text-[8.5px] text-slate-500 block uppercase">Start</span>
+                      <span className="text-slate-200">{formatSMPTE(selectedClip.start)}</span>
+                    </div>
+                    <div className="p-1.5 rounded bg-black/40 border border-white/5">
+                      <span className="text-[8.5px] text-slate-500 block uppercase">Duration</span>
+                      <span className="text-slate-200">{selectedClip.duration.toFixed(2)}s</span>
+                    </div>
+                    <div className="p-1.5 rounded bg-black/40 border border-white/5">
+                      <span className="text-[8.5px] text-slate-500 block uppercase">End</span>
+                      <span className="text-slate-200">{formatSMPTE(selectedClip.start + selectedClip.duration)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Direct Action Testing Buttons */}
+                <div className="p-3 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2.5">
+                  <div>
+                    <span className="text-xs font-semibold text-slate-200 block">
+                      Region AI Actions
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      Apply any action specifically to the video inside this region:
+                    </span>
                   </div>
 
-                  {/* Orientation Flips */}
-                  <div className="pt-2 border-t border-white/5 flex items-center gap-2">
+                  <div className="space-y-1.5 pt-1">
                     <button
-                      onClick={() =>
-                        onUpdateClipMirror?.(
-                          !selectedClip.transform?.mirror?.horizontal,
-                          selectedClip.transform?.mirror?.vertical || false
-                        )
-                      }
-                      className="flex-1 flex items-center justify-center gap-1.5 py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
+                      type="button"
+                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: cut silences and pauses`)}
+                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
                     >
-                      <FlipHorizontal className="w-3 h-3 text-slate-400" />
-                      <span>Flip H</span>
+                      <div className="flex items-center gap-2">
+                        <Scissors className="w-3.5 h-3.5 text-amber-400" />
+                        <span className="font-medium">Ripple Cut / Delete Silences</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-500">Auto Cut</span>
                     </button>
+
                     <button
-                      onClick={() =>
-                        onUpdateClipMirror?.(
-                          selectedClip.transform?.mirror?.horizontal || false,
-                          !selectedClip.transform?.mirror?.vertical
-                        )
-                      }
-                      className="flex-1 flex items-center justify-center gap-1.5 py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
+                      type="button"
+                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: zoom in 1.35x`)}
+                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
                     >
-                      <FlipVertical className="w-3 h-3 text-slate-400" />
-                      <span>Flip V</span>
+                      <div className="flex items-center gap-2">
+                        <ZoomIn className="w-3.5 h-3.5 text-indigo-400" />
+                        <span className="font-medium">Zoom In (Punch-in 1.35x)</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-500">Focus</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: apply picture in picture top-right`)}
+                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Maximize2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="font-medium">Picture-in-Picture (PiP)</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-500">Corner</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSendMessage(`range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: mirror video horizontally`)}
+                      className="w-full flex items-center justify-between p-2 rounded bg-[#181a28] hover:bg-[#202538] border border-white/5 text-xs text-slate-200 transition cursor-pointer active:scale-98"
+                    >
+                      <div className="flex items-center gap-2">
+                        <FlipHorizontal className="w-3.5 h-3.5 text-purple-400" />
+                        <span className="font-medium">Mirror / Flip Video</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-500">Horizontal</span>
                     </button>
                   </div>
                 </div>
-              )}
-            </>
+
+                <div className="p-3 rounded-lg bg-[#0e1017] border border-white/5 text-[11px] text-slate-400 leading-relaxed">
+                  💡 <span className="text-slate-200 font-medium">How it works:</span> Drag the left or right edges of <span className="text-indigo-300 font-mono">{selectedClip.name}</span> on the timeline to resize it over any speech or scene. Then click any button above or type what you want in Chat!
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Clip Metadata Block */}
+                <div className="p-2.5 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white truncate max-w-[180px]">
+                      {selectedClip.name}
+                    </span>
+                    <span className="text-[9px] font-mono bg-white/5 px-2 py-0.5 rounded text-slate-400 uppercase">
+                      {selectedClip.trackId?.toUpperCase() || "V1"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 text-xs font-mono pt-1">
+                    <div className="p-1.5 rounded bg-black/40 border border-white/5">
+                      <span className="text-[8.5px] text-slate-500 block uppercase">In</span>
+                      <span className="text-slate-200">{formatSMPTE(selectedClip.start)}</span>
+                    </div>
+                    <div className="p-1.5 rounded bg-black/40 border border-white/5">
+                      <span className="text-[8.5px] text-slate-500 block uppercase">Dur</span>
+                      <span className="text-slate-200">{selectedClip.duration.toFixed(2)}s</span>
+                    </div>
+                    <div className="p-1.5 rounded bg-black/40 border border-white/5">
+                      <span className="text-[8.5px] text-slate-500 block uppercase">Out</span>
+                      <span className="text-slate-200">{formatSMPTE(selectedClip.start + selectedClip.duration)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Transform Scale */}
+                {selectedClip.trackId !== "a1" && selectedClip.trackId !== "a2" && (
+                  <div className="p-2.5 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-300">Scale / Zoom</span>
+                      <span className="font-mono text-slate-400 text-[10px]">
+                        {selectedClip.transform?.scale?.x ? `${selectedClip.transform.scale.x}x` : "1.0x"}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1">
+                      {[1.0, 1.25, 1.5, 2.0].map((scale) => (
+                        <button
+                          key={scale}
+                          onClick={() => onUpdateClipZoom?.(scale)}
+                          className="py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 font-mono transition cursor-pointer"
+                        >
+                          {scale}x
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Orientation Flips */}
+                    <div className="pt-2 border-t border-white/5 flex items-center gap-2">
+                      <button
+                        onClick={() =>
+                          onUpdateClipMirror?.(
+                            !selectedClip.transform?.mirror?.horizontal,
+                            selectedClip.transform?.mirror?.vertical || false
+                          )
+                        }
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
+                      >
+                        <FlipHorizontal className="w-3 h-3 text-slate-400" />
+                        <span>Flip H</span>
+                      </button>
+                      <button
+                        onClick={() =>
+                          onUpdateClipMirror?.(
+                            selectedClip.transform?.mirror?.horizontal || false,
+                            !selectedClip.transform?.mirror?.vertical
+                          )
+                        }
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
+                      >
+                        <FlipVertical className="w-3 h-3 text-slate-400" />
+                        <span>Flip V</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500 space-y-2">
               <SlidersHorizontal className="w-7 h-7 text-slate-600" />

@@ -1147,6 +1147,12 @@ function StudioEditorPage() {
     if (!text.trim() || isAiThinking) return;
     recordHistory("Copilot: " + text);
 
+    // If a Region is selected, automatically scope the prompt to its exact time range!
+    const isRegion = selectedClip && (selectedClip.name.toLowerCase().includes("region") || (selectedClip.trackId === "v2" && !selectedClip.url));
+    const queryPrompt = isRegion && !text.toLowerCase().includes("range")
+      ? `range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: ${text}`
+      : text;
+
     // Immediately post user prompt
     const userMsgId = `u_${Date.now()}`;
     setChatMessages((prev) => [
@@ -1163,7 +1169,7 @@ function StudioEditorPage() {
 
     try {
       const response = await executeAiEditorPrompt({
-        prompt: text,
+        prompt: queryPrompt,
         clips,
         currentTime,
         selectedClipId,
