@@ -14,6 +14,8 @@ import { inspectMediaFile } from "@/lib/media-inspector";
 import { getActiveProject, saveProject, type StudioProject } from "@/lib/project-store";
 import { executeEngineCommand } from "@/lib/engine-bus";
 import { parseUserPromptToCommands } from "@/lib/ai-intent";
+import { executeAiEditorPrompt } from "@/lib/ai-service";
+import { defaultClipTransform } from "@/types/editor";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
@@ -26,6 +28,7 @@ function StudioEditorPage() {
   const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false);
   const [isRightCollapsed, setIsRightCollapsed] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isAiThinking, setIsAiThinking] = useState(false);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -1104,18 +1107,18 @@ function StudioEditorPage() {
   };
 
   const handleAddAIRegion = (prompt?: unknown) => {
-    recordHistory("Add AI Region Box");
-    const aiClips = clips.filter((c) => c.trackId === "ai1");
-    const boxNum = aiClips.length + 1;
-    const nameStr = typeof prompt === "string" && prompt.trim() ? prompt : `AI Action Box ${boxNum}`;
+    recordHistory("Add Scoped Region");
+    const regionClips = clips.filter((c) => c.name.toLowerCase().includes("region"));
+    const boxNum = regionClips.length + 1;
+    const nameStr = typeof prompt === "string" && prompt.trim() ? prompt : `Region ${boxNum}`;
 
     const newClip: TimelineClip = {
-      id: `ai_box_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: `region_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       name: nameStr,
       start: Number(currentTime.toFixed(2)),
       duration: 3.5,
-      trackId: "ai1",
-      color: "#a855f7",
+      trackId: "v2",
+      color: "#334155",
       type: "video",
     };
 
@@ -1123,56 +1126,93 @@ function StudioEditorPage() {
     setSelectedClipId(newClip.id);
   };
 
-  const handleSendPrompt = (text: string) => {
-    recordHistory("AI Edit: " + text);
-    const lower = text.toLowerCase();
-    const executedCommands: string[] = [];
+  const handleUpdateClipMirror = (horizontal: boolean, vertical: boolean) => {
+    if (!selectedClipId) return;
+    recordHistory("Mirror Clip");
+    setClips((prev) =>
+      prev.map((c) => {
+        if (c.id !== selectedClipId) return c;
+        const currentTransform = c.transform || defaultClipTransform();
+        return {
+          ...c,
+          transform: {
+            ...currentTransform,
+            mirror: { horizontal, vertical },
+          },
+        };
+      })
+    );
+  };
 
-    // 1. Aspect ratio handling
-    if (lower.includes("9:16") || lower.includes("vertical") || lower.includes("reel") || lower.includes("tiktok") || lower.includes("shorts")) {
-      setAspectRatio("9:16");
-      executedCommands.push("set_aspect_ratio({ aspectRatio: '9:16' })");
-    } else if (lower.includes("16:9") || lower.includes("horizontal") || lower.includes("youtube")) {
-      setAspectRatio("16:9");
-      executedCommands.push("set_aspect_ratio({ aspectRatio: '16:9' })");
-    } else if (lower.includes("1:1") || lower.includes("square") || lower.includes("post")) {
-      setAspectRatio("1:1");
-      executedCommands.push("set_aspect_ratio({ aspectRatio: '1:1' })");
-    }
+  const handleSendPrompt = async (text: string) => {
+    if (!text.trim() || isAiThinking) return;
+    recordHistory("Copilot: " + text);
 
-    // 2. Parse natural language intent into strongly typed EngineCommands
-    const { commands, summary } = parseUserPromptToCommands(text, clips, currentTime, selectedClipId);
-    let workingClips = [...clips];
-
-    if (commands.length > 0) {
-      for (const cmd of commands) {
-        const res = executeEngineCommand(cmd, workingClips, currentTime, selectedClipId);
-        if (res.success) {
-          workingClips = res.updatedClips;
-          executedCommands.push(...res.executedCommands);
-        }
-      }
-      setClips(workingClips);
-    } else if (executedCommands.length === 0) {
-      executedCommands.push(`Parsed intent: "${text}"`, "Applied sequence optimization");
-    }
-
+    // Immediately post user prompt
+    const userMsgId = `u_${Date.now()}`;
     setChatMessages((prev) => [
       ...prev,
       {
-        id: `u_${Date.now()}`,
+        id: userMsgId,
         role: "user",
         text,
         timestamp: "Now",
       },
-      {
-        id: `a_${Date.now()}`,
-        role: "assistant",
-        text: summary || `Operation applied: "${text}".`,
-        commands: executedCommands,
-        timestamp: "Now",
-      },
     ]);
+
+    setIsAiThinking(true);
+
+    try {
+      const response = await executeAiEditorPrompt({
+        prompt: text,
+        clips,
+        currentTime,
+        selectedClipId,
+      });
+
+      // 1. Aspect ratio handling
+      if (response.aspectRatio) {
+        setAspectRatio(response.aspectRatio as AspectRatio);
+      }
+
+      // 2. Execute commands atomically
+      const executedCmdStrings: string[] = [];
+      let workingClips = [...clips];
+
+      if (response.commands && response.commands.length > 0) {
+        for (const cmd of response.commands) {
+          const res = executeEngineCommand(cmd, workingClips, currentTime, selectedClipId);
+          if (res.success) {
+            workingClips = res.updatedClips;
+            executedCmdStrings.push(...res.executedCommands);
+          }
+        }
+        setClips(workingClips);
+      }
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `a_${Date.now()}`,
+          role: "assistant",
+          text: response.explanation,
+          commands: executedCmdStrings.length > 0 ? executedCmdStrings : undefined,
+          timestamp: "Now",
+        },
+      ]);
+    } catch (err: any) {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `a_${Date.now()}`,
+          role: "assistant",
+          text: `Error processing request: ${err.message || "Unknown error"}`,
+          timestamp: "Now",
+        },
+      ]);
+    } finally {
+      setIsAiThinking(false);
+    }
   };
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
@@ -1260,7 +1300,10 @@ function StudioEditorPage() {
             onSendMessage={handleSendPrompt}
             selectedClip={selectedClip}
             onUpdateClipZoom={(s) => setVideoScale(s)}
+            onUpdateClipMirror={handleUpdateClipMirror}
             onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
+            isAiThinking={isAiThinking}
+            onOpenSettings={() => setActiveSidebarTab("settings")}
           />
         }
         timeline={

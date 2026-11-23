@@ -17,8 +17,7 @@ import {
   Film,
   Copy,
   ArrowLeftToLine,
-  Sparkles,
-  Wand2,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { TimelineClip } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
@@ -81,11 +80,12 @@ export function Timeline({
   const [activeDragClipId, setActiveDragClipId] = useState<string | null>(null);
   const [hoverDropTrackId, setHoverDropTrackId] = useState<string | null>(null);
 
-  // Dedicated AI Track (AI1) + Clean V1 and A1
+  // Standard NLE Tracks: V2, V1, A1, A2
   const [tracks, setTracks] = useState<TimelineTrack[]>([
-    { id: "ai1", name: "AI 1", type: "video" },
+    { id: "v2", name: "V2", type: "video" },
     { id: "v1", name: "V1", type: "video" },
     { id: "a1", name: "A1", type: "audio" },
+    { id: "a2", name: "A2", type: "audio" },
   ]);
 
   const tracksScrollRef = useRef<HTMLDivElement | null>(null);
@@ -350,16 +350,16 @@ export function Timeline({
 
           <div className="h-3.5 w-px bg-white/10" />
 
-          {/* AI Region Box Button */}
+          {/* Scoped Region Button */}
           {onAddAIRegion && (
             <button
               type="button"
               onClick={() => onAddAIRegion?.()}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-gradient-to-r from-purple-900/60 to-indigo-900/60 hover:from-purple-800/80 hover:to-indigo-800/80 border border-purple-500/50 text-purple-200 hover:text-white transition cursor-pointer font-medium text-[11px] shadow-sm shadow-purple-500/20 active:scale-95"
-              title="Add AI Region Box at Playhead: resize and tell AI what to do in this area"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#161824] hover:bg-[#1f2233] border border-[#25283d] text-slate-300 hover:text-white transition cursor-pointer font-medium text-[11px]"
+              title="Add Scoped Adjustment Region at Playhead"
             >
-              <Sparkles className="w-3 h-3 text-purple-300" />
-              <span>+ AI Box</span>
+              <SlidersHorizontal className="w-3 h-3 text-slate-400" />
+              <span>+ Region</span>
             </button>
           )}
 
@@ -447,43 +447,37 @@ export function Timeline({
           {/* Render Each Track Header in Stack */}
           {tracks.map((track) => {
             const isVideo = track.type === "video";
-            const isAITrack = track.id === "ai1";
             const height = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
 
             return (
               <div
                 key={track.id}
                 style={{ height: `${height}px` }}
-                className={`border-b border-[#181a24] px-2 py-1.5 flex flex-col justify-between transition select-none ${
-                  isAITrack ? "bg-[#140f24] hover:bg-[#1a1430]" : "bg-[#0e1017] hover:bg-[#12141e]"
-                }`}
+                className="border-b border-[#181a24] px-2 py-1.5 flex flex-col justify-between transition select-none bg-[#0e1017] hover:bg-[#12141e]"
               >
                 {/* Track ID badge + Name */}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 truncate">
                     <span
                       className={`px-1 rounded text-[9px] font-mono font-bold flex items-center gap-0.5 ${
-                        isAITrack
-                          ? "bg-purple-600/30 text-purple-300 border border-purple-500/40"
-                          : isVideo
+                        isVideo
                           ? "bg-indigo-600/30 text-indigo-300 border border-indigo-500/30"
                           : "bg-emerald-600/30 text-emerald-300 border border-emerald-500/30"
                       }`}
                     >
-                      {isAITrack && <Sparkles className="w-2.5 h-2.5 text-purple-400" />}
                       {track.id.toUpperCase()}
                     </span>
                     <span className="text-[11px] font-medium text-slate-200 truncate">
-                      {isAITrack ? "AI Directives" : track.name}
+                      {track.name}
                     </span>
                   </div>
 
                   {/* Action buttons (Add Block & Delete Track) */}
                   <div className="flex items-center gap-1">
                     <button
-                      onClick={() => (isAITrack ? onAddAIRegion?.() : onAddBlock?.(isVideo ? "visual" : "audio", track.id))}
+                      onClick={() => onAddBlock?.(isVideo ? "visual" : "audio", track.id)}
                       className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
-                      title={isAITrack ? "Add AI Region Box" : `Add block to ${track.name}`}
+                      title={`Add block to ${track.name}`}
                     >
                       <Plus className="w-3 h-3" />
                     </button>
@@ -686,7 +680,7 @@ export function Timeline({
                     const clipLeft = clip.start * pixelsPerSecond;
                     const clipWidth = Math.max(30, clip.duration * pixelsPerSecond);
                     const isDragging = activeDragClipId === clip.id;
-                    const isAIClip = track.id === "ai1" || clip.trackId === "ai1";
+                    const isRegion = clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url);
 
                     return (
                       <div
@@ -697,49 +691,47 @@ export function Timeline({
                           width: `${clipWidth}px`,
                           height: `${laneHeight - 8}px`,
                         }}
-                        className={`absolute rounded-lg overflow-hidden border cursor-grab active:cursor-grabbing transition-all duration-150 flex items-center group select-none ${
+                        className={`absolute rounded-md overflow-hidden border cursor-grab active:cursor-grabbing transition-all duration-150 flex items-center group select-none ${
                           isDragging ? "opacity-90 shadow-2xl scale-[1.01]" : ""
                         } ${
                           isSelected
-                            ? isAIClip
-                              ? "border-purple-400 ring-2 ring-purple-400/80 shadow-[0_0_24px_rgba(168,85,247,0.45)] bg-[#1e1038] z-30"
+                            ? isRegion
+                              ? "border-slate-300 ring-1 ring-slate-300/80 shadow-md bg-[#181b28] z-30"
                               : isVideo
-                              ? "border-[#9d87f5] ring-2 ring-[#9d87f5]/80 shadow-[0_0_20px_rgba(157,135,245,0.35)] bg-slate-900 z-30"
-                              : "border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(52,211,153,0.35)] bg-emerald-950/40 z-30"
-                            : isAIClip
-                            ? "border-purple-500/40 hover:border-purple-400/70 bg-[#160d29] z-10 shadow-sm shadow-purple-950/60"
-                            : "border-[#202436] hover:border-[#353c58] bg-[#12141f] z-10"
+                              ? "border-indigo-400 ring-1 ring-indigo-400/80 shadow-md bg-[#161829] z-30"
+                              : "border-emerald-400 ring-1 ring-emerald-400/80 shadow-md bg-emerald-950/40 z-30"
+                            : isRegion
+                            ? "border-[#272b3d] hover:border-[#383e58] bg-[#141624] z-10"
+                            : isVideo
+                            ? "border-[#1e2236] hover:border-[#313754] bg-[#12141f] z-10"
+                            : "border-[#1a2923] hover:border-[#274035] bg-[#0c1612] z-10"
                         }`}
                       >
                         {/* Left Trim Handle */}
                         <div
                           onPointerDown={(e) => handleTrimStart(e, clip, "left")}
-                          className="absolute left-0 top-0 bottom-0 w-3 z-20 cursor-ew-resize hover:bg-purple-400/30 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
+                          className="absolute left-0 top-0 bottom-0 w-3 z-20 cursor-ew-resize hover:bg-white/10 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
                         >
-                          <div className="w-0.5 h-4 bg-purple-300 rounded-full shadow-xs" />
+                          <div className="w-0.5 h-3.5 bg-slate-400 rounded-full" />
                         </div>
 
-                        {/* Rendering: AI Region Box vs Video Block vs Audio Waveform */}
-                        {isAIClip ? (
-                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-purple-950/90 via-[#22133e] to-indigo-950/80 flex items-center px-2.5 gap-2.5 border-t border-purple-400/30">
-                            {/* Glowing Top Accent Line */}
-                            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-purple-400 via-pink-400 to-indigo-400 opacity-80" />
-
-                            <div className="w-5 h-5 rounded-md bg-purple-500/20 border border-purple-400/40 flex items-center justify-center shrink-0 shadow-sm shadow-purple-500/20">
-                              <Sparkles className="w-3 h-3 text-purple-300" />
+                        {/* Rendering: Region Box vs Video Block vs Audio Waveform */}
+                        {isRegion ? (
+                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-[#141624] flex items-center px-2.5 gap-2 border-t-2 border-slate-400/50">
+                            <div className="w-4 h-4 rounded bg-[#1c2032] border border-white/10 flex items-center justify-center shrink-0">
+                              <SlidersHorizontal className="w-2.5 h-2.5 text-slate-300" />
                             </div>
                             <div className="flex flex-col min-w-0">
-                              <span className="text-[11px] font-semibold text-purple-100 truncate tracking-tight">
+                              <span className="text-[10px] font-medium text-slate-200 truncate">
                                 {clip.name}
                               </span>
-                              <span className="text-[7.5px] font-mono text-purple-300/80 tracking-wider uppercase flex items-center gap-1">
-                                <span className="w-1 h-1 rounded-full bg-purple-400 animate-pulse" />
-                                AI REGION
+                              <span className="text-[7.5px] font-mono text-slate-400 tracking-wider uppercase">
+                                REGION
                               </span>
                             </div>
                           </div>
                         ) : isVideo ? (
-                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-indigo-950/85 via-[#15192b] to-indigo-950/70 flex items-center px-2.5 gap-2 border-l-2 border-indigo-500/80">
+                          <div className="w-full h-full relative overflow-hidden pointer-events-none select-none bg-gradient-to-r from-indigo-950/50 via-[#131726] to-indigo-950/30 flex items-center px-2.5 gap-2 border-l-2 border-indigo-500/70">
                             <div className="w-4 h-4 rounded bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center shrink-0">
                               <Film className="w-2.5 h-2.5 text-indigo-300" />
                             </div>
@@ -762,27 +754,17 @@ export function Timeline({
                           </div>
                         )}
 
-                        {/* Clip Duration Pill at Bottom-Right or Left */}
-                        <span
-                          className={`absolute bottom-1 right-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border z-10 ${
-                            isAIClip
-                              ? "bg-purple-950/90 text-purple-200 border-purple-500/40"
-                              : "bg-black/80 text-white border-white/10"
-                          }`}
-                        >
+                        {/* Clip Duration Pill at Bottom-Right */}
+                        <span className="absolute bottom-1 right-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border z-10 bg-black/80 text-white border-white/10">
                           {clip.duration.toFixed(1)}s
                         </span>
 
                         {/* Right Trim Handle */}
                         <div
                           onPointerDown={(e) => handleTrimStart(e, clip, "right")}
-                          className="absolute right-0 top-0 bottom-0 w-3 z-20 cursor-ew-resize hover:bg-purple-400/30 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
+                          className="absolute right-0 top-0 bottom-0 w-3 z-20 cursor-ew-resize hover:bg-white/10 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
                         >
-                          <div
-                            className={`w-0.5 h-4 rounded-full shadow-xs ${
-                              isAIClip ? "bg-purple-300" : "bg-white/80"
-                            }`}
-                          />
+                          <div className="w-0.5 h-3.5 bg-slate-400 rounded-full" />
                         </div>
                       </div>
                     );

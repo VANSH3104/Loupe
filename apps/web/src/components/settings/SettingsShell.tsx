@@ -117,9 +117,32 @@ export function SettingsShell() {
         });
       } else if (provider === "anthropic") {
         if (!apiKey) throw new Error("Anthropic API Key is missing. Please enter your 'sk-ant-' key.");
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
+        const res = await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": apiKey,
+            "anthropic-version": "2023-06-01",
+            "anthropic-dangerous-direct-browser-access": "true",
+          },
+          body: JSON.stringify({
+            model: "claude-3-5-haiku-20241022",
+            max_tokens: 5,
+            messages: [{ role: "user", content: "ping" }],
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (res.status === 401) throw new Error("401 Unauthorized: Invalid Anthropic API key.");
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData?.error?.message || `HTTP ${res.status}: ${res.statusText}`);
+        }
         setTestResult({
           success: true,
-          message: "Anthropic credentials configured. Ready for Claude execution.",
+          message: "Anthropic Claude API connected and verified in real time!",
         });
       }
     } catch (err: any) {
