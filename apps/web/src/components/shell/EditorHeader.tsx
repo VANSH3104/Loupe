@@ -101,6 +101,7 @@ export function EditorHeader({
   return (
     <header
       data-tauri-drag-region
+      suppressHydrationWarning
       className={`h-[44px] border-b border-[#181a24] bg-[#090a0f] pr-3 flex items-center justify-between text-xs shrink-0 z-30 titlebar-drag select-none ${
         isMac ? "pl-[82px]" : "pl-3"
       }`}

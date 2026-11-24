@@ -43,7 +43,7 @@ export const isMacOS = typeof window !== "undefined" && checkIsMacOS();
 export const isWindows = typeof window !== "undefined" && getPlatform() === "windows";
 
 export function useIsMacOS(): boolean {
-  const [isMac, setIsMac] = useState(() => checkIsMacOS());
+  const [isMac, setIsMac] = useState(false);
 
   useEffect(() => {
     setIsMac(checkIsMacOS());

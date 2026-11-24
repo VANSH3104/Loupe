@@ -1,15 +1,21 @@
+import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { SlidersHorizontal, HardDrive } from "lucide-react";
-import { getCustomSaveDirectory } from "@/lib/project-store";
+import { getCustomSaveDirectory, DEFAULT_DISK_PATH } from "@/lib/project-store";
 import { useIsMacOS } from "@/lib/platform";
 
 export function AppHeader() {
-  const currentSaveDir = getCustomSaveDirectory();
+  const [currentSaveDir, setCurrentSaveDir] = useState(DEFAULT_DISK_PATH);
   const isMac = useIsMacOS();
+
+  useEffect(() => {
+    setCurrentSaveDir(getCustomSaveDirectory());
+  }, []);
 
   return (
     <header
       data-tauri-drag-region
+      suppressHydrationWarning
       className={`h-[40px] border-b border-[#1b1e2a] bg-[#0c0d12] pr-3.5 flex items-center justify-between text-xs shrink-0 z-30 select-none titlebar-drag font-sans transition-all duration-75 ${
         isMac ? "pl-[82px]" : "pl-3.5"
       }`}
