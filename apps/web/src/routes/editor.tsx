@@ -104,11 +104,22 @@ function StudioEditorPage() {
     }
   };
 
+  const [globalPreviewGrade, setGlobalPreviewGrade] = useState<any>(null);
+
   const handleUpdateColorGrade = (grade: any, recordUndo: boolean = false) => {
     if (recordUndo) {
       recordHistory("Color Grading");
     }
-    const targetId = selectedClipId || clips.find((c) => c.type === "video")?.id;
+    setGlobalPreviewGrade(grade);
+
+    if (grade.target === "timeline") {
+      setClips((prevClips) =>
+        prevClips.map((c) => (c.type !== "audio" ? { ...c, colorGrade: grade } : c))
+      );
+      return;
+    }
+
+    const targetId = selectedClipId || clips.find((c) => c.type === "video" || c.type === "image")?.id || clips[0]?.id;
     if (!targetId) return;
 
     setClips((prevClips) =>
@@ -1336,6 +1347,14 @@ function StudioEditorPage() {
   };
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+  const activeVisualClip =
+    (selectedClip && selectedClip.type !== "audio" ? selectedClip : null) ||
+    clips.find(
+      (c) => c.type !== "audio" && c.start <= currentTime && c.start + c.duration > currentTime
+    ) ||
+    clips.find((c) => c.type === "video" || c.type === "image") ||
+    clips[0] ||
+    null;
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#090a0f] text-[#f2f2f4] overflow-hidden">
@@ -1389,7 +1408,7 @@ function StudioEditorPage() {
             onToggleCollapse={() => setIsLeftCollapsed((p) => !p)}
             aspectRatio={aspectRatio}
             setAspectRatio={setAspectRatio}
-            selectedClip={selectedClip}
+            selectedClip={selectedClip || (activeVisualClip ? { ...activeVisualClip, colorGrade: activeVisualClip.colorGrade || globalPreviewGrade } : null)}
             onUpdateColorGrade={handleUpdateColorGrade}
           />
         }
@@ -1415,7 +1434,7 @@ function StudioEditorPage() {
             onDropFiles={handleUploadFiles}
             onRelinkMedia={(f) => handleRelinkMedia(null, f)}
             onRelinkFolder={handleRelinkFolder}
-            colorGrade={selectedClip?.colorGrade || clips.find((c) => c.type === "video")?.colorGrade}
+            colorGrade={selectedClip?.colorGrade || activeVisualClip?.colorGrade || globalPreviewGrade}
           />
         }
         rightPanel={

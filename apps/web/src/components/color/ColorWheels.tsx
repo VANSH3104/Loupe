@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { RotateCcw, ChevronDown, CircleDot } from "lucide-react";
 import type { ColorWheelValue } from "@/types/editor";
 
@@ -23,6 +23,8 @@ interface SingleWheelProps {
 function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const rafId = useRef<number | null>(null);
+  const pendingCoords = useRef<{ clientX: number; clientY: number } | null>(null);
 
   // Position is normalized -1 to +1
   const x = value?.x ?? 0;
@@ -34,7 +36,7 @@ function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
   const puckLeft = 50 + x * 40;
   const puckTop = 50 + y * 40;
 
-  const updatePointer = useCallback(
+  const processPointer = useCallback(
     (clientX: number, clientY: number) => {
       if (!wheelRef.current) return;
       const rect = wheelRef.current.getBoundingClientRect();
@@ -61,21 +63,51 @@ function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
     [onChange, luma]
   );
 
+  const schedulePointerUpdate = useCallback(
+    (clientX: number, clientY: number) => {
+      pendingCoords.current = { clientX, clientY };
+      if (rafId.current === null) {
+        rafId.current = requestAnimationFrame(() => {
+          rafId.current = null;
+          if (pendingCoords.current) {
+            processPointer(pendingCoords.current.clientX, pendingCoords.current.clientY);
+          }
+        });
+      }
+    },
+    [processPointer]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (rafId.current !== null) {
+        cancelAnimationFrame(rafId.current);
+      }
+    };
+  }, []);
+
   const handlePointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
     setIsDragging(true);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    updatePointer(e.clientX, e.clientY);
+    processPointer(e.clientX, e.clientY);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!isDragging) return;
-    updatePointer(e.clientX, e.clientY);
+    schedulePointerUpdate(e.clientX, e.clientY);
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     if (!isDragging) return;
     setIsDragging(false);
+    if (rafId.current !== null) {
+      cancelAnimationFrame(rafId.current);
+      rafId.current = null;
+    }
+    if (pendingCoords.current) {
+      processPointer(pendingCoords.current.clientX, pendingCoords.current.clientY);
+    }
     (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
     onCommit();
   };
@@ -91,8 +123,8 @@ function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
   return (
     <div className="flex-1 flex flex-col items-center min-w-0">
       {/* Header */}
-      <div className="w-full flex items-center justify-between mb-1.5 px-1">
-        <span className="text-[11px] font-semibold text-slate-200">{label}</span>
+      <div className="w-full flex items-center justify-between mb-1 px-1">
+        <span className="text-[10px] font-semibold text-slate-300 tracking-tight">{label}</span>
         <button
           type="button"
           onClick={handleReset}
@@ -109,37 +141,40 @@ function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onDoubleClick={handleReset}
-        className="relative w-24 h-24 rounded-full p-[3px] select-none cursor-crosshair group shadow-inner"
+        className="relative w-24 h-24 rounded-full p-[2px] select-none cursor-crosshair group shadow-inner"
         style={{
           background:
             "conic-gradient(from 90deg, #ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg)",
         }}
       >
         {/* Inner Dark Gamut Well */}
-        <div className="w-full h-full rounded-full bg-[#090b12] relative overflow-hidden flex items-center justify-center border border-black/40">
-          {/* Subtle Axes */}
-          <div className="absolute w-full h-px bg-white/[0.08]" />
-          <div className="absolute h-full w-px bg-white/[0.08]" />
-          <div className="w-1.5 h-1.5 rounded-full border border-white/20" />
+        <div className="w-full h-full rounded-full bg-[#080910] relative overflow-hidden flex items-center justify-center border border-black/50">
+          {/* Subtle Precision Axes */}
+          <div className="absolute w-full h-px bg-white/[0.06]" />
+          <div className="absolute h-full w-px bg-white/[0.06]" />
+          <div className="w-1.5 h-1.5 rounded-full border border-white/15" />
 
-          {/* Interactive Draggable Color Puck */}
+          {/* Interactive Precision Draggable Puck */}
           <div
             style={{
               left: `${puckLeft}%`,
               top: `${puckTop}%`,
             }}
-            className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-[#a855f7] shadow-[0_0_6px_rgba(168,85,247,0.8)] pointer-events-none transition-transform duration-75"
-          />
+            className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-slate-900/80 shadow-xs pointer-events-none transition-transform duration-75 flex items-center justify-center"
+          >
+            <div className="w-0.5 h-0.5 rounded-full bg-white" />
+          </div>
         </div>
       </div>
 
       {/* Master Luma Slider */}
-      <div className="w-full mt-2.5 px-0.5 flex items-center gap-1.5">
+      <div className="w-full mt-2 px-0.5 flex items-center gap-1.5">
         <div className="flex-1 relative flex items-center h-3">
           <div
             style={{
-              background: `linear-gradient(90deg, #6366f1 0%, #8b5cf6 ${lumaPercentage}%, #1e2235 ${lumaPercentage}%, #1e2235 100%)`,
+              background: `linear-gradient(90deg, #323850 0%, #464f70 ${lumaPercentage}%, #161826 ${lumaPercentage}%, #161826 100%)`,
             }}
             className="w-full h-1 rounded-full overflow-hidden"
           />
@@ -165,13 +200,13 @@ function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
             className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize"
           />
           <div
-            style={{ left: `calc(${lumaPercentage}% - 4px)` }}
-            className="w-2 h-2 rounded-full bg-white border border-[#0e1017] pointer-events-none absolute top-1/2 -translate-y-1/2 shadow-xs"
+            style={{ left: `calc(${lumaPercentage}% - 3px)` }}
+            className="w-1.5 h-2.5 rounded-xs bg-slate-200 border border-[#0e1017] pointer-events-none absolute top-1/2 -translate-y-1/2 shadow-xs"
           />
         </div>
 
         {/* Numeric Readout */}
-        <span className="font-mono text-[9px] text-slate-400 w-7 text-right">
+        <span className="font-mono text-[9px] text-slate-400 w-7 text-right tabular-nums">
           {luma >= 0 ? `+${luma.toFixed(2)}` : luma.toFixed(2)}
         </span>
       </div>
@@ -198,11 +233,11 @@ export function ColorWheels({
   };
 
   return (
-    <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-[#0f111a] border border-[#1b1f2e]">
+    <div className="flex flex-col gap-2 p-2 rounded-lg bg-[#0e1018] border border-[#181b29]">
       {/* Wheels Toolbar Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
-          <CircleDot className="w-3.5 h-3.5 text-purple-400" />
+          <CircleDot className="w-3.5 h-3.5 text-indigo-400" />
           <span className="text-xs font-semibold text-slate-200">Color Wheels</span>
         </div>
 
@@ -212,7 +247,7 @@ export function ColorWheels({
             <select
               value={wheelMode}
               onChange={(e) => setWheelMode(e.target.value as any)}
-              className="appearance-none bg-[#161825] border border-[#23273b] hover:border-purple-500/50 text-[10px] text-slate-300 font-medium pl-2 pr-5 py-0.5 rounded cursor-pointer focus:outline-none transition"
+              className="appearance-none bg-[#121522] border border-[#1e2336] hover:border-[#2f3650] text-[10px] text-slate-300 font-medium pl-2 pr-4.5 py-0.5 rounded cursor-pointer focus:outline-none transition"
             >
               <option value="primary">Primary</option>
               <option value="log">Log</option>
@@ -225,7 +260,7 @@ export function ColorWheels({
           <button
             type="button"
             onClick={handleResetAll}
-            className="p-1 rounded bg-[#161825] hover:bg-[#202438] text-slate-400 hover:text-white border border-[#23273b] transition cursor-pointer"
+            className="p-1 rounded bg-[#121522] hover:bg-[#1b2032] text-slate-400 hover:text-white border border-[#1e2336] transition cursor-pointer"
             title="Reset All Color Wheels"
           >
             <RotateCcw className="w-3 h-3" />
@@ -234,7 +269,7 @@ export function ColorWheels({
       </div>
 
       {/* 3 Wheels: Lift, Gamma, Gain */}
-      <div className="flex items-start justify-between gap-2 pt-1">
+      <div className="flex items-start justify-between gap-2 pt-0.5">
         <SingleWheel
           label="Lift"
           subtitle="Shadows"
@@ -242,7 +277,7 @@ export function ColorWheels({
           onChange={onChangeLift}
           onCommit={onCommit}
         />
-        <div className="w-px h-32 bg-[#1b1f2e] self-center shrink-0" />
+        <div className="w-px h-30 bg-[#181b29] self-center shrink-0" />
         <SingleWheel
           label="Gamma"
           subtitle="Midtones"
@@ -250,7 +285,7 @@ export function ColorWheels({
           onChange={onChangeGamma}
           onCommit={onCommit}
         />
-        <div className="w-px h-32 bg-[#1b1f2e] self-center shrink-0" />
+        <div className="w-px h-30 bg-[#181b29] self-center shrink-0" />
         <SingleWheel
           label="Gain"
           subtitle="Highlights"

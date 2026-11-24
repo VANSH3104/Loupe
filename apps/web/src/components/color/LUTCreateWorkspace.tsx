@@ -147,17 +147,17 @@ export function LUTCreateWorkspace({
   };
 
   return (
-    <div className="flex-1 flex flex-col p-3 gap-3 overflow-y-auto pr-2 scrollbar-thin select-none">
+    <div className="flex-1 flex flex-col p-2.5 gap-2.5 overflow-y-auto pr-2 scrollbar-thin select-none">
       {/* Top Creation Controls & Name */}
-      <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-[#0f111a] border border-[#1b1f2e]">
+      <div className="flex flex-col gap-2 p-2 rounded-lg bg-[#0e1018] border border-[#181b29]">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-200">LUT Name</span>
+          <span className="text-[11px] font-semibold text-slate-200">LUT Name</span>
           <div className="flex items-center gap-1">
             {initialGrade && (
               <button
                 type="button"
                 onClick={handleStartFromCurrentGrade}
-                className="px-2 py-0.5 rounded bg-[#161928] hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 text-[9px] font-medium transition cursor-pointer"
+                className="px-2 py-0.5 rounded-md bg-[#131624] hover:bg-[#1c2236] text-indigo-300 border border-[#22273e] text-[9px] font-medium transition cursor-pointer"
                 title="Sync from current grade"
               >
                 From Current Grade
@@ -166,10 +166,10 @@ export function LUTCreateWorkspace({
             <button
               type="button"
               onClick={() => setShowSplitPreview((p) => !p)}
-              className={`p-1 rounded transition cursor-pointer border ${
+              className={`p-1 rounded-md transition cursor-pointer border ${
                 showSplitPreview
-                  ? "bg-purple-600 text-white border-purple-500"
-                  : "bg-[#161928] text-slate-400 border-[#23273b] hover:text-white"
+                  ? "bg-[#202538] text-white border-white/20"
+                  : "bg-[#131624] text-slate-400 border-[#1e2336] hover:text-white"
               }`}
               title="Toggle Before / After Split View"
             >
@@ -183,22 +183,22 @@ export function LUTCreateWorkspace({
           value={lutName}
           onChange={(e) => setLutName(e.target.value)}
           placeholder="e.g. Vintage 35mm Warm"
-          className="w-full px-2.5 py-1.5 rounded-lg bg-[#141724] border border-[#23273b] text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-500 transition"
+          className="w-full px-2.5 py-1.5 rounded-md bg-[#11131e] border border-[#1b1f2e] text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2e3650] transition"
         />
 
         {/* 3D Grid Resolution Picker */}
-        <div className="flex items-center justify-between pt-1 text-[11px]">
-          <span className="text-slate-400">3D Grid Size</span>
+        <div className="flex items-center justify-between pt-0.5 text-[11px]">
+          <span className="text-slate-400 text-[10px]">3D Grid Size</span>
           <div className="flex items-center gap-1">
             {([17, 33, 65] as const).map((sz) => (
               <button
                 key={sz}
                 type="button"
                 onClick={() => setGridSize(sz)}
-                className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition cursor-pointer ${
                   gridSize === sz
-                    ? "bg-purple-600 text-white shadow-xs"
-                    : "bg-[#141724] hover:bg-[#1f2438] text-slate-400 hover:text-slate-200 border border-[#23273b]"
+                    ? "bg-[#202538] text-slate-100 border border-white/[0.08]"
+                    : "bg-[#11131e] hover:bg-[#181c2c] text-slate-400 hover:text-slate-200 border border-transparent"
                 }`}
                 title={sz === 17 ? "Fast/Mobile" : sz === 33 ? "Standard Desktop" : "Mastering Grade"}
               >
@@ -210,9 +210,9 @@ export function LUTCreateWorkspace({
       </div>
 
       {/* AI Look Generator Prompt */}
-      <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-gradient-to-br from-[#121124] to-[#16132b] border border-purple-500/30">
-        <div className="flex items-center gap-1.5 text-purple-300 text-xs font-semibold">
-          <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+      <div className="flex flex-col gap-1.5 p-2 rounded-lg bg-[#0e1018] border border-[#181b29]">
+        <div className="flex items-center gap-1.5 text-slate-300 text-[11px] font-semibold">
+          <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
           <span>AI LUT Generator</span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -222,15 +222,15 @@ export function LUTCreateWorkspace({
             onChange={(e) => setAiPrompt(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleAiGenerate()}
             placeholder="e.g. Cyberpunk neon, moody teal shadows, warm skin..."
-            className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0e101a] border border-[#292348] text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-400 transition"
+            className="flex-1 px-2.5 py-1.5 rounded-md bg-[#11131e] border border-[#1b1f2e] text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2e3650] transition"
           />
           <button
             type="button"
             onClick={handleAiGenerate}
             disabled={isGenerating || !aiPrompt.trim()}
-            className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer flex items-center gap-1 shadow-sm"
+            className="px-2.5 py-1.5 rounded-md bg-[#1c2133] hover:bg-[#252b42] disabled:opacity-40 text-slate-100 text-xs font-medium border border-white/[0.08] transition cursor-pointer flex items-center gap-1 shadow-xs"
           >
-            <Wand2 className="w-3 h-3" />
+            <Wand2 className="w-3 h-3 text-indigo-400" />
             <span>{isGenerating ? "Cooking..." : "Generate"}</span>
           </button>
         </div>
@@ -248,7 +248,7 @@ export function LUTCreateWorkspace({
       />
 
       {/* Primary Tone Sliders */}
-      <div className="p-2.5 rounded-xl bg-[#0f111a] border border-[#1b1f2e] grid grid-cols-2 gap-x-4 gap-y-2.5">
+      <div className="p-2.5 rounded-lg bg-[#0e1018] border border-[#181b29] grid grid-cols-2 gap-x-3.5 gap-y-2">
         <ColorSlider
           label="Exposure"
           value={exposure}
@@ -294,23 +294,23 @@ export function LUTCreateWorkspace({
       </div>
 
       {/* Bottom Save & Export Actions */}
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex items-center gap-2 pt-0.5">
         <button
           type="button"
           onClick={handleSaveToMyLuts}
-          className="flex-1 py-2 px-3 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-medium transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+          className="flex-1 py-1.5 px-3 rounded-md bg-[#1c2133] hover:bg-[#252b42] text-slate-100 text-xs font-medium border border-white/[0.08] transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
         >
-          {isSaved ? <Check className="w-3.5 h-3.5" /> : <FolderDown className="w-3.5 h-3.5" />}
+          {isSaved ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <FolderDown className="w-3.5 h-3.5 text-slate-300" />}
           <span>{isSaved ? "Saved to Library!" : "Save to My LUTs"}</span>
         </button>
 
         <button
           type="button"
           onClick={handleDownloadCube}
-          className="py-2 px-3 rounded-lg bg-[#161928] hover:bg-[#202538] text-slate-200 border border-[#23273b] text-xs font-medium transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          className="py-1.5 px-3 rounded-md bg-[#131624] hover:bg-[#1c2236] text-slate-200 border border-[#202538] text-xs font-medium transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
           title="Download Adobe .cube 1.0 format file"
         >
-          <Download className="w-3.5 h-3.5 text-purple-400" />
+          <Download className="w-3.5 h-3.5 text-slate-400" />
           <span>Export .cube</span>
         </button>
       </div>

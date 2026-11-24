@@ -81,7 +81,14 @@ export function parseUserPromptToCommands(
     lower.includes("vibran") ||
     lower.includes("shadows") ||
     lower.includes("highlights") ||
-    lower.includes("lut")
+    lower.includes("lut") ||
+    lower.includes("lift") ||
+    lower.includes("gamma") ||
+    lower.includes("gain") ||
+    lower.includes("monochrome") ||
+    lower.includes("rec709") ||
+    lower.includes("natural") ||
+    lower.includes("reset")
   ) {
     let presetName = "Custom Grade";
     let exposure = 0;
@@ -97,7 +104,21 @@ export function parseUserPromptToCommands(
     let gamma = { x: 0, y: 0, luma: 0 };
     let gain = { x: 0, y: 0, luma: 0 };
 
-    if (lower.includes("teal") || lower.includes("orange")) {
+    if (lower.includes("reset") && (lower.includes("color") || lower.includes("grade") || lower.includes("wheel") || lower.includes("lut") || lower.includes("all"))) {
+      presetName = "Natural Rec.709";
+      exposure = 0;
+      contrast = 0;
+      saturation = 0;
+      temperature = 0;
+      tint = 0;
+      highlights = 0;
+      shadows = 0;
+      vibrance = 0;
+      lutName = "None";
+      lift = { x: 0, y: 0, luma: 0 };
+      gamma = { x: 0, y: 0, luma: 0 };
+      gain = { x: 0, y: 0, luma: 0 };
+    } else if (lower.includes("teal") || lower.includes("orange")) {
       presetName = "Teal & Orange";
       lutName = "Teal & Orange";
       exposure = -0.1;
@@ -187,8 +208,9 @@ export function parseUserPromptToCommands(
       } else if (lower.includes("cool") || lower.includes("thanda") || lower.includes("blue")) {
         temperature = -18;
       }
-      if (lower.includes("desaturat") || lower.includes("black and white") || lower.includes("b&w")) {
+      if (lower.includes("desaturat") || lower.includes("black and white") || lower.includes("b&w") || lower.includes("monochrome")) {
         saturation = -100;
+        presetName = "Monochrome";
       } else if (lower.includes("saturation") || lower.includes("vibran") || lower.includes("colorful")) {
         saturation = 30;
         vibrance = 25;
@@ -200,7 +222,27 @@ export function parseUserPromptToCommands(
       if (lower.includes("highlight")) {
         highlights = lower.includes("pull") || lower.includes("down") || lower.includes("reduce") ? -30 : 20;
       }
+      if (lower.includes("tint") || lower.includes("magenta")) {
+        tint = lower.includes("green") ? -15 : 15;
+      }
+      if (lower.includes("warm shadow") || lower.includes("cool highlight")) {
+        lift = { x: 0.08, y: -0.04, luma: 0.02 };
+        gain = { x: -0.06, y: 0.08, luma: 0.05 };
+      } else if (lower.includes("cool shadow") || lower.includes("warm highlight")) {
+        lift = { x: -0.08, y: 0.06, luma: -0.02 };
+        gain = { x: 0.1, y: -0.05, luma: 0.08 };
+      }
     }
+
+    // Explicit numeric overrides if stated by user (e.g. "exposure +0.5", "contrast 40")
+    const expMatch = prompt.match(/exposure\s*([+-]?\d+(?:\.\d+)?)/i);
+    if (expMatch) exposure = parseFloat(expMatch[1]);
+    const contrastMatch = prompt.match(/contrast\s*([+-]?\d+)/i);
+    if (contrastMatch) contrast = parseFloat(contrastMatch[1]);
+    const tempMatch = prompt.match(/(?:temp|temperature)\s*([+-]?\d+)/i);
+    if (tempMatch) temperature = parseFloat(tempMatch[1]);
+    const satMatch = prompt.match(/saturation\s*([+-]?\d+)/i);
+    if (satMatch) saturation = parseFloat(satMatch[1]);
 
     commands.push({
       type: "APPLY_COLOR_GRADE",

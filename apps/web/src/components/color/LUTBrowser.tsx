@@ -92,17 +92,17 @@ export function LUTBrowser({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search LUTs..."
-            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#12141e] border border-[#1e2232] text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-500/60 transition"
+            className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-[#11131e] border border-[#1b1f2e] text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2e3650] transition"
           />
         </div>
 
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161928] hover:bg-purple-600 hover:text-white text-slate-300 border border-[#23273b] text-[10px] font-medium transition cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#131624] hover:bg-[#1c2236] text-slate-300 hover:text-white border border-[#202538] text-[10px] font-medium transition cursor-pointer shrink-0"
           title="Import .cube 3D LUT"
         >
-          <Upload className="w-3 h-3" />
+          <Upload className="w-3 h-3 text-slate-400" />
           <span>Import</span>
         </button>
       </div>
@@ -114,10 +114,10 @@ export function LUTBrowser({
             key={cat}
             type="button"
             onClick={() => setCategory(cat)}
-            className={`px-2.5 py-1 rounded-full text-[10px] font-medium transition cursor-pointer shrink-0 ${
+            className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer shrink-0 ${
               category === cat
-                ? "bg-purple-600 text-white shadow-xs"
-                : "bg-[#141724] hover:bg-[#1f2438] text-slate-400 hover:text-slate-200"
+                ? "bg-[#202538] text-slate-100 border border-white/[0.08]"
+                : "bg-[#11131e] hover:bg-[#181c2c] text-slate-400 hover:text-slate-200 border border-transparent"
             }`}
           >
             {cat}
@@ -127,12 +127,12 @@ export function LUTBrowser({
 
       {/* Active LUT Intensity Slider */}
       {activeLutName && activeLutName !== "None" && (
-        <div className="p-2.5 rounded-xl bg-[#0f111a] border border-purple-500/30 flex flex-col gap-1.5">
+        <div className="p-2.5 rounded-lg bg-[#0e1018] border border-[#181b29] flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-slate-300 font-medium">
-              Applied: <span className="text-purple-300">{activeLutName}</span>
+              Applied: <span className="text-slate-100 font-semibold">{activeLutName}</span>
             </span>
-            <span className="font-mono text-[10px] text-purple-400 font-semibold">
+            <span className="font-mono text-[10px] text-indigo-300 font-semibold tabular-nums">
               {lutIntensity}%
             </span>
           </div>
@@ -166,8 +166,8 @@ export function LUTBrowser({
                   onClick={() => onApplyLut(lut)}
                   className={`group relative rounded-lg border overflow-hidden transition cursor-pointer flex flex-col bg-[#0c0e17] ${
                     isApplied
-                      ? "border-purple-500 shadow-md ring-1 ring-purple-500/50"
-                      : "border-[#1e2336] hover:border-[#2f354f]"
+                      ? "border-indigo-400/90 ring-1 ring-indigo-400/30"
+                      : "border-[#191d2d] hover:border-[#2b314a]"
                   }`}
                 >
                   {/* Thumbnail / Gradient Preview */}
@@ -178,14 +178,14 @@ export function LUTBrowser({
                         className="w-full h-full opacity-90 transition-transform duration-300 group-hover:scale-105"
                       />
                     ) : (
-                      <div className="w-full h-full bg-gradient-to-tr from-[#121422] to-[#1e1b36] flex items-center justify-center text-purple-400">
-                        <Sliders className="w-5 h-5 opacity-70" />
+                      <div className="w-full h-full bg-[#121422] flex items-center justify-center text-slate-400">
+                        <Sliders className="w-5 h-5 opacity-60" />
                       </div>
                     )}
 
                     {/* Applied Checkmark Badge */}
                     {isApplied && (
-                      <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-purple-600 text-white flex items-center justify-center shadow-md">
+                      <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </div>
                     )}
@@ -201,7 +201,7 @@ export function LUTBrowser({
                         <button
                           type="button"
                           onClick={(e) => handleExportLut(e, lut)}
-                          className="p-1 rounded bg-[#1f2438] hover:bg-purple-600 text-white transition shadow-xs"
+                          className="p-1 rounded bg-[#1f2438] hover:bg-[#2c334e] text-white transition shadow-xs cursor-pointer"
                           title="Export .cube"
                         >
                           <Download className="w-3 h-3" />
@@ -211,7 +211,7 @@ export function LUTBrowser({
                         <button
                           type="button"
                           onClick={(e) => handleDeleteUserLut(e, lut.id)}
-                          className="p-1 rounded bg-red-600/80 hover:bg-red-600 text-white transition shadow-xs cursor-pointer"
+                          className="p-1 rounded bg-rose-600/80 hover:bg-rose-600 text-white transition shadow-xs cursor-pointer"
                           title="Delete LUT"
                         >
                           <Trash2 className="w-3 h-3" />

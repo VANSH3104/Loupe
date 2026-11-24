@@ -116,14 +116,14 @@ export function ColorWorkspace({
 
   return (
     <div className="flex-1 flex flex-col h-full bg-[#0a0b12] text-slate-200 overflow-hidden select-none">
-      {/* 1. TOP HEADER (matching reference screenshot) */}
-      <div className="flex items-center justify-between px-3 py-2.5 border-b border-[#181a26] bg-[#0c0e17] shrink-0">
-        {/* Left: Iris/Color Icon & Title */}
+      {/* 1. TOP HEADER (Studio dark neutral chrome) */}
+      <div className="flex items-center justify-between px-3 py-2 border-b border-[#161926] bg-[#0b0d14] shrink-0">
+        {/* Left: Studio Icon & Title */}
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center text-white shadow-xs">
-            <CircleDot className="w-3.5 h-3.5" />
+          <div className="w-5 h-5 rounded-md bg-[#141724] border border-[#22273a] flex items-center justify-center text-slate-300 shadow-xs">
+            <CircleDot className="w-3 h-3 text-indigo-400" />
           </div>
-          <span className="text-sm font-semibold text-white tracking-tight">Color</span>
+          <span className="text-xs font-semibold text-slate-100 tracking-tight">Color Grading</span>
         </div>
 
         {/* Right: Target Selector, Bypass Eye, More Menu */}
@@ -133,7 +133,7 @@ export function ColorWorkspace({
             <select
               value={targetScope}
               onChange={(e) => setTargetScope(e.target.value as any)}
-              className="appearance-none bg-[#141724] border border-[#23273b] hover:border-purple-500/50 text-[10px] text-slate-300 font-medium pl-2.5 pr-5 py-1 rounded-md cursor-pointer focus:outline-none transition"
+              className="appearance-none bg-[#121522] border border-[#1e2336] hover:border-[#2f3650] text-[10px] text-slate-300 font-medium pl-2 pr-4.5 py-1 rounded-md cursor-pointer focus:outline-none transition"
             >
               <option value="clip">Clip</option>
               <option value="timeline">Timeline</option>
@@ -145,10 +145,10 @@ export function ColorWorkspace({
           <button
             type="button"
             onClick={handleToggleBypass}
-            className={`p-1.5 rounded-md border transition cursor-pointer ${
+            className={`p-1 rounded-md border transition cursor-pointer ${
               isBypassed
-                ? "bg-amber-950/40 text-amber-400 border-amber-500/40"
-                : "bg-[#141724] hover:bg-[#1f2438] text-slate-400 hover:text-white border-[#23273b]"
+                ? "bg-amber-950/30 text-amber-400 border-amber-500/30 hover:bg-amber-950/50"
+                : "bg-[#121522] hover:bg-[#1a1e30] text-slate-400 hover:text-slate-200 border-[#1e2336]"
             }`}
             title={isBypassed ? "Grade Bypassed (Click to Enable)" : "Bypass Grade Preview"}
           >
@@ -160,7 +160,7 @@ export function ColorWorkspace({
             <button
               type="button"
               onClick={() => setIsMenuOpen((p) => !p)}
-              className="p-1.5 rounded-md bg-[#141724] hover:bg-[#1f2438] text-slate-400 hover:text-white border border-[#23273b] transition cursor-pointer"
+              className="p-1 rounded-md bg-[#121522] hover:bg-[#1a1e30] text-slate-400 hover:text-slate-200 border border-[#1e2336] transition cursor-pointer"
               title="More Actions"
             >
               <MoreVertical className="w-3.5 h-3.5" />
@@ -168,7 +168,7 @@ export function ColorWorkspace({
 
             {isMenuOpen && (
               <div
-                className="absolute right-0 top-full mt-1 w-44 rounded-lg bg-[#121422] border border-[#23273b] shadow-2xl py-1 z-50 text-[11px]"
+                className="absolute right-0 top-full mt-1 w-44 rounded-lg bg-[#10131e] border border-[#202538] shadow-2xl py-1 z-50 text-[11px]"
                 onMouseLeave={() => setIsMenuOpen(false)}
               >
                 <button
@@ -177,27 +177,27 @@ export function ColorWorkspace({
                     setIsSaveModalOpen(true);
                     setIsMenuOpen(false);
                   }}
-                  className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-purple-600 hover:text-white transition flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-[#1b2033] hover:text-white transition flex items-center gap-2 cursor-pointer"
                 >
-                  <FolderDown className="w-3.5 h-3.5" />
+                  <FolderDown className="w-3.5 h-3.5 text-slate-400" />
                   <span>Save Grade as LUT</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleCreateLutFromGrade}
-                  className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-purple-600 hover:text-white transition flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-[#1b2033] hover:text-white transition flex items-center gap-2 cursor-pointer"
                 >
-                  <Wand2 className="w-3.5 h-3.5" />
+                  <Wand2 className="w-3.5 h-3.5 text-indigo-400" />
                   <span>Create LUT from Grade</span>
                 </button>
-                <div className="h-px bg-[#1e2336] my-1" />
+                <div className="h-px bg-[#1a1e2e] my-1" />
                 <button
                   type="button"
                   onClick={() => {
                     handleResetAll();
                     setIsMenuOpen(false);
                   }}
-                  className="w-full px-3 py-1.5 text-left text-red-400 hover:bg-red-600/20 transition flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/30 transition flex items-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset All Color Grades</span>
@@ -208,45 +208,45 @@ export function ColorWorkspace({
         </div>
       </div>
 
-      {/* 2. SUB-TABS (Grade, LUTs, Create LUT - matching screenshot) */}
-      <div className="px-3 pt-2 pb-1 shrink-0">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0e1019] border border-[#1b1f2e] text-[11px] font-semibold">
+      {/* 2. SUB-TABS (Segmented quiet studio control) */}
+      <div className="px-2.5 pt-2 pb-1 shrink-0">
+        <div className="flex items-center p-0.5 rounded-lg bg-[#0e1018] border border-[#181b29] text-[11px] font-medium">
           <button
             type="button"
             onClick={() => setActiveTab("grade")}
-            className={`flex-1 py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`flex-1 py-1 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer ${
               activeTab === "grade"
-                ? "bg-purple-600 text-white shadow-md shadow-purple-600/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-[#141724]"
+                ? "bg-[#1c2133] text-slate-100 shadow-xs border border-white/[0.08]"
+                : "text-slate-400 hover:text-slate-200 hover:bg-[#131622]"
             }`}
           >
-            <Sliders className="w-3.5 h-3.5" />
+            <Sliders className="w-3 h-3 text-indigo-400" />
             <span>Grade</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("luts")}
-            className={`flex-1 py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`flex-1 py-1 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer ${
               activeTab === "luts"
-                ? "bg-purple-600 text-white shadow-md shadow-purple-600/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-[#141724]"
+                ? "bg-[#1c2133] text-slate-100 shadow-xs border border-white/[0.08]"
+                : "text-slate-400 hover:text-slate-200 hover:bg-[#131622]"
             }`}
           >
-            <Box className="w-3.5 h-3.5" />
+            <Box className="w-3 h-3 text-slate-400" />
             <span>LUTs</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("create")}
-            className={`flex-1 py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`flex-1 py-1 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer ${
               activeTab === "create"
-                ? "bg-purple-600 text-white shadow-md shadow-purple-600/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-[#141724]"
+                ? "bg-[#1c2133] text-slate-100 shadow-xs border border-white/[0.08]"
+                : "text-slate-400 hover:text-slate-200 hover:bg-[#131622]"
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3 h-3 text-indigo-400" />
             <span>Create LUT</span>
           </button>
         </div>

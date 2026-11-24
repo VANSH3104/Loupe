@@ -113,18 +113,18 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
   };
 
   const channelColors = {
-    rgb: { stroke: "#a855f7", fill: "rgba(168, 85, 247, 0.2)" },
-    r: { stroke: "#ef4444", fill: "rgba(239, 68, 68, 0.2)" },
-    g: { stroke: "#22c55e", fill: "rgba(34, 197, 94, 0.2)" },
-    b: { stroke: "#3b82f6", fill: "rgba(59, 130, 246, 0.2)" },
+    rgb: { stroke: "#cbd5e1", fill: "rgba(203, 213, 225, 0.12)" },
+    r: { stroke: "#f87171", fill: "rgba(239, 68, 68, 0.15)" },
+    g: { stroke: "#4ade80", fill: "rgba(34, 197, 94, 0.15)" },
+    b: { stroke: "#60a5fa", fill: "rgba(59, 130, 246, 0.15)" },
   };
 
   return (
-    <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-[#0f111a] border border-[#1b1f2e]">
+    <div className="flex flex-col gap-2 p-2 rounded-lg bg-[#0e1018] border border-[#181b29]">
       {/* Curves Toolbar Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
-          <TrendingUp className="w-3.5 h-3.5 text-purple-400" />
+          <TrendingUp className="w-3.5 h-3.5 text-indigo-400" />
           <span className="text-xs font-semibold text-slate-200">Curves</span>
         </div>
 
@@ -134,7 +134,7 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
             <select
               value={curveType}
               onChange={(e) => setCurveType(e.target.value as any)}
-              className="appearance-none bg-[#161825] border border-[#23273b] hover:border-purple-500/50 text-[10px] text-slate-300 font-medium pl-2 pr-5 py-0.5 rounded cursor-pointer focus:outline-none transition"
+              className="appearance-none bg-[#121522] border border-[#1e2336] hover:border-[#2f3650] text-[10px] text-slate-300 font-medium pl-2 pr-4.5 py-0.5 rounded cursor-pointer focus:outline-none transition"
             >
               <option value="RGB">RGB</option>
               <option value="Hue vs Sat">Hue vs Sat</option>
@@ -146,7 +146,7 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
           <button
             type="button"
             onClick={handleResetCurve}
-            className="p-1 rounded bg-[#161825] hover:bg-[#202438] text-slate-400 hover:text-white border border-[#23273b] transition cursor-pointer"
+            className="p-1 rounded bg-[#121522] hover:bg-[#1c2236] text-slate-400 hover:text-white border border-[#1e2336] transition cursor-pointer"
             title="Reset Active Curve"
           >
             <RotateCcw className="w-3 h-3" />
@@ -218,7 +218,7 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
 
       {/* Channel Selector Pills & Tools */}
       <div className="flex items-center justify-between pt-0.5">
-        <div className="flex items-center gap-1 bg-[#141724] p-0.5 rounded-lg border border-[#1e2336] text-[10px]">
+        <div className="flex items-center gap-0.5 bg-[#10121c] p-0.5 rounded-md border border-[#181b29] text-[10px]">
           {(
             [
               { id: "rgb", label: "RGB" },
@@ -231,15 +231,15 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
               key={ch.id}
               type="button"
               onClick={() => setActiveChannel(ch.id)}
-              className={`px-2 py-0.5 rounded transition font-semibold cursor-pointer ${
+              className={`px-2 py-0.5 rounded-sm transition font-medium cursor-pointer ${
                 activeChannel === ch.id
                   ? ch.id === "rgb"
-                    ? "bg-purple-600 text-white shadow-xs"
+                    ? "bg-[#202538] text-white border border-white/[0.08]"
                     : ch.id === "r"
-                    ? "bg-red-600 text-white shadow-xs"
+                    ? "bg-rose-950/60 text-rose-300 border border-rose-500/30"
                     : ch.id === "g"
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "bg-blue-600 text-white shadow-xs"
+                    ? "bg-emerald-950/60 text-emerald-300 border border-emerald-500/30"
+                    : "bg-blue-950/60 text-blue-300 border border-blue-500/30"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -251,7 +251,7 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
         <div className="flex items-center gap-1">
           <button
             type="button"
-            className="p-1 rounded bg-[#141724] hover:bg-[#202538] text-slate-400 hover:text-white border border-[#1e2336] transition cursor-pointer"
+            className="p-1 rounded bg-[#121522] hover:bg-[#1c2236] text-slate-400 hover:text-white border border-[#1e2336] transition cursor-pointer"
             title="Sample Color From Screen"
           >
             <Pipette className="w-3 h-3" />
@@ -259,7 +259,7 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
           <button
             type="button"
             onClick={handleResetCurve}
-            className="p-1 rounded bg-[#141724] hover:bg-[#202438] text-slate-400 hover:text-white border border-[#1e2336] transition cursor-pointer"
+            className="p-1 rounded bg-[#121522] hover:bg-[#1c2236] text-slate-400 hover:text-white border border-[#1e2336] transition cursor-pointer"
             title="Reset Channel Curve"
           >
             <RotateCcw className="w-3 h-3" />

@@ -203,46 +203,54 @@ export function GradePanel({
   const gain: ColorWheelValue = grade.gain || { x: 0, y: 0, luma: grade.gainLuma || 0 };
 
   return (
-    <div className="flex-1 flex flex-col gap-3 p-3 overflow-y-auto pr-2 scrollbar-thin select-none">
+    <div className="flex-1 flex flex-col gap-2.5 p-2.5 overflow-y-auto pr-2 scrollbar-thin select-none">
       {/* 1. LOOKS CAROUSEL SECTION */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            <span className="text-xs font-semibold text-slate-200 mr-1">Looks</span>
-            {(["All", "Cinematic", "Film", "Creative", "Vintage"] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition cursor-pointer shrink-0 ${
-                  selectedCategory === cat
-                    ? "bg-purple-600 text-white shadow-xs"
-                    : "bg-[#141724] hover:bg-[#1f2438] text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={scrollCarouselRight}
-              className="p-1 rounded-full bg-[#141724] hover:bg-[#1f2438] text-slate-400 hover:text-white transition cursor-pointer shrink-0"
-              title="Next looks"
-            >
-              <ChevronRight className="w-3 h-3" />
-            </button>
+      <div className="flex flex-col gap-1.5">
+        {/* Header row: Title + Clean 'View All LUTs' action on far right */}
+        <div className="flex items-center justify-between px-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-200 tracking-tight">Preset Looks</span>
+            <span className="text-[9px] font-mono text-slate-500 bg-[#121522] px-1 py-0.2 rounded border border-white/[0.04]">
+              {filteredLooks.length}
+            </span>
           </div>
 
           {onNavigateToLuts && (
             <button
               type="button"
               onClick={onNavigateToLuts}
-              className="flex items-center gap-1 text-[10px] font-medium text-purple-400 hover:text-purple-300 transition shrink-0 cursor-pointer"
+              className="flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-indigo-300 transition cursor-pointer"
             >
-              <span>More Looks</span>
+              <span>Library</span>
               <ExternalLink className="w-2.5 h-2.5" />
             </button>
           )}
+        </div>
+
+        {/* Categories Row (Dedicated scrollable row without text collision) */}
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+          {(["All", "Cinematic", "Film", "Creative", "Vintage"] as const).map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCategory(cat)}
+              className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer shrink-0 ${
+                selectedCategory === cat
+                  ? "bg-[#202538] text-slate-100 border border-white/[0.08]"
+                  : "bg-[#11131e] hover:bg-[#181c2c] text-slate-400 hover:text-slate-200 border border-transparent"
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={scrollCarouselRight}
+            className="p-1 rounded-md bg-[#11131e] hover:bg-[#181c2c] text-slate-400 hover:text-white transition cursor-pointer shrink-0 ml-auto"
+            title="Next looks"
+          >
+            <ChevronRight className="w-3 h-3" />
+          </button>
         </div>
 
         {/* Thumbnail Cards Row */}
@@ -259,8 +267,8 @@ export function GradePanel({
                 onClick={() => handleApplyLook(look)}
                 className={`flex flex-col rounded-lg overflow-hidden shrink-0 w-28 border transition-all text-left cursor-pointer group relative ${
                   isSelected
-                    ? "border-purple-500 shadow-lg shadow-purple-500/20 ring-1 ring-purple-500"
-                    : "border-[#1e2336] hover:border-[#2f354f] bg-[#0c0e17]"
+                    ? "border-indigo-400/90 ring-1 ring-indigo-400/30 bg-[#121524]"
+                    : "border-[#191d2d] hover:border-[#2b314a] bg-[#0c0e17]"
                 }`}
               >
                 {/* 16:9 Image Thumbnail */}
@@ -271,15 +279,15 @@ export function GradePanel({
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                   {isSelected && (
-                    <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-purple-600 text-white flex items-center justify-center shadow-md">
+                    <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
                       <Check className="w-2.5 h-2.5 stroke-[3]" />
                     </div>
                   )}
                 </div>
 
                 {/* Name Label */}
-                <div className="p-1.5 bg-[#0f111a] flex items-center justify-between">
-                  <span className="text-[10px] font-medium text-slate-200 truncate leading-tight">
+                <div className="p-1.5 bg-[#0e1018] flex items-center justify-between border-t border-[#161928]">
+                  <span className="text-[10px] font-medium text-slate-300 truncate leading-tight">
                     {look.name}
                   </span>
                 </div>
@@ -315,14 +323,14 @@ export function GradePanel({
       />
 
       {/* 4. BASICS SECTION (2-Column Sliders) */}
-      <div className="flex flex-col rounded-xl bg-[#0f111a] border border-[#1b1f2e] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
         <button
           type="button"
           onClick={() => setBasicsOpen((prev) => !prev)}
-          className="flex items-center justify-between p-2.5 text-xs font-semibold text-slate-200 hover:bg-[#141724] transition cursor-pointer"
+          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-200 hover:bg-[#131622] transition cursor-pointer"
         >
           <div className="flex items-center gap-1.5">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-purple-400" />
+            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
             <span>Basics</span>
           </div>
           <ChevronDown
@@ -333,7 +341,7 @@ export function GradePanel({
         </button>
 
         {basicsOpen && (
-          <div className="p-2.5 pt-1 border-t border-[#1b1f2e] grid grid-cols-2 gap-x-4 gap-y-2.5">
+          <div className="p-2.5 pt-1.5 border-t border-[#181b29] grid grid-cols-2 gap-x-3.5 gap-y-2">
             {/* Left Column */}
             <ColorSlider
               label="Exposure"
@@ -429,15 +437,15 @@ export function GradePanel({
       </div>
 
       {/* 5. COLLAPSIBLE ACCORDION: HSL */}
-      <div className="flex flex-col rounded-xl bg-[#0f111a] border border-[#1b1f2e] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
         <button
           type="button"
           onClick={() => setHslOpen((p) => !p)}
-          className="flex items-center justify-between p-2.5 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#141724] transition cursor-pointer"
+          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#131622] transition cursor-pointer"
         >
           <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full border border-purple-400 flex items-center justify-center">
-              <div className="w-1 h-1 rounded-full bg-purple-400" />
+            <div className="w-2.5 h-2.5 rounded-full border border-indigo-400 flex items-center justify-center">
+              <div className="w-1 h-1 rounded-full bg-indigo-400" />
             </div>
             <span>HSL</span>
           </div>
@@ -447,7 +455,7 @@ export function GradePanel({
         </button>
 
         {hslOpen && (
-          <div className="p-3 border-t border-[#1b1f2e] space-y-2 text-[11px] text-slate-400">
+          <div className="p-2.5 border-t border-[#181b29] space-y-2 text-[11px] text-slate-400">
             <div className="flex items-center justify-between">
               <span>Hue Target</span>
               <div className="flex items-center gap-1.5">
@@ -469,14 +477,14 @@ export function GradePanel({
       </div>
 
       {/* 6. COLLAPSIBLE ACCORDION: Color Match */}
-      <div className="flex flex-col rounded-xl bg-[#0f111a] border border-[#1b1f2e] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
         <button
           type="button"
           onClick={() => setColorMatchOpen((p) => !p)}
-          className="flex items-center justify-between p-2.5 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#141724] transition cursor-pointer"
+          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#131622] transition cursor-pointer"
         >
           <div className="flex items-center gap-2">
-            <Sparkles className="w-3 h-3 text-purple-400" />
+            <Sparkles className="w-3 h-3 text-indigo-400" />
             <span>Color Match</span>
           </div>
           <ChevronDown
@@ -487,13 +495,13 @@ export function GradePanel({
         </button>
 
         {colorMatchOpen && (
-          <div className="p-3 border-t border-[#1b1f2e] space-y-2 text-[11px] text-slate-400">
+          <div className="p-2.5 border-t border-[#181b29] space-y-2 text-[11px] text-slate-400">
             <p className="text-[10px] text-slate-500">
               Match this clip's lighting and tone with another clip on the timeline or an uploaded reference image.
             </p>
             <button
               type="button"
-              className="w-full py-1.5 rounded-lg bg-[#161928] hover:bg-purple-600 hover:text-white text-slate-300 border border-[#252a42] text-[10px] font-medium transition cursor-pointer"
+              className="w-full py-1.5 rounded-md bg-[#131624] hover:bg-[#1c2236] text-slate-300 hover:text-white border border-[#202538] text-[10px] font-medium transition cursor-pointer"
             >
               Match Selected Timeline Clip
             </button>
@@ -502,14 +510,14 @@ export function GradePanel({
       </div>
 
       {/* 7. COLLAPSIBLE ACCORDION: Effects */}
-      <div className="flex flex-col rounded-xl bg-[#0f111a] border border-[#1b1f2e] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
         <button
           type="button"
           onClick={() => setEffectsOpen((p) => !p)}
-          className="flex items-center justify-between p-2.5 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#141724] transition cursor-pointer"
+          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#131622] transition cursor-pointer"
         >
           <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-3 h-3 text-purple-400" />
+            <SlidersHorizontal className="w-3 h-3 text-indigo-400" />
             <span>Effects</span>
           </div>
           <ChevronDown
@@ -520,7 +528,7 @@ export function GradePanel({
         </button>
 
         {effectsOpen && (
-          <div className="p-3 border-t border-[#1b1f2e] space-y-2.5">
+          <div className="p-2.5 border-t border-[#181b29] space-y-2">
             <ColorSlider
               label="Vignette"
               value={grade.vignette ?? 0}
