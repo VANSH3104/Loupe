@@ -283,10 +283,19 @@ export function saveProjectLut(lut: LutItem): LutItem[] {
   try {
     const current = getStoredProjectLuts();
     const updated = [lut, ...current.filter((l) => l.id !== lut.id)];
-    localStorage.setItem(CUSTOM_LUTS_KEY, JSON.stringify(updated));
+    try {
+      localStorage.setItem(CUSTOM_LUTS_KEY, JSON.stringify(updated));
+    } catch {
+      // If quota exceeded, strip raw cubeData text (regenerated from grade on demand)
+      const lightweight = updated.slice(0, 8).map((item) => ({
+        ...item,
+        cubeData: item.cubeData && item.cubeData.length > 5000 ? undefined : item.cubeData,
+      }));
+      localStorage.setItem(CUSTOM_LUTS_KEY, JSON.stringify(lightweight));
+    }
     return updated;
   } catch (err) {
-    console.error("Failed to save project LUT", err);
+    console.warn("Storage notice for custom LUT (non-fatal):", err);
     return [];
   }
 }

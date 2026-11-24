@@ -44,12 +44,62 @@ export function getSavedProjects(): StudioProject[] {
   }
 }
 
+function sanitizeProjectForStorage(p: StudioProject): StudioProject {
+  return {
+    ...p,
+    clips: (p.clips || []).map((c) => {
+      // Waveform float arrays can be tens of thousands of numbers (hundreds of KB per clip)
+      // Strip waveform from localStorage since it's cached in memory & saved to native disk
+      if (c.waveform) {
+        const { waveform, ...rest } = c;
+        return rest;
+      }
+      return c;
+    }),
+    uploadedMedia: (p.uploadedMedia || []).map((m) => {
+      let url = m.url;
+      let thumbnailUrl = m.thumbnailUrl;
+      // Do not duplicate large base64 data strings into localStorage
+      if (url && url.startsWith("data:") && url.length > 500) {
+        url = "";
+      }
+      if (thumbnailUrl && thumbnailUrl.startsWith("data:") && thumbnailUrl.length > 1000) {
+        thumbnailUrl = undefined;
+      }
+      return {
+        ...m,
+        url,
+        thumbnailUrl,
+      };
+    }),
+  };
+}
+
 // Save project list
 export function saveProjectsList(projects: StudioProject[]) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
-  } catch (err) {
-    console.error("Failed to save projects to localStorage", err);
+    const sanitized = projects.map(sanitizeProjectForStorage);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
+  } catch (err: any) {
+    if (err?.name === "QuotaExceededError" || err?.message?.includes("quota")) {
+      try {
+        // Fallback 1: Keep only the 3 most recent projects
+        const recent = projects.slice(0, 3).map(sanitizeProjectForStorage);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(recent));
+        return;
+      } catch {
+        try {
+          // Fallback 2: Keep only current project metadata
+          const minimal = projects.slice(0, 1).map((p) => ({
+            ...sanitizeProjectForStorage(p),
+            uploadedMedia: [],
+          }));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(minimal));
+          return;
+        } catch {}
+      }
+    }
+    console.warn("Storage notice (non-fatal):", err);
   }
 }
 
