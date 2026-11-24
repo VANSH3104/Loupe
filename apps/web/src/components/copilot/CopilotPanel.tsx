@@ -13,8 +13,15 @@ import {
   Loader2,
   Cpu,
   RefreshCw,
+  Link2,
+  Unlink,
+  RotateCcw,
+  Move,
+  ArrowLeftRight,
+  ArrowUpDown,
 } from "lucide-react";
 import type { ChatMessage, TimelineClip } from "@/types/editor";
+import type { ClipTransform } from "@/types/models";
 import {
   getStoredUserSettings,
   getDiscoveredModels,
@@ -26,6 +33,8 @@ interface CopilotPanelProps {
   messages: ChatMessage[];
   onSendMessage: (text: string) => void;
   selectedClip: TimelineClip | null;
+  transform?: ClipTransform;
+  onUpdateTransform?: (updates: Partial<ClipTransform>) => void;
   onUpdateClipZoom?: (scale: number) => void;
   onUpdateClipMirror?: (horizontal: boolean, vertical: boolean) => void;
   onToggleCollapse?: () => void;
@@ -37,6 +46,8 @@ export function CopilotPanel({
   messages,
   onSendMessage,
   selectedClip,
+  transform,
+  onUpdateTransform,
   onUpdateClipZoom,
   onUpdateClipMirror,
   onToggleCollapse,
@@ -44,6 +55,7 @@ export function CopilotPanel({
   onOpenSettings,
 }: CopilotPanelProps) {
   const [activeTab, setActiveTab] = useState<"chat" | "inspector">("chat");
+  const [isAspectLocked, setIsAspectLocked] = useState(true);
   const [promptInput, setPromptInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -442,52 +454,277 @@ export function CopilotPanel({
                   </div>
                 </div>
 
-                {/* Transform Scale */}
+                {/* Transform & Geometry Inspector */}
                 {selectedClip.trackId !== "a1" && selectedClip.trackId !== "a2" && (
-                  <div className="p-2.5 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-300">Scale / Zoom</span>
-                      <span className="font-mono text-slate-400 text-[10px]">
-                        {selectedClip.transform?.scale?.x ? `${selectedClip.transform.scale.x}x` : "1.0x"}
+                  <div className="p-3 rounded-lg bg-[#11131c] border border-[#1d2130] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        <Move className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>Transform & Geometry</span>
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateTransform?.({
+                            positionX: 0,
+                            positionY: 0,
+                            scale: 1.0,
+                            scaleX: 1.0,
+                            scaleY: 1.0,
+                            rotation: 0,
+                            opacity: 1.0,
+                          });
+                          onUpdateClipZoom?.(1.0);
+                        }}
+                        className="flex items-center gap-1 text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 transition cursor-pointer"
+                        title="Reset all transform parameters"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        <span>Reset</span>
+                      </button>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-1">
-                      {[1.0, 1.25, 1.5, 2.0].map((scale) => (
+                    {/* Scale Controls */}
+                    <div className="space-y-2 pt-1 border-t border-white/5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-300">Dimensions & Scale</span>
                         <button
-                          key={scale}
-                          onClick={() => onUpdateClipZoom?.(scale)}
-                          className="py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 font-mono transition cursor-pointer"
+                          type="button"
+                          onClick={() => setIsAspectLocked(!isAspectLocked)}
+                          className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono transition cursor-pointer ${
+                            isAspectLocked
+                              ? "bg-indigo-600/30 text-indigo-300 border border-indigo-500/40"
+                              : "bg-white/5 text-slate-400 hover:text-white border border-white/10"
+                          }`}
+                          title={isAspectLocked ? "Aspect ratio locked (Proportional)" : "Aspect ratio unlocked (Independent X/Y)"}
                         >
-                          {scale}x
+                          {isAspectLocked ? <Link2 className="w-2.5 h-2.5" /> : <Unlink className="w-2.5 h-2.5" />}
+                          <span>{isAspectLocked ? "Locked" : "Free X/Y"}</span>
                         </button>
-                      ))}
+                      </div>
+
+                      {isAspectLocked ? (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                            <span>Uniform Scale</span>
+                            <span className="text-indigo-300">
+                              {(transform?.scale ?? 1.0).toFixed(2)}x
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0.1"
+                            max="3.0"
+                            step="0.05"
+                            value={transform?.scale ?? 1.0}
+                            onChange={(e) => {
+                              const val = parseFloat(e.target.value);
+                              onUpdateTransform?.({ scale: val, scaleX: val, scaleY: val });
+                              onUpdateClipZoom?.(val);
+                            }}
+                            className="w-full accent-indigo-500 h-1 bg-[#1e2230] rounded-lg appearance-none cursor-pointer"
+                          />
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {/* Scale X (Width) */}
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <ArrowLeftRight className="w-3 h-3 text-indigo-400" />
+                                <span>Scale X (Width)</span>
+                              </span>
+                              <span className="text-indigo-300">
+                                {(transform?.scaleX ?? transform?.scale ?? 1.0).toFixed(2)}x
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min="0.1"
+                              max="3.0"
+                              step="0.05"
+                              value={transform?.scaleX ?? transform?.scale ?? 1.0}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                onUpdateTransform?.({ scaleX: val });
+                              }}
+                              className="w-full accent-indigo-500 h-1 bg-[#1e2230] rounded-lg appearance-none cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Scale Y (Height) */}
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <ArrowUpDown className="w-3 h-3 text-purple-400" />
+                                <span>Scale Y (Height)</span>
+                              </span>
+                              <span className="text-purple-300">
+                                {(transform?.scaleY ?? transform?.scale ?? 1.0).toFixed(2)}x
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min="0.1"
+                              max="3.0"
+                              step="0.05"
+                              value={transform?.scaleY ?? transform?.scale ?? 1.0}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                onUpdateTransform?.({ scaleY: val });
+                              }}
+                              className="w-full accent-purple-500 h-1 bg-[#1e2230] rounded-lg appearance-none cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Quick Scale Presets */}
+                      <div className="grid grid-cols-4 gap-1 pt-1">
+                        {[0.5, 1.0, 1.5, 2.0].map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => {
+                              onUpdateTransform?.({ scale: s, scaleX: s, scaleY: s });
+                              onUpdateClipZoom?.(s);
+                            }}
+                            className={`py-1 rounded border text-[10px] font-mono transition cursor-pointer ${
+                              (transform?.scale ?? 1.0) === s
+                                ? "bg-indigo-600/40 border-indigo-500 text-white"
+                                : "bg-[#181a28] hover:bg-[#222638] border-white/5 text-slate-300"
+                            }`}
+                          >
+                            {s}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Position (X / Y) */}
+                    <div className="space-y-2 pt-2 border-t border-white/5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-300">Position</span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateTransform?.({ positionX: 0, positionY: 0 })}
+                          className="text-[10px] font-mono text-slate-400 hover:text-white transition cursor-pointer"
+                        >
+                          Center (0,0)
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                            <span>X (px)</span>
+                            <span className="text-slate-200">{transform?.positionX ?? 0}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="-250"
+                            max="250"
+                            step="1"
+                            value={transform?.positionX ?? 0}
+                            onChange={(e) => onUpdateTransform?.({ positionX: parseInt(e.target.value, 10) })}
+                            className="w-full accent-indigo-500 h-1 bg-[#1e2230] rounded-lg appearance-none cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                            <span>Y (px)</span>
+                            <span className="text-slate-200">{transform?.positionY ?? 0}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="-250"
+                            max="250"
+                            step="1"
+                            value={transform?.positionY ?? 0}
+                            onChange={(e) => onUpdateTransform?.({ positionY: parseInt(e.target.value, 10) })}
+                            className="w-full accent-indigo-500 h-1 bg-[#1e2230] rounded-lg appearance-none cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Rotation */}
+                    <div className="space-y-1.5 pt-2 border-t border-white/5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-300">Rotation</span>
+                        <span className="font-mono text-slate-400 text-[10px]">
+                          {Math.round(transform?.rotation ?? 0)}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="-180"
+                        max="180"
+                        step="1"
+                        value={transform?.rotation ?? 0}
+                        onChange={(e) => onUpdateTransform?.({ rotation: parseInt(e.target.value, 10) })}
+                        className="w-full accent-indigo-500 h-1 bg-[#1e2230] rounded-lg appearance-none cursor-pointer"
+                      />
+                      <div className="flex items-center gap-1 pt-0.5">
+                        {[0, 90, 180, -90].map((deg) => (
+                          <button
+                            key={deg}
+                            type="button"
+                            onClick={() => onUpdateTransform?.({ rotation: deg })}
+                            className="flex-1 py-0.5 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-[9px] font-mono text-slate-400 hover:text-white transition cursor-pointer"
+                          >
+                            {deg}°
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Opacity */}
+                    <div className="space-y-1.5 pt-2 border-t border-white/5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-300">Opacity</span>
+                        <span className="font-mono text-slate-400 text-[10px]">
+                          {Math.round((transform?.opacity ?? 1.0) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value={transform?.opacity ?? 1.0}
+                        onChange={(e) => onUpdateTransform?.({ opacity: parseFloat(e.target.value) })}
+                        className="w-full accent-indigo-500 h-1 bg-[#1e2230] rounded-lg appearance-none cursor-pointer"
+                      />
                     </div>
 
                     {/* Orientation Flips */}
                     <div className="pt-2 border-t border-white/5 flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={() =>
                           onUpdateClipMirror?.(
                             !selectedClip.transform?.mirror?.horizontal,
                             selectedClip.transform?.mirror?.vertical || false
                           )
                         }
-                        className="flex-1 flex items-center justify-center gap-1.5 py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
                       >
-                        <FlipHorizontal className="w-3 h-3 text-slate-400" />
+                        <FlipHorizontal className="w-3.5 h-3.5 text-slate-400" />
                         <span>Flip H</span>
                       </button>
                       <button
+                        type="button"
                         onClick={() =>
                           onUpdateClipMirror?.(
                             selectedClip.transform?.mirror?.horizontal || false,
                             !selectedClip.transform?.mirror?.vertical
                           )
                         }
-                        className="flex-1 flex items-center justify-center gap-1.5 py-1 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded bg-[#181a28] hover:bg-[#222638] border border-white/5 text-xs text-slate-300 transition cursor-pointer"
                       >
-                        <FlipVertical className="w-3 h-3 text-slate-400" />
+                        <FlipVertical className="w-3.5 h-3.5 text-slate-400" />
                         <span>Flip V</span>
                       </button>
                     </div>

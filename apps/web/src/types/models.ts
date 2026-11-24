@@ -60,6 +60,8 @@ export interface Track {
 
 export interface ClipTransform {
   scale: number;
+  scaleX?: number;
+  scaleY?: number;
   positionX: number; // offset in px
   positionY: number; // offset in px
   rotation: number; // degrees

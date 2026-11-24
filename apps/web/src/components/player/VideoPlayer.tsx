@@ -63,10 +63,39 @@ function computeGrading(cg?: any, id: string = "default") {
   const tint = cg.tint || 0;
   const exposure = cg.exposure || 0;
   const contrast = (cg.contrast || 0) + 100;
-  // Support both 0-200 and -100 to +100 representations
-  const rawSat = cg.saturation !== undefined ? cg.saturation : 100;
-  const baseSat = rawSat > 100 ? rawSat : rawSat < 0 ? Math.max(0, 100 + rawSat) : (rawSat <= 100 && rawSat > 0 && cg.vibrance !== undefined ? 100 + rawSat : rawSat);
-  const saturation = Math.max(0, Math.min(250, baseSat + (cg.vibrance || 0) * 0.4));
+  const vibrance = cg.vibrance || 0;
+
+  // In Filmcraft Grade workspace, saturation is an offset (-100 to +100) where 0 is 100% normal saturation
+  let satPercent = 100;
+  if (cg.saturation !== undefined) {
+    if (cg.saturation > 100) {
+      satPercent = cg.saturation;
+    } else if (cg.saturation >= -100 && cg.saturation <= 100 && cg.saturation !== 100) {
+      satPercent = 100 + cg.saturation;
+    } else {
+      satPercent = cg.saturation;
+    }
+  }
+  const saturation = Math.max(0, Math.min(300, satPercent + vibrance * 0.4));
+
+  // If all adjustments are neutral, bypass filters to preserve 100% pristine native image color
+  const isNeutral =
+    temp === 0 &&
+    tint === 0 &&
+    exposure === 0 &&
+    (cg.contrast || 0) === 0 &&
+    (cg.saturation || 0) === 0 &&
+    vibrance === 0 &&
+    (cg.highlights || 0) === 0 &&
+    (cg.shadows || 0) === 0 &&
+    !cg.lift &&
+    !cg.gain &&
+    !cg.gamma &&
+    !cg.lutName;
+
+  if (isNeutral) {
+    return { filterCss: undefined, matrixValues: undefined, filterId: undefined };
+  }
 
   // Lift (shadows tint + luma offset)
   let rOffset = 0;
@@ -265,20 +294,24 @@ export function VideoPlayer({
     return () => window.removeEventListener("keydown", handleFsKey);
   }, [isFullscreen]);
 
-  // Interactive on-canvas Bounding Box transform dragging (Move, Scale, Rotate)
+  // Interactive on-canvas Bounding Box transform dragging (Move, Scale, ScaleX, ScaleY, Rotate)
   const [activeDrag, setActiveDrag] = useState<{
-    type: "move" | "scale" | "rotate";
+    type: "move" | "scale" | "scaleX" | "scaleY" | "rotate";
     startX: number;
     startY: number;
     initialPosX: number;
     initialPosY: number;
     initialScale: number;
+    initialScaleX: number;
+    initialScaleY: number;
     initialRot: number;
   } | null>(null);
 
-  const startCanvasDrag = (e: React.MouseEvent, type: "move" | "scale" | "rotate") => {
+  const startCanvasDrag = (e: React.MouseEvent, type: "move" | "scale" | "scaleX" | "scaleY" | "rotate") => {
     e.stopPropagation();
     e.preventDefault();
+    const curSx = transform.scaleX ?? transform.scale ?? 1.0;
+    const curSy = transform.scaleY ?? transform.scale ?? 1.0;
     setActiveDrag({
       type,
       startX: e.clientX,
@@ -286,6 +319,8 @@ export function VideoPlayer({
       initialPosX: transform.positionX,
       initialPosY: transform.positionY,
       initialScale: transform.scale,
+      initialScaleX: curSx,
+      initialScaleY: curSy,
       initialRot: transform.rotation,
     });
   };
@@ -304,8 +339,20 @@ export function VideoPlayer({
         });
       } else if (activeDrag.type === "scale") {
         const deltaScale = (dx - dy) * 0.005;
-        const newScale = Math.max(0.2, Math.min(4.0, activeDrag.initialScale + deltaScale));
-        onUpdateTransform?.({ scale: Number(newScale.toFixed(2)) });
+        const newScale = Math.max(0.1, Math.min(5.0, activeDrag.initialScale + deltaScale));
+        onUpdateTransform?.({
+          scale: Number(newScale.toFixed(2)),
+          scaleX: Number(newScale.toFixed(2)),
+          scaleY: Number(newScale.toFixed(2)),
+        });
+      } else if (activeDrag.type === "scaleX") {
+        const deltaSx = dx * 0.005;
+        const newSx = Math.max(0.1, Math.min(5.0, activeDrag.initialScaleX + deltaSx));
+        onUpdateTransform?.({ scaleX: Number(newSx.toFixed(2)) });
+      } else if (activeDrag.type === "scaleY") {
+        const deltaSy = -dy * 0.005;
+        const newSy = Math.max(0.1, Math.min(5.0, activeDrag.initialScaleY + deltaSy));
+        onUpdateTransform?.({ scaleY: Number(newSy.toFixed(2)) });
       } else if (activeDrag.type === "rotate") {
         const deltaRot = dx * 0.5;
         onUpdateTransform?.({ rotation: Math.round(activeDrag.initialRot + deltaRot) });
@@ -506,8 +553,10 @@ export function VideoPlayer({
                 // Effective transform: combine clip.transform with any inspector overrides
                 const posX = clipT.position.x * 50 + (isSelected ? transform.positionX : 0);
                 const posY = clipT.position.y * 50 + (isSelected ? transform.positionY : 0);
-                let effScaleX = clipT.scale.x * (clipT.mirror?.horizontal ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
-                let effScaleY = clipT.scale.y * (clipT.mirror?.vertical ? -1 : 1) * (isSelected ? transform.scale : 1) * videoScale;
+                const scaleXFactor = isSelected ? (transform.scaleX ?? transform.scale ?? 1) : 1;
+                const scaleYFactor = isSelected ? (transform.scaleY ?? transform.scale ?? 1) : 1;
+                let effScaleX = clipT.scale.x * (clipT.mirror?.horizontal ? -1 : 1) * scaleXFactor * videoScale;
+                let effScaleY = clipT.scale.y * (clipT.mirror?.vertical ? -1 : 1) * scaleYFactor * videoScale;
                 const effRot = clipT.rotation + (isSelected ? transform.rotation : 0);
                 const effOpacity = (clipT.opacity ?? 1) * (isSelected && transform.opacity !== undefined ? transform.opacity : 1);
 
@@ -542,12 +591,12 @@ export function VideoPlayer({
                   <div
                     key={`gizmo_${clip.id}`}
                     style={visualStyle}
-                    className="absolute inset-0 pointer-events-auto border border-indigo-400/40"
+                    className="absolute inset-0 pointer-events-auto border border-indigo-400/50"
                   >
                     {/* Center Move Handle */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "move")}
-                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-indigo-600/80 hover:bg-indigo-500 border border-white/80 text-white flex items-center justify-center cursor-move shadow-sm transition active:scale-95"
+                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-indigo-600/90 hover:bg-indigo-500 border border-white text-white flex items-center justify-center cursor-move shadow-md transition active:scale-95 z-20"
                       title="Drag to Reposition"
                     >
                       <Move className="w-3.5 h-3.5" />
@@ -556,33 +605,59 @@ export function VideoPlayer({
                     {/* Top Rotate Handle */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "rotate")}
-                      className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-[#12141d]/90 hover:bg-indigo-600 border border-indigo-400/60 text-[9px] font-mono text-slate-200 flex items-center gap-1 cursor-ew-resize shadow-sm transition"
-                      title="Drag to rotate"
+                      className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#12141d]/90 hover:bg-indigo-600 border border-indigo-400/60 text-[9px] font-mono text-slate-200 flex items-center gap-1 cursor-ew-resize shadow-md transition z-20"
+                      title="Drag to Rotate"
                     >
                       <RotateCw className="w-2.5 h-2.5" />
                       <span>{Math.round(effRot)}°</span>
                     </div>
 
-                    {/* Corner Resize Handles */}
+                    {/* Edge Resize Handles: Independent Width (X) and Height (Y) */}
+                    {/* Left Edge Handle (Width X) */}
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
+                      className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-indigo-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Resize Width (X)"
+                    />
+                    {/* Right Edge Handle (Width X) */}
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
+                      className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-indigo-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Resize Width (X)"
+                    />
+                    {/* Top Edge Handle (Height Y) */}
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
+                      className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-indigo-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Resize Height (Y)"
+                    />
+                    {/* Bottom Edge Handle (Height Y) */}
+                    <div
+                      onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
+                      className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-indigo-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Resize Height (Y)"
+                    />
+
+                    {/* Corner Handles: Proportional Scale */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -top-1 -left-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition"
-                      title="Drag to Scale"
+                      className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag Corner to Scale Proportionally"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition"
-                      title="Drag to Scale"
+                      className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag Corner to Scale Proportionally"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -bottom-1 -left-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition"
-                      title="Drag to Scale"
+                      className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag Corner to Scale Proportionally"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition"
-                      title="Drag to Scale"
+                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag Corner to Scale Proportionally"
                     />
                   </div>
                 );
@@ -696,7 +771,7 @@ export function VideoPlayer({
                       src={videoUrl}
                       alt={mediaName || "Image Canvas"}
                       style={{
-                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
+                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
                         filter: fbFilterCss,
                       }}
@@ -709,7 +784,7 @@ export function VideoPlayer({
                       playsInline
                       muted={isMuted}
                       style={{
-                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
+                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
                         filter: fbFilterCss,
                       }}

@@ -18,6 +18,7 @@ interface SidebarContainerProps {
   onUploadFiles: (files: FileList | null) => void;
   onDeleteMedia: (id: string) => void;
   onAddToTimeline?: (m: UploadedMedia) => void;
+  onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
   onToggleCollapse?: () => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
@@ -35,6 +36,7 @@ export function SidebarContainer({
   onUploadFiles,
   onDeleteMedia,
   onAddToTimeline,
+  onAddMediaClipAtClientX,
   onToggleCollapse,
   onRelinkMedia,
   onRelinkFolder,
@@ -85,6 +87,7 @@ export function SidebarContainer({
             onUploadFiles={onUploadFiles}
             onDeleteMedia={onDeleteMedia}
             onAddToTimeline={onAddToTimeline}
+            onAddMediaClipAtClientX={onAddMediaClipAtClientX}
             onRelinkMedia={onRelinkMedia}
             onRelinkFolder={onRelinkFolder}
           />

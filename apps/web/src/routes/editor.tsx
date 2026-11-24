@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { toast } from "sonner";
 import { EditorHeader } from "@/components/shell/EditorHeader";
 import { StudioWorkspace } from "@/components/layout/StudioWorkspace";
 import { NavRail } from "@/components/sidebar/NavRail";
@@ -8,6 +9,7 @@ import { VideoPlayer } from "@/components/player/VideoPlayer";
 import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
+import { DragGhostOverlay } from "@/components/common/DragGhostOverlay";
 import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { inspectMediaFile } from "@/lib/media-inspector";
@@ -648,7 +650,7 @@ function StudioEditorPage() {
 
       setUploadedMedia((prev) => [...prev, item]);
 
-      // If no active media yet, activate this item
+      // If no active media preview, preview this imported asset
       setActiveVideoUrl((current) => {
         if (!current) {
           setActiveMediaItem(item);
@@ -657,55 +659,7 @@ function StudioEditorPage() {
         return current;
       });
 
-      // Add to timeline - Auto-split Video into Visual Track (V1) and Audio Track (A1)
-      const isVideo = item.type === "video";
-      const isAudio = item.type === "audio";
-      const isImage = item.type === "image";
-      const startTime = clips.length === 0 ? 0 : Math.max(...clips.map((c) => c.start + c.duration));
-      const clipDuration = item.duration || 5.0;
-
-      const createdClips: TimelineClip[] = [];
-
-      if (isVideo) {
-        // 1. Visual Stream on V1
-        const videoClip: TimelineClip = {
-          id: `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          name: item.name,
-          start: startTime,
-          duration: clipDuration,
-          trackId: "v1",
-          color: "#3b82f6",
-          url: item.url,
-          type: "video",
-        };
-        // 2. Extracted Audio Stream on A1
-        const audioClip: TimelineClip = {
-          id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          name: `${item.name.replace(/\.[^/.]+$/, "")} (Audio)`,
-          start: startTime,
-          duration: clipDuration,
-          trackId: "a1",
-          color: "#10b981",
-          url: item.url,
-          type: "audio",
-        };
-        createdClips.push(videoClip, audioClip);
-      } else {
-        const singleClip: TimelineClip = {
-          id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          name: item.name,
-          start: startTime,
-          duration: clipDuration,
-          trackId: isAudio ? "a1" : "v1",
-          color: isImage ? "#8b5cf6" : "#10b981",
-          url: item.url,
-          type: item.type,
-        };
-        createdClips.push(singleClip);
-      }
-
-      setClips((prev) => [...prev, ...createdClips]);
-      setSelectedClipId(createdClips[0].id);
+      toast.success(`Imported "${item.name}" to Media Pool`);
     }
   };
 
@@ -714,20 +668,65 @@ function StudioEditorPage() {
     setActiveMediaItem(m);
   };
 
+  const formatTimeSeconds = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    const ms = Math.floor((seconds % 1) * 100);
+    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}.${ms
+      .toString()
+      .padStart(2, "0")}`;
+  };
+
   const handleAddToTimeline = (m: UploadedMedia) => {
     recordHistory("Add Clip to Timeline");
     const isVideo = m.type === "video";
     const isAudio = m.type === "audio";
     const isImage = m.type === "image";
-    const validEnds = clips
-      .map((c) => {
-        const start = Number.isFinite(c.start) ? c.start : 0;
-        const duration = Number.isFinite(c.duration) && c.duration > 0 ? c.duration : 0;
-        return start + duration;
-      })
-      .filter((n) => Number.isFinite(n));
-    const startTime = validEnds.length === 0 ? 0 : Math.max(0, ...validEnds);
-    const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 5.0;
+
+    const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : (isAudio ? 10.0 : 5.0);
+
+    // Collision check helper on a specific track
+    const hasCollision = (tId: string, time: number, dur: number) => {
+      return clips.some((c) => {
+        const cTrack = c.trackId || (c.type === "audio" ? "a1" : "v1");
+        if (cTrack !== tId) return false;
+        return time < c.start + c.duration && time + dur > c.start;
+      });
+    };
+
+    // Determine target track and start time
+    let insertTime = Number.isFinite(currentTime) && currentTime >= 0 ? Number(currentTime.toFixed(2)) : 0;
+    let targetVTrack = "v1";
+    let targetATrack = "a1";
+
+    if (isVideo || isImage) {
+      if (!hasCollision("v1", insertTime, clipDuration)) {
+        targetVTrack = "v1";
+      } else if (!hasCollision("v2", insertTime, clipDuration)) {
+        targetVTrack = "v2";
+      } else {
+        // Both tracks occupied at currentTime: append right after the last visual clip
+        const visualClips = clips.filter((c) => !c.trackId || c.trackId.startsWith("v"));
+        const lastEnd = visualClips.length > 0 ? Math.max(...visualClips.map((c) => c.start + c.duration)) : 0;
+        insertTime = Number(lastEnd.toFixed(2));
+        targetVTrack = "v1";
+      }
+    }
+
+    if (isVideo || isAudio) {
+      if (!hasCollision("a1", insertTime, clipDuration)) {
+        targetATrack = "a1";
+      } else if (!hasCollision("a2", insertTime, clipDuration)) {
+        targetATrack = "a2";
+      } else {
+        const audioClips = clips.filter((c) => c.trackId?.startsWith("a"));
+        const lastEnd = audioClips.length > 0 ? Math.max(...audioClips.map((c) => c.start + c.duration)) : 0;
+        if (!isVideo) {
+          insertTime = Number(lastEnd.toFixed(2));
+        }
+        targetATrack = "a1";
+      }
+    }
 
     const createdClips: TimelineClip[] = [];
 
@@ -741,9 +740,9 @@ function StudioEditorPage() {
         {
           id: vidId,
           name: m.name,
-          start: startTime,
+          start: insertTime,
           duration: clipDuration,
-          trackId: "v1",
+          trackId: targetVTrack,
           color: "#3b82f6",
           url: m.url,
           thumbnailUrl: m.thumbnailUrl,
@@ -753,9 +752,9 @@ function StudioEditorPage() {
         {
           id: audId,
           name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
-          start: startTime,
+          start: insertTime,
           duration: clipDuration,
-          trackId: "a1",
+          trackId: targetATrack,
           color: "#10b981",
           url: audioUrl,
           filePath: audioPath,
@@ -779,20 +778,29 @@ function StudioEditorPage() {
         });
       }
     } else {
+      const targetTrack = isAudio ? targetATrack : targetVTrack;
       createdClips.push({
         id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         name: m.name,
-        start: startTime,
+        start: insertTime,
         duration: clipDuration,
-        trackId: isAudio ? "a1" : "v1",
+        trackId: targetTrack,
         color: isImage ? "#8b5cf6" : "#10b981",
         url: m.url,
+        thumbnailUrl: m.thumbnailUrl,
+        filePath: m.filePath,
         type: m.type,
       });
     }
 
     setClips((prev) => [...prev, ...createdClips]);
     setSelectedClipId(createdClips[0].id);
+
+    // Immediately activate preview and seek playhead to the new clip
+    setActiveVideoUrl(m.url);
+    setActiveMediaItem(m);
+    handleSeek(insertTime);
+    toast.success(`Added "${m.name}" to timeline at ${formatTimeSeconds(insertTime)}`);
   };
 
   const handleAddMediaClipAt = (m: UploadedMedia, trackId: string, time: number) => {
@@ -801,13 +809,13 @@ function StudioEditorPage() {
     const isAudio = m.type === "audio";
     const isImage = m.type === "image";
     const validTime = Number.isFinite(time) && time >= 0 ? Number(time.toFixed(2)) : 0;
-    const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 5.0;
+    const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : (isAudio ? 10.0 : 5.0);
 
     const createdClips: TimelineClip[] = [];
 
     if (isVideo) {
       const vTrack = trackId.startsWith("v") ? trackId : "v1";
-      const aTrack = trackId.startsWith("a") ? trackId : "a1";
+      const aTrack = trackId === "v2" ? "a2" : (trackId.startsWith("a") ? trackId : "a1");
       const vidId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const audId = `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
@@ -877,10 +885,18 @@ function StudioEditorPage() {
 
     setClips((prev) => [...prev, ...createdClips]);
     setSelectedClipId(createdClips[0].id);
-    if (!activeVideoUrl && m.url) {
-      setActiveVideoUrl(m.url);
-      setActiveMediaItem(m);
+    setActiveVideoUrl(m.url);
+    setActiveMediaItem(m);
+    handleSeek(validTime);
+    toast.success(`Placed "${m.name}" on ${trackId.toUpperCase()} at ${formatTimeSeconds(validTime)}`);
+  };
+
+  const handleAddMediaClipAtClientX = (m: UploadedMedia, trackId: string, clientX: number) => {
+    let dropTime = 0;
+    if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_TIME_FROM_X__ === "function") {
+      dropTime = (window as any).__TIMELINE_TIME_FROM_X__(clientX);
     }
+    handleAddMediaClipAt(m, trackId, dropTime);
   };
 
   const handleDeleteMedia = (id: string) => {
@@ -1367,6 +1383,7 @@ function StudioEditorPage() {
             onUploadFiles={handleUploadFiles}
             onDeleteMedia={handleDeleteMedia}
             onAddToTimeline={handleAddToTimeline}
+            onAddMediaClipAtClientX={handleAddMediaClipAtClientX}
             onRelinkMedia={handleRelinkMedia}
             onRelinkFolder={handleRelinkFolder}
             onToggleCollapse={() => setIsLeftCollapsed((p) => !p)}
@@ -1406,6 +1423,8 @@ function StudioEditorPage() {
             messages={chatMessages}
             onSendMessage={handleSendPrompt}
             selectedClip={selectedClip}
+            transform={activeTransform}
+            onUpdateTransform={handleUpdateTransform}
             onUpdateClipZoom={(s) => setVideoScale(s)}
             onUpdateClipMirror={handleUpdateClipMirror}
             onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
@@ -1456,6 +1475,8 @@ function StudioEditorPage() {
         ]}
         aspectRatio={aspectRatio}
       />
+      {/* Global Drag Ghost Overlay for Smooth Pointer Drag */}
+      <DragGhostOverlay />
     </div>
   );
 }

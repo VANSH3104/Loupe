@@ -15,6 +15,7 @@ import {
   FolderSearch,
 } from "lucide-react";
 import type { UploadedMedia } from "@/types/editor";
+import { setGlobalDraggedMedia, scheduleClearDraggedMedia, initiatePointerDrag } from "@/lib/drag-store";
 
 interface MediaPanelProps {
   mediaList: UploadedMedia[];
@@ -23,6 +24,7 @@ interface MediaPanelProps {
   onUploadFiles: (files: FileList | null) => void;
   onDeleteMedia: (id: string) => void;
   onAddToTimeline?: (m: UploadedMedia) => void;
+  onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
 }
@@ -37,6 +39,7 @@ export function MediaPanel({
   onUploadFiles,
   onDeleteMedia,
   onAddToTimeline,
+  onAddMediaClipAtClientX,
   onRelinkMedia,
   onRelinkFolder,
 }: MediaPanelProps) {
@@ -241,19 +244,26 @@ export function MediaPanel({
                   key={m.id}
                   draggable
                   onDragStart={(e) => {
-                    (window as any).__ACTIVE_DRAG_MEDIA__ = m;
-                    const payload = JSON.stringify(m);
-                    e.dataTransfer.setData("media-item", payload);
-                    e.dataTransfer.setData("application/json", payload);
-                    e.dataTransfer.setData("text/plain", payload);
-                    e.dataTransfer.setData("text", payload);
+                    setGlobalDraggedMedia(m);
+                    try {
+                      const payload = JSON.stringify(m);
+                      e.dataTransfer.setData("media-item", payload);
+                      e.dataTransfer.setData("application/json", payload);
+                      e.dataTransfer.setData("text/plain", m.name || payload);
+                      e.dataTransfer.setData("text", m.name || payload);
+                    } catch {}
                     e.dataTransfer.effectAllowed = "copy";
                   }}
                   onDragEnd={() => {
-                    (window as any).__ACTIVE_DRAG_MEDIA__ = null;
+                    scheduleClearDraggedMedia(1500);
                   }}
                   onClick={() => onSelectMedia(m)}
                   onDoubleClick={() => onAddToTimeline?.(m)}
+                  onPointerDown={(e) => {
+                    initiatePointerDrag(e, m, (draggedMedia, targetTrackId, clientX) => {
+                      onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
+                    });
+                  }}
                   className={`group relative rounded-lg border overflow-hidden transition cursor-grab active:cursor-grabbing flex flex-col bg-[#12141e] ${
                     isActive
                       ? "border-indigo-500 shadow-md ring-1 ring-indigo-500/50"
@@ -285,7 +295,8 @@ export function MediaPanel({
                         <img
                           src={m.thumbnailUrl || m.url}
                           alt={m.name}
-                          className="max-w-full max-h-full object-contain pointer-events-none drop-shadow-sm"
+                          draggable={false}
+                          className="max-w-full max-h-full object-contain pointer-events-none drop-shadow-sm select-none"
                         />
                       </div>
                     ) : m.type === "video" ? (
@@ -293,7 +304,8 @@ export function MediaPanel({
                         <img
                           src={m.thumbnailUrl}
                           alt={m.name}
-                          className="w-full h-full object-cover pointer-events-none"
+                          draggable={false}
+                          className="w-full h-full object-cover pointer-events-none select-none"
                         />
                       ) : (
                         <div className="flex items-center justify-center w-full h-full text-indigo-400 bg-indigo-950/20">
@@ -405,19 +417,26 @@ export function MediaPanel({
                   key={m.id}
                   draggable
                   onDragStart={(e) => {
-                    (window as any).__ACTIVE_DRAG_MEDIA__ = m;
-                    const payload = JSON.stringify(m);
-                    e.dataTransfer.setData("media-item", payload);
-                    e.dataTransfer.setData("application/json", payload);
-                    e.dataTransfer.setData("text/plain", payload);
-                    e.dataTransfer.setData("text", payload);
+                    setGlobalDraggedMedia(m);
+                    try {
+                      const payload = JSON.stringify(m);
+                      e.dataTransfer.setData("media-item", payload);
+                      e.dataTransfer.setData("application/json", payload);
+                      e.dataTransfer.setData("text/plain", m.name || payload);
+                      e.dataTransfer.setData("text", m.name || payload);
+                    } catch {}
                     e.dataTransfer.effectAllowed = "copy";
                   }}
                   onDragEnd={() => {
-                    (window as any).__ACTIVE_DRAG_MEDIA__ = null;
+                    scheduleClearDraggedMedia(1500);
                   }}
                   onClick={() => onSelectMedia(m)}
                   onDoubleClick={() => onAddToTimeline?.(m)}
+                  onPointerDown={(e) => {
+                    initiatePointerDrag(e, m, (draggedMedia, targetTrackId, clientX) => {
+                      onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
+                    });
+                  }}
                   className={`p-2 rounded-lg border transition cursor-grab active:cursor-grabbing flex items-center justify-between text-xs group ${
                     isActive
                       ? "bg-indigo-950/40 border-indigo-500 text-white shadow-xs"
@@ -430,14 +449,16 @@ export function MediaPanel({
                         <img
                           src={m.thumbnailUrl || m.url}
                           alt={m.name}
-                          className="w-full h-full object-contain p-0.5"
+                          draggable={false}
+                          className="w-full h-full object-contain p-0.5 select-none"
                         />
                       ) : m.type === "video" ? (
                         m.thumbnailUrl ? (
                           <img
                             src={m.thumbnailUrl}
                             alt={m.name}
-                            className="w-full h-full object-cover"
+                            draggable={false}
+                            className="w-full h-full object-cover select-none"
                           />
                         ) : (
                           <FileVideo className="w-4 h-4 text-indigo-400" />

@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import {
   Play,
   Pause,
@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { TimelineClip } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
+import { getGlobalDraggedMedia, clearGlobalDraggedMedia } from "@/lib/drag-store";
 
 export interface TimelineTrack {
   id: string;
@@ -130,8 +131,15 @@ export function Timeline({
 
   const parseDropItem = useCallback((e: React.DragEvent) => {
     // 1. Direct active drag memory pointer (100% reliable across WebKit/Tauri/Safari drag & drop)
+    const globalMedia = getGlobalDraggedMedia();
+    if (globalMedia) {
+      clearGlobalDraggedMedia();
+      return globalMedia;
+    }
     if (typeof window !== "undefined" && (window as any).__ACTIVE_DRAG_MEDIA__) {
-      return (window as any).__ACTIVE_DRAG_MEDIA__;
+      const item = (window as any).__ACTIVE_DRAG_MEDIA__;
+      (window as any).__ACTIVE_DRAG_MEDIA__ = null;
+      return item;
     }
     // 2. Fallback to HTML5 dataTransfer keys
     const keys = ["media-item", "application/json", "text/plain", "text"];
@@ -168,6 +176,57 @@ export function Timeline({
   };
 
   const lanesContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Mathematically determine which track lane pointer is over
+  const getTrackFromPointerY = useCallback(
+    (clientY: number, fallbackType?: string) => {
+      if (!lanesContainerRef.current) {
+        return fallbackType === "audio" ? "a1" : "v1";
+      }
+      const containerRect = lanesContainerRef.current.getBoundingClientRect();
+      const relativeY = clientY - containerRect.top;
+
+      let accumulatedY = 0;
+      for (const track of tracks) {
+        const laneHeight = track.type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
+        if (relativeY >= accumulatedY && relativeY < accumulatedY + laneHeight) {
+          return track.id;
+        }
+        accumulatedY += laneHeight;
+      }
+      return fallbackType === "audio" ? "a1" : "v1";
+    },
+    [tracks]
+  );
+
+  // Expose time calculation helper for pointer-based drag from other panels
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      (window as any).__TIMELINE_TIME_FROM_X__ = getTimeFromPointer;
+    }
+    return () => {
+      if (typeof window !== "undefined") {
+        delete (window as any).__TIMELINE_TIME_FROM_X__;
+      }
+    };
+  }, [getTimeFromPointer]);
+  useEffect(() => {
+    if (!selectedClipId || !tracksScrollRef.current) return;
+    const clip = clips.find((c) => c.id === selectedClipId);
+    if (!clip) return;
+    const clipLeft = clip.start * pixelsPerSecond;
+    const clipRight = (clip.start + clip.duration) * pixelsPerSecond;
+    const container = tracksScrollRef.current;
+    const viewLeft = container.scrollLeft;
+    const viewRight = viewLeft + container.clientWidth;
+
+    if (clipLeft < viewLeft || clipRight > viewRight) {
+      container.scrollTo({
+        left: Math.max(0, clipLeft - 60),
+        behavior: "smooth",
+      });
+    }
+  }, [selectedClipId, pixelsPerSecond, clips]);
 
   // Free Clip Drag (Move horizontal start position AND shift across tracks)
   const handleClipDragStart = (e: React.PointerEvent, clip: TimelineClip) => {
@@ -369,10 +428,9 @@ export function Timeline({
         setHoverDropTrackId(null);
         const item = parseDropItem(e);
         if (item) {
-          (window as any).__ACTIVE_DRAG_MEDIA__ = null;
           const dropTime = getTimeFromPointer(e.clientX);
-          const defaultTrack = item.type === "audio" ? "a1" : "v1";
-          onAddMediaClipAt?.(item, defaultTrack, dropTime);
+          const targetTrack = getTrackFromPointerY(e.clientY, item.type);
+          onAddMediaClipAt?.(item, targetTrack, dropTime);
           return;
         }
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -541,7 +599,6 @@ export function Timeline({
                   e.stopPropagation();
                   const item = parseDropItem(e);
                   if (item) {
-                    (window as any).__ACTIVE_DRAG_MEDIA__ = null;
                     onAddMediaClipAt?.(item, track.id, currentTime);
                     return;
                   }
@@ -643,6 +700,7 @@ export function Timeline({
         {/* Right Scrollable Multitrack Canvas */}
         <div
           ref={tracksScrollRef}
+          data-timeline-canvas="true"
           onDragOver={(e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
@@ -653,8 +711,8 @@ export function Timeline({
             const item = parseDropItem(e);
             if (item) {
               const dropTime = getTimeFromPointer(e.clientX);
-              const defaultTrack = item.type === "audio" ? "a1" : "v1";
-              onAddMediaClipAt?.(item, defaultTrack, dropTime);
+              const targetTrack = getTrackFromPointerY(e.clientY, item.type);
+              onAddMediaClipAt?.(item, targetTrack, dropTime);
               return;
             }
             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -710,8 +768,8 @@ export function Timeline({
                 const item = parseDropItem(e);
                 if (item) {
                   const dropTime = getTimeFromPointer(e.clientX);
-                  const defaultTrack = item.type === "audio" ? "a1" : "v1";
-                  onAddMediaClipAt?.(item, defaultTrack, dropTime);
+                  const targetTrack = getTrackFromPointerY(e.clientY, item.type);
+                  onAddMediaClipAt?.(item, targetTrack, dropTime);
                   return;
                 }
                 if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
