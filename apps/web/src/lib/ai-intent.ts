@@ -444,7 +444,100 @@ export function parseUserPromptToCommands(
     };
   }
 
-  // 3. Zoom / Scale / Maximize
+  // 3. Reset Transform / Center
+  if (
+    lower.includes("reset transform") ||
+    lower.includes("reset position") ||
+    lower.includes("reset scale") ||
+    lower.includes("reset geometry") ||
+    lower.includes("center clip") ||
+    lower.includes("center video") ||
+    lower.includes("recenter")
+  ) {
+    commands.push({
+      type: "CLIP_TRANSFORM",
+      clipId: targetId,
+      transform: {
+        position: { x: 0, y: 0 },
+        scale: { x: 1.0, y: 1.0 },
+        rotation: 0,
+      },
+    });
+    return {
+      commands,
+      summary: "Reset clip position and scale to center (0%, 0%) at 100%",
+    };
+  }
+
+  // 4. Move / Reposition
+  if (
+    lower.includes("move") ||
+    lower.includes("position") ||
+    lower.includes("shift") ||
+    lower.includes("nudge") ||
+    lower.includes("align")
+  ) {
+    let posX = 0;
+    let posY = 0;
+
+    // Match numeric coordinates e.g. "x 20 y -10" or "position 15, -20"
+    const coordMatch = lower.match(/x[:\s]+(-?\d+(?:\.\d+)?).*?y[:\s]+(-?\d+(?:\.\d+)?)/i);
+    if (coordMatch) {
+      posX = parseFloat(coordMatch[1]);
+      posY = parseFloat(coordMatch[2]);
+    } else {
+      // Directional presets
+      if (lower.includes("left")) posX -= 25;
+      if (lower.includes("right")) posX += 25;
+      if (lower.includes("up") || lower.includes("top")) posY -= 20;
+      if (lower.includes("down") || lower.includes("bottom")) posY += 20;
+
+      // Extract explicit percentage if present e.g. "by 30%"
+      const pctMatch = lower.match(/(\d+)\s*%/);
+      if (pctMatch) {
+        const customVal = parseFloat(pctMatch[1]);
+        if (posX !== 0) posX = (posX / Math.abs(posX)) * customVal;
+        if (posY !== 0) posY = (posY / Math.abs(posY)) * customVal;
+      }
+    }
+
+    commands.push({
+      type: "CLIP_TRANSFORM",
+      clipId: targetId,
+      transform: {
+        position: { x: posX, y: posY },
+      },
+    });
+    return {
+      commands,
+      summary: `Repositioned clip to X: ${posX}%, Y: ${posY}%`,
+    };
+  }
+
+  // 5. Rotation
+  if (lower.includes("rotate") || lower.includes("tilt") || lower.includes("turn")) {
+    let rotDeg = 90;
+    const degMatch = lower.match(/(-?\d+)\s*(?:deg|degree|degrees|°)?/i);
+    if (degMatch) {
+      rotDeg = parseInt(degMatch[1], 10);
+    } else if (lower.includes("left") || lower.includes("counter")) {
+      rotDeg = -90;
+    }
+
+    commands.push({
+      type: "CLIP_TRANSFORM",
+      clipId: targetId,
+      transform: {
+        rotation: rotDeg,
+      },
+    });
+    return {
+      commands,
+      summary: `Rotated clip by ${rotDeg}°`,
+    };
+  }
+
+  // 6. Zoom / Scale / Maximize
   if (
     lower.includes("zoom") ||
     lower.includes("scale") ||
@@ -475,7 +568,7 @@ export function parseUserPromptToCommands(
     });
     return {
       commands,
-      summary: `Zoomed visual clip to ${Math.round(scaleVal * 100)}% focus`,
+      summary: `Scaled visual clip to ${Math.round(scaleVal * 100)}% focus (uniform aspect)`,
     };
   }
 

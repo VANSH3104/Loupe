@@ -351,10 +351,20 @@ export function VideoPlayer({
   }, [isFullscreen]);
 
   // Interactive on-canvas Bounding Box transform dragging (Move, Scale, ScaleX, ScaleY, Rotate)
+  const canvasStageRef = useRef<HTMLDivElement | null>(null);
+
   const [activeDrag, setActiveDrag] = useState<{
     type: "move" | "scale" | "scaleX" | "scaleY" | "rotate";
     startX: number;
     startY: number;
+    containerWidth: number;
+    containerHeight: number;
+    clipCenterX: number;
+    clipCenterY: number;
+    startDist: number;
+    startDistX: number;
+    startDistY: number;
+    startAngle: number;
     initialPosX: number;
     initialPosY: number;
     initialScale: number;
@@ -366,18 +376,44 @@ export function VideoPlayer({
   const startCanvasDrag = (e: React.MouseEvent, type: "move" | "scale" | "scaleX" | "scaleY" | "rotate") => {
     e.stopPropagation();
     e.preventDefault();
-    const curSx = transform.scaleX ?? transform.scale ?? 1.0;
-    const curSy = transform.scaleY ?? transform.scale ?? 1.0;
+    const stageRect = canvasStageRef.current?.getBoundingClientRect() || {
+      width: 800,
+      height: 450,
+      left: 0,
+      top: 0,
+    };
+    const curSx = transform?.scaleX ?? transform?.scale ?? 1.0;
+    const curSy = transform?.scaleY ?? transform?.scale ?? 1.0;
+    const curPosX = transform?.positionX ?? 0;
+    const curPosY = transform?.positionY ?? 0;
+    const curRot = transform?.rotation ?? 0;
+
+    // Calculate visual center of the clip on screen
+    const clipCenterX = stageRect.left + stageRect.width / 2 + (curPosX / 100) * stageRect.width;
+    const clipCenterY = stageRect.top + stageRect.height / 2 + (curPosY / 100) * stageRect.height;
+    const startDist = Math.hypot(e.clientX - clipCenterX, e.clientY - clipCenterY);
+    const startDistX = Math.abs(e.clientX - clipCenterX);
+    const startDistY = Math.abs(e.clientY - clipCenterY);
+    const startAngle = Math.atan2(e.clientY - clipCenterY, e.clientX - clipCenterX) * (180 / Math.PI);
+
     setActiveDrag({
       type,
       startX: e.clientX,
       startY: e.clientY,
-      initialPosX: transform.positionX,
-      initialPosY: transform.positionY,
-      initialScale: transform.scale,
+      containerWidth: stageRect.width,
+      containerHeight: stageRect.height,
+      clipCenterX,
+      clipCenterY,
+      startDist,
+      startDistX,
+      startDistY,
+      startAngle,
+      initialPosX: curPosX,
+      initialPosY: curPosY,
+      initialScale: transform?.scale ?? 1.0,
       initialScaleX: curSx,
       initialScaleY: curSy,
-      initialRot: transform.rotation,
+      initialRot: curRot,
     });
   };
 
@@ -385,33 +421,44 @@ export function VideoPlayer({
     if (!activeDrag) return;
 
     const handleMouseMove = (e: MouseEvent) => {
-      const dx = e.clientX - activeDrag.startX;
-      const dy = e.clientY - activeDrag.startY;
-
       if (activeDrag.type === "move") {
+        const dx = e.clientX - activeDrag.startX;
+        const dy = e.clientY - activeDrag.startY;
+        // 1:1 cursor-tracking: screen pixels converted directly into container percentage
+        const deltaPercentX = (dx / (activeDrag.containerWidth || 1)) * 100;
+        const deltaPercentY = (dy / (activeDrag.containerHeight || 1)) * 100;
+        const newPosX = Math.round(activeDrag.initialPosX + deltaPercentX);
+        const newPosY = Math.round(activeDrag.initialPosY + deltaPercentY);
         onUpdateTransform?.({
-          positionX: Math.round(activeDrag.initialPosX + dx * 0.25),
-          positionY: Math.round(activeDrag.initialPosY + dy * 0.25),
+          positionX: newPosX,
+          positionY: newPosY,
         });
       } else if (activeDrag.type === "scale") {
-        const deltaScale = (dx - dy) * 0.005;
-        const newScale = Math.max(0.1, Math.min(5.0, activeDrag.initialScale + deltaScale));
+        // Proportional Uniform scale (from corner handles, maintaining aspect ratio)
+        const curDist = Math.hypot(e.clientX - activeDrag.clipCenterX, e.clientY - activeDrag.clipCenterY);
+        const ratio = activeDrag.startDist > 8 ? curDist / activeDrag.startDist : 1.0;
+        const newScale = Math.max(0.1, Math.min(5.0, activeDrag.initialScale * ratio));
+        const rounded = Number(newScale.toFixed(2));
         onUpdateTransform?.({
-          scale: Number(newScale.toFixed(2)),
-          scaleX: Number(newScale.toFixed(2)),
-          scaleY: Number(newScale.toFixed(2)),
+          scale: rounded,
+          scaleX: rounded,
+          scaleY: rounded,
         });
       } else if (activeDrag.type === "scaleX") {
-        const deltaSx = dx * 0.005;
-        const newSx = Math.max(0.1, Math.min(5.0, activeDrag.initialScaleX + deltaSx));
+        const curDistX = Math.abs(e.clientX - activeDrag.clipCenterX);
+        const ratioX = activeDrag.startDistX > 8 ? curDistX / activeDrag.startDistX : 1.0;
+        const newSx = Math.max(0.1, Math.min(5.0, activeDrag.initialScaleX * ratioX));
         onUpdateTransform?.({ scaleX: Number(newSx.toFixed(2)) });
       } else if (activeDrag.type === "scaleY") {
-        const deltaSy = -dy * 0.005;
-        const newSy = Math.max(0.1, Math.min(5.0, activeDrag.initialScaleY + deltaSy));
+        const curDistY = Math.abs(e.clientY - activeDrag.clipCenterY);
+        const ratioY = activeDrag.startDistY > 8 ? curDistY / activeDrag.startDistY : 1.0;
+        const newSy = Math.max(0.1, Math.min(5.0, activeDrag.initialScaleY * ratioY));
         onUpdateTransform?.({ scaleY: Number(newSy.toFixed(2)) });
       } else if (activeDrag.type === "rotate") {
-        const deltaRot = dx * 0.5;
-        onUpdateTransform?.({ rotation: Math.round(activeDrag.initialRot + deltaRot) });
+        const curAngle = Math.atan2(e.clientY - activeDrag.clipCenterY, e.clientX - activeDrag.clipCenterX) * (180 / Math.PI);
+        const deltaAngle = curAngle - activeDrag.startAngle;
+        const newRot = Math.round(activeDrag.initialRot + deltaAngle);
+        onUpdateTransform?.({ rotation: newRot });
       }
     };
 
@@ -456,7 +503,7 @@ export function VideoPlayer({
       }`}
     >
       {/* Top Utility Bar: Guides, Grid, Clean Timecode, Fullscreen */}
-      <div className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-mono text-slate-400 shrink-0 z-30">
+      <div className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-mono text-slate-400 shrink-0 relative z-10">
         {/* Left: Guides & Grid Overlays */}
         <div className="flex items-center gap-1.5">
           {/* Grid Toggle */}
@@ -517,6 +564,7 @@ export function VideoPlayer({
       {/* Main Video Monitor Canvas */}
       <div className="flex-1 w-full flex items-center justify-center min-h-0 relative z-10 py-1">
         <div
+          ref={canvasStageRef}
           onClick={() => setIsPlaying((prev) => !prev)}
           className={`relative bg-black overflow-hidden flex items-center justify-center transition-all duration-150 cursor-pointer ${getAspectClass()} ${
             isFullscreen ? "w-full h-full max-w-none max-h-none rounded-none border-0 shadow-none" : "rounded-md border border-[#161822]"
@@ -606,15 +654,16 @@ export function VideoPlayer({
 
                 const clipT = clip.transform || defaultClipTransform();
                 
-                // Effective transform: combine clip.transform with any inspector overrides
-                const posX = clipT.position.x * 50 + (isSelected ? transform.positionX : 0);
-                const posY = clipT.position.y * 50 + (isSelected ? transform.positionY : 0);
-                const scaleXFactor = isSelected ? (transform.scaleX ?? transform.scale ?? 1) : 1;
-                const scaleYFactor = isSelected ? (transform.scaleY ?? transform.scale ?? 1) : 1;
-                let effScaleX = clipT.scale.x * (clipT.mirror?.horizontal ? -1 : 1) * scaleXFactor * videoScale;
-                let effScaleY = clipT.scale.y * (clipT.mirror?.vertical ? -1 : 1) * scaleYFactor * videoScale;
-                const effRot = clipT.rotation + (isSelected ? transform.rotation : 0);
-                const effOpacity = (clipT.opacity ?? 1) * (isSelected && transform.opacity !== undefined ? transform.opacity : 1);
+                // Single source of truth for transform:
+                // When selected and active transform exists, use transform; otherwise use clipT
+                const posX = isSelected && transform ? transform.positionX : clipT.position.x;
+                const posY = isSelected && transform ? transform.positionY : clipT.position.y;
+                const curScaleX = isSelected && transform ? (transform.scaleX ?? transform.scale ?? 1.0) : (clipT.scale.x ?? 1.0);
+                const curScaleY = isSelected && transform ? (transform.scaleY ?? transform.scale ?? 1.0) : (clipT.scale.y ?? 1.0);
+                let effScaleX = curScaleX * (clipT.mirror?.horizontal ? -1 : 1) * videoScale;
+                let effScaleY = curScaleY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
+                const effRot = isSelected && transform ? transform.rotation : clipT.rotation;
+                const effOpacity = isSelected && transform?.opacity !== undefined ? transform.opacity : (clipT.opacity ?? 1.0);
 
                 // Dynamic keyframe interpolation for animated zooms/pacing
                 if (clipT.keyframes?.scale && clipT.keyframes.scale.length >= 2) {
@@ -649,13 +698,24 @@ export function VideoPlayer({
                     style={visualStyle}
                     className="absolute inset-0 pointer-events-auto border border-indigo-400/50"
                   >
+                    {/* Position & Scale readout badge */}
+                    {(Math.abs(posX) > 0.5 || Math.abs(posY) > 0.5 || Math.abs(effScaleX - 1) > 0.05) && (
+                      <div className="absolute -top-7 left-2 px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-[9px] font-mono text-indigo-300 pointer-events-none">
+                        X: {Math.round(posX)}% Y: {Math.round(posY)}% {effScaleX !== 1 && `• ${effScaleX.toFixed(2)}x`}
+                      </div>
+                    )}
+
                     {/* Center Move Handle */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "move")}
-                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-indigo-600/90 hover:bg-indigo-500 border border-white text-white flex items-center justify-center cursor-move shadow-md transition active:scale-95 z-20"
-                      title="Drag to Reposition"
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        onUpdateTransform?.({ positionX: 0, positionY: 0 });
+                      }}
+                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-indigo-600/90 hover:bg-indigo-500 border-2 border-white text-white flex items-center justify-center cursor-move shadow-xl transition active:scale-95 z-20"
+                      title="Drag to Reposition (Double-click to Center)"
                     >
-                      <Move className="w-3.5 h-3.5" />
+                      <Move className="w-4 h-4" />
                     </div>
 
                     {/* Top Rotate Handle */}
@@ -848,7 +908,7 @@ export function VideoPlayer({
                       src={videoUrl}
                       alt={mediaName || "Image Canvas"}
                       style={{
-                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
+                        transform: `translate(${transform.positionX}%, ${transform.positionY}%) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
                         filter: fbFilterCss,
                       }}
@@ -861,7 +921,7 @@ export function VideoPlayer({
                       playsInline
                       muted={isMuted}
                       style={{
-                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
+                        transform: `translate(${transform.positionX}%, ${transform.positionY}%) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
                         filter: fbFilterCss,
                       }}

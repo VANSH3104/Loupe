@@ -142,7 +142,9 @@ export function executeEngineCommand(
         };
       });
 
-      executedCommands.push(`set_transform(clip="${targetId}", scale=[${transformUpdate.scale?.x ?? 1}, ${transformUpdate.scale?.y ?? 1}])`);
+      executedCommands.push(
+        `set_transform(clip="${targetId}", pos=[${transformUpdate.position?.x ?? 0}, ${transformUpdate.position?.y ?? 0}], scale=[${transformUpdate.scale?.x ?? 1}, ${transformUpdate.scale?.y ?? 1}], rot=${transformUpdate.rotation ?? 0})`
+      );
       return { success: true, message: `Updated transform for clip ${targetId}`, updatedClips, executedCommands };
     }
 

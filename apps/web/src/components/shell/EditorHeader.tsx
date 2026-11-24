@@ -151,7 +151,7 @@ export function EditorHeader({
     <header
       data-tauri-drag-region
       suppressHydrationWarning
-      className={`h-[44px] border-b border-[#181a24] bg-[#090a0f] pr-3 flex items-center justify-between text-xs shrink-0 z-30 titlebar-drag select-none ${
+      className={`h-[44px] border-b border-[#181a24] bg-[#090a0f] pr-3 flex items-center justify-between text-xs shrink-0 relative z-50 titlebar-drag select-none ${
         isMac ? "pl-[82px]" : "pl-3"
       }`}
     >
@@ -240,26 +240,32 @@ export function EditorHeader({
           </button>
 
           {aspectOpen && (
-            <div className="absolute top-full left-0 mt-1.5 w-44 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
-              {aspectOptions.map((opt) => (
-                <div
-                  key={opt.id}
-                  onClick={() => {
-                    if (setAspectRatio) setAspectRatio(opt.id);
-                    setAspectOpen(false);
-                  }}
-                  className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
-                    aspectRatio === opt.id ? "text-indigo-400 font-semibold" : "text-slate-300"
-                  }`}
-                >
-                  <div>
-                    <div>{opt.label}</div>
-                    <div className="text-[9px] text-slate-500 font-normal">{opt.desc}</div>
+            <>
+              <div
+                className="fixed inset-0 z-40 bg-transparent"
+                onClick={() => setAspectOpen(false)}
+              />
+              <div className="absolute top-full left-0 mt-1.5 w-44 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
+                {aspectOptions.map((opt) => (
+                  <div
+                    key={opt.id}
+                    onClick={() => {
+                      if (setAspectRatio) setAspectRatio(opt.id);
+                      setAspectOpen(false);
+                    }}
+                    className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
+                      aspectRatio === opt.id ? "text-indigo-400 font-semibold" : "text-slate-300"
+                    }`}
+                  >
+                    <div>
+                      <div>{opt.label}</div>
+                      <div className="text-[9px] text-slate-500 font-normal">{opt.desc}</div>
+                    </div>
+                    {aspectRatio === opt.id && <Check className="w-3 h-3" />}
                   </div>
-                  {aspectRatio === opt.id && <Check className="w-3 h-3" />}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
 
@@ -278,23 +284,29 @@ export function EditorHeader({
           </button>
 
           {qualityOpen && (
-            <div className="absolute top-full left-0 mt-1.5 w-32 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
-              {["Full (4K)", "High (1080p)", "Draft (720p)", "Proxy (540p)"].map((q) => (
-                <div
-                  key={q}
-                  onClick={() => {
-                    setQuality(q.split(" ")[0]);
-                    setQualityOpen(false);
-                  }}
-                  className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
-                    quality === q.split(" ")[0] ? "text-indigo-400 font-semibold" : "text-slate-300"
-                  }`}
-                >
-                  <span>{q}</span>
-                  {quality === q.split(" ")[0] && <Check className="w-3 h-3" />}
-                </div>
-              ))}
-            </div>
+            <>
+              <div
+                className="fixed inset-0 z-40 bg-transparent"
+                onClick={() => setQualityOpen(false)}
+              />
+              <div className="absolute top-full left-0 mt-1.5 w-32 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
+                {["Full (4K)", "High (1080p)", "Draft (720p)", "Proxy (540p)"].map((q) => (
+                  <div
+                    key={q}
+                    onClick={() => {
+                      setQuality(q.split(" ")[0]);
+                      setQualityOpen(false);
+                    }}
+                    className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
+                      quality === q.split(" ")[0] ? "text-indigo-400 font-semibold" : "text-slate-300"
+                    }`}
+                  >
+                    <span>{q}</span>
+                    {quality === q.split(" ")[0] && <Check className="w-3 h-3" />}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
 
@@ -313,23 +325,29 @@ export function EditorHeader({
           </button>
 
           {zoomOpen && (
-            <div className="absolute top-full left-0 mt-1.5 w-28 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
-              {zoomOptions.map((z) => (
-                <div
-                  key={z.label}
-                  onClick={() => {
-                    if (setVideoScale) setVideoScale(z.value);
-                    setZoomOpen(false);
-                  }}
-                  className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
-                    videoScale === z.value ? "text-indigo-400 font-semibold" : "text-slate-300"
-                  }`}
-                >
-                  <span>{z.label}</span>
-                  {videoScale === z.value && <Check className="w-3 h-3" />}
-                </div>
-              ))}
-            </div>
+            <>
+              <div
+                className="fixed inset-0 z-40 bg-transparent"
+                onClick={() => setZoomOpen(false)}
+              />
+              <div className="absolute top-full left-0 mt-1.5 w-28 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
+                {zoomOptions.map((z) => (
+                  <div
+                    key={z.label}
+                    onClick={() => {
+                      if (setVideoScale) setVideoScale(z.value);
+                      setZoomOpen(false);
+                    }}
+                    className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
+                      videoScale === z.value ? "text-indigo-400 font-semibold" : "text-slate-300"
+                    }`}
+                  >
+                    <span>{z.label}</span>
+                    {videoScale === z.value && <Check className="w-3 h-3" />}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
 
@@ -408,69 +426,75 @@ export function EditorHeader({
           </button>
 
           {workspaceMenuOpen && (
-            <div className="absolute top-full right-0 mt-1.5 w-64 bg-[#12141e] border border-[#262a3d] rounded-xl shadow-2xl py-1.5 z-50 text-slate-200">
-              <div className="px-3 py-1 text-[10px] uppercase font-mono tracking-wider text-slate-400 border-b border-[#202436] mb-1">
-                Workspace Presets
-              </div>
-              {layoutPresets.map((preset) => (
-                <button
-                  key={preset.id}
-                  onClick={() => {
-                    if (onSelectLayoutPreset) onSelectLayoutPreset(preset.id);
-                    setWorkspaceMenuOpen(false);
-                  }}
-                  className={`w-full px-3 py-2 text-left hover:bg-white/[0.08] transition flex items-start gap-2.5 cursor-pointer ${
-                    activeLayoutPreset === preset.id ? "bg-indigo-500/10 text-indigo-300" : ""
-                  }`}
-                >
-                  <preset.icon
-                    className={`w-4 h-4 mt-0.5 shrink-0 ${
-                      activeLayoutPreset === preset.id ? "text-indigo-400" : "text-slate-400"
-                    }`}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[12px] font-medium flex items-center justify-between">
-                      <span>{preset.label}</span>
-                      {activeLayoutPreset === preset.id && (
-                        <Check className="w-3.5 h-3.5 text-indigo-400" />
-                      )}
-                    </div>
-                    <div className="text-[10px] text-slate-400 leading-tight mt-0.5">
-                      {preset.desc}
-                    </div>
-                  </div>
-                </button>
-              ))}
-
-              <div className="my-1 border-t border-[#202436]" />
-
-              {/* Quick Option: Full Height Sidebar Toggle */}
-              {onToggleSidebarFullHeight && (
-                <button
-                  onClick={() => {
-                    onToggleSidebarFullHeight();
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-white/[0.08] transition flex items-center justify-between cursor-pointer text-[11px]"
-                >
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <ToggleFullHeightSidebarIcon
-                      active={isSidebarFullHeight}
-                      className="w-3.5 h-3.5 text-indigo-400"
-                    />
-                    <span>Extend Sidebar Full Height</span>
-                  </div>
-                  <span
-                    className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-semibold ${
-                      isSidebarFullHeight
-                        ? "bg-indigo-500/20 text-indigo-300"
-                        : "bg-white/[0.05] text-slate-500"
+            <>
+              <div
+                className="fixed inset-0 z-40 bg-transparent"
+                onClick={() => setWorkspaceMenuOpen(false)}
+              />
+              <div className="absolute top-full right-0 mt-1.5 w-64 bg-[#12141e] border border-[#262a3d] rounded-xl shadow-2xl py-1.5 z-50 text-slate-200">
+                <div className="px-3 py-1 text-[10px] uppercase font-mono tracking-wider text-slate-400 border-b border-[#202436] mb-1">
+                  Workspace Presets
+                </div>
+                {layoutPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    onClick={() => {
+                      if (onSelectLayoutPreset) onSelectLayoutPreset(preset.id);
+                      setWorkspaceMenuOpen(false);
+                    }}
+                    className={`w-full px-3 py-2 text-left hover:bg-white/[0.08] transition flex items-start gap-2.5 cursor-pointer ${
+                      activeLayoutPreset === preset.id ? "bg-indigo-500/10 text-indigo-300" : ""
                     }`}
                   >
-                    {isSidebarFullHeight ? "FULL" : "SPLIT"}
-                  </span>
-                </button>
-              )}
-            </div>
+                    <preset.icon
+                      className={`w-4 h-4 mt-0.5 shrink-0 ${
+                        activeLayoutPreset === preset.id ? "text-indigo-400" : "text-slate-400"
+                      }`}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[12px] font-medium flex items-center justify-between">
+                        <span>{preset.label}</span>
+                        {activeLayoutPreset === preset.id && (
+                          <Check className="w-3.5 h-3.5 text-indigo-400" />
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                        {preset.desc}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+
+                <div className="my-1 border-t border-[#202436]" />
+
+                {/* Quick Option: Full Height Sidebar Toggle */}
+                {onToggleSidebarFullHeight && (
+                  <button
+                    onClick={() => {
+                      onToggleSidebarFullHeight();
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-white/[0.08] transition flex items-center justify-between cursor-pointer text-[11px]"
+                  >
+                    <div className="flex items-center gap-2 text-slate-300">
+                      <ToggleFullHeightSidebarIcon
+                        active={isSidebarFullHeight}
+                        className="w-3.5 h-3.5 text-indigo-400"
+                      />
+                      <span>Extend Sidebar Full Height</span>
+                    </div>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-semibold ${
+                        isSidebarFullHeight
+                          ? "bg-indigo-500/20 text-indigo-300"
+                          : "bg-white/[0.05] text-slate-500"
+                      }`}
+                    >
+                      {isSidebarFullHeight ? "FULL" : "SPLIT"}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </>
           )}
         </div>
 

@@ -136,11 +136,30 @@ function StudioEditorPage() {
   // Canvas Transform State (Position, Scale, Rotation - shared with Moveable & AI)
   const [activeTransform, setActiveTransform] = useState<ClipTransform>({
     scale: 1.0,
+    scaleX: 1.0,
+    scaleY: 1.0,
     positionX: 0,
     positionY: 0,
     rotation: 0,
     opacity: 1.0,
   });
+
+  // Synchronize activeTransform whenever selectedClip changes
+  useEffect(() => {
+    const target = clips.find((c) => c.id === selectedClipId);
+    if (target?.transform) {
+      const t = target.transform;
+      setActiveTransform({
+        scale: t.scale?.x ?? 1.0,
+        scaleX: t.scale?.x ?? 1.0,
+        scaleY: t.scale?.y ?? 1.0,
+        positionX: t.position?.x ?? 0,
+        positionY: t.position?.y ?? 0,
+        rotation: t.rotation ?? 0,
+        opacity: t.opacity ?? 1.0,
+      });
+    }
+  }, [selectedClipId, clips]);
 
   const handleUpdateTransform = (delta: Partial<ClipTransform>) => {
     setActiveTransform((prev) => ({ ...prev, ...delta }));
@@ -150,14 +169,26 @@ function StudioEditorPage() {
         prevClips.map((c) => {
           if (c.id !== selectedClipId) return c;
           const curr = c.transform || defaultClipTransform();
+          const nextScaleX =
+            delta.scaleX !== undefined
+              ? delta.scaleX
+              : delta.scale !== undefined
+              ? delta.scale
+              : curr.scale.x;
+          const nextScaleY =
+            delta.scaleY !== undefined
+              ? delta.scaleY
+              : delta.scale !== undefined
+              ? delta.scale
+              : curr.scale.y;
           return {
             ...c,
             transform: {
               ...curr,
-              scale: delta.scale !== undefined ? { x: delta.scale, y: delta.scale } : curr.scale,
+              scale: { x: nextScaleX, y: nextScaleY },
               position: {
-                x: delta.positionX !== undefined ? delta.positionX / 50 : curr.position.x,
-                y: delta.positionY !== undefined ? delta.positionY / 50 : curr.position.y,
+                x: delta.positionX !== undefined ? delta.positionX : curr.position.x,
+                y: delta.positionY !== undefined ? delta.positionY : curr.position.y,
               },
               rotation: delta.rotation !== undefined ? delta.rotation : curr.rotation,
               opacity: delta.opacity !== undefined ? delta.opacity : curr.opacity,
@@ -1383,6 +1414,21 @@ function StudioEditorPage() {
           }
         }
         setClips(workingClips);
+
+        // Sync activeTransform if visual clip was modified by AI command
+        const activeTarget = workingClips.find((c) => c.id === selectedClipId) || workingClips.find((c) => c.type !== "audio");
+        if (activeTarget?.transform) {
+          const t = activeTarget.transform;
+          setActiveTransform({
+            scale: t.scale?.x ?? 1.0,
+            scaleX: t.scale?.x ?? 1.0,
+            scaleY: t.scale?.y ?? 1.0,
+            positionX: t.position?.x ?? 0,
+            positionY: t.position?.y ?? 0,
+            rotation: t.rotation ?? 0,
+            opacity: t.opacity ?? 1.0,
+          });
+        }
       }
 
       setChatMessages((prev) => [

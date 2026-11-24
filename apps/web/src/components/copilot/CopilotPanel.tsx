@@ -617,13 +617,13 @@ export function CopilotPanel({
                       <div className="grid grid-cols-2 gap-2">
                         <div className="space-y-1">
                           <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                            <span>X (px)</span>
-                            <span className="text-slate-200">{transform?.positionX ?? 0}</span>
+                            <span>X (%)</span>
+                            <span className="text-slate-200">{transform?.positionX ?? 0}%</span>
                           </div>
                           <input
                             type="range"
-                            min="-250"
-                            max="250"
+                            min="-100"
+                            max="100"
                             step="1"
                             value={transform?.positionX ?? 0}
                             onChange={(e) => onUpdateTransform?.({ positionX: parseInt(e.target.value, 10) })}
@@ -633,13 +633,13 @@ export function CopilotPanel({
 
                         <div className="space-y-1">
                           <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                            <span>Y (px)</span>
-                            <span className="text-slate-200">{transform?.positionY ?? 0}</span>
+                            <span>Y (%)</span>
+                            <span className="text-slate-200">{transform?.positionY ?? 0}%</span>
                           </div>
                           <input
                             type="range"
-                            min="-250"
-                            max="250"
+                            min="-100"
+                            max="100"
                             step="1"
                             value={transform?.positionY ?? 0}
                             onChange={(e) => onUpdateTransform?.({ positionY: parseInt(e.target.value, 10) })}
