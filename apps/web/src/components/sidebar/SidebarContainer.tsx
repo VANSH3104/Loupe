@@ -28,6 +28,7 @@ interface SidebarContainerProps {
   setAspectRatio: (aspect: AspectRatio) => void;
   selectedClip?: TimelineClip | null;
   onUpdateColorGrade?: (grade: any) => void;
+  timelineClips?: TimelineClip[];
 }
 
 export function SidebarContainer({
@@ -48,9 +49,10 @@ export function SidebarContainer({
   setAspectRatio,
   selectedClip,
   onUpdateColorGrade,
+  timelineClips,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
-    media: "Media Pool",
+    media: "Library",
     templates: "Timeline Presets",
     color: "Color Grading & Wheels",
     audio: "Fairlight Audio",
@@ -111,6 +113,7 @@ export function SidebarContainer({
             onAddMediaClipAtClientX={onAddMediaClipAtClientX}
             onRelinkMedia={onRelinkMedia}
             onRelinkFolder={onRelinkFolder}
+            timelineClips={timelineClips}
           />
         )}
         {activeTab === "templates" && (

@@ -1612,6 +1612,7 @@ function StudioEditorPage() {
             setAspectRatio={setAspectRatio}
             selectedClip={selectedClip || (activeVisualClip ? { ...activeVisualClip, colorGrade: activeVisualClip.colorGrade || globalPreviewGrade } : null)}
             onUpdateColorGrade={handleUpdateColorGrade}
+            timelineClips={clips}
           />
         }
         centerCanvas={
@@ -1678,6 +1679,8 @@ function StudioEditorPage() {
             onRedo={handleRedo}
             canUndo={canUndo}
             canRedo={canRedo}
+            onToggleCollapseTimeline={() => setIsTimelineCollapsed((p) => !p)}
+            isTimelineCollapsed={isTimelineCollapsed}
           />
         }
       />
