@@ -17,6 +17,7 @@ import { getActiveProject, createNewProject, saveProject, type StudioProject } f
 import { executeEngineCommand } from "@/lib/engine-bus";
 import { executeAiEditorPrompt } from "@/lib/ai-service";
 import { defaultClipTransform } from "@/types/editor";
+import { mcpBridge } from "@/lib/mcp-bridge";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
@@ -1317,6 +1318,148 @@ function StudioEditorPage() {
     );
   };
 
+  const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+  const activeVisualClip =
+    (selectedClip && selectedClip.type !== "audio" ? selectedClip : null) ||
+    clips.find(
+      (c) => c.type !== "audio" && c.start <= currentTime && c.start + c.duration > currentTime
+    ) ||
+    clips.find((c) => c.type === "video" || c.type === "image") ||
+    clips[0] ||
+    null;
+
+  // Capture current canvas frame for MCP / AI director inspection
+  const captureCurrentFrame = useCallback(
+    async (seekTime?: number) => {
+      if (seekTime !== undefined) {
+        handleSeek(seekTime);
+      }
+      const video = videoRef.current;
+      if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+        return {
+          currentTime,
+          aspectRatio,
+          activeClipName: activeVisualClip?.name || "Timeline Canvas",
+        };
+      }
+
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.min(1280, video.videoWidth);
+        canvas.height = Math.round((canvas.width * video.videoHeight) / video.videoWidth);
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+          return {
+            dataUrl,
+            currentTime: video.currentTime || currentTime,
+            aspectRatio,
+            activeClipName: activeVisualClip?.name,
+          };
+        }
+      } catch (err) {
+        console.warn("Could not capture video canvas frame:", err);
+      }
+      return {
+        currentTime,
+        aspectRatio,
+        activeClipName: activeVisualClip?.name,
+      };
+    },
+    [currentTime, aspectRatio, activeVisualClip, handleSeek]
+  );
+
+  const handleAddTextOverlay = useCallback(
+    ({ text, startTime, duration = 3, fontSize = 36, color = "#ffffff" }: any) => {
+      recordHistory("Add Text: " + text);
+      const start = startTime !== undefined ? startTime : currentTime;
+      const newClip: TimelineClip = {
+        id: `txt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        trackId: "v2",
+        type: "video",
+        color: "#6366f1",
+        name: text.length > 20 ? `${text.substring(0, 18)}...` : text,
+        start,
+        duration,
+        offset: 0,
+        textOverlay: {
+          text,
+          fontSize,
+          color,
+          position: "bottom",
+        },
+      };
+      setClips((prev) => [...prev, newClip]);
+      setSelectedClipId(newClip.id);
+    },
+    [currentTime, recordHistory]
+  );
+
+  // Hook live editor handlers into the local MCP Server Bridge
+  useEffect(() => {
+    mcpBridge.init({
+      getState: () => ({
+        currentTime,
+        totalDuration,
+        aspectRatio,
+        isPlaying,
+        selectedClipId,
+        clips,
+        activeColorGrade: selectedClip?.colorGrade || globalPreviewGrade,
+        activeTransform,
+      }),
+      onApplyColorGrade: (grade) => handleUpdateColorGrade(grade, true),
+      onUpdateTransform: (t) => handleUpdateTransform(t),
+      onSplitClip: (time) => {
+        if (time !== undefined && Math.abs(time - currentTime) > 0.05) {
+          handleSeek(time);
+          setTimeout(() => handleSplitClip(), 30);
+        } else {
+          handleSplitClip();
+        }
+      },
+      onRippleDelete: (start, end) => {
+        const target = clips.find(
+          (c) =>
+            (c.start >= start - 0.1 && c.start + c.duration <= end + 0.1) ||
+            (start >= c.start && end <= c.start + c.duration)
+        );
+        if (target) {
+          setSelectedClipId(target.id);
+          setTimeout(() => handleRippleDeleteClip(), 30);
+        }
+      },
+      onSetAspectRatio: (ratio) => setAspectRatio(ratio),
+      onPlaybackControl: (action, seekTime) => {
+        if (action === "play") setIsPlaying(true);
+        else if (action === "pause") setIsPlaying(false);
+        else if (action === "toggle") setIsPlaying((p) => !p);
+        else if (action === "seek" && seekTime !== undefined) handleSeek(seekTime);
+      },
+      onCaptureFrame: captureCurrentFrame,
+      onAddText: handleAddTextOverlay,
+    });
+  }, [
+    clips,
+    currentTime,
+    totalDuration,
+    aspectRatio,
+    isPlaying,
+    selectedClipId,
+    selectedClip,
+    globalPreviewGrade,
+    activeTransform,
+    handleSeek,
+    captureCurrentFrame,
+    handleAddTextOverlay,
+  ]);
+
+  // Sync state mutations to MCP clients
+  useEffect(() => {
+    mcpBridge.notifyStateChange();
+  }, [clips, currentTime, aspectRatio, isPlaying, selectedClipId]);
+
   const handleSendPrompt = async (text: string) => {
     if (!text.trim() || isAiThinking) return;
     recordHistory("Copilot: " + text);
@@ -1408,16 +1551,6 @@ function StudioEditorPage() {
       setIsAiThinking(false);
     }
   };
-
-  const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
-  const activeVisualClip =
-    (selectedClip && selectedClip.type !== "audio" ? selectedClip : null) ||
-    clips.find(
-      (c) => c.type !== "audio" && c.start <= currentTime && c.start + c.duration > currentTime
-    ) ||
-    clips.find((c) => c.type === "video" || c.type === "image") ||
-    clips[0] ||
-    null;
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#090a0f] text-[#f2f2f4] overflow-hidden">

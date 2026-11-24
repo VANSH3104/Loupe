@@ -69,6 +69,12 @@ export interface TimelineClip {
   waveform?: number[];
   transform?: ClipTransform;
   colorGrade?: ClipColorGrade;
+  textOverlay?: {
+    text: string;
+    fontSize?: number;
+    color?: string;
+    position?: string;
+  };
 }
 
 export interface ColorGradeState {

@@ -7,6 +7,7 @@
     "dev": "pnpm --filter @ai-editor/web dev",
     "desktop": "pnpm --filter @ai-editor/web desktop",
     "desktop:build": "pnpm --filter @ai-editor/web desktop:build",
+    "mcp": "node scripts/mcp-server.mjs",
     "test": "pnpm --filter @ai-editor/web test"
   },
   "keywords": [],

@@ -28,6 +28,7 @@ import {
   updateActiveModel,
   fetchAvailableModels,
 } from "@/lib/ai-service";
+import { mcpBridge } from "@/lib/mcp-bridge";
 
 interface CopilotPanelProps {
   messages: ChatMessage[];
@@ -67,6 +68,18 @@ export function CopilotPanel({
   });
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
+
+  // MCP Bridge Connection State
+  const [mcpConnected, setMcpConnected] = useState(() => mcpBridge.getStatus());
+
+  useEffect(() => {
+    const unsub = mcpBridge.subscribe((connected) => {
+      setMcpConnected(connected);
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
 
   const syncSettingsAndModels = () => {
     const s = getStoredUserSettings();
@@ -162,17 +175,37 @@ export function CopilotPanel({
           </span>
         </div>
 
-        {/* Model Badge with Direct Settings Link */}
-        <button
-          onClick={onOpenSettings}
-          className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 hover:text-slate-200 bg-[#12141d] hover:bg-[#181b26] border border-[#222638] px-2 py-0.5 rounded transition cursor-pointer max-w-[170px] truncate"
-          title="Click to configure AI Model in Settings"
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 shrink-0" />
-          <span className="capitalize shrink-0">{modelBadge.provider}:</span>
-          <span className="text-slate-200 font-medium truncate">{modelBadge.model}</span>
-          <SettingsIcon className="w-2.5 h-2.5 text-slate-500 ml-0.5 shrink-0" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {/* MCP Bridge Status Pill */}
+          <div
+            className="flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded border transition"
+            style={{
+              backgroundColor: mcpConnected ? "rgba(16, 185, 129, 0.12)" : "rgba(100, 116, 139, 0.08)",
+              borderColor: mcpConnected ? "rgba(16, 185, 129, 0.35)" : "rgba(100, 116, 139, 0.2)",
+              color: mcpConnected ? "#34d399" : "#94a3b8",
+            }}
+            title={
+              mcpConnected
+                ? "MCP Bridge Connected (127.0.0.1:9876) • Claude Code & Agents live"
+                : "MCP Bridge Ready on 127.0.0.1:9876 • Run 'pnpm mcp' to connect Claude Code / agents"
+            }
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${mcpConnected ? "bg-emerald-400 animate-pulse" : "bg-slate-500"}`} />
+            <span>{mcpConnected ? "MCP LIVE" : "MCP"}</span>
+          </div>
+
+          {/* Model Badge with Direct Settings Link */}
+          <button
+            onClick={onOpenSettings}
+            className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 hover:text-slate-200 bg-[#12141d] hover:bg-[#181b26] border border-[#222638] px-2 py-0.5 rounded transition cursor-pointer max-w-[150px] truncate"
+            title="Click to configure AI Model in Settings"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 shrink-0" />
+            <span className="capitalize shrink-0">{modelBadge.provider}:</span>
+            <span className="text-slate-200 font-medium truncate">{modelBadge.model}</span>
+            <SettingsIcon className="w-2.5 h-2.5 text-slate-500 ml-0.5 shrink-0" />
+          </button>
+        </div>
       </div>
 
       {/* Segmented Control: Chat vs Inspector */}

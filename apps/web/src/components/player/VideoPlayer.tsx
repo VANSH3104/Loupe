@@ -62,58 +62,74 @@ interface CurvePoint {
   y: number;
 }
 
-function evaluateCurveTable(points?: CurvePoint[], samples: number = 16): string | undefined {
-  if (!points || points.length < 2) return undefined;
-  const sorted = [...points].sort((a, b) => a.x - b.x);
+function evaluateCurve(
+  points?: CurvePoint[],
+  samples: number = 64,
+  masterCurve?: CurvePoint[]
+): string | undefined {
+  const hasPoints = points && points.length >= 2;
+  const hasMaster = masterCurve && masterCurve.length >= 2;
+  if (!hasPoints && !hasMaster) return undefined;
 
-  // Check if curve is purely default linear identity (0,0) -> (1,1)
-  const isIdentity = sorted.every((p) => Math.abs(p.x - p.y) < 0.015);
-  if (isIdentity) return undefined;
+  const isPtsIdentity = !hasPoints || points!.every((p) => Math.abs(p.x - p.y) < 0.015);
+  const isMasterIdentity = !hasMaster || masterCurve!.every((p) => Math.abs(p.x - p.y) < 0.015);
+  if (isPtsIdentity && isMasterIdentity) return undefined;
+
+  const evalCurve = (pts: CurvePoint[], t: number) => {
+    const sorted = [...pts].sort((a, b) => a.x - b.x);
+    if (t <= sorted[0].x) return sorted[0].y;
+    if (t >= sorted[sorted.length - 1].x) return sorted[sorted.length - 1].y;
+    for (let j = 0; j < sorted.length - 1; j++) {
+      const p1 = sorted[j];
+      const p2 = sorted[j + 1];
+      if (t >= p1.x && t <= p2.x) {
+        const span = p2.x - p1.x;
+        const localT = span > 0 ? (t - p1.x) / span : 0;
+        return p1.y + localT * (p2.y - p1.y);
+      }
+    }
+    return t;
+  };
 
   const values: number[] = [];
   for (let i = 0; i < samples; i++) {
     const t = i / (samples - 1);
-
-    let y = t;
-    if (t <= sorted[0].x) {
-      y = sorted[0].y;
-    } else if (t >= sorted[sorted.length - 1].x) {
-      y = sorted[sorted.length - 1].y;
-    } else {
-      for (let j = 0; j < sorted.length - 1; j++) {
-        const p1 = sorted[j];
-        const p2 = sorted[j + 1];
-        if (t >= p1.x && t <= p2.x) {
-          const span = p2.x - p1.x;
-          const localT = span > 0 ? (t - p1.x) / span : 0;
-          y = p1.y + localT * (p2.y - p1.y);
-          break;
-        }
-      }
+    let val = hasMaster ? evalCurve(masterCurve!, t) : t;
+    if (hasPoints) {
+      val = evalCurve(points!, val);
     }
-    values.push(Math.max(0, Math.min(1, Number(y.toFixed(3)))));
+    values.push(Math.max(0, Math.min(1, Number(val.toFixed(4)))));
   }
 
   return values.join(" ");
 }
 
 function computeGrading(inputCg?: any, id: string = "default") {
-  if (!inputCg || inputCg.enabled === false) return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
+  if (!inputCg || inputCg.enabled === false) {
+    return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
+  }
 
   let cg = { ...inputCg };
+
+  // Check if a 3D LUT is active
   if (cg.lutName && cg.lutName !== "None") {
     const norm = (s?: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
     const target = norm(cg.lutName);
-    const matched = BUILTIN_LUTS.find((l) => norm(l.name) === target || norm(l.id) === target || norm(l.grade?.lutName) === target);
+    const matched = BUILTIN_LUTS.find(
+      (l) => norm(l.name) === target || norm(l.id) === target || norm(l.grade?.lutName) === target
+    );
     if (matched?.grade) {
       const intensity = (cg.lutIntensity ?? 100) / 100;
       cg = {
         ...matched.grade,
         ...cg,
-        temperature: (cg.temperature !== undefined && cg.temperature !== 0) ? cg.temperature : (matched.grade.temperature ?? 0) * intensity,
-        contrast: (cg.contrast !== undefined && cg.contrast !== 0) ? cg.contrast : (matched.grade.contrast ?? 0) * intensity,
-        saturation: (cg.saturation !== undefined && cg.saturation !== 0 && cg.saturation !== 100) ? cg.saturation : (matched.grade.saturation ?? 100),
-        exposure: (cg.exposure !== undefined && cg.exposure !== 0) ? cg.exposure : (matched.grade.exposure ?? 0) * intensity,
+        temperature: (matched.grade.temperature ?? 0) * intensity + (cg.temperature || 0),
+        tint: (matched.grade.tint ?? 0) * intensity + (cg.tint || 0),
+        contrast: (matched.grade.contrast ?? 0) * intensity + (cg.contrast || 0),
+        saturation: (matched.grade.saturation !== undefined && matched.grade.saturation !== 100)
+          ? 100 + (matched.grade.saturation - 100) * intensity + (cg.saturation || 0)
+          : (cg.saturation ?? 100),
+        exposure: (matched.grade.exposure ?? 0) * intensity + (cg.exposure || 0),
         liftColor: cg.liftColor || matched.grade.liftColor,
         gainColor: cg.gainColor || matched.grade.gainColor,
         lift: cg.lift || (matched.grade as any).lift,
@@ -129,7 +145,6 @@ function computeGrading(inputCg?: any, id: string = "default") {
   const contrast = (cg.contrast || 0) + 100;
   const vibrance = cg.vibrance || 0;
 
-  // In Filmcraft Grade workspace, saturation is an offset (-100 to +100) where 0 is 100% normal saturation
   let satPercent = 100;
   if (cg.saturation !== undefined) {
     if (cg.saturation > 100) {
@@ -142,14 +157,23 @@ function computeGrading(inputCg?: any, id: string = "default") {
   }
   const saturation = Math.max(0, Math.min(300, satPercent + vibrance * 0.4));
 
-  // Evaluate curves for RGB master and individual R, G, B channels
-  const rgbTable = evaluateCurveTable(cg.curves?.rgb);
-  const rTable = evaluateCurveTable(cg.curves?.r) || rgbTable;
-  const gTable = evaluateCurveTable(cg.curves?.g) || rgbTable;
-  const bTable = evaluateCurveTable(cg.curves?.b) || rgbTable;
-  const hasCurves = !!(rgbTable || cg.curves?.r || cg.curves?.g || cg.curves?.b);
+  // Curves (master RGB compounded with individual channel curves)
+  const masterPoints = cg.curves?.rgb;
+  const rTable = evaluateCurve(cg.curves?.r, 64, masterPoints);
+  const gTable = evaluateCurve(cg.curves?.g, 64, masterPoints);
+  const bTable = evaluateCurve(cg.curves?.b, 64, masterPoints);
+  const hasCurves = !!(rTable || gTable || bTable);
 
-  // If all adjustments are neutral and no curves applied, bypass filters to preserve 100% pristine native image color
+  const isLiftNeutral =
+    !cg.lift ||
+    (typeof cg.lift === "object" && (cg.lift.x || 0) === 0 && (cg.lift.y || 0) === 0 && (cg.lift.luma || 0) === 0 && !cg.liftColor);
+  const isGammaNeutral =
+    !cg.gamma ||
+    (typeof cg.gamma === "object" && (cg.gamma.x || 0) === 0 && (cg.gamma.y || 0) === 0 && (cg.gamma.luma || 0) === 0 && !cg.gammaColor);
+  const isGainNeutral =
+    !cg.gain ||
+    (typeof cg.gain === "object" && (cg.gain.x || 0) === 0 && (cg.gain.y || 0) === 0 && (cg.gain.luma || 0) === 0 && !cg.gainColor);
+
   const isNeutral =
     temp === 0 &&
     tint === 0 &&
@@ -159,9 +183,11 @@ function computeGrading(inputCg?: any, id: string = "default") {
     vibrance === 0 &&
     (cg.highlights || 0) === 0 &&
     (cg.shadows || 0) === 0 &&
-    !cg.lift &&
-    !cg.gain &&
-    !cg.gamma &&
+    (cg.whites || 0) === 0 &&
+    (cg.blacks || 0) === 0 &&
+    isLiftNeutral &&
+    isGammaNeutral &&
+    isGainNeutral &&
     (!cg.lutName || cg.lutName === "None") &&
     !hasCurves;
 
@@ -169,69 +195,85 @@ function computeGrading(inputCg?: any, id: string = "default") {
     return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
   }
 
-  // Lift (shadows tint + luma offset)
+  // Lift (shadows chromaticity tint + luma offset)
   let rOffset = 0;
   let gOffset = 0;
   let bOffset = 0;
 
   if (cg.lift && typeof cg.lift === "object") {
-    const luma = (cg.lift.luma || 0) * 0.2;
-    rOffset = (cg.lift.x * 0.15) + luma;
-    gOffset = (cg.lift.y * 0.15) + luma;
-    bOffset = (-cg.lift.x * 0.15) + luma;
+    const lx = cg.lift.x || 0;
+    const ly = cg.lift.y || 0;
+    const luma = (cg.lift.luma || 0) * 0.25;
+    rOffset += (lx * 0.20 + ly * 0.10) + luma;
+    gOffset += (-lx * 0.10 + ly * 0.20) + luma;
+    bOffset += (-lx * 0.10 - ly * 0.20) + luma;
   } else if (cg.liftColor) {
     const lift = hexToRgb(cg.liftColor);
-    rOffset = ((lift.r * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
-    gOffset = ((lift.g * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
-    bOffset = ((lift.b * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
+    rOffset += ((lift.r * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
+    gOffset += ((lift.g * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
+    bOffset += ((lift.b * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
   }
-  // Add shadows tone offset
-  const shadowAdjust = ((cg.shadows || 0) / 100) * 0.15;
-  rOffset += shadowAdjust;
-  gOffset += shadowAdjust;
-  bOffset += shadowAdjust;
 
-  // Gain (highlights tint + luma multiplier)
+  // Shadows and Blacks tone offsets
+  const shadowAdjust = ((cg.shadows || 0) / 100) * 0.15;
+  const blacksAdjust = ((cg.blacks || 0) / 100) * 0.12;
+  rOffset += shadowAdjust + blacksAdjust;
+  gOffset += shadowAdjust + blacksAdjust;
+  bOffset += shadowAdjust + blacksAdjust;
+
+  // Gain (highlights chromaticity tint + luma multiplier)
   let rMult = 1.0;
   let gMult = 1.0;
   let bMult = 1.0;
 
   if (cg.gain && typeof cg.gain === "object") {
-    const luma = (cg.gain.luma || 0) * 0.25;
-    rMult += (cg.gain.x * 0.2) + luma;
-    gMult += (cg.gain.y * 0.2) + luma;
-    bMult += (-cg.gain.x * 0.2) + luma;
+    const gx = cg.gain.x || 0;
+    const gy = cg.gain.y || 0;
+    const luma = (cg.gain.luma || 0) * 0.30;
+    rMult += (gx * 0.30 + gy * 0.15) + luma;
+    gMult += (-gx * 0.15 + gy * 0.30) + luma;
+    bMult += (-gx * 0.15 - gy * 0.30) + luma;
   } else if (cg.gainColor) {
     const gain = hexToRgb(cg.gainColor);
-    rMult = (gain.r / 1.0) * 1.0 + (cg.gainLuma || 0) * 0.002;
-    gMult = (gain.g / 1.0) * 1.0 + (cg.gainLuma || 0) * 0.002;
-    bMult = (gain.b / 1.0) * 1.0 + (cg.gainLuma || 0) * 0.002;
+    rMult += (gain.r - 0.5) * 0.5 + (cg.gainLuma || 0) * 0.002;
+    gMult += (gain.g - 0.5) * 0.5 + (cg.gainLuma || 0) * 0.002;
+    bMult += (gain.b - 0.5) * 0.5 + (cg.gainLuma || 0) * 0.002;
   }
-  // Add highlights tone multiplier
-  const highlightAdjust = ((cg.highlights || 0) / 100) * 0.2;
-  rMult += highlightAdjust;
-  gMult += highlightAdjust;
-  bMult += highlightAdjust;
+
+  // Highlights and Whites tone multipliers
+  const highlightAdjust = ((cg.highlights || 0) / 100) * 0.20;
+  const whitesAdjust = ((cg.whites || 0) / 100) * 0.15;
+  rMult += highlightAdjust + whitesAdjust;
+  gMult += highlightAdjust + whitesAdjust;
+  bMult += highlightAdjust + whitesAdjust;
 
   // Gamma (midtones tint/shift)
   if (cg.gamma && typeof cg.gamma === "object") {
-    const luma = (cg.gamma.luma || 0) * 0.15;
-    rMult += (cg.gamma.x * 0.1) + luma;
-    gMult += (cg.gamma.y * 0.1) + luma;
-    bMult += (-cg.gamma.x * 0.1) + luma;
+    const mx = cg.gamma.x || 0;
+    const my = cg.gamma.y || 0;
+    const luma = (cg.gamma.luma || 0) * 0.20;
+    const rGamma = (mx * 0.20 + my * 0.10) + luma;
+    const gGamma = (-mx * 0.10 + my * 0.20) + luma;
+    const bGamma = (-mx * 0.10 - my * 0.20) + luma;
+    rMult += rGamma * 0.5;
+    gMult += gGamma * 0.5;
+    bMult += bGamma * 0.5;
+    rOffset += rGamma * 0.5;
+    gOffset += gGamma * 0.5;
+    bOffset += bGamma * 0.5;
   }
 
-  // Temperature (warm orange vs cool blue)
+  // Temperature (Kelvin balance: warm orange vs cool blue)
   if (temp > 0) {
     rMult *= 1 + (temp / 100) * 0.25;
     bMult *= Math.max(0.2, 1 - (temp / 100) * 0.25);
   } else if (temp < 0) {
     const absTemp = Math.abs(temp) / 100;
-    bMult *= 1 + absTemp * 0.3;
-    rMult *= Math.max(0.2, 1 - absTemp * 0.2);
+    bMult *= 1 + absTemp * 0.30;
+    rMult *= Math.max(0.2, 1 - absTemp * 0.20);
   }
 
-  // Tint (magenta vs green)
+  // Tint (Green vs Magenta)
   if (tint > 0) {
     rMult *= 1 + (tint / 100) * 0.15;
     bMult *= 1 + (tint / 100) * 0.15;
@@ -242,11 +284,20 @@ function computeGrading(inputCg?: any, id: string = "default") {
     rMult *= Math.max(0.2, 1 - absTint * 0.15);
   }
 
-  // Exposure multiplier
   const brightness = Math.max(0, 100 + exposure * 25);
   const filterId = `cg_filter_${id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-  const matrixValues = `${rMult.toFixed(3)} 0 0 0 ${rOffset.toFixed(3)} 0 ${gMult.toFixed(3)} 0 0 ${gOffset.toFixed(3)} 0 0 ${bMult.toFixed(3)} 0 ${bOffset.toFixed(3)} 0 0 0 1 0`;
-  const filterCss = `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%) url(#${filterId})`;
+
+  const hasMatrix =
+    Math.abs(rMult - 1.0) > 0.005 ||
+    Math.abs(gMult - 1.0) > 0.005 ||
+    Math.abs(bMult - 1.0) > 0.005 ||
+    Math.abs(rOffset) > 0.002 ||
+    Math.abs(gOffset) > 0.002 ||
+    Math.abs(bOffset) > 0.002;
+
+  const matrixValues = hasMatrix
+    ? `${rMult.toFixed(3)} 0 0 0 ${rOffset.toFixed(3)} 0 ${gMult.toFixed(3)} 0 0 ${gOffset.toFixed(3)} 0 0 ${bMult.toFixed(3)} 0 ${bOffset.toFixed(3)} 0 0 0 1 0`
+    : undefined;
 
   const curveTables = hasCurves
     ? {
@@ -256,7 +307,15 @@ function computeGrading(inputCg?: any, id: string = "default") {
       }
     : undefined;
 
-  return { filterCss, matrixValues, filterId, curveTables };
+  const hasSvgFilter = !!(matrixValues || curveTables);
+
+  const filterCss = hasSvgFilter
+    ? `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%) url(#${filterId})`
+    : contrast !== 100 || saturation !== 100 || brightness !== 100
+    ? `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%)`
+    : undefined;
+
+  return { filterCss, matrixValues, filterId: hasSvgFilter ? filterId : undefined, curveTables };
 }
 
 export function VideoPlayer({
@@ -807,15 +866,15 @@ export function VideoPlayer({
                     <div key={clip.id} className="contents">
                       {filterId && (
                         <svg
-                          style={{ position: "absolute", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
+                          style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0, pointerEvents: "none" }}
                           aria-hidden="true"
                         >
                           <defs>
-                            <filter id={filterId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                            <filter id={filterId} colorInterpolationFilters="sRGB">
                               {matrixValues && (
                                 <feColorMatrix
                                   in="SourceGraphic"
-                                  result="matrixOut"
+                                  result={curveTables ? "matrixOut" : undefined}
                                   type="matrix"
                                   values={matrixValues}
                                 />
@@ -848,15 +907,15 @@ export function VideoPlayer({
                     <div key={clip.id} className="contents">
                       {filterId && (
                         <svg
-                          style={{ position: "absolute", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
+                          style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0, pointerEvents: "none" }}
                           aria-hidden="true"
                         >
                           <defs>
-                            <filter id={filterId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                            <filter id={filterId} colorInterpolationFilters="sRGB">
                               {matrixValues && (
                                 <feColorMatrix
                                   in="SourceGraphic"
-                                  result="matrixOut"
+                                  result={curveTables ? "matrixOut" : undefined}
                                   type="matrix"
                                   values={matrixValues}
                                 />
@@ -933,15 +992,15 @@ export function VideoPlayer({
                 <>
                   {fbFilterId && (
                     <svg
-                      style={{ position: "absolute", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
+                      style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0, pointerEvents: "none" }}
                       aria-hidden="true"
                     >
                       <defs>
-                        <filter id={fbFilterId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                        <filter id={fbFilterId} colorInterpolationFilters="sRGB">
                           {fbMatrix && (
                             <feColorMatrix
                               in="SourceGraphic"
-                              result="matrixOut"
+                              result={fbCurveTables ? "matrixOut" : undefined}
                               type="matrix"
                               values={fbMatrix}
                             />

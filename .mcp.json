@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "filmcraft-editor": {
+      "command": "node",
+      "args": ["scripts/mcp-server.mjs"]
+    }
+  }
+}
