@@ -59,6 +59,177 @@ export function parseUserPromptToCommands(
 
   const targetId = visualClip?.id || selected?.id || clips[0]?.id;
 
+  // 1. Color Grading & Looks Directives
+  if (
+    lower.includes("color") ||
+    lower.includes("grade") ||
+    lower.includes("moody") ||
+    lower.includes("teal") ||
+    lower.includes("orange") ||
+    lower.includes("golden hour") ||
+    lower.includes("cinematic") ||
+    lower.includes("film stock") ||
+    lower.includes("vintage") ||
+    lower.includes("contrast") ||
+    lower.includes("exposure") ||
+    lower.includes("brighten") ||
+    lower.includes("darken") ||
+    lower.includes("warm") ||
+    lower.includes("cool") ||
+    lower.includes("saturation") ||
+    lower.includes("desaturate") ||
+    lower.includes("vibran") ||
+    lower.includes("shadows") ||
+    lower.includes("highlights") ||
+    lower.includes("lut")
+  ) {
+    let presetName = "Custom Grade";
+    let exposure = 0;
+    let contrast = 0;
+    let saturation = 0;
+    let temperature = 0;
+    let tint = 0;
+    let highlights = 0;
+    let shadows = 0;
+    let vibrance = 0;
+    let lutName = "None";
+    let lift = { x: 0, y: 0, luma: 0 };
+    let gamma = { x: 0, y: 0, luma: 0 };
+    let gain = { x: 0, y: 0, luma: 0 };
+
+    if (lower.includes("teal") || lower.includes("orange")) {
+      presetName = "Teal & Orange";
+      lutName = "Teal & Orange";
+      exposure = -0.1;
+      contrast = 35;
+      highlights = -20;
+      shadows = 15;
+      temperature = 12;
+      tint = -2;
+      saturation = 30;
+      vibrance = 25;
+      lift = { x: -0.12, y: 0.08, luma: -0.04 };
+      gamma = { x: 0.04, y: -0.02, luma: 0.03 };
+      gain = { x: 0.15, y: -0.08, luma: 0.18 };
+    } else if (lower.includes("moody") || lower.includes("noir")) {
+      presetName = "Moody";
+      lutName = "Moody Noir";
+      exposure = -0.35;
+      contrast = 40;
+      highlights = -30;
+      shadows = 5;
+      temperature = -14;
+      tint = -4;
+      saturation = -15;
+      vibrance = 10;
+      lift = { x: -0.08, y: 0.06, luma: -0.08 };
+      gamma = { x: -0.02, y: 0.02, luma: -0.02 };
+      gain = { x: -0.04, y: 0.08, luma: 0.05 };
+    } else if (lower.includes("golden hour") || lower.includes("sunset")) {
+      presetName = "Golden Hour";
+      lutName = "Golden Hour";
+      exposure = 0.1;
+      contrast = 20;
+      highlights = -10;
+      shadows = 20;
+      temperature = 24;
+      tint = 4;
+      saturation = 35;
+      vibrance = 30;
+      lift = { x: 0.04, y: -0.02, luma: 0.02 };
+      gamma = { x: 0.08, y: -0.04, luma: 0.05 };
+      gain = { x: 0.18, y: -0.06, luma: 0.12 };
+    } else if (lower.includes("film stock") || lower.includes("portra") || lower.includes("35mm")) {
+      presetName = "Film Stock";
+      lutName = "Kodak Portra 400";
+      contrast = 18;
+      highlights = -12;
+      shadows = 18;
+      temperature = 8;
+      tint = 6;
+      saturation = 20;
+      vibrance = 15;
+      lift = { x: 0.02, y: 0.02, luma: 0.04 };
+      gain = { x: 0.06, y: -0.02, luma: 0.08 };
+    } else if (lower.includes("vintage")) {
+      presetName = "Vintage";
+      lutName = "CineStill 800T";
+      contrast = -10;
+      highlights = -25;
+      shadows = 30;
+      temperature = 15;
+      tint = 8;
+      saturation = -10;
+      lift = { x: 0.05, y: -0.04, luma: 0.06 };
+      gain = { x: 0.08, y: -0.05, luma: 0.05 };
+    } else if (lower.includes("cinematic")) {
+      presetName = "Cinematic";
+      lutName = "Cinematic Teal";
+      exposure = -0.15;
+      contrast = 25;
+      highlights = -15;
+      shadows = 10;
+      temperature = -4;
+      tint = 2;
+      saturation = 15;
+      vibrance = 20;
+      lift = { x: -0.05, y: 0.05, luma: -0.02 };
+      gain = { x: 0.08, y: -0.04, luma: 0.1 };
+    } else {
+      if (lower.includes("contrast")) {
+        contrast = lower.includes("less") || lower.includes("reduce") || lower.includes("kam") ? -25 : 30;
+      }
+      if (lower.includes("exposure") || lower.includes("bright") || lower.includes("dark")) {
+        exposure = lower.includes("dark") || lower.includes("reduce") ? -0.4 : 0.35;
+      }
+      if (lower.includes("warm") || lower.includes("garam")) {
+        temperature = 18;
+      } else if (lower.includes("cool") || lower.includes("thanda") || lower.includes("blue")) {
+        temperature = -18;
+      }
+      if (lower.includes("desaturat") || lower.includes("black and white") || lower.includes("b&w")) {
+        saturation = -100;
+      } else if (lower.includes("saturation") || lower.includes("vibran") || lower.includes("colorful")) {
+        saturation = 30;
+        vibrance = 25;
+      }
+      if (lower.includes("shadow")) {
+        shadows = lower.includes("crush") || lower.includes("dark") ? -20 : 25;
+        lift = { x: 0, y: 0, luma: shadows > 0 ? 0.08 : -0.08 };
+      }
+      if (lower.includes("highlight")) {
+        highlights = lower.includes("pull") || lower.includes("down") || lower.includes("reduce") ? -30 : 20;
+      }
+    }
+
+    commands.push({
+      type: "APPLY_COLOR_GRADE",
+      clipId: targetId,
+      colorGrade: {
+        presetName,
+        exposure,
+        contrast,
+        saturation,
+        temperature,
+        tint,
+        highlights,
+        shadows,
+        vibrance,
+        lutName,
+        lutIntensity: 100,
+        lift,
+        gamma,
+        gain,
+        enabled: true,
+      },
+    });
+
+    return {
+      commands,
+      summary: `Applied "${presetName}" color grade to clip (Contrast: ${contrast > 0 ? "+" : ""}${contrast}, Temp: ${temperature}, LUT: ${lutName})`,
+    };
+  }
+
   // Extract explicit range e.g. "range 2.5s to 6.0s" (set by AI Region Box or user)
   const rangeMatch = prompt.match(/range\s+([0-9.]+)\s*s?\s+to\s+([0-9.]+)\s*s?/i);
   const explicitRange: { start: number; end: number } | null = rangeMatch

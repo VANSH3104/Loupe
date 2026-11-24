@@ -58,7 +58,9 @@ export function NavRail({
               onClick={() => handleTabClick(item.id)}
               className={`w-full py-2 px-1 rounded-lg flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
                 isActive
-                  ? "text-white bg-white/[0.09] shadow-xs font-semibold"
+                  ? item.id === "color"
+                    ? "text-white bg-purple-600 shadow-md shadow-purple-600/30 font-semibold"
+                    : "text-white bg-white/[0.09] shadow-xs font-semibold"
                   : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
               }`}
               title={item.label}

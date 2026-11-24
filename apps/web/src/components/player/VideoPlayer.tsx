@@ -57,27 +57,70 @@ function hexToRgb(hex: string) {
 }
 
 function computeGrading(cg?: any, id: string = "default") {
-  if (!cg) return { filterCss: undefined, matrixValues: undefined, filterId: undefined };
+  if (!cg || cg.enabled === false) return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTable: undefined };
 
   const temp = cg.temperature || 0;
   const tint = cg.tint || 0;
   const exposure = cg.exposure || 0;
   const contrast = (cg.contrast || 0) + 100;
-  const saturation = cg.saturation !== undefined ? cg.saturation : 100;
+  // Support both 0-200 and -100 to +100 representations
+  const rawSat = cg.saturation !== undefined ? cg.saturation : 100;
+  const baseSat = rawSat > 100 ? rawSat : rawSat < 0 ? Math.max(0, 100 + rawSat) : (rawSat <= 100 && rawSat > 0 && cg.vibrance !== undefined ? 100 + rawSat : rawSat);
+  const saturation = Math.max(0, Math.min(250, baseSat + (cg.vibrance || 0) * 0.4));
 
-  // Lift (shadows tint)
-  const lift = hexToRgb(cg.liftColor || "#000000");
-  const rOffset = ((lift.r * 255) / 255) * 0.18;
-  const gOffset = ((lift.g * 255) / 255) * 0.18;
-  const bOffset = ((lift.b * 255) / 255) * 0.18;
+  // Lift (shadows tint + luma offset)
+  let rOffset = 0;
+  let gOffset = 0;
+  let bOffset = 0;
 
-  // Gain (highlights tint)
-  const gain = hexToRgb(cg.gainColor || "#ffffff");
-  let rMult = (gain.r / 1.0) * 1.0;
-  let gMult = (gain.g / 1.0) * 1.0;
-  let bMult = (gain.b / 1.0) * 1.0;
+  if (cg.lift && typeof cg.lift === "object") {
+    const luma = (cg.lift.luma || 0) * 0.2;
+    rOffset = (cg.lift.x * 0.15) + luma;
+    gOffset = (cg.lift.y * 0.15) + luma;
+    bOffset = (-cg.lift.x * 0.15) + luma;
+  } else if (cg.liftColor) {
+    const lift = hexToRgb(cg.liftColor);
+    rOffset = ((lift.r * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
+    gOffset = ((lift.g * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
+    bOffset = ((lift.b * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
+  }
+  // Add shadows tone offset
+  const shadowAdjust = ((cg.shadows || 0) / 100) * 0.15;
+  rOffset += shadowAdjust;
+  gOffset += shadowAdjust;
+  bOffset += shadowAdjust;
 
-  // Temperature
+  // Gain (highlights tint + luma multiplier)
+  let rMult = 1.0;
+  let gMult = 1.0;
+  let bMult = 1.0;
+
+  if (cg.gain && typeof cg.gain === "object") {
+    const luma = (cg.gain.luma || 0) * 0.25;
+    rMult += (cg.gain.x * 0.2) + luma;
+    gMult += (cg.gain.y * 0.2) + luma;
+    bMult += (-cg.gain.x * 0.2) + luma;
+  } else if (cg.gainColor) {
+    const gain = hexToRgb(cg.gainColor);
+    rMult = (gain.r / 1.0) * 1.0 + (cg.gainLuma || 0) * 0.002;
+    gMult = (gain.g / 1.0) * 1.0 + (cg.gainLuma || 0) * 0.002;
+    bMult = (gain.b / 1.0) * 1.0 + (cg.gainLuma || 0) * 0.002;
+  }
+  // Add highlights tone multiplier
+  const highlightAdjust = ((cg.highlights || 0) / 100) * 0.2;
+  rMult += highlightAdjust;
+  gMult += highlightAdjust;
+  bMult += highlightAdjust;
+
+  // Gamma (midtones tint/shift)
+  if (cg.gamma && typeof cg.gamma === "object") {
+    const luma = (cg.gamma.luma || 0) * 0.15;
+    rMult += (cg.gamma.x * 0.1) + luma;
+    gMult += (cg.gamma.y * 0.1) + luma;
+    bMult += (-cg.gamma.x * 0.1) + luma;
+  }
+
+  // Temperature (warm orange vs cool blue)
   if (temp > 0) {
     rMult *= 1 + (temp / 100) * 0.25;
     bMult *= Math.max(0.2, 1 - (temp / 100) * 0.25);
@@ -87,7 +130,7 @@ function computeGrading(cg?: any, id: string = "default") {
     rMult *= Math.max(0.2, 1 - absTemp * 0.2);
   }
 
-  // Tint
+  // Tint (magenta vs green)
   if (tint > 0) {
     rMult *= 1 + (tint / 100) * 0.15;
     bMult *= 1 + (tint / 100) * 0.15;
@@ -98,6 +141,7 @@ function computeGrading(cg?: any, id: string = "default") {
     rMult *= Math.max(0.2, 1 - absTint * 0.15);
   }
 
+  // Exposure multiplier
   const brightness = Math.max(0, 100 + exposure * 25);
   const filterId = `cg_filter_${id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const matrixValues = `${rMult.toFixed(3)} 0 0 0 ${rOffset.toFixed(3)} 0 ${gMult.toFixed(3)} 0 0 ${gOffset.toFixed(3)} 0 0 ${bMult.toFixed(3)} 0 ${bOffset.toFixed(3)} 0 0 0 1 0`;

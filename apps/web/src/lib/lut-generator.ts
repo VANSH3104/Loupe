@@ -8,10 +8,11 @@ import type { ColorGradeState } from "@/components/sidebar/ColorPanel";
 export interface LutItem {
   id: string;
   name: string;
-  category: "creative" | "film" | "camera" | "custom";
+  category: "creative" | "film" | "camera" | "custom" | string;
   description: string;
-  swatch: string; // Tailwind gradient preview
-  grade: Partial<ColorGradeState>;
+  swatch?: string; // Tailwind gradient preview
+  previewGradient?: string;
+  grade?: Partial<ColorGradeState>;
   cubeData?: string; // Raw .cube content if imported
   filename?: string;
   isCustom?: boolean;

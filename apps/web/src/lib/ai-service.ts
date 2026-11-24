@@ -165,8 +165,21 @@ You MUST respond ONLY with a valid JSON object matching this schema:
   "aspectRatio": "16:9" | "9:16" | "1:1" | null,
   "commands": [
     {
-      "type": "CLIP_TRANSFORM" | "CLIP_MIRROR" | "CLIP_SPLIT" | "RIPPLE_DELETE" | "APPLY_PIP" | "APPLY_KEN_BURNS" | "CLIP_SPEED" | "SET_ASPECT_RATIO" | "APPLY_TEMPLATE" | "DYNAMIC_OPERATION",
+      "type": "CLIP_TRANSFORM" | "CLIP_MIRROR" | "CLIP_SPLIT" | "RIPPLE_DELETE" | "APPLY_PIP" | "APPLY_KEN_BURNS" | "CLIP_SPEED" | "SET_ASPECT_RATIO" | "APPLY_TEMPLATE" | "APPLY_COLOR_GRADE" | "DYNAMIC_OPERATION",
       "clipId": "clip_id_string (optional, defaults to selected or first relevant clip)",
+      "colorGrade": {
+        "presetName": "Cinematic" | "Teal & Orange" | "Moody" | "Film Stock" | "Golden Hour" | "Vintage",
+        "exposure": -0.2,
+        "contrast": 30,
+        "highlights": -15,
+        "shadows": 15,
+        "temperature": 10,
+        "tint": 0,
+        "saturation": 25,
+        "vibrance": 20,
+        "lutName": "Teal & Orange",
+        "lutIntensity": 100
+      },
       "transform": { "scale": { "x": 1.25, "y": 1.25 }, "position": { "x": 0, "y": 0 } },
       "splitTime": 4.5,
       "ranges": [{ "start": 1.2, "end": 3.4 }],
@@ -182,18 +195,20 @@ You MUST respond ONLY with a valid JSON object matching this schema:
 }
 
 Available Operations:
-1. "APPLY_TEMPLATE": Applies full styling/pacing template: "alex_hormozi_viral" (fast cuts, bold center pop captions, 1.35x zoom), "cinematic_documentary" (16:9 teal/orange, slow drift), "clean_podcast" (clarity, silence cut, ducking).
-2. "CLIP_TRANSFORM": Scales, zooms, or repositions visual clips. E.g. Zoom in: scale {x: 1.35, y: 1.35}. Zoom out: scale {x: 0.8, y: 0.8}.
-3. "CLIP_MIRROR": Flips clip horizontally or vertically.
-4. "CLIP_SPLIT": Cuts clip at splitTime (in seconds).
-5. "RIPPLE_DELETE": Deletes specified time ranges across the timeline and shifts subsequent clips left. E.g. silence or pause cutting.
-6. "APPLY_PIP": Shrinks clip and docks it into a corner (e.g. "top-right", scale: 0.28).
-7. "APPLY_KEN_BURNS": Applies slow cinematic zoom/pan across clip duration.
-8. "CLIP_SPEED": Changes playback speed (e.g. 0.5 for slow-mo, 1.5 or 2.0 for fast).
-9. "SET_ASPECT_RATIO": Sets frame aspect ratio ("9:16" for Reels/Shorts/TikTok, "16:9" for YouTube/Cinema, "1:1" for Square).
+1. "APPLY_COLOR_GRADE": Adjusts clip color grading, wheels, and LUTs (e.g. presetName, exposure, contrast, temperature, tint, saturation, vibrance, highlights, shadows, lutName, lutIntensity).
+2. "APPLY_TEMPLATE": Applies full styling/pacing template: "alex_hormozi_viral" (fast cuts, bold center pop captions, 1.35x zoom), "cinematic_documentary" (16:9 teal/orange, slow drift), "clean_podcast" (clarity, silence cut, ducking).
+3. "CLIP_TRANSFORM": Scales, zooms, or repositions visual clips. E.g. Zoom in: scale {x: 1.35, y: 1.35}. Zoom out: scale {x: 0.8, y: 0.8}.
+4. "CLIP_MIRROR": Flips clip horizontally or vertically.
+5. "CLIP_SPLIT": Cuts clip at splitTime (in seconds).
+6. "RIPPLE_DELETE": Deletes specified time ranges across the timeline and shifts subsequent clips left. E.g. silence or pause cutting.
+7. "APPLY_PIP": Shrinks clip and docks it into a corner (e.g. "top-right", scale: 0.28).
+8. "APPLY_KEN_BURNS": Applies slow cinematic zoom/pan across clip duration.
+9. "CLIP_SPEED": Changes playback speed (e.g. 0.5 for slow-mo, 1.5 or 2.0 for fast).
+10. "SET_ASPECT_RATIO": Sets frame aspect ratio ("9:16" for Reels/Shorts/TikTok, "16:9" for YouTube/Cinema, "1:1" for Square).
 
 Guidelines:
 - Match the user's intent precisely.
+- If the user asks for color adjustments (e.g. "make it moody", "teal and orange look", "more contrast", "warmer highlights", "apply Kodak Portra LUT"), emit APPLY_COLOR_GRADE.
 - If the user specifies or asks to cut pauses/silences or delete ranges, emit RIPPLE_DELETE with start & end.
 - If the user asks for vertical video, Reels, Shorts, set aspectRatio to "9:16".
 - If the user refers to "selected clip" or "this clip", use the selectedClipId provided in context.
@@ -207,12 +222,15 @@ function buildTimelineContext(
 ): string {
   const selectedClip = clips.find((c) => c.id === selectedClipId);
   const clipsSummary = clips.map((c) => {
-    return `- [${c.id}] Track: ${c.trackId.toUpperCase()}, Name: "${c.name}", Type: ${c.type || "video"}, In: ${c.start.toFixed(2)}s, Dur: ${c.duration.toFixed(2)}s${c.id === selectedClipId ? " (SELECTED)" : ""}`;
+    const cg = c.colorGrade;
+    const cgSummary = cg ? ` [Color: ${cg.presetName || "Custom"}, Exp: ${cg.exposure || 0}, Temp: ${cg.temperature || 0}, Contrast: ${cg.contrast || 0}]` : "";
+    return `- [${c.id}] Track: ${c.trackId.toUpperCase()}, Name: "${c.name}", Type: ${c.type || "video"}, In: ${c.start.toFixed(2)}s, Dur: ${c.duration.toFixed(2)}s${cgSummary}${c.id === selectedClipId ? " (SELECTED)" : ""}`;
   }).join("\n");
 
   return `Current Timeline State:
 - Playhead Time: ${currentTime.toFixed(2)}s
 - Selected Clip ID: ${selectedClipId || "None"} ${selectedClip ? `("${selectedClip.name}")` : ""}
+- Selected Clip Color Grade: ${selectedClip?.colorGrade ? JSON.stringify(selectedClip.colorGrade) : "Default Rec.709 (No grade applied)"}
 - Clips on Timeline (${clips.length} total):
 ${clipsSummary || "No clips currently on timeline"}`;
 }

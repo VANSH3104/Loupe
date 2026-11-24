@@ -17,9 +17,9 @@ interface StudioWorkspaceProps {
   onToggleRightCollapse?: () => void;
 }
 
-const DEFAULT_LEFT_WIDTH = 270;
-const MIN_LEFT_WIDTH = 200;
-const MAX_LEFT_WIDTH = 480;
+const DEFAULT_LEFT_WIDTH = 300;
+const MIN_LEFT_WIDTH = 220;
+const MAX_LEFT_WIDTH = 540;
 
 const DEFAULT_RIGHT_WIDTH = 320;
 const MIN_RIGHT_WIDTH = 240;

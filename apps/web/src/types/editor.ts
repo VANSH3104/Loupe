@@ -68,17 +68,95 @@ export interface TimelineClip {
   disabled?: boolean;
   waveform?: number[];
   transform?: ClipTransform;
-  colorGrade?: {
-    presetName?: string;
-    temperature?: number; // -100 to +100
-    tint?: number;        // -100 to +100
-    contrast?: number;    // -100 to +100
-    saturation?: number;  // 0 to 200
-    exposure?: number;    // -5 to +5
-    lutName?: string;
-    lutIntensity?: number;
-    filterCss?: string;
+  colorGrade?: ClipColorGrade;
+}
+
+export interface ColorGradeState {
+  presetName: string;
+  temperature: number;
+  tint: number;
+  exposure: number;
+  contrast: number;
+  saturation: number;
+  liftColor?: string;
+  gammaColor?: string;
+  gainColor?: string;
+  liftLuma?: number;
+  gammaLuma?: number;
+  gainLuma?: number;
+  lutName?: string;
+  lutIntensity?: number;
+}
+
+export interface ColorWheelValue {
+  x: number;     // -1.0 to 1.0 (hue/saturation vector)
+  y: number;     // -1.0 to 1.0
+  luma: number;  // -1.0 to 1.0 (master brightness)
+}
+
+export interface CurvePoint {
+  x: number; // 0 to 1
+  y: number; // 0 to 1
+}
+
+export interface HSLChannel {
+  hue: number;        // -180 to 180
+  saturation: number; // -100 to 100
+  luminance: number;  // -100 to 100
+}
+
+export interface ClipColorGrade {
+  enabled?: boolean;
+  target?: "clip" | "timeline";
+  presetName?: string;
+  // Color Wheels
+  lift?: ColorWheelValue;  // Shadows
+  gamma?: ColorWheelValue; // Midtones
+  gain?: ColorWheelValue;  // Highlights
+  liftColor?: string;      // Backwards-compat hex
+  gammaColor?: string;
+  gainColor?: string;
+  liftLuma?: number;
+  gammaLuma?: number;
+  gainLuma?: number;
+  // Tone / Basics
+  exposure?: number;       // -5.00 to +5.00
+  contrast?: number;       // -100 to +100
+  highlights?: number;     // -100 to +100
+  shadows?: number;        // -100 to +100
+  whites?: number;         // -100 to +100
+  blacks?: number;         // -100 to +100
+  temperature?: number;    // -100 to +100
+  tint?: number;           // -100 to +100
+  saturation?: number;     // -100 to +100 (or 0-200)
+  vibrance?: number;       // -100 to +100
+  // Spline Curves
+  curves?: {
+    rgb?: CurvePoint[];
+    r?: CurvePoint[];
+    g?: CurvePoint[];
+    b?: CurvePoint[];
   };
+  // HSL
+  hsl?: {
+    red?: HSLChannel;
+    orange?: HSLChannel;
+    yellow?: HSLChannel;
+    green?: HSLChannel;
+    cyan?: HSLChannel;
+    blue?: HSLChannel;
+    magenta?: HSLChannel;
+  };
+  // Effects
+  vignette?: number;       // 0 to 100
+  filmGrain?: number;      // 0 to 100
+  halation?: number;       // 0 to 100
+  // LUT
+  lutName?: string;
+  lutCategory?: string;
+  lutIntensity?: number;   // 0 to 100 (or 0 to 200)
+  lutCubeData?: string;
+  filterCss?: string;
 }
 
 export type BlendMode =

@@ -86,6 +86,31 @@ export function executeEngineCommand(
   const executedCommands: string[] = [];
 
   switch (cmd.type) {
+    case "APPLY_COLOR_GRADE":
+    case "SET_COLOR_GRADE": {
+      const targetId = resolveVisualTargetId(cmd.clipId || selectedClipId, clips, currentTime);
+      if (!targetId) {
+        return { success: false, message: "No visual clip targeted for color grade", updatedClips: clips, executedCommands: [] };
+      }
+      const gradePatch = cmd.colorGrade || cmd.payload || {};
+      const updatedClips = clips.map((c) => {
+        if (c.id === targetId) {
+          const currentCg = c.colorGrade || {};
+          return {
+            ...c,
+            colorGrade: {
+              ...currentCg,
+              ...gradePatch,
+              enabled: true,
+            },
+          };
+        }
+        return c;
+      });
+      executedCommands.push(`apply_color_grade(clip="${targetId}", preset="${gradePatch.presetName || "custom"}")`);
+      return { success: true, message: `Applied color grade to ${targetId}`, updatedClips, executedCommands };
+    }
+
     case "CLIP_TRANSFORM": {
       const targetId = resolveVisualTargetId(cmd.clipId || selectedClipId, clips, currentTime);
       if (!targetId) {
