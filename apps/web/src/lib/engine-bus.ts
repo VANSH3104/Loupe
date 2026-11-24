@@ -96,11 +96,15 @@ export function executeEngineCommand(
       const updatedClips = clips.map((c) => {
         if (c.id === targetId) {
           const currentCg = c.colorGrade || {};
+          const mergedCurves = gradePatch.curves
+            ? { ...(currentCg.curves || {}), ...gradePatch.curves }
+            : currentCg.curves;
           return {
             ...c,
             colorGrade: {
               ...currentCg,
               ...gradePatch,
+              curves: mergedCurves,
               enabled: true,
             },
           };

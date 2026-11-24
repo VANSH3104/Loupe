@@ -195,7 +195,7 @@ You MUST respond ONLY with a valid JSON object matching this schema:
 }
 
 Available Operations:
-1. "APPLY_COLOR_GRADE": Adjusts clip color grading, wheels, and LUTs (e.g. presetName, exposure, contrast, temperature, tint, saturation, vibrance, highlights, shadows, lutName, lutIntensity).
+1. "APPLY_COLOR_GRADE": Adjusts clip color grading, wheels, LUTs, and spline curves (e.g. presetName, exposure, contrast, temperature, tint, saturation, vibrance, highlights, shadows, lutName, lutIntensity, curves: { rgb?: [{x, y}], r?: [{x, y}], g?: [{x, y}], b?: [{x, y}] }).
 2. "APPLY_TEMPLATE": Applies full styling/pacing template: "alex_hormozi_viral" (fast cuts, bold center pop captions, 1.35x zoom), "cinematic_documentary" (16:9 teal/orange, slow drift), "clean_podcast" (clarity, silence cut, ducking).
 3. "CLIP_TRANSFORM": Scales, zooms, or repositions visual clips. E.g. Zoom in: scale {x: 1.35, y: 1.35}. Zoom out: scale {x: 0.8, y: 0.8}.
 4. "CLIP_MIRROR": Flips clip horizontally or vertically.
@@ -208,7 +208,7 @@ Available Operations:
 
 Guidelines:
 - Match the user's intent precisely.
-- If the user asks for color adjustments (e.g. "make it moody", "teal and orange look", "more contrast", "warmer highlights", "apply Kodak Portra LUT"), emit APPLY_COLOR_GRADE.
+- If the user asks for color adjustments or curves (e.g. "make it moody", "teal and orange look", "more contrast", "warmer highlights", "apply Kodak Portra LUT", "give me an S-curve", "matte curve", "lift blacks curve"), emit APPLY_COLOR_GRADE.
 - If the user specifies or asks to cut pauses/silences or delete ranges, emit RIPPLE_DELETE with start & end.
 - If the user asks for vertical video, Reels, Shorts, set aspectRatio to "9:16".
 - If the user refers to "selected clip" or "this clip", use the selectedClipId provided in context.

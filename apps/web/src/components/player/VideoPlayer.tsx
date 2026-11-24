@@ -20,6 +20,7 @@ import {
 import type { AspectRatio, TimelineClip } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
+import { BUILTIN_LUTS } from "@/lib/lut-generator";
 
 interface VideoPlayerProps {
   videoUrl: string | null;
@@ -96,8 +97,31 @@ function evaluateCurveTable(points?: CurvePoint[], samples: number = 16): string
   return values.join(" ");
 }
 
-function computeGrading(cg?: any, id: string = "default") {
-  if (!cg || cg.enabled === false) return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
+function computeGrading(inputCg?: any, id: string = "default") {
+  if (!inputCg || inputCg.enabled === false) return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
+
+  let cg = { ...inputCg };
+  if (cg.lutName && cg.lutName !== "None") {
+    const norm = (s?: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const target = norm(cg.lutName);
+    const matched = BUILTIN_LUTS.find((l) => norm(l.name) === target || norm(l.id) === target || norm(l.grade?.lutName) === target);
+    if (matched?.grade) {
+      const intensity = (cg.lutIntensity ?? 100) / 100;
+      cg = {
+        ...matched.grade,
+        ...cg,
+        temperature: (cg.temperature !== undefined && cg.temperature !== 0) ? cg.temperature : (matched.grade.temperature ?? 0) * intensity,
+        contrast: (cg.contrast !== undefined && cg.contrast !== 0) ? cg.contrast : (matched.grade.contrast ?? 0) * intensity,
+        saturation: (cg.saturation !== undefined && cg.saturation !== 0 && cg.saturation !== 100) ? cg.saturation : (matched.grade.saturation ?? 100),
+        exposure: (cg.exposure !== undefined && cg.exposure !== 0) ? cg.exposure : (matched.grade.exposure ?? 0) * intensity,
+        liftColor: cg.liftColor || matched.grade.liftColor,
+        gainColor: cg.gainColor || matched.grade.gainColor,
+        lift: cg.lift || (matched.grade as any).lift,
+        gamma: cg.gamma || (matched.grade as any).gamma,
+        gain: cg.gain || (matched.grade as any).gain,
+      };
+    }
+  }
 
   const temp = cg.temperature || 0;
   const tint = cg.tint || 0;
@@ -138,7 +162,7 @@ function computeGrading(cg?: any, id: string = "default") {
     !cg.lift &&
     !cg.gain &&
     !cg.gamma &&
-    !cg.lutName &&
+    (!cg.lutName || cg.lutName === "None") &&
     !hasCurves;
 
   if (isNeutral) {
@@ -782,12 +806,22 @@ export function VideoPlayer({
                   return (
                     <div key={clip.id} className="contents">
                       {filterId && (
-                        <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
+                        <svg
+                          style={{ position: "absolute", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
+                          aria-hidden="true"
+                        >
                           <defs>
-                            <filter id={filterId} colorInterpolationFilters="sRGB">
-                              {matrixValues && <feColorMatrix type="matrix" values={matrixValues} />}
+                            <filter id={filterId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                              {matrixValues && (
+                                <feColorMatrix
+                                  in="SourceGraphic"
+                                  result="matrixOut"
+                                  type="matrix"
+                                  values={matrixValues}
+                                />
+                              )}
                               {curveTables && (
-                                <feComponentTransfer>
+                                <feComponentTransfer in={matrixValues ? "matrixOut" : "SourceGraphic"}>
                                   <feFuncR type="table" tableValues={curveTables.r} />
                                   <feFuncG type="table" tableValues={curveTables.g} />
                                   <feFuncB type="table" tableValues={curveTables.b} />
@@ -813,12 +847,22 @@ export function VideoPlayer({
                   return (
                     <div key={clip.id} className="contents">
                       {filterId && (
-                        <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
+                        <svg
+                          style={{ position: "absolute", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
+                          aria-hidden="true"
+                        >
                           <defs>
-                            <filter id={filterId} colorInterpolationFilters="sRGB">
-                              {matrixValues && <feColorMatrix type="matrix" values={matrixValues} />}
+                            <filter id={filterId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                              {matrixValues && (
+                                <feColorMatrix
+                                  in="SourceGraphic"
+                                  result="matrixOut"
+                                  type="matrix"
+                                  values={matrixValues}
+                                />
+                              )}
                               {curveTables && (
-                                <feComponentTransfer>
+                                <feComponentTransfer in={matrixValues ? "matrixOut" : "SourceGraphic"}>
                                   <feFuncR type="table" tableValues={curveTables.r} />
                                   <feFuncG type="table" tableValues={curveTables.g} />
                                   <feFuncB type="table" tableValues={curveTables.b} />
@@ -888,12 +932,22 @@ export function VideoPlayer({
               return (
                 <>
                   {fbFilterId && (
-                    <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
+                    <svg
+                      style={{ position: "absolute", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
+                      aria-hidden="true"
+                    >
                       <defs>
-                        <filter id={fbFilterId} colorInterpolationFilters="sRGB">
-                          {fbMatrix && <feColorMatrix type="matrix" values={fbMatrix} />}
+                        <filter id={fbFilterId} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                          {fbMatrix && (
+                            <feColorMatrix
+                              in="SourceGraphic"
+                              result="matrixOut"
+                              type="matrix"
+                              values={fbMatrix}
+                            />
+                          )}
                           {fbCurveTables && (
-                            <feComponentTransfer>
+                            <feComponentTransfer in={fbMatrix ? "matrixOut" : "SourceGraphic"}>
                               <feFuncR type="table" tableValues={fbCurveTables.r} />
                               <feFuncG type="table" tableValues={fbCurveTables.g} />
                               <feFuncB type="table" tableValues={fbCurveTables.b} />

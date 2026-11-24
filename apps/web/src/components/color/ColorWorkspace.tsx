@@ -100,13 +100,18 @@ export function ColorWorkspace({
   };
 
   const handleApplyLut = (lut: LutItem) => {
-    handleChangeGrade({
+    const nextGrade: ClipColorGrade = {
+      ...clipGrade,
+      ...(lut.grade || {}),
+      presetName: lut.name,
       lutName: lut.name,
       lutCategory: lut.category,
       lutCubeData: lut.cubeData,
       lutIntensity: clipGrade.lutIntensity || 100,
-    });
-    handleCommit();
+      target: targetScope,
+      enabled: true,
+    };
+    onUpdateColorGrade(nextGrade);
   };
 
   const handleCreateLutFromGrade = () => {

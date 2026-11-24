@@ -440,36 +440,36 @@ export function Timeline({
       className="w-full h-full bg-[#0a0b10] flex flex-col z-20 select-none font-sans overflow-hidden text-slate-300"
     >
       {/* 1. TOP TRANSPORT & RAZOR CUT BAR */}
-      <div className="h-10 border-b border-[#181a24] bg-[#0c0d14] px-3 flex items-center justify-between text-xs shrink-0">
-        <div className="flex items-center gap-3">
+      <div className="h-10 border-b border-[#181a24] bg-[#0c0d14] px-2.5 flex items-center justify-between gap-2 text-xs shrink-0 overflow-x-auto no-scrollbar select-none">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Play/Pause */}
           <button
             onClick={() => setIsPlaying?.((prev) => !prev)}
-            className="w-7 h-7 rounded-full bg-white text-black flex items-center justify-center hover:bg-slate-200 transition cursor-pointer shadow-xs"
+            className="w-7 h-7 rounded-full bg-white text-black flex items-center justify-center hover:bg-slate-200 transition cursor-pointer shadow-xs shrink-0 active:scale-95"
             title={isPlaying ? "Pause (Space)" : "Play (Space)"}
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
           </button>
 
           {/* Timecode */}
-          <div className="flex items-center gap-1 font-mono text-xs font-semibold text-slate-200">
+          <div className="flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-200 px-2 py-0.5 rounded bg-black/40 border border-white/[0.06] shrink-0">
             <span className="text-[#f0b75e]">{formatSMPTE(currentTime)}</span>
             <span className="text-slate-600">/</span>
-            <span className="text-slate-500 text-[11px]">{formatSMPTE(totalDuration)}</span>
+            <span className="text-slate-500 text-[10px]">{formatSMPTE(totalDuration)}</span>
           </div>
 
-          <div className="h-3.5 w-px bg-white/10" />
+          <div className="h-3.5 w-px bg-white/10 mx-0.5 shrink-0" />
 
           {/* Scoped Region Button */}
           {onAddAIRegion && (
             <button
               type="button"
               onClick={() => onAddAIRegion?.()}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#161824] hover:bg-[#1f2233] border border-[#25283d] text-slate-300 hover:text-white transition cursor-pointer font-medium text-[11px]"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#161824] hover:bg-[#1f2233] border border-[#25283d] text-slate-300 hover:text-white transition cursor-pointer font-medium text-[11px] shrink-0 whitespace-nowrap"
               title="Add Scoped Adjustment Region at Playhead"
             >
-              <SlidersHorizontal className="w-3 h-3 text-slate-400" />
-              <span>+ Region</span>
+              <SlidersHorizontal className="w-3 h-3 text-slate-400 shrink-0" />
+              <span className="hidden sm:inline">+ Region</span>
             </button>
           )}
 
@@ -477,11 +477,11 @@ export function Timeline({
           <button
             onClick={onSplitClip}
             disabled={!selectedClipId}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#161824] hover:bg-[#1e2234] border border-[#25293d] text-slate-300 hover:text-white transition disabled:opacity-30 cursor-pointer font-medium text-[11px]"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#161824] hover:bg-[#1e2234] border border-[#25293d] text-slate-300 hover:text-white transition disabled:opacity-30 cursor-pointer font-medium text-[11px] shrink-0 whitespace-nowrap"
             title="Split Clip at Playhead (S or K)"
           >
-            <Scissors className="w-3 h-3 text-[#f0b75e]" />
-            <span>Split Scene</span>
+            <Scissors className="w-3 h-3 text-[#f0b75e] shrink-0" />
+            <span>Split<span className="hidden md:inline">&nbsp;Scene</span></span>
           </button>
 
           {/* Ripple Delete Button */}
@@ -489,11 +489,11 @@ export function Timeline({
             <button
               onClick={onRippleDelete}
               disabled={!selectedClipId}
-              className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#161824] hover:bg-amber-950/40 text-slate-400 hover:text-amber-400 border border-[#25293d] hover:border-amber-500/30 transition disabled:opacity-30 cursor-pointer text-[11px]"
+              className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#161824] hover:bg-amber-950/40 text-slate-400 hover:text-amber-400 border border-[#25293d] hover:border-amber-500/30 transition disabled:opacity-30 cursor-pointer text-[11px] shrink-0 whitespace-nowrap"
               title="Ripple Delete: delete and close gap (Shift+Backspace)"
             >
-              <ArrowLeftToLine className="w-3 h-3 text-amber-400" />
-              <span>Ripple</span>
+              <ArrowLeftToLine className="w-3 h-3 text-amber-400 shrink-0" />
+              <span className="hidden lg:inline">Ripple</span>
             </button>
           )}
 
@@ -502,7 +502,7 @@ export function Timeline({
             <button
               onClick={onDuplicateClip}
               disabled={!selectedClipId}
-              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-400 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer"
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-400 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer shrink-0"
               title="Duplicate Clip (Cmd/Ctrl+D)"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -513,20 +513,20 @@ export function Timeline({
           <button
             onClick={onDeleteClip}
             disabled={!selectedClipId}
-            className="p-1.5 rounded-md hover:bg-red-950/40 hover:text-red-400 text-slate-500 border border-transparent hover:border-red-500/30 transition disabled:opacity-30 cursor-pointer"
+            className="p-1.5 rounded-md hover:bg-red-950/40 hover:text-red-400 text-slate-500 border border-transparent hover:border-red-500/30 transition disabled:opacity-30 cursor-pointer shrink-0"
             title="Delete Selected Clip (Backspace)"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
 
-          <div className="h-4 w-px bg-white/10 mx-1" />
+          <div className="h-4 w-px bg-white/10 mx-0.5 shrink-0" />
 
           {/* Undo / Redo Buttons */}
           {onUndo && (
             <button
               onClick={onUndo}
               disabled={!canUndo}
-              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-300 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer active:scale-95"
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-300 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer active:scale-95 shrink-0"
               title="Undo (⌘Z / Ctrl+Z)"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -538,7 +538,7 @@ export function Timeline({
             <button
               onClick={onRedo}
               disabled={!canRedo}
-              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-300 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer active:scale-95"
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-300 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer active:scale-95 shrink-0"
               title="Redo (⇧⌘Z / Ctrl+Y)"
             >
               <RotateCw className="w-3.5 h-3.5" />
@@ -547,21 +547,21 @@ export function Timeline({
         </div>
 
         {/* Right: Add Layer Dropdown + Track Setup */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
           <button
             onClick={() => handleAddTrack("video")}
-            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#161824] hover:bg-[#202538] border border-[#25293d] text-[10px] text-slate-300 hover:text-white transition cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#161824] hover:bg-[#202538] border border-[#25293d] text-[10px] text-slate-300 hover:text-white transition cursor-pointer font-medium shrink-0 whitespace-nowrap"
             title="Add Video Overlay Track"
           >
-            <Plus className="w-3 h-3 text-indigo-400" />
+            <Plus className="w-3 h-3 text-indigo-400 shrink-0" />
             <span>+ Track (V)</span>
           </button>
           <button
             onClick={() => handleAddTrack("audio")}
-            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#161824] hover:bg-[#202538] border border-[#25293d] text-[10px] text-slate-300 hover:text-white transition cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#161824] hover:bg-[#202538] border border-[#25293d] text-[10px] text-slate-300 hover:text-white transition cursor-pointer font-medium shrink-0 whitespace-nowrap"
             title="Add Audio Track"
           >
-            <Plus className="w-3 h-3 text-emerald-400" />
+            <Plus className="w-3 h-3 text-emerald-400 shrink-0" />
             <span>+ Track (A)</span>
           </button>
         </div>

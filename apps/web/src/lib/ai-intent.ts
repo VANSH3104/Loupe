@@ -296,6 +296,42 @@ export function parseUserPromptToCommands(
           { x: 1, y: 0.95 },
         ],
       };
+    } else if (lower.includes("crush black") || lower.includes("crushed black")) {
+      curves = {
+        rgb: [
+          { x: 0, y: 0 },
+          { x: 0.15, y: 0.04 },
+          { x: 0.5, y: 0.5 },
+          { x: 0.85, y: 0.92 },
+          { x: 1, y: 1 },
+        ],
+      };
+      presetName = "Crushed Blacks Curve";
+    } else if (lower.includes("cross process") || lower.includes("cross-process")) {
+      curves = {
+        r: [
+          { x: 0, y: 0 },
+          { x: 0.5, y: 0.56 },
+          { x: 1, y: 1 },
+        ],
+        b: [
+          { x: 0, y: 0.08 },
+          { x: 0.5, y: 0.44 },
+          { x: 1, y: 0.88 },
+        ],
+      };
+      presetName = "Cross Process Curve";
+    } else if (lower.includes("reset curve") || lower.includes("flat curve") || lower.includes("linear curve")) {
+      curves = {
+        rgb: [
+          { x: 0, y: 0 },
+          { x: 0.25, y: 0.25 },
+          { x: 0.5, y: 0.5 },
+          { x: 0.75, y: 0.75 },
+          { x: 1, y: 1 },
+        ],
+      };
+      presetName = "Linear Curves";
     }
 
     commands.push({

@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { toast } from "sonner";
-import { EditorHeader, type WorkspacePreset } from "@/components/shell/EditorHeader";
+import { EditorHeader } from "@/components/shell/EditorHeader";
 import { StudioWorkspace } from "@/components/layout/StudioWorkspace";
 import { NavRail } from "@/components/sidebar/NavRail";
 import { SidebarContainer } from "@/components/sidebar/SidebarContainer";
@@ -35,8 +35,6 @@ function StudioEditorPage() {
       return false;
     }
   });
-  const [activeLayoutPreset, setActiveLayoutPreset] = useState<WorkspacePreset>("default");
-
   const handleToggleSidebarFullHeight = useCallback(() => {
     setIsSidebarFullHeight((prev) => {
       const next = !prev;
@@ -47,51 +45,6 @@ function StudioEditorPage() {
     });
   }, []);
 
-  const handleSelectLayoutPreset = useCallback((preset: WorkspacePreset) => {
-    setActiveLayoutPreset(preset);
-    switch (preset) {
-      case "default":
-        setIsLeftCollapsed(false);
-        setIsTimelineCollapsed(false);
-        setIsRightCollapsed(false);
-        setIsSidebarFullHeight(false);
-        break;
-      case "media-pool":
-        setActiveSidebarTab("media");
-        setIsLeftCollapsed(false);
-        setIsSidebarFullHeight(true);
-        setIsTimelineCollapsed(false);
-        break;
-      case "color":
-        setActiveSidebarTab("color");
-        setIsLeftCollapsed(false);
-        setIsSidebarFullHeight(true);
-        setIsTimelineCollapsed(false);
-        break;
-      case "cinema":
-        setIsLeftCollapsed(true);
-        setIsTimelineCollapsed(true);
-        setIsRightCollapsed(true);
-        break;
-      case "timeline":
-        setIsLeftCollapsed(true);
-        setIsTimelineCollapsed(false);
-        setIsRightCollapsed(false);
-        setIsSidebarFullHeight(false);
-        break;
-    }
-    const label =
-      preset === "default"
-        ? "Editing (Default)"
-        : preset === "media-pool"
-        ? "Media Pool Focus"
-        : preset === "color"
-        ? "Color Studio"
-        : preset === "cinema"
-        ? "Cinema Full Canvas"
-        : "Timeline Focus";
-    toast.success(`Switched to ${label}`);
-  }, []);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isAiThinking, setIsAiThinking] = useState(false);
 
@@ -1477,8 +1430,6 @@ function StudioEditorPage() {
         setVideoScale={setVideoScale}
         isSidebarFullHeight={isSidebarFullHeight}
         onToggleSidebarFullHeight={handleToggleSidebarFullHeight}
-        activeLayoutPreset={activeLayoutPreset}
-        onSelectLayoutPreset={handleSelectLayoutPreset}
         isLeftCollapsed={isLeftCollapsed}
         onToggleLeftCollapse={() => setIsLeftCollapsed((p) => !p)}
         isTimelineCollapsed={isTimelineCollapsed}

@@ -233,7 +233,7 @@ export function ColorWheels({
   };
 
   return (
-    <div className="flex flex-col gap-2 p-2 rounded-lg bg-[#0e1018] border border-[#181b29]">
+    <div className="flex flex-col gap-2 p-2 rounded-lg bg-[#0e1018] border border-[#181b29] shrink-0">
       {/* Wheels Toolbar Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">

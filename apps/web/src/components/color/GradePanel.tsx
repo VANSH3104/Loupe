@@ -189,8 +189,9 @@ export function GradePanel({
     onChangeGrade({
       ...preset.grade,
       presetName: preset.name,
+      lutName: preset.grade.lutName || preset.name,
+      enabled: true,
     });
-    onCommit();
   };
 
   const scrollCarouselRight = () => {
@@ -205,7 +206,7 @@ export function GradePanel({
   return (
     <div className="flex-1 flex flex-col gap-2.5 p-2.5 overflow-y-auto pr-2 scrollbar-thin select-none">
       {/* 1. LOOKS CAROUSEL SECTION */}
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5 shrink-0">
         {/* Header row: Title + Clean 'View All LUTs' action on far right */}
         <div className="flex items-center justify-between px-0.5">
           <div className="flex items-center gap-1.5">
@@ -323,7 +324,7 @@ export function GradePanel({
       />
 
       {/* 4. BASICS SECTION (2-Column Sliders) */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
         <button
           type="button"
           onClick={() => setBasicsOpen((prev) => !prev)}
@@ -437,7 +438,7 @@ export function GradePanel({
       </div>
 
       {/* 5. COLLAPSIBLE ACCORDION: HSL */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
         <button
           type="button"
           onClick={() => setHslOpen((p) => !p)}
@@ -477,7 +478,7 @@ export function GradePanel({
       </div>
 
       {/* 6. COLLAPSIBLE ACCORDION: Color Match */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
         <button
           type="button"
           onClick={() => setColorMatchOpen((p) => !p)}
@@ -510,7 +511,7 @@ export function GradePanel({
       </div>
 
       {/* 7. COLLAPSIBLE ACCORDION: Effects */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden">
+      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
         <button
           type="button"
           onClick={() => setEffectsOpen((p) => !p)}
