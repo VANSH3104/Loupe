@@ -242,12 +242,14 @@ export function MediaPanel({
                   draggable
                   onDragStart={(e) => {
                     const payload = JSON.stringify(m);
+                    e.dataTransfer.setData("media-item", payload);
                     e.dataTransfer.setData("application/json", payload);
                     e.dataTransfer.setData("text/plain", payload);
                     e.dataTransfer.setData("text", payload);
                     e.dataTransfer.effectAllowed = "copy";
                   }}
                   onClick={() => onSelectMedia(m)}
+                  onDoubleClick={() => onAddToTimeline?.(m)}
                   className={`group relative rounded-lg border overflow-hidden transition cursor-grab active:cursor-grabbing flex flex-col bg-[#12141e] ${
                     isActive
                       ? "border-indigo-500 shadow-md ring-1 ring-indigo-500/50"
@@ -373,12 +375,14 @@ export function MediaPanel({
                   draggable
                   onDragStart={(e) => {
                     const payload = JSON.stringify(m);
+                    e.dataTransfer.setData("media-item", payload);
                     e.dataTransfer.setData("application/json", payload);
                     e.dataTransfer.setData("text/plain", payload);
                     e.dataTransfer.setData("text", payload);
                     e.dataTransfer.effectAllowed = "copy";
                   }}
                   onClick={() => onSelectMedia(m)}
+                  onDoubleClick={() => onAddToTimeline?.(m)}
                   className={`p-2 rounded-lg border transition cursor-grab active:cursor-grabbing flex items-center justify-between text-xs group ${
                     isActive
                       ? "bg-indigo-950/40 border-indigo-500 text-white shadow-xs"

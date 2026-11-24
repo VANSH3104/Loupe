@@ -94,7 +94,10 @@ function StudioEditorPage() {
     }
   };
 
-  const handleUpdateColorGrade = (grade: any) => {
+  const handleUpdateColorGrade = (grade: any, recordUndo: boolean = false) => {
+    if (recordUndo) {
+      recordHistory("Color Grading");
+    }
     const targetId = selectedClipId || clips.find((c) => c.type === "video")?.id;
     if (!targetId) return;
 
@@ -166,10 +169,38 @@ function StudioEditorPage() {
     actionName: string;
   }
 
-  const [, setHistory] = useState<{
+  const [history, setHistory] = useState<{
     past: HistorySnapshot[];
     future: HistorySnapshot[];
   }>({ past: [], future: [] });
+
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
+
+  // Preserve valid relinked URLs when restoring older edit snapshots
+  const preserveRelinkedUrls = useCallback(
+    (restoredClips: TimelineClip[], currentClips: TimelineClip[]) => {
+      const currentUrlMap = new Map<string, { url?: string; filePath?: string }>();
+      for (const c of currentClips) {
+        if (c.url && !c.offline) {
+          currentUrlMap.set(c.id, { url: c.url, filePath: c.filePath });
+        }
+      }
+      return restoredClips.map((c) => {
+        const active = currentUrlMap.get(c.id);
+        if (active && active.url) {
+          return {
+            ...c,
+            url: active.url,
+            filePath: active.filePath || c.filePath,
+            offline: false,
+          };
+        }
+        return c;
+      });
+    },
+    []
+  );
 
   const recordHistory = useCallback(
     (actionName: string) => {
@@ -202,7 +233,7 @@ function StudioEditorPage() {
         actionName: "Current",
       };
 
-      setClips(last.clips);
+      setClips(preserveRelinkedUrls(last.clips, clips));
       setAspectRatio(last.aspectRatio);
       setActiveTransform(last.transform);
 
@@ -211,7 +242,7 @@ function StudioEditorPage() {
         future: [currentSnapshot, ...prev.future],
       };
     });
-  }, [clips, aspectRatio, activeTransform]);
+  }, [clips, aspectRatio, activeTransform, preserveRelinkedUrls]);
 
   const handleRedo = useCallback(() => {
     setHistory((prev) => {
@@ -226,7 +257,7 @@ function StudioEditorPage() {
         actionName: "Current",
       };
 
-      setClips(next.clips);
+      setClips(preserveRelinkedUrls(next.clips, clips));
       setAspectRatio(next.aspectRatio);
       setActiveTransform(next.transform);
 
@@ -235,7 +266,7 @@ function StudioEditorPage() {
         future: newFuture,
       };
     });
-  }, [clips, aspectRatio, activeTransform]);
+  }, [clips, aspectRatio, activeTransform, preserveRelinkedUrls]);
 
   // Debounced auto-save changes to disk & localStorage (400ms buffer keeps interactions 120fps smooth)
   useEffect(() => {
@@ -970,7 +1001,6 @@ function StudioEditorPage() {
 
   const handleRelinkFolder = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    recordHistory("Batch Relink Folder");
     const fileList = Array.from(files);
 
     const relinkPromises = fileList.map(async (file) => {
@@ -1009,25 +1039,31 @@ function StudioEditorPage() {
       })
     );
 
-    setClips((prev) =>
-      prev.map((c) => {
-        const cleanName = c.name.replace(/\s*\(Audio\)|\s*\(Split\)/gi, "").trim().toLowerCase();
-        const match =
-          inspectedMap.get(c.name.toLowerCase()) ||
-          inspectedMap.get(cleanName) ||
-          inspectedMap.get(c.name.replace(/\.[^/.]+$/, "").toLowerCase());
-        if (match) {
-          return {
-            ...c,
-            url: match.url,
-            thumbnailUrl: match.thumbnailUrl,
-            filePath: match.filePath,
-            offline: false,
-          };
-        }
-        return c;
-      })
-    );
+    const updateClipWithMap = (c: TimelineClip) => {
+      const cleanName = c.name.replace(/\s*\(Audio\)|\s*\(Split\)/gi, "").trim().toLowerCase();
+      const match =
+        inspectedMap.get(c.name.toLowerCase()) ||
+        inspectedMap.get(cleanName) ||
+        inspectedMap.get(c.name.replace(/\.[^/.]+$/, "").toLowerCase());
+      if (match) {
+        return {
+          ...c,
+          url: match.url,
+          thumbnailUrl: match.thumbnailUrl,
+          filePath: match.filePath,
+          offline: false,
+        };
+      }
+      return c;
+    };
+
+    setClips((prev) => prev.map(updateClipWithMap));
+
+    // Update history snapshots so undo/redo never reverts relinked assets
+    setHistory((prev) => ({
+      past: prev.past.map((s) => ({ ...s, clips: s.clips.map(updateClipWithMap) })),
+      future: prev.future.map((s) => ({ ...s, clips: s.clips.map(updateClipWithMap) })),
+    }));
 
     if (activeMediaItem) {
       const match = inspectedMap.get(activeMediaItem.name.toLowerCase());
@@ -1048,7 +1084,6 @@ function StudioEditorPage() {
     if (!file) return;
 
     try {
-      recordHistory("Relink Media");
       const inspected = await inspectMediaFile(file);
 
       setUploadedMedia((prev) => {
@@ -1071,23 +1106,29 @@ function StudioEditorPage() {
         );
       });
 
-      setClips((prev) =>
-        prev.map((c) => {
-          const isMatch =
-            (activeMediaItem && c.url === activeMediaItem.url) ||
-            c.name.includes(file.name.replace(/\.[^/.]+$/, "")) ||
-            file.name.includes(c.name.replace(/\.[^/.]+$/, ""));
-          if (isMatch) {
-            return {
-              ...c,
-              url: inspected.url,
-              filePath: inspected.filePath,
-              offline: false,
-            };
-          }
-          return c;
-        })
-      );
+      const updateMatchClip = (c: TimelineClip) => {
+        const isMatch =
+          (activeMediaItem && c.url === activeMediaItem.url) ||
+          c.name.includes(file.name.replace(/\.[^/.]+$/, "")) ||
+          file.name.includes(c.name.replace(/\.[^/.]+$/, ""));
+        if (isMatch) {
+          return {
+            ...c,
+            url: inspected.url,
+            filePath: inspected.filePath,
+            offline: false,
+          };
+        }
+        return c;
+      };
+
+      setClips((prev) => prev.map(updateMatchClip));
+
+      // Update history snapshots so undo/redo never reverts relinked assets
+      setHistory((prev) => ({
+        past: prev.past.map((s) => ({ ...s, clips: s.clips.map(updateMatchClip) })),
+        future: prev.future.map((s) => ({ ...s, clips: s.clips.map(updateMatchClip) })),
+      }));
 
       setActiveVideoUrl(inspected.url);
       setActiveMediaItem(inspected);
@@ -1340,6 +1381,7 @@ function StudioEditorPage() {
             onDropFiles={handleUploadFiles}
             onRelinkMedia={(f) => handleRelinkMedia(null, f)}
             onRelinkFolder={handleRelinkFolder}
+            colorGrade={selectedClip?.colorGrade || clips.find((c) => c.type === "video")?.colorGrade}
           />
         }
         rightPanel={
@@ -1375,6 +1417,10 @@ function StudioEditorPage() {
             onUpdateClip={handleUpdateClip}
             onAddMediaClipAt={handleAddMediaClipAt}
             onDropFiles={handleUploadFiles}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            canUndo={canUndo}
+            canRedo={canRedo}
           />
         }
       />

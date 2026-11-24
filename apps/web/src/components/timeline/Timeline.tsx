@@ -18,6 +18,8 @@ import {
   Copy,
   ArrowLeftToLine,
   SlidersHorizontal,
+  RotateCcw,
+  RotateCw,
 } from "lucide-react";
 import type { TimelineClip } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
@@ -51,6 +53,10 @@ interface TimelineProps {
   onDropFiles?: (files: FileList | null) => void;
   selectedClipIds?: string[];
   onToggleSelectClip?: (id: string, isMulti: boolean) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
 }
 
 export function Timeline({
@@ -73,6 +79,10 @@ export function Timeline({
   onUpdateClip,
   onAddMediaClipAt,
   onDropFiles,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 40px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(40);
@@ -115,6 +125,20 @@ export function Timeline({
     },
     [pixelsPerSecond, totalDuration]
   );
+
+  const parseDropItem = useCallback((e: React.DragEvent) => {
+    const keys = ["media-item", "application/json", "text/plain", "text"];
+    for (const k of keys) {
+      try {
+        const val = e.dataTransfer.getData(k);
+        if (val) {
+          const parsed = JSON.parse(val);
+          if (parsed && typeof parsed === "object") return parsed;
+        }
+      } catch {}
+    }
+    return null;
+  }, []);
 
   // Playhead scrub handler
   const handleRulerPointerDown = (e: React.PointerEvent) => {
@@ -408,6 +432,32 @@ export function Timeline({
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
+
+          <div className="h-4 w-px bg-white/10 mx-1" />
+
+          {/* Undo / Redo Buttons */}
+          {onUndo && (
+            <button
+              onClick={onUndo}
+              disabled={!canUndo}
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-300 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer active:scale-95"
+              title="Undo (⌘Z / Ctrl+Z)"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {/* Redo Button */}
+          {onRedo && (
+            <button
+              onClick={onRedo}
+              disabled={!canRedo}
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-slate-300 hover:text-white border border-[#25293d] transition disabled:opacity-30 cursor-pointer active:scale-95"
+              title="Redo (⇧⌘Z / Ctrl+Y)"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Right: Add Layer Dropdown + Track Setup */}
@@ -547,6 +597,24 @@ export function Timeline({
         {/* Right Scrollable Multitrack Canvas */}
         <div
           ref={tracksScrollRef}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setHoverDropTrackId(null);
+            const item = parseDropItem(e);
+            if (item) {
+              const dropTime = getTimeFromPointer(e.clientX);
+              const defaultTrack = item.type === "audio" ? "a1" : "v1";
+              onAddMediaClipAt?.(item, defaultTrack, dropTime);
+              return;
+            }
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              onDropFiles?.(e.dataTransfer.files);
+            }
+          }}
           className="flex-1 h-full overflow-x-auto overflow-y-auto relative bg-[#090a0f] scrollbar-thin"
         >
           <div style={{ width: `${timelineContentWidth}px` }} className="h-full relative flex flex-col">
@@ -593,20 +661,12 @@ export function Timeline({
               onDrop={(e) => {
                 e.preventDefault();
                 setHoverDropTrackId(null);
-                const rawData =
-                  e.dataTransfer.getData("application/json") ||
-                  e.dataTransfer.getData("text/plain") ||
-                  e.dataTransfer.getData("text");
-                if (rawData) {
-                  try {
-                    const item = JSON.parse(rawData);
-                    const dropTime = getTimeFromPointer(e.clientX);
-                    const defaultTrack = item.type === "audio" ? "a1" : "v1";
-                    onAddMediaClipAt?.(item, defaultTrack, dropTime);
-                    return;
-                  } catch (err) {
-                    console.warn(err);
-                  }
+                const item = parseDropItem(e);
+                if (item) {
+                  const dropTime = getTimeFromPointer(e.clientX);
+                  const defaultTrack = item.type === "audio" ? "a1" : "v1";
+                  onAddMediaClipAt?.(item, defaultTrack, dropTime);
+                  return;
                 }
                 if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                   onDropFiles?.(e.dataTransfer.files);
@@ -648,19 +708,11 @@ export function Timeline({
                     e.preventDefault();
                     e.stopPropagation();
                     setHoverDropTrackId(null);
-                    const rawData =
-                      e.dataTransfer.getData("application/json") ||
-                      e.dataTransfer.getData("text/plain") ||
-                      e.dataTransfer.getData("text");
-                    if (rawData) {
-                      try {
-                        const item = JSON.parse(rawData);
-                        const dropTime = getTimeFromPointer(e.clientX);
-                        onAddMediaClipAt?.(item, track.id, dropTime);
-                        return;
-                      } catch (err) {
-                        console.error(err);
-                      }
+                    const item = parseDropItem(e);
+                    if (item) {
+                      const dropTime = getTimeFromPointer(e.clientX);
+                      onAddMediaClipAt?.(item, track.id, dropTime);
+                      return;
                     }
                     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                       onDropFiles?.(e.dataTransfer.files);
@@ -686,6 +738,24 @@ export function Timeline({
                       <div
                         key={clip.id}
                         onPointerDown={(e) => handleClipDragStart(e, clip)}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = "copy";
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const item = parseDropItem(e);
+                          if (item) {
+                            const dropTime = getTimeFromPointer(e.clientX);
+                            onAddMediaClipAt?.(item, track.id, dropTime);
+                            return;
+                          }
+                          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                            onDropFiles?.(e.dataTransfer.files);
+                          }
+                        }}
                         style={{
                           left: `${clipLeft}px`,
                           width: `${clipWidth}px`,

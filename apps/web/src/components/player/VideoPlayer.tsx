@@ -42,6 +42,68 @@ interface VideoPlayerProps {
   onDropFiles: (files: FileList | null) => void;
   onRelinkMedia?: (file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
+  colorGrade?: any;
+}
+
+function hexToRgb(hex: string) {
+  const clean = hex.replace("#", "");
+  if (clean.length === 6) {
+    const r = parseInt(clean.substring(0, 2), 16) / 255;
+    const g = parseInt(clean.substring(2, 4), 16) / 255;
+    const b = parseInt(clean.substring(4, 6), 16) / 255;
+    return { r, g, b };
+  }
+  return { r: 1, g: 1, b: 1 };
+}
+
+function computeGrading(cg?: any, id: string = "default") {
+  if (!cg) return { filterCss: undefined, matrixValues: undefined, filterId: undefined };
+
+  const temp = cg.temperature || 0;
+  const tint = cg.tint || 0;
+  const exposure = cg.exposure || 0;
+  const contrast = (cg.contrast || 0) + 100;
+  const saturation = cg.saturation !== undefined ? cg.saturation : 100;
+
+  // Lift (shadows tint)
+  const lift = hexToRgb(cg.liftColor || "#000000");
+  const rOffset = ((lift.r * 255) / 255) * 0.18;
+  const gOffset = ((lift.g * 255) / 255) * 0.18;
+  const bOffset = ((lift.b * 255) / 255) * 0.18;
+
+  // Gain (highlights tint)
+  const gain = hexToRgb(cg.gainColor || "#ffffff");
+  let rMult = (gain.r / 1.0) * 1.0;
+  let gMult = (gain.g / 1.0) * 1.0;
+  let bMult = (gain.b / 1.0) * 1.0;
+
+  // Temperature
+  if (temp > 0) {
+    rMult *= 1 + (temp / 100) * 0.25;
+    bMult *= Math.max(0.2, 1 - (temp / 100) * 0.25);
+  } else if (temp < 0) {
+    const absTemp = Math.abs(temp) / 100;
+    bMult *= 1 + absTemp * 0.3;
+    rMult *= Math.max(0.2, 1 - absTemp * 0.2);
+  }
+
+  // Tint
+  if (tint > 0) {
+    rMult *= 1 + (tint / 100) * 0.15;
+    bMult *= 1 + (tint / 100) * 0.15;
+    gMult *= Math.max(0.2, 1 - (tint / 100) * 0.18);
+  } else if (tint < 0) {
+    const absTint = Math.abs(tint) / 100;
+    gMult *= 1 + absTint * 0.25;
+    rMult *= Math.max(0.2, 1 - absTint * 0.15);
+  }
+
+  const brightness = Math.max(0, 100 + exposure * 25);
+  const filterId = `cg_filter_${id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const matrixValues = `${rMult.toFixed(3)} 0 0 0 ${rOffset.toFixed(3)} 0 ${gMult.toFixed(3)} 0 0 ${gOffset.toFixed(3)} 0 0 ${bMult.toFixed(3)} 0 ${bOffset.toFixed(3)} 0 0 0 1 0`;
+  const filterCss = `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%) url(#${filterId})`;
+
+  return { filterCss, matrixValues, filterId };
 }
 
 export function VideoPlayer({
@@ -63,6 +125,7 @@ export function VideoPlayer({
   onDropFiles,
   onRelinkMedia,
   onRelinkFolder,
+  colorGrade,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -416,19 +479,9 @@ export function VideoPlayer({
                   effScaleY = curY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
                 }
 
-                // Compute real-time Color Grading filter from clip.colorGrade
-                const cg = clip.colorGrade;
-                let filterCss: string | undefined = undefined;
-                if (cg) {
-                  const temp = cg.temperature || 0;
-                  const contrast = (cg.contrast || 0) + 100;
-                  const saturation = cg.saturation !== undefined ? cg.saturation : 100;
-                  const exposure = cg.exposure || 0;
-                  const brightness = Math.max(0, 100 + exposure * 25);
-                  const sepia = Math.max(0, temp * 0.3);
-                  const hueRotate = cg.tint ? cg.tint * 0.5 : 0;
-                  filterCss = `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%) sepia(${sepia}%) hue-rotate(${hueRotate}deg)`;
-                }
+                // Compute real-time Color Grading filter from clip.colorGrade or global colorGrade
+                const activeCg = clip.colorGrade || colorGrade;
+                const { filterCss, matrixValues, filterId } = computeGrading(activeCg, clip.id);
 
                 const visualStyle: React.CSSProperties = {
                   transform: `translate(${posX}%, ${posY}%) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
@@ -493,6 +546,15 @@ export function VideoPlayer({
                 if (isImg && clip.url) {
                   return (
                     <div key={clip.id} className="contents">
+                      {matrixValues && filterId && (
+                        <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
+                          <defs>
+                            <filter id={filterId} colorInterpolationFilters="sRGB">
+                              <feColorMatrix type="matrix" values={matrixValues} />
+                            </filter>
+                          </defs>
+                        </svg>
+                      )}
                       <img
                         src={clip.url}
                         alt={clip.name}
@@ -508,6 +570,15 @@ export function VideoPlayer({
                 if (clip.url && clip.type === "video") {
                   return (
                     <div key={clip.id} className="contents">
+                      {matrixValues && filterId && (
+                        <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
+                          <defs>
+                            <filter id={filterId} colorInterpolationFilters="sRGB">
+                              <feColorMatrix type="matrix" values={matrixValues} />
+                            </filter>
+                          </defs>
+                        </svg>
+                      )}
                       <video
                         ref={clip.id === topVideoClip?.id ? videoRef : undefined}
                         src={clip.url}
@@ -522,25 +593,23 @@ export function VideoPlayer({
                   );
                 }
 
-                // AI Region / Scoped Adjustment Layer Overlay (Non-blocking, translucent)
+                // AI Region / Scoped Adjustment Layer Overlay (Non-blocking, clean borderless monitor)
                 if (isRegion) {
                   return (
                     <div
                       key={clip.id}
-                      className={`absolute inset-0 pointer-events-none transition-all ${
-                        isSelected
-                          ? "border-2 border-indigo-400/80 bg-indigo-500/[0.04]"
-                          : "border border-indigo-400/30"
-                      }`}
+                      className="absolute inset-0 pointer-events-none"
                       style={{ zIndex: 30 + idx }}
                     >
-                      <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono text-indigo-300 flex items-center gap-1.5 shadow-sm">
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-                        <span className="font-semibold">{clip.name}</span>
-                        <span className="text-slate-400 font-sans">
-                          [{clip.start.toFixed(1)}s - {(clip.start + clip.duration).toFixed(1)}s]
-                        </span>
-                      </div>
+                      {isSelected && (
+                        <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono text-indigo-300 flex items-center gap-1.5 shadow-sm">
+                          <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
+                          <span className="font-semibold">{clip.name}</span>
+                          <span className="text-slate-400 font-sans">
+                            [{clip.start.toFixed(1)}s - {(clip.start + clip.duration).toFixed(1)}s]
+                          </span>
+                        </div>
+                      )}
                     </div>
                   );
                 }
@@ -565,29 +634,47 @@ export function VideoPlayer({
             })()
           ) : videoUrl && clips.length === 0 ? (
             /* Fallback single media preview when timeline has 0 clips */
-            mediaType === "image" ? (
-              <img
-                src={videoUrl}
-                alt={mediaName || "Image Canvas"}
-                style={{
-                  transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
-                  opacity: transform.opacity ?? 1,
-                }}
-                className="w-full h-full object-contain pointer-events-none origin-center"
-              />
-            ) : mediaType === "video" ? (
-              <video
-                ref={videoRef}
-                src={videoUrl}
-                playsInline
-                muted={isMuted}
-                style={{
-                  transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
-                  opacity: transform.opacity ?? 1,
-                }}
-                className="w-full h-full object-contain pointer-events-none origin-center"
-              />
-            ) : null
+            (() => {
+              const { filterCss: fbFilterCss, matrixValues: fbMatrix, filterId: fbFilterId } = computeGrading(colorGrade, "fallback");
+              return (
+                <>
+                  {fbMatrix && fbFilterId && (
+                    <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
+                      <defs>
+                        <filter id={fbFilterId} colorInterpolationFilters="sRGB">
+                          <feColorMatrix type="matrix" values={fbMatrix} />
+                        </filter>
+                      </defs>
+                    </svg>
+                  )}
+                  {mediaType === "image" ? (
+                    <img
+                      src={videoUrl}
+                      alt={mediaName || "Image Canvas"}
+                      style={{
+                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
+                        opacity: transform.opacity ?? 1,
+                        filter: fbFilterCss,
+                      }}
+                      className="w-full h-full object-contain pointer-events-none origin-center"
+                    />
+                  ) : mediaType === "video" ? (
+                    <video
+                      ref={videoRef}
+                      src={videoUrl}
+                      playsInline
+                      muted={isMuted}
+                      style={{
+                        transform: `translate(${transform.positionX}px, ${transform.positionY}px) scale(${transform.scale * videoScale}) rotate(${transform.rotation}deg)`,
+                        opacity: transform.opacity ?? 1,
+                        filter: fbFilterCss,
+                      }}
+                      className="w-full h-full object-contain pointer-events-none origin-center"
+                    />
+                  ) : null}
+                </>
+              );
+            })()
           ) : (
             /* Black studio monitor when playhead is outside clips */
             <div className="w-full h-full flex flex-col items-center justify-center bg-[#07080d] text-slate-500 p-6 select-none">
