@@ -55,7 +55,15 @@ function StudioEditorPage() {
   // Dynamic Total Duration based on actual video & audio clips
   const totalDuration = useMemo(() => {
     if (clips.length === 0) return 30.0;
-    const maxEnd = Math.max(...clips.map((c) => c.start + c.duration));
+    const validEnds = clips
+      .map((c) => {
+        const start = Number.isFinite(c.start) ? c.start : 0;
+        const duration = Number.isFinite(c.duration) && c.duration > 0 ? c.duration : 0;
+        return start + duration;
+      })
+      .filter((n) => Number.isFinite(n));
+    if (validEnds.length === 0) return 30.0;
+    const maxEnd = Math.max(0, ...validEnds);
     return Math.max(5.0, Number((maxEnd + 2.0).toFixed(2)));
   }, [clips]);
 
@@ -707,11 +715,19 @@ function StudioEditorPage() {
   };
 
   const handleAddToTimeline = (m: UploadedMedia) => {
+    recordHistory("Add Clip to Timeline");
     const isVideo = m.type === "video";
     const isAudio = m.type === "audio";
     const isImage = m.type === "image";
-    const startTime = clips.length === 0 ? 0 : Math.max(...clips.map((c) => c.start + c.duration));
-    const clipDuration = m.duration || 5.0;
+    const validEnds = clips
+      .map((c) => {
+        const start = Number.isFinite(c.start) ? c.start : 0;
+        const duration = Number.isFinite(c.duration) && c.duration > 0 ? c.duration : 0;
+        return start + duration;
+      })
+      .filter((n) => Number.isFinite(n));
+    const startTime = validEnds.length === 0 ? 0 : Math.max(0, ...validEnds);
+    const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 5.0;
 
     const createdClips: TimelineClip[] = [];
 
@@ -784,7 +800,8 @@ function StudioEditorPage() {
     const isVideo = m.type === "video";
     const isAudio = m.type === "audio";
     const isImage = m.type === "image";
-    const clipDuration = m.duration || 5.0;
+    const validTime = Number.isFinite(time) && time >= 0 ? Number(time.toFixed(2)) : 0;
+    const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 5.0;
 
     const createdClips: TimelineClip[] = [];
 
@@ -801,7 +818,7 @@ function StudioEditorPage() {
         {
           id: vidId,
           name: m.name,
-          start: Number(time.toFixed(2)),
+          start: validTime,
           duration: clipDuration,
           trackId: vTrack,
           color: "#3b82f6",
@@ -813,7 +830,7 @@ function StudioEditorPage() {
         {
           id: audId,
           name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
-          start: Number(time.toFixed(2)),
+          start: validTime,
           duration: clipDuration,
           trackId: aTrack,
           color: "#10b981",
@@ -847,7 +864,7 @@ function StudioEditorPage() {
       createdClips.push({
         id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         name: m.name,
-        start: Number(time.toFixed(2)),
+        start: validTime,
         duration: clipDuration,
         trackId: targetTrack,
         color: isAudio ? "#10b981" : isImage ? "#8b5cf6" : "#3b82f6",

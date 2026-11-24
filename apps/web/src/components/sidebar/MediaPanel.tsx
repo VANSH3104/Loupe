@@ -241,12 +241,16 @@ export function MediaPanel({
                   key={m.id}
                   draggable
                   onDragStart={(e) => {
+                    (window as any).__ACTIVE_DRAG_MEDIA__ = m;
                     const payload = JSON.stringify(m);
                     e.dataTransfer.setData("media-item", payload);
                     e.dataTransfer.setData("application/json", payload);
                     e.dataTransfer.setData("text/plain", payload);
                     e.dataTransfer.setData("text", payload);
                     e.dataTransfer.effectAllowed = "copy";
+                  }}
+                  onDragEnd={() => {
+                    (window as any).__ACTIVE_DRAG_MEDIA__ = null;
                   }}
                   onClick={() => onSelectMedia(m)}
                   onDoubleClick={() => onAddToTimeline?.(m)}
@@ -327,19 +331,27 @@ export function MediaPanel({
                       {onAddToTimeline && (
                         <button
                           type="button"
+                          draggable={false}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
+                            e.preventDefault();
                             e.stopPropagation();
                             onAddToTimeline(m);
                           }}
                           className="p-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-sm pointer-events-auto cursor-pointer"
-                          title="Add to Timeline"
+                          title="Add to Timeline (+)"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
                       )}
                       <button
                         type="button"
+                        draggable={false}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
+                          e.preventDefault();
                           e.stopPropagation();
                           onDeleteMedia(m.id);
                         }}
@@ -352,13 +364,32 @@ export function MediaPanel({
                   </div>
 
                   {/* Metadata Footer */}
-                  <div className="p-1.5 bg-[#12141e] flex flex-col">
-                    <span className="text-[10px] font-medium text-slate-200 truncate leading-tight" title={m.name}>
-                      {m.name}
-                    </span>
-                    <span className="text-[9px] font-mono text-slate-500 mt-0.5">
-                      {m.size}
-                    </span>
+                  <div className="p-1.5 bg-[#12141e] flex items-center justify-between gap-1">
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[10px] font-medium text-slate-200 truncate leading-tight" title={m.name}>
+                        {m.name}
+                      </span>
+                      <span className="text-[9px] font-mono text-slate-500 mt-0.5">
+                        {m.size}
+                      </span>
+                    </div>
+                    {onAddToTimeline && (
+                      <button
+                        type="button"
+                        draggable={false}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onAddToTimeline(m);
+                        }}
+                        className="p-1 rounded bg-[#1e2334] hover:bg-indigo-600 text-slate-300 hover:text-white transition shrink-0 cursor-pointer shadow-xs"
+                        title="Add to Timeline (+)"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -374,12 +405,16 @@ export function MediaPanel({
                   key={m.id}
                   draggable
                   onDragStart={(e) => {
+                    (window as any).__ACTIVE_DRAG_MEDIA__ = m;
                     const payload = JSON.stringify(m);
                     e.dataTransfer.setData("media-item", payload);
                     e.dataTransfer.setData("application/json", payload);
                     e.dataTransfer.setData("text/plain", payload);
                     e.dataTransfer.setData("text", payload);
                     e.dataTransfer.effectAllowed = "copy";
+                  }}
+                  onDragEnd={() => {
+                    (window as any).__ACTIVE_DRAG_MEDIA__ = null;
                   }}
                   onClick={() => onSelectMedia(m)}
                   onDoubleClick={() => onAddToTimeline?.(m)}
@@ -435,22 +470,32 @@ export function MediaPanel({
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
                     {onAddToTimeline && (
                       <button
+                        type="button"
+                        draggable={false}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
+                          e.preventDefault();
                           e.stopPropagation();
                           onAddToTimeline(m);
                         }}
-                        className="p-1 rounded hover:bg-indigo-600 hover:text-white text-slate-400 transition"
-                        title="Add to Timeline"
+                        className="p-1 rounded hover:bg-indigo-600 hover:text-white text-slate-400 transition cursor-pointer"
+                        title="Add to Timeline (+)"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>
                     )}
                     <button
+                      type="button"
+                      draggable={false}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
+                        e.preventDefault();
                         e.stopPropagation();
                         onDeleteMedia(m.id);
                       }}
-                      className="p-1 rounded hover:text-red-400 text-slate-500 transition"
+                      className="p-1 rounded hover:text-red-400 text-slate-500 transition cursor-pointer"
                       title="Remove asset"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

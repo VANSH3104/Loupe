@@ -120,13 +120,20 @@ export function Timeline({
       const rect = tracksScrollRef.current.getBoundingClientRect();
       const scrollLeft = tracksScrollRef.current.scrollLeft;
       const offsetX = clientX - rect.left + scrollLeft;
-      const time = Math.max(0, Math.min(totalDuration, offsetX / pixelsPerSecond));
-      return Number(time.toFixed(2));
+      const safeDuration = Number.isFinite(totalDuration) && totalDuration > 0 ? totalDuration : 60;
+      const safePps = Number.isFinite(pixelsPerSecond) && pixelsPerSecond > 0 ? pixelsPerSecond : 40;
+      const time = Math.max(0, Math.min(safeDuration, offsetX / safePps));
+      return Number.isFinite(time) ? Number(time.toFixed(2)) : 0;
     },
     [pixelsPerSecond, totalDuration]
   );
 
   const parseDropItem = useCallback((e: React.DragEvent) => {
+    // 1. Direct active drag memory pointer (100% reliable across WebKit/Tauri/Safari drag & drop)
+    if (typeof window !== "undefined" && (window as any).__ACTIVE_DRAG_MEDIA__) {
+      return (window as any).__ACTIVE_DRAG_MEDIA__;
+    }
+    // 2. Fallback to HTML5 dataTransfer keys
     const keys = ["media-item", "application/json", "text/plain", "text"];
     for (const k of keys) {
       try {
@@ -352,7 +359,28 @@ export function Timeline({
   const numMarkers = Math.ceil(totalDuration / rulerStep);
 
   return (
-    <div className="w-full h-full bg-[#0a0b10] flex flex-col z-20 select-none font-sans overflow-hidden text-slate-300">
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setHoverDropTrackId(null);
+        const item = parseDropItem(e);
+        if (item) {
+          (window as any).__ACTIVE_DRAG_MEDIA__ = null;
+          const dropTime = getTimeFromPointer(e.clientX);
+          const defaultTrack = item.type === "audio" ? "a1" : "v1";
+          onAddMediaClipAt?.(item, defaultTrack, dropTime);
+          return;
+        }
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          onDropFiles?.(e.dataTransfer.files);
+        }
+      }}
+      className="w-full h-full bg-[#0a0b10] flex flex-col z-20 select-none font-sans overflow-hidden text-slate-300"
+    >
       {/* 1. TOP TRANSPORT & RAZOR CUT BAR */}
       <div className="h-10 border-b border-[#181a24] bg-[#0c0d14] px-3 flex items-center justify-between text-xs shrink-0">
         <div className="flex items-center gap-3">
@@ -503,6 +531,24 @@ export function Timeline({
               <div
                 key={track.id}
                 style={{ height: `${height}px` }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = "copy";
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const item = parseDropItem(e);
+                  if (item) {
+                    (window as any).__ACTIVE_DRAG_MEDIA__ = null;
+                    onAddMediaClipAt?.(item, track.id, currentTime);
+                    return;
+                  }
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    onDropFiles?.(e.dataTransfer.files);
+                  }
+                }}
                 className="border-b border-[#181a24] px-2 py-1.5 flex flex-col justify-between transition select-none bg-[#0e1017] hover:bg-[#12141e]"
               >
                 {/* Track ID badge + Name */}
