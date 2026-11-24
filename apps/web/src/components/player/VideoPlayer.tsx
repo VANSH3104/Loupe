@@ -56,8 +56,48 @@ function hexToRgb(hex: string) {
   return { r: 1, g: 1, b: 1 };
 }
 
+interface CurvePoint {
+  x: number;
+  y: number;
+}
+
+function evaluateCurveTable(points?: CurvePoint[], samples: number = 16): string | undefined {
+  if (!points || points.length < 2) return undefined;
+  const sorted = [...points].sort((a, b) => a.x - b.x);
+
+  // Check if curve is purely default linear identity (0,0) -> (1,1)
+  const isIdentity = sorted.every((p) => Math.abs(p.x - p.y) < 0.015);
+  if (isIdentity) return undefined;
+
+  const values: number[] = [];
+  for (let i = 0; i < samples; i++) {
+    const t = i / (samples - 1);
+
+    let y = t;
+    if (t <= sorted[0].x) {
+      y = sorted[0].y;
+    } else if (t >= sorted[sorted.length - 1].x) {
+      y = sorted[sorted.length - 1].y;
+    } else {
+      for (let j = 0; j < sorted.length - 1; j++) {
+        const p1 = sorted[j];
+        const p2 = sorted[j + 1];
+        if (t >= p1.x && t <= p2.x) {
+          const span = p2.x - p1.x;
+          const localT = span > 0 ? (t - p1.x) / span : 0;
+          y = p1.y + localT * (p2.y - p1.y);
+          break;
+        }
+      }
+    }
+    values.push(Math.max(0, Math.min(1, Number(y.toFixed(3)))));
+  }
+
+  return values.join(" ");
+}
+
 function computeGrading(cg?: any, id: string = "default") {
-  if (!cg || cg.enabled === false) return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTable: undefined };
+  if (!cg || cg.enabled === false) return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
 
   const temp = cg.temperature || 0;
   const tint = cg.tint || 0;
@@ -78,7 +118,14 @@ function computeGrading(cg?: any, id: string = "default") {
   }
   const saturation = Math.max(0, Math.min(300, satPercent + vibrance * 0.4));
 
-  // If all adjustments are neutral, bypass filters to preserve 100% pristine native image color
+  // Evaluate curves for RGB master and individual R, G, B channels
+  const rgbTable = evaluateCurveTable(cg.curves?.rgb);
+  const rTable = evaluateCurveTable(cg.curves?.r) || rgbTable;
+  const gTable = evaluateCurveTable(cg.curves?.g) || rgbTable;
+  const bTable = evaluateCurveTable(cg.curves?.b) || rgbTable;
+  const hasCurves = !!(rgbTable || cg.curves?.r || cg.curves?.g || cg.curves?.b);
+
+  // If all adjustments are neutral and no curves applied, bypass filters to preserve 100% pristine native image color
   const isNeutral =
     temp === 0 &&
     tint === 0 &&
@@ -91,10 +138,11 @@ function computeGrading(cg?: any, id: string = "default") {
     !cg.lift &&
     !cg.gain &&
     !cg.gamma &&
-    !cg.lutName;
+    !cg.lutName &&
+    !hasCurves;
 
   if (isNeutral) {
-    return { filterCss: undefined, matrixValues: undefined, filterId: undefined };
+    return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
   }
 
   // Lift (shadows tint + luma offset)
@@ -176,7 +224,15 @@ function computeGrading(cg?: any, id: string = "default") {
   const matrixValues = `${rMult.toFixed(3)} 0 0 0 ${rOffset.toFixed(3)} 0 ${gMult.toFixed(3)} 0 0 ${gOffset.toFixed(3)} 0 0 ${bMult.toFixed(3)} 0 ${bOffset.toFixed(3)} 0 0 0 1 0`;
   const filterCss = `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%) url(#${filterId})`;
 
-  return { filterCss, matrixValues, filterId };
+  const curveTables = hasCurves
+    ? {
+        r: rTable || "0 1",
+        g: gTable || "0 1",
+        b: bTable || "0 1",
+      }
+    : undefined;
+
+  return { filterCss, matrixValues, filterId, curveTables };
 }
 
 export function VideoPlayer({
@@ -574,7 +630,7 @@ export function VideoPlayer({
 
                 // Compute real-time Color Grading filter from clip.colorGrade or global colorGrade
                 const activeCg = clip.colorGrade || colorGrade;
-                const { filterCss, matrixValues, filterId } = computeGrading(activeCg, clip.id);
+                const { filterCss, matrixValues, filterId, curveTables } = computeGrading(activeCg, clip.id);
 
                 const visualStyle: React.CSSProperties = {
                   transform: `translate(${posX}%, ${posY}%) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
@@ -665,11 +721,18 @@ export function VideoPlayer({
                 if (isImg && clip.url) {
                   return (
                     <div key={clip.id} className="contents">
-                      {matrixValues && filterId && (
+                      {filterId && (
                         <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
                           <defs>
                             <filter id={filterId} colorInterpolationFilters="sRGB">
-                              <feColorMatrix type="matrix" values={matrixValues} />
+                              {matrixValues && <feColorMatrix type="matrix" values={matrixValues} />}
+                              {curveTables && (
+                                <feComponentTransfer>
+                                  <feFuncR type="table" tableValues={curveTables.r} />
+                                  <feFuncG type="table" tableValues={curveTables.g} />
+                                  <feFuncB type="table" tableValues={curveTables.b} />
+                                </feComponentTransfer>
+                              )}
                             </filter>
                           </defs>
                         </svg>
@@ -689,11 +752,18 @@ export function VideoPlayer({
                 if (clip.url && clip.type === "video") {
                   return (
                     <div key={clip.id} className="contents">
-                      {matrixValues && filterId && (
+                      {filterId && (
                         <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
                           <defs>
                             <filter id={filterId} colorInterpolationFilters="sRGB">
-                              <feColorMatrix type="matrix" values={matrixValues} />
+                              {matrixValues && <feColorMatrix type="matrix" values={matrixValues} />}
+                              {curveTables && (
+                                <feComponentTransfer>
+                                  <feFuncR type="table" tableValues={curveTables.r} />
+                                  <feFuncG type="table" tableValues={curveTables.g} />
+                                  <feFuncB type="table" tableValues={curveTables.b} />
+                                </feComponentTransfer>
+                              )}
                             </filter>
                           </defs>
                         </svg>
@@ -754,14 +824,21 @@ export function VideoPlayer({
           ) : videoUrl && clips.length === 0 ? (
             /* Fallback single media preview when timeline has 0 clips */
             (() => {
-              const { filterCss: fbFilterCss, matrixValues: fbMatrix, filterId: fbFilterId } = computeGrading(colorGrade, "fallback");
+              const { filterCss: fbFilterCss, matrixValues: fbMatrix, filterId: fbFilterId, curveTables: fbCurveTables } = computeGrading(colorGrade, "fallback");
               return (
                 <>
-                  {fbMatrix && fbFilterId && (
+                  {fbFilterId && (
                     <svg className="absolute w-0 h-0 overflow-hidden pointer-events-none" aria-hidden="true">
                       <defs>
                         <filter id={fbFilterId} colorInterpolationFilters="sRGB">
-                          <feColorMatrix type="matrix" values={fbMatrix} />
+                          {fbMatrix && <feColorMatrix type="matrix" values={fbMatrix} />}
+                          {fbCurveTables && (
+                            <feComponentTransfer>
+                              <feFuncR type="table" tableValues={fbCurveTables.r} />
+                              <feFuncG type="table" tableValues={fbCurveTables.g} />
+                              <feFuncB type="table" tableValues={fbCurveTables.b} />
+                            </feComponentTransfer>
+                          )}
                         </filter>
                       </defs>
                     </svg>

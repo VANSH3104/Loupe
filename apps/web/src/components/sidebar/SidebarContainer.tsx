@@ -6,7 +6,7 @@ import { SubtitlesPanel } from "./SubtitlesPanel";
 import { TextPanel } from "./TextPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
 import { SettingsPanel } from "./SettingsPanel";
-import { X } from "lucide-react";
+import { X, Maximize2, Minimize2 } from "lucide-react";
 import type { SidebarTab, UploadedMedia, AspectRatio, TimelineClip } from "@/types/editor";
 
 interface SidebarContainerProps {
@@ -20,6 +20,8 @@ interface SidebarContainerProps {
   onAddToTimeline?: (m: UploadedMedia) => void;
   onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
   onToggleCollapse?: () => void;
+  isFullHeight?: boolean;
+  onToggleFullHeight?: () => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
   aspectRatio: AspectRatio;
@@ -38,6 +40,8 @@ export function SidebarContainer({
   onAddToTimeline,
   onAddMediaClipAtClientX,
   onToggleCollapse,
+  isFullHeight = false,
+  onToggleFullHeight,
   onRelinkMedia,
   onRelinkFolder,
   aspectRatio,
@@ -66,6 +70,23 @@ export function SidebarContainer({
           <span className="text-[10px] font-mono text-slate-500">
             {activeTab === "media" ? `${mediaList.length} clips` : "Ready"}
           </span>
+          {onToggleFullHeight && (
+            <button
+              onClick={onToggleFullHeight}
+              className={`p-1 rounded transition cursor-pointer ${
+                isFullHeight
+                  ? "text-indigo-400 bg-indigo-500/15 hover:bg-indigo-500/25"
+                  : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
+              }`}
+              title={isFullHeight ? "Restore standard drawer height" : "Extend drawer to full height (span past timeline)"}
+            >
+              {isFullHeight ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
           {onToggleCollapse && (
             <button
               onClick={onToggleCollapse}

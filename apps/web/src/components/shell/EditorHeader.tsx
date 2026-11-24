@@ -14,13 +14,20 @@ import {
   X,
   Check,
   LayoutGrid,
+  Film,
+  SlidersHorizontal,
+  Monitor,
+  Layers,
 } from "lucide-react";
 import {
   ToggleLeftSidebarIcon,
   ToggleTimelineIcon,
   ToggleRightSidebarIcon,
+  ToggleFullHeightSidebarIcon,
 } from "@/components/icons/LayoutIcons";
 import type { AspectRatio } from "@/types/editor";
+
+export type WorkspacePreset = "default" | "media-pool" | "color" | "cinema" | "timeline";
 
 interface EditorHeaderProps {
   projectName?: string;
@@ -29,6 +36,10 @@ interface EditorHeaderProps {
   setAspectRatio?: (aspect: AspectRatio) => void;
   videoScale?: number;
   setVideoScale?: (scale: number | ((prev: number) => number)) => void;
+  isSidebarFullHeight?: boolean;
+  onToggleSidebarFullHeight?: () => void;
+  activeLayoutPreset?: WorkspacePreset;
+  onSelectLayoutPreset?: (preset: WorkspacePreset) => void;
   isLeftCollapsed?: boolean;
   onToggleLeftCollapse?: () => void;
   isTimelineCollapsed?: boolean;
@@ -47,6 +58,10 @@ export function EditorHeader({
   setAspectRatio,
   videoScale = 1.0,
   setVideoScale,
+  isSidebarFullHeight = false,
+  onToggleSidebarFullHeight,
+  activeLayoutPreset = "default",
+  onSelectLayoutPreset,
   isLeftCollapsed = false,
   onToggleLeftCollapse,
   isTimelineCollapsed = false,
@@ -64,6 +79,7 @@ export function EditorHeader({
   const [aspectOpen, setAspectOpen] = useState(false);
   const [qualityOpen, setQualityOpen] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [quality, setQuality] = useState("High");
 
   // Editable Project Name
@@ -80,6 +96,39 @@ export function EditorHeader({
       onUpdateProjectName(titleValue.trim());
     }
   };
+
+  const layoutPresets = [
+    {
+      id: "default" as WorkspacePreset,
+      label: "Editing (Default)",
+      desc: "Balanced canvas, timeline, and sidebars",
+      icon: LayoutGrid,
+    },
+    {
+      id: "media-pool" as WorkspacePreset,
+      label: "Media Pool Focus",
+      desc: "Full-height drawer for browsing assets",
+      icon: Film,
+    },
+    {
+      id: "color" as WorkspacePreset,
+      label: "Color Studio",
+      desc: "Full-height grading wheels & curves",
+      icon: SlidersHorizontal,
+    },
+    {
+      id: "cinema" as WorkspacePreset,
+      label: "Cinema / Full Canvas",
+      desc: "Maximized preview with sidebars hidden",
+      icon: Monitor,
+    },
+    {
+      id: "timeline" as WorkspacePreset,
+      label: "Timeline Focus",
+      desc: "Multitrack timeline with maximum space",
+      icon: Layers,
+    },
+  ];
 
   const aspectOptions: Array<{ id: AspectRatio; label: string; desc: string }> = [
     { id: "16:9", label: "16:9", desc: "YouTube, Landscape" },
@@ -335,8 +384,98 @@ export function EditorHeader({
         </div>
       </div>
 
-      {/* Right: VS Code Style Panel Layout Toggles */}
+      {/* Right: VS Code Style Panel Layout Toggles & Workspace Presets */}
       <div className="flex items-center gap-1.5 titlebar-no-drag">
+        {/* Workspace Layout Presets Dropdown */}
+        <div className="relative">
+          <button
+            onClick={() => {
+              setWorkspaceMenuOpen(!workspaceMenuOpen);
+              setAspectOpen(false);
+              setQualityOpen(false);
+              setZoomOpen(false);
+            }}
+            className={`flex items-center gap-1.5 px-2 py-1 rounded transition cursor-pointer text-[11px] font-medium ${
+              workspaceMenuOpen
+                ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                : "hover:bg-white/[0.08] text-slate-300 hover:text-white"
+            }`}
+            title="Workspaces & Layout Presets"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden sm:inline font-mono text-[10px] tracking-wide uppercase">Layout</span>
+            <ChevronDown className="w-3 h-3 opacity-60" />
+          </button>
+
+          {workspaceMenuOpen && (
+            <div className="absolute top-full right-0 mt-1.5 w-64 bg-[#12141e] border border-[#262a3d] rounded-xl shadow-2xl py-1.5 z-50 text-slate-200">
+              <div className="px-3 py-1 text-[10px] uppercase font-mono tracking-wider text-slate-400 border-b border-[#202436] mb-1">
+                Workspace Presets
+              </div>
+              {layoutPresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  onClick={() => {
+                    if (onSelectLayoutPreset) onSelectLayoutPreset(preset.id);
+                    setWorkspaceMenuOpen(false);
+                  }}
+                  className={`w-full px-3 py-2 text-left hover:bg-white/[0.08] transition flex items-start gap-2.5 cursor-pointer ${
+                    activeLayoutPreset === preset.id ? "bg-indigo-500/10 text-indigo-300" : ""
+                  }`}
+                >
+                  <preset.icon
+                    className={`w-4 h-4 mt-0.5 shrink-0 ${
+                      activeLayoutPreset === preset.id ? "text-indigo-400" : "text-slate-400"
+                    }`}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[12px] font-medium flex items-center justify-between">
+                      <span>{preset.label}</span>
+                      {activeLayoutPreset === preset.id && (
+                        <Check className="w-3.5 h-3.5 text-indigo-400" />
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                      {preset.desc}
+                    </div>
+                  </div>
+                </button>
+              ))}
+
+              <div className="my-1 border-t border-[#202436]" />
+
+              {/* Quick Option: Full Height Sidebar Toggle */}
+              {onToggleSidebarFullHeight && (
+                <button
+                  onClick={() => {
+                    onToggleSidebarFullHeight();
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-white/[0.08] transition flex items-center justify-between cursor-pointer text-[11px]"
+                >
+                  <div className="flex items-center gap-2 text-slate-300">
+                    <ToggleFullHeightSidebarIcon
+                      active={isSidebarFullHeight}
+                      className="w-3.5 h-3.5 text-indigo-400"
+                    />
+                    <span>Extend Sidebar Full Height</span>
+                  </div>
+                  <span
+                    className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-semibold ${
+                      isSidebarFullHeight
+                        ? "bg-indigo-500/20 text-indigo-300"
+                        : "bg-white/[0.05] text-slate-500"
+                    }`}
+                  >
+                    {isSidebarFullHeight ? "FULL" : "SPLIT"}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="h-3 w-px bg-white/10 mx-0.5" />
+
         {/* Toggle Left Sidebar */}
         <button
           onClick={onToggleLeftCollapse}
@@ -347,6 +486,25 @@ export function EditorHeader({
         >
           <ToggleLeftSidebarIcon active={!isLeftCollapsed} className="w-4 h-4" />
         </button>
+
+        {/* Toggle Extend Sidebar to Full Height (Spans past timeline) */}
+        {onToggleSidebarFullHeight && (
+          <button
+            onClick={onToggleSidebarFullHeight}
+            className={`p-1.5 rounded hover:bg-white/[0.08] transition cursor-pointer ${
+              isSidebarFullHeight
+                ? "text-indigo-400 bg-indigo-500/15"
+                : "text-slate-500 hover:text-slate-300"
+            }`}
+            title={
+              isSidebarFullHeight
+                ? "Restore Primary Side Bar to Split Height"
+                : "Extend Primary Side Bar to Full Height (Spans past timeline)"
+            }
+          >
+            <ToggleFullHeightSidebarIcon active={isSidebarFullHeight} className="w-4 h-4" />
+          </button>
+        )}
 
         {/* Toggle Bottom Timeline Panel */}
         <button

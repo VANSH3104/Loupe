@@ -244,6 +244,60 @@ export function parseUserPromptToCommands(
     const satMatch = prompt.match(/saturation\s*([+-]?\d+)/i);
     if (satMatch) saturation = parseFloat(satMatch[1]);
 
+    // AI Curve Control
+    let curves: any = undefined;
+    if (lower.includes("s-curve") || lower.includes("s curve") || (lower.includes("contrast") && lower.includes("curve"))) {
+      curves = {
+        rgb: [
+          { x: 0, y: 0 },
+          { x: 0.25, y: 0.16 },
+          { x: 0.5, y: 0.5 },
+          { x: 0.75, y: 0.84 },
+          { x: 1, y: 1 },
+        ],
+      };
+      presetName = "S-Curve Contrast";
+    } else if (lower.includes("matte") || lower.includes("film curve") || lower.includes("fade") || lower.includes("lift blacks")) {
+      curves = {
+        rgb: [
+          { x: 0, y: 0.1 },
+          { x: 0.25, y: 0.28 },
+          { x: 0.5, y: 0.5 },
+          { x: 0.75, y: 0.78 },
+          { x: 1, y: 0.94 },
+        ],
+      };
+      presetName = "Matte Film Curve";
+    } else if (lower.includes("warm highlight curve") || lower.includes("warm curve")) {
+      curves = {
+        r: [
+          { x: 0, y: 0 },
+          { x: 0.5, y: 0.5 },
+          { x: 0.8, y: 0.88 },
+          { x: 1, y: 1 },
+        ],
+        b: [
+          { x: 0, y: 0 },
+          { x: 0.5, y: 0.5 },
+          { x: 0.8, y: 0.74 },
+          { x: 1, y: 0.94 },
+        ],
+      };
+    } else if (lower.includes("cool curve") || lower.includes("teal curve")) {
+      curves = {
+        b: [
+          { x: 0, y: 0.08 },
+          { x: 0.5, y: 0.54 },
+          { x: 1, y: 1 },
+        ],
+        r: [
+          { x: 0, y: 0 },
+          { x: 0.5, y: 0.46 },
+          { x: 1, y: 0.95 },
+        ],
+      };
+    }
+
     commands.push({
       type: "APPLY_COLOR_GRADE",
       clipId: targetId,
@@ -262,6 +316,7 @@ export function parseUserPromptToCommands(
         lift,
         gamma,
         gain,
+        curves,
         enabled: true,
       },
     });

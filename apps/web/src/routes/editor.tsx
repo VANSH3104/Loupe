@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { toast } from "sonner";
-import { EditorHeader } from "@/components/shell/EditorHeader";
+import { EditorHeader, type WorkspacePreset } from "@/components/shell/EditorHeader";
 import { StudioWorkspace } from "@/components/layout/StudioWorkspace";
 import { NavRail } from "@/components/sidebar/NavRail";
 import { SidebarContainer } from "@/components/sidebar/SidebarContainer";
@@ -28,6 +28,70 @@ function StudioEditorPage() {
   const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
   const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false);
   const [isRightCollapsed, setIsRightCollapsed] = useState(false);
+  const [isSidebarFullHeight, setIsSidebarFullHeight] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("studio_sidebar_full_height") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [activeLayoutPreset, setActiveLayoutPreset] = useState<WorkspacePreset>("default");
+
+  const handleToggleSidebarFullHeight = useCallback(() => {
+    setIsSidebarFullHeight((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("studio_sidebar_full_height", String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleSelectLayoutPreset = useCallback((preset: WorkspacePreset) => {
+    setActiveLayoutPreset(preset);
+    switch (preset) {
+      case "default":
+        setIsLeftCollapsed(false);
+        setIsTimelineCollapsed(false);
+        setIsRightCollapsed(false);
+        setIsSidebarFullHeight(false);
+        break;
+      case "media-pool":
+        setActiveSidebarTab("media");
+        setIsLeftCollapsed(false);
+        setIsSidebarFullHeight(true);
+        setIsTimelineCollapsed(false);
+        break;
+      case "color":
+        setActiveSidebarTab("color");
+        setIsLeftCollapsed(false);
+        setIsSidebarFullHeight(true);
+        setIsTimelineCollapsed(false);
+        break;
+      case "cinema":
+        setIsLeftCollapsed(true);
+        setIsTimelineCollapsed(true);
+        setIsRightCollapsed(true);
+        break;
+      case "timeline":
+        setIsLeftCollapsed(true);
+        setIsTimelineCollapsed(false);
+        setIsRightCollapsed(false);
+        setIsSidebarFullHeight(false);
+        break;
+    }
+    const label =
+      preset === "default"
+        ? "Editing (Default)"
+        : preset === "media-pool"
+        ? "Media Pool Focus"
+        : preset === "color"
+        ? "Color Studio"
+        : preset === "cinema"
+        ? "Cinema Full Canvas"
+        : "Timeline Focus";
+    toast.success(`Switched to ${label}`);
+  }, []);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isAiThinking, setIsAiThinking] = useState(false);
 
@@ -1365,6 +1429,10 @@ function StudioEditorPage() {
         setAspectRatio={setAspectRatio}
         videoScale={videoScale}
         setVideoScale={setVideoScale}
+        isSidebarFullHeight={isSidebarFullHeight}
+        onToggleSidebarFullHeight={handleToggleSidebarFullHeight}
+        activeLayoutPreset={activeLayoutPreset}
+        onSelectLayoutPreset={handleSelectLayoutPreset}
         isLeftCollapsed={isLeftCollapsed}
         onToggleLeftCollapse={() => setIsLeftCollapsed((p) => !p)}
         isTimelineCollapsed={isTimelineCollapsed}
@@ -1377,6 +1445,8 @@ function StudioEditorPage() {
       />
 
       <StudioWorkspace
+        isSidebarFullHeight={isSidebarFullHeight}
+        onToggleSidebarFullHeight={handleToggleSidebarFullHeight}
         isLeftCollapsed={isLeftCollapsed}
         onToggleLeftCollapse={() => setIsLeftCollapsed((p) => !p)}
         isTimelineCollapsed={isTimelineCollapsed}
@@ -1405,6 +1475,8 @@ function StudioEditorPage() {
             onAddMediaClipAtClientX={handleAddMediaClipAtClientX}
             onRelinkMedia={handleRelinkMedia}
             onRelinkFolder={handleRelinkFolder}
+            isFullHeight={isSidebarFullHeight}
+            onToggleFullHeight={handleToggleSidebarFullHeight}
             onToggleCollapse={() => setIsLeftCollapsed((p) => !p)}
             aspectRatio={aspectRatio}
             setAspectRatio={setAspectRatio}

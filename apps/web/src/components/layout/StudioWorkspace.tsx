@@ -9,6 +9,8 @@ interface StudioWorkspaceProps {
   timeline: ReactNode;
   projectName?: string;
   isAutoSaved?: boolean;
+  isSidebarFullHeight?: boolean;
+  onToggleSidebarFullHeight?: () => void;
   isLeftCollapsed?: boolean;
   onToggleLeftCollapse?: () => void;
   isTimelineCollapsed?: boolean;
@@ -37,6 +39,7 @@ export function StudioWorkspace({
   centerCanvas,
   rightPanel,
   timeline,
+  isSidebarFullHeight = false,
   isLeftCollapsed: propIsLeftCollapsed,
   onToggleLeftCollapse,
   isTimelineCollapsed: propIsTimelineCollapsed,
@@ -195,6 +198,124 @@ export function StudioWorkspace({
   }, [timelineHeight, isTimelineCollapsed]);
 
 
+
+  if (isSidebarFullHeight) {
+    return (
+      <div
+        className={`flex-1 flex min-h-0 relative select-none bg-[#090a0f] overflow-hidden ${
+          isDragging ? "cursor-col-resize select-none" : ""
+        }`}
+      >
+        {/* Full-Height Left NavRail (Spans from top to bottom) */}
+        <div className="w-16 shrink-0 z-20 flex flex-col border-r border-[#1e2230] bg-[#0c0d13] h-full">
+          {navRail}
+        </div>
+
+        {/* Full-Height Left Panel Drawer (Spans all the way down past timeline!) */}
+        <div
+          style={{
+            width: isLeftCollapsed ? 0 : `${leftWidth}px`,
+            transition: isDragging === "left" ? "none" : "width 220ms cubic-bezier(0.16, 1, 0.3, 1)",
+          }}
+          className="h-full shrink-0 relative overflow-hidden bg-[#10121a] flex flex-col z-10 border-r border-[#1e2230]"
+        >
+          <div className="w-full h-full min-w-[200px] flex flex-col">
+            {leftPanel}
+          </div>
+        </div>
+
+        {/* Left Resizer Handle */}
+        <div
+          onPointerDown={handleLeftPointerDown}
+          onDoubleClick={handleToggleLeft}
+          className={`relative group w-[6px] -ml-[3px] h-full cursor-col-resize z-30 flex items-center justify-center transition-colors ${
+            isDragging === "left" ? "bg-[#8b5cf6]" : "hover:bg-[#8b5cf6]/60 bg-transparent"
+          }`}
+          title="Double-click edge to toggle panel (Drag to resize)"
+        >
+          <div className="absolute inset-y-0 left-[2px] w-[1px] bg-[#1d212e] group-hover:bg-[#8b5cf6] transition-colors" />
+          <div className="hidden group-hover:flex w-1 h-8 rounded-full bg-white/80 shadow-md transition" />
+        </div>
+
+        {/* Middle Column: Center Canvas Stage (top) + Horizontal Resizer + Bottom Timeline */}
+        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+          {/* Center Canvas Stage (Flex-1 fills remaining space) */}
+          <div className="flex-1 min-w-0 h-full flex flex-col relative bg-[#090a0f] overflow-hidden">
+            {centerCanvas}
+          </div>
+
+          {/* Horizontal Resizer Handle (Between Viewport and Timeline) */}
+          <div
+            onPointerDown={handleTimelinePointerDown}
+            onDoubleClick={handleToggleTimeline}
+            className={`relative group h-[5px] -my-[2px] w-full cursor-row-resize z-30 flex items-center justify-center transition-colors ${
+              isDragging === "timeline" ? "bg-[#8b5cf6]" : "hover:bg-[#8b5cf6]/60 bg-transparent"
+            }`}
+            title="Double-click to toggle timeline (Drag to resize)"
+          >
+            <div className="absolute inset-x-0 top-[2px] h-[1px] bg-[#1d212e] group-hover:bg-[#8b5cf6] transition-colors" />
+            <div className="z-30 px-3 py-0.5 rounded-full bg-[#181b26] border border-[#2b3044] text-[9px] font-mono text-slate-400 group-hover:text-white flex items-center gap-1 shadow-sm opacity-0 group-hover:opacity-100 transition pointer-events-none">
+              <span>TIMELINE</span>
+              <span className="text-slate-500">•</span>
+              <span>{Math.round(timelineHeight)}px</span>
+            </div>
+          </div>
+
+          {/* Resizable Bottom Timeline Panel */}
+          <div
+            style={{
+              height: isTimelineCollapsed ? 34 : `${timelineHeight}px`,
+              transition: isDragging === "timeline" ? "none" : "height 220ms cubic-bezier(0.16, 1, 0.3, 1)",
+            }}
+            className="w-full shrink-0 relative overflow-hidden bg-[#0c0d14] flex flex-col z-20"
+          >
+            {isTimelineCollapsed ? (
+              <div className="h-full px-4 flex items-center justify-between bg-[#11131b] border-t border-[#1e2230]">
+                <span className="text-xs font-mono text-slate-400">Timeline Collapsed</span>
+                <button
+                  onClick={handleToggleTimeline}
+                  className="flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300 font-medium"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Expand Timeline</span>
+                </button>
+              </div>
+            ) : (
+              <div className="w-full h-full relative flex flex-col">
+                {timeline}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Resizer Handle (FULL HEIGHT) */}
+        <div
+          onPointerDown={handleRightPointerDown}
+          onDoubleClick={handleToggleRight}
+          className={`relative group w-[6px] -mr-[3px] h-full cursor-col-resize z-30 flex items-center justify-center transition-colors ${
+            isDragging === "right" ? "bg-[#8b5cf6]" : "hover:bg-[#8b5cf6]/60 bg-transparent"
+          }`}
+          title="Double-click edge to toggle inspector (Drag to resize)"
+        >
+          <div className="absolute inset-y-0 right-[2px] w-[1px] bg-[#1d212e] group-hover:bg-[#8b5cf6] transition-colors" />
+          <div className="hidden group-hover:flex w-1 h-8 rounded-full bg-white/80 shadow-md transition" />
+        </div>
+
+        {/* Resizable Right Panel (FULL HEIGHT) */}
+        <div
+          style={{
+            width: isRightCollapsed ? 0 : `${rightWidth}px`,
+            transition: isDragging === "right" ? "none" : "width 220ms cubic-bezier(0.16, 1, 0.3, 1)",
+          }}
+          className="h-full shrink-0 relative overflow-hidden bg-[#10121a] flex flex-col z-20 border-l border-[#1e2230]"
+        >
+          <div className="w-full h-full min-w-[240px] flex flex-col">
+            {rightPanel}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
