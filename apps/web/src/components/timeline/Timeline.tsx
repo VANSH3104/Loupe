@@ -22,6 +22,7 @@ import {
   SkipForward,
   Grid2x2,
   Palette,
+  FastForward,
 } from "lucide-react";
 import type { TimelineClip } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
@@ -1507,10 +1508,19 @@ export function Timeline({
                               <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/40 pointer-events-none" />
 
                               {/* Title Overlay: Quiet, crisp hairline pill */}
-                              <div className="absolute top-1.5 left-2 z-20 flex items-center max-w-[80%] pointer-events-none">
+                              <div className="absolute top-1.5 left-2 z-20 flex items-center gap-1.5 max-w-[85%] pointer-events-none">
                                 <span className="px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-xs text-[10px] font-sans font-medium text-slate-200 truncate border border-white/10 shadow-xs">
                                   {clip.name}
                                 </span>
+                                {clip.speed && clip.speed !== 1.0 && (
+                                  <span
+                                    className="px-1 py-0.5 rounded bg-black/85 text-[9px] font-mono font-bold text-amber-300 border border-amber-400/40 shadow-xs flex items-center gap-0.5 cursor-help"
+                                    title={`Playback Speed: ${clip.speed}x (Fast Forward)`}
+                                  >
+                                    <FastForward className="w-2.5 h-2.5 text-amber-300" />
+                                    <span>{clip.speed}x</span>
+                                  </span>
+                                )}
                               </div>
                             </div>
                           ) : (
@@ -1522,9 +1532,20 @@ export function Timeline({
                                 height={laneHeight - 10}
                                 barColor={isSelected ? "#6ee7b7" : "#10b981"}
                               />
-                              <span className="text-[9px] font-mono font-medium text-emerald-300 drop-shadow truncate z-10 pl-1">
-                                {clip.name}
-                              </span>
+                              <div className="flex items-center gap-1.5 z-10 pl-1 max-w-[85%] truncate">
+                                <span className="text-[9px] font-mono font-medium text-emerald-300 drop-shadow truncate">
+                                  {clip.name}
+                                </span>
+                                {clip.speed && clip.speed !== 1.0 && (
+                                  <span
+                                    className="px-1 py-0.2 rounded bg-black/85 text-[8px] font-mono font-bold text-emerald-300 border border-emerald-400/40 shadow-xs flex items-center gap-0.5 cursor-help shrink-0"
+                                    title={`Audio Playback Speed: ${clip.speed}x (Fast Forward)`}
+                                  >
+                                    <FastForward className="w-2 h-2 text-emerald-300" />
+                                    <span>{clip.speed}x</span>
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           )}
 
