@@ -10,7 +10,16 @@ import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
 import { DragGhostOverlay } from "@/components/common/DragGhostOverlay";
-import type { AspectRatio, SidebarTab, UploadedMedia, TimelineClip, ChatMessage } from "@/types/editor";
+import type {
+  AspectRatio,
+  SidebarTab,
+  UploadedMedia,
+  TimelineClip,
+  ChatMessage,
+  TimelineTrack,
+  StagePreset,
+  StageSlot,
+} from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { inspectMediaFile } from "@/lib/media-inspector";
 import { getActiveProject, createNewProject, saveProject, type StudioProject } from "@/lib/project-store";
@@ -18,6 +27,7 @@ import { executeEngineCommand } from "@/lib/engine-bus";
 import { executeAiEditorPrompt } from "@/lib/ai-service";
 import { defaultClipTransform } from "@/types/editor";
 import { mcpBridge } from "@/lib/mcp-bridge";
+import { DEFAULT_STAGE_PRESETS, suggestStagePreset, autoAssignSlots } from "@/lib/stage-presets";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
@@ -52,6 +62,7 @@ function StudioEditorPage() {
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0.0);
+  const [skimmerTime, setSkimmerTime] = useState<number | null>(null);
 
   // Media & Timeline
   const [uploadedMedia, setUploadedMedia] = useState<UploadedMedia[]>([]);
@@ -62,7 +73,14 @@ function StudioEditorPage() {
   const selectedClipId = selectedClipIds[selectedClipIds.length - 1] || null;
   const setSelectedClipId = useCallback((id: string | null) => {
     setSelectedClipIds(id ? [id] : []);
-  }, []);
+    if (id) {
+      const clip = clips.find((c) => c.id === id);
+      if (clip) {
+        setActiveSidebarTab("inspector");
+        setIsLeftCollapsed(false);
+      }
+    }
+  }, [clips]);
   const handleToggleSelectClip = useCallback((id: string, isMulti: boolean) => {
     setSelectedClipIds((prev) => {
       if (isMulti) {
@@ -70,7 +88,12 @@ function StudioEditorPage() {
       }
       return [id];
     });
-  }, []);
+    const clip = clips.find((c) => c.id === id);
+    if (clip) {
+      setActiveSidebarTab("inspector");
+      setIsLeftCollapsed(false);
+    }
+  }, [clips]);
 
   // Dynamic Total Duration based on actual video & audio clips
   const totalDuration = useMemo(() => {
@@ -94,58 +117,120 @@ function StudioEditorPage() {
     scaleY: 1.0,
     positionX: 0,
     positionY: 0,
+    position: { x: 0, y: 0 },
+    width: 960,
+    height: 540,
+    lockAspect: true,
     rotation: 0,
     opacity: 1.0,
+    blendMode: "normal",
+    mirror: { horizontal: false, vertical: false },
+    crop: { top: 0, bottom: 0, left: 0, right: 0, aspectRatioPreset: "none" },
   });
 
   // Synchronize activeTransform whenever selectedClip changes
   useEffect(() => {
     const target = clips.find((c) => c.id === selectedClipId);
-    if (target?.transform) {
-      const t = target.transform;
+    if (target) {
+      const t = (target.transform || defaultClipTransform()) as any;
+      const numScaleX = typeof t.scale === "number" ? t.scale : t.scaleX ?? t.scale?.x ?? 1.0;
+      const numScaleY = typeof t.scale === "number" ? t.scale : t.scaleY ?? t.scale?.y ?? 1.0;
+      const numPosX = t.positionX ?? (typeof t.position === "object" ? t.position?.x : 0) ?? 0;
+      const numPosY = t.positionY ?? (typeof t.position === "object" ? t.position?.y : 0) ?? 0;
+      const numW = t.width ?? Math.round(960 * numScaleX);
+      const numH = t.height ?? Math.round(540 * numScaleY);
+
       setActiveTransform({
-        scale: t.scale?.x ?? 1.0,
-        scaleX: t.scale?.x ?? 1.0,
-        scaleY: t.scale?.y ?? 1.0,
-        positionX: t.position?.x ?? 0,
-        positionY: t.position?.y ?? 0,
+        scale: numScaleX,
+        scaleX: numScaleX,
+        scaleY: numScaleY,
+        positionX: numPosX,
+        positionY: numPosY,
+        position: { x: numPosX, y: numPosY },
+        width: numW,
+        height: numH,
+        lockAspect: t.lockAspect ?? true,
         rotation: t.rotation ?? 0,
         opacity: t.opacity ?? 1.0,
+        blendMode: t.blendMode || "normal",
+        mirror: {
+          horizontal: Boolean(t.mirror?.horizontal),
+          vertical: Boolean(t.mirror?.vertical),
+        },
+        crop: t.crop || { top: 0, bottom: 0, left: 0, right: 0, aspectRatioPreset: "none" },
       });
     }
   }, [selectedClipId, clips]);
 
   const handleUpdateTransform = (delta: Partial<ClipTransform>) => {
-    setActiveTransform((prev) => ({ ...prev, ...delta }));
+    setActiveTransform((prev) => {
+      const updated = { ...prev, ...delta };
+      if (delta.mirror) {
+        updated.mirror = { ...prev.mirror, ...delta.mirror };
+      }
+      if (delta.crop) {
+        updated.crop = { ...prev.crop, ...delta.crop };
+      }
+      return updated;
+    });
 
     if (selectedClipId) {
       setClips((prevClips) =>
         prevClips.map((c) => {
           if (c.id !== selectedClipId) return c;
-          const curr = c.transform || defaultClipTransform();
+          const curr = (c.transform || defaultClipTransform()) as any;
+          const currScaleX = typeof curr.scale === "number" ? curr.scale : curr.scaleX ?? curr.scale?.x ?? 1.0;
+          const currScaleY = typeof curr.scale === "number" ? curr.scale : curr.scaleY ?? curr.scale?.y ?? 1.0;
           const nextScaleX =
             delta.scaleX !== undefined
               ? delta.scaleX
               : delta.scale !== undefined
               ? delta.scale
-              : curr.scale.x;
+              : currScaleX;
           const nextScaleY =
             delta.scaleY !== undefined
               ? delta.scaleY
               : delta.scale !== undefined
               ? delta.scale
-              : curr.scale.y;
+              : currScaleY;
+          const nextPosX =
+            delta.positionX !== undefined
+              ? delta.positionX
+              : curr.positionX ?? (typeof curr.position === "object" ? curr.position?.x : 0) ?? 0;
+          const nextPosY =
+            delta.positionY !== undefined
+              ? delta.positionY
+              : curr.positionY ?? (typeof curr.position === "object" ? curr.position?.y : 0) ?? 0;
+
+          const nextMirror = delta.mirror
+            ? { ...(curr.mirror || {}), ...delta.mirror }
+            : curr.mirror || { horizontal: false, vertical: false };
+
+          const nextCrop = delta.crop
+            ? { ...(curr.crop || {}), ...delta.crop }
+            : curr.crop;
+
+          const nextW = delta.width !== undefined ? delta.width : curr.width ?? Math.round(960 * nextScaleX);
+          const nextH = delta.height !== undefined ? delta.height : curr.height ?? Math.round(540 * nextScaleY);
+
           return {
             ...c,
             transform: {
               ...curr,
               scale: { x: nextScaleX, y: nextScaleY },
-              position: {
-                x: delta.positionX !== undefined ? delta.positionX : curr.position.x,
-                y: delta.positionY !== undefined ? delta.positionY : curr.position.y,
-              },
-              rotation: delta.rotation !== undefined ? delta.rotation : curr.rotation,
-              opacity: delta.opacity !== undefined ? delta.opacity : curr.opacity,
+              scaleX: nextScaleX,
+              scaleY: nextScaleY,
+              positionX: nextPosX,
+              positionY: nextPosY,
+              position: { x: nextPosX, y: nextPosY },
+              width: nextW,
+              height: nextH,
+              lockAspect: delta.lockAspect !== undefined ? delta.lockAspect : curr.lockAspect ?? true,
+              rotation: delta.rotation !== undefined ? delta.rotation : curr.rotation ?? 0,
+              opacity: delta.opacity !== undefined ? delta.opacity : curr.opacity ?? 1.0,
+              blendMode: delta.blendMode !== undefined ? delta.blendMode : curr.blendMode || "normal",
+              mirror: nextMirror,
+              crop: nextCrop,
             },
           };
         })
@@ -210,12 +295,40 @@ function StudioEditorPage() {
         setClips(active.clips);
       }
       if (active.uploadedMedia && active.uploadedMedia.length > 0) {
-        setUploadedMedia(active.uploadedMedia);
-        const firstVideo = active.uploadedMedia.find((m) => m.type === "video");
+        let media = active.uploadedMedia;
+        if (!media.some((m) => m.name.includes("78833049"))) {
+          media = [
+            ...media,
+            {
+              id: "media_cert_78833049",
+              name: "17883304934.png",
+              url: "/samples/78833049-cert.png",
+              type: "image",
+              duration: 6.0,
+              size: "340 KB",
+              thumbnailUrl: "/samples/78833049-cert.png",
+            },
+          ];
+        }
+        setUploadedMedia(media);
+        const firstVideo = media.find((m) => m.type === "video");
         if (firstVideo) {
           setActiveVideoUrl(firstVideo.url);
           setActiveMediaItem(firstVideo);
         }
+      } else {
+        // Fallback sample media
+        setUploadedMedia([
+          {
+            id: "media_cert_78833049",
+            name: "17883304934.png",
+            url: "/samples/78833049-cert.png",
+            type: "image",
+            duration: 6.0,
+            size: "340 KB",
+            thumbnailUrl: "/samples/78833049-cert.png",
+          },
+        ]);
       }
     } catch (e) {
       console.warn("Could not load saved project state", e);
@@ -470,9 +583,11 @@ function StudioEditorPage() {
       if (video) {
         if (activeVideoClip) {
           lastVideoClipIdRef.current = activeVideoClip.id;
+          const clipSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
           const mediaOffset = activeVideoClip.offset || 0;
-          const localTime = Math.max(0, targetTime - activeVideoClip.start + mediaOffset);
+          const localTime = Math.max(0, (targetTime - activeVideoClip.start) * clipSpeed + mediaOffset);
           video.currentTime = localTime;
+          video.playbackRate = clipSpeed;
           video.muted = true;
         } else {
           lastVideoClipIdRef.current = null;
@@ -498,27 +613,60 @@ function StudioEditorPage() {
     [totalDuration]
   );
 
-  // Scrubbing/Seeking sync effect (Runs when PAUSED to keep elements aligned)
+  // Real-time hover skimming preview: seeks video frame point-by-point as cursor glides on timeline
+  const handleHoverSeek = useCallback(
+    (time: number | null) => {
+      if (isPlaying) return;
+      setSkimmerTime(time);
+
+      const targetTime = time !== null ? time : currentTimeRef.current;
+      const video = videoRef.current;
+      if (!video) return;
+
+      const currentClips = clipsRef.current;
+      const activeVideoClip = currentClips.find(
+        (c) => c.type === "video" && targetTime >= c.start && targetTime < c.start + c.duration
+      );
+
+      if (activeVideoClip) {
+        const clipOffset = targetTime - activeVideoClip.start + (activeVideoClip.offset || 0);
+        if (video.src !== activeVideoClip.url && activeVideoClip.url) {
+          video.src = activeVideoClip.url;
+        }
+        video.currentTime = Math.max(0, clipOffset);
+      } else if (activeVideoUrl) {
+        video.currentTime = Math.min(video.duration || targetTime, targetTime);
+      }
+    },
+    [isPlaying, activeVideoUrl]
+  );
+
+  // Scrubbing/Seeking/Hover sync effect (Runs when PAUSED to keep elements aligned)
   useEffect(() => {
     if (isPlaying) return; // Active playback is driven by RAF loop
 
+    const effectiveTime = skimmerTime !== null ? skimmerTime : currentTime;
     const video = videoRef.current;
     const audio = audioRef.current;
 
     const activeVideoClip = clips.find(
-      (c) => c.type === "video" && currentTime >= c.start && currentTime < (c.start + c.duration)
+      (c) => c.type === "video" && effectiveTime >= c.start && effectiveTime < (c.start + c.duration)
     );
     const activeAudioClip = clips.find(
-      (c) => c.type === "audio" && currentTime >= c.start && currentTime < (c.start + c.duration)
+      (c) => c.type === "audio" && effectiveTime >= c.start && effectiveTime < (c.start + c.duration)
     );
 
     if (video) {
       video.muted = true;
       if (activeVideoClip) {
+        const clipSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
         const mediaOffset = activeVideoClip.offset || 0;
-        const localTime = Math.max(0, currentTime - activeVideoClip.start + mediaOffset);
+        const localTime = Math.max(0, (effectiveTime - activeVideoClip.start) * clipSpeed + mediaOffset);
         if (Math.abs(video.currentTime - localTime) > 0.04) {
           video.currentTime = localTime;
+        }
+        if (video.playbackRate !== clipSpeed) {
+          video.playbackRate = clipSpeed;
         }
       }
     }
@@ -529,7 +677,7 @@ function StudioEditorPage() {
           audio.src = activeAudioClip.url;
         }
         const mediaOffset = activeAudioClip.offset || 0;
-        const localTime = Math.max(0, currentTime - activeAudioClip.start + mediaOffset);
+        const localTime = Math.max(0, effectiveTime - activeAudioClip.start + mediaOffset);
         if (Math.abs(audio.currentTime - localTime) > 0.04) {
           audio.currentTime = localTime;
         }
@@ -537,7 +685,7 @@ function StudioEditorPage() {
         if (!audio.paused) audio.pause();
       }
     }
-  }, [currentTime, isPlaying, clips]);
+  }, [currentTime, skimmerTime, isPlaying, clips]);
 
   // Ultra-Smooth 60fps Hardware Clock & Continuous Audio Sync
   useEffect(() => {
@@ -563,10 +711,14 @@ function StudioEditorPage() {
       if (video) {
         video.muted = true;
         if (activeVideoClip) {
+          const clipSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
+          if (video.playbackRate !== clipSpeed) {
+            video.playbackRate = clipSpeed;
+          }
           if (lastVideoClipIdRef.current !== activeVideoClip.id) {
             lastVideoClipIdRef.current = activeVideoClip.id;
             const mediaOffset = activeVideoClip.offset || 0;
-            const desired = Math.max(0, cur - activeVideoClip.start + mediaOffset);
+            const desired = Math.max(0, (cur - activeVideoClip.start) * clipSpeed + mediaOffset);
             if (Math.abs(video.currentTime - desired) > 0.08) {
               video.currentTime = desired;
             }
@@ -646,60 +798,6 @@ function StudioEditorPage() {
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
   }, [isPlaying, totalDuration, handleSeek]);
-
-  // Desktop pro keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) {
-        return;
-      }
-
-      // Undo / Redo
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) {
-          handleRedo();
-        } else {
-          handleUndo();
-        }
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        handleRedo();
-        return;
-      }
-
-      if (e.code === "Space") {
-        e.preventDefault();
-        setIsPlaying((p) => !p);
-      } else if (e.key === "s" || e.key === "S" || e.key === "k" || e.key === "K") {
-        e.preventDefault();
-        handleSplitClip();
-      } else if (e.key === "Delete" || e.key === "Backspace") {
-        e.preventDefault();
-        if (e.shiftKey) {
-          handleRippleDeleteClip();
-        } else {
-          handleDeleteClip();
-        }
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
-        e.preventDefault();
-        handleDuplicateClip();
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        handleSeek((t) => Math.max(0, Number((t - 0.04).toFixed(2))));
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        handleSeek((t) => Math.min(totalDuration, Number((t + 0.04).toFixed(2))));
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        handleSeek(0);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [totalDuration, selectedClipId, clips, currentTime, handleUndo, handleRedo]);
 
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -860,7 +958,6 @@ function StudioEditorPage() {
     setActiveVideoUrl(m.url);
     setActiveMediaItem(m);
     handleSeek(insertTime);
-    toast.success(`Added "${m.name}" to timeline at ${formatTimeSeconds(insertTime)}`);
   };
 
   const handleAddMediaClipAt = (m: UploadedMedia, trackId: string, time: number) => {
@@ -871,11 +968,32 @@ function StudioEditorPage() {
     const validTime = Number.isFinite(time) && time >= 0 ? Number(time.toFixed(2)) : 0;
     const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : (isAudio ? 10.0 : 5.0);
 
+    // Resolve dynamic track names like "new-video" or "new-audio"
+    let resolvedTrackId = trackId;
+    if (resolvedTrackId === "new-video") {
+      const videoTrackNums = clips
+        .map((c) => c.trackId)
+        .filter((id) => id?.startsWith("v"))
+        .map((id) => parseInt(id.replace("v", ""), 10))
+        .filter((n) => !isNaN(n));
+      const maxVideoNum = videoTrackNums.length > 0 ? Math.max(...videoTrackNums) : 1;
+      resolvedTrackId = `v${maxVideoNum + 1}`;
+    } else if (resolvedTrackId === "new-audio") {
+      const audioTrackNums = clips
+        .map((c) => c.trackId)
+        .filter((id) => id?.startsWith("a"))
+        .map((id) => parseInt(id.replace("a", ""), 10))
+        .filter((n) => !isNaN(n));
+      const maxAudioNum = audioTrackNums.length > 0 ? Math.max(...audioTrackNums) : 1;
+      resolvedTrackId = `a${maxAudioNum + 1}`;
+    }
+
     const createdClips: TimelineClip[] = [];
 
     if (isVideo) {
-      const vTrack = trackId.startsWith("v") ? trackId : "v1";
-      const aTrack = trackId === "v2" ? "a2" : (trackId.startsWith("a") ? trackId : "a1");
+      const vTrack = resolvedTrackId.startsWith("v") ? resolvedTrackId : "v1";
+      const vNum = vTrack.replace("v", "") || "1";
+      const aTrack = `a${vNum}`;
       const vidId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const audId = `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
@@ -926,8 +1044,8 @@ function StudioEditorPage() {
       }
     } else {
       const targetTrack = isAudio
-        ? trackId.startsWith("a") ? trackId : "a1"
-        : trackId.startsWith("v") ? trackId : "v1";
+        ? resolvedTrackId.startsWith("a") ? resolvedTrackId : "a1"
+        : resolvedTrackId.startsWith("v") ? resolvedTrackId : "v1";
 
       createdClips.push({
         id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -948,7 +1066,6 @@ function StudioEditorPage() {
     setActiveVideoUrl(m.url);
     setActiveMediaItem(m);
     handleSeek(validTime);
-    toast.success(`Placed "${m.name}" on ${trackId.toUpperCase()} at ${formatTimeSeconds(validTime)}`);
   };
 
   const handleAddMediaClipAtClientX = (m: UploadedMedia, trackId: string, clientX: number) => {
@@ -1074,6 +1191,118 @@ function StudioEditorPage() {
     setSelectedClipIds([]);
   };
 
+  // Delete Left (Q): Ripple trim everything to the left of the playhead on the active clip
+  const handleDeleteLeft = useCallback(() => {
+    let target = selectedClipId ? clips.find((c) => c.id === selectedClipId) : null;
+    if (!target) {
+      target = clips.find((c) => currentTime >= c.start && currentTime <= c.start + c.duration) || null;
+    }
+    if (!target) return;
+
+    recordHistory("Delete Left (Q)");
+    const cutPoint = currentTime;
+
+    if (cutPoint > target.start && cutPoint < target.start + target.duration) {
+      const removedDuration = Number((cutPoint - target.start).toFixed(3));
+      const targetTrackId = target.trackId;
+      const targetOldStart = target.start;
+
+      setClips((prev) =>
+        prev
+          .map((c) => {
+            if (c.id === target!.id) {
+              return {
+                ...c,
+                start: targetOldStart,
+                duration: Number((c.duration - removedDuration).toFixed(3)),
+                offset: Number(((c.offset || 0) + removedDuration).toFixed(3)),
+              };
+            }
+            if (c.trackId === targetTrackId && c.start > targetOldStart) {
+              return {
+                ...c,
+                start: Math.max(0, Number((c.start - removedDuration).toFixed(3))),
+              };
+            }
+            return c;
+          })
+          .filter((c) => c.duration > 0.05)
+      );
+    } else if (cutPoint >= target.start + target.duration) {
+      const targetId = target.id;
+      const targetTrackId = target.trackId;
+      const deletedStart = target.start;
+      const deletedDuration = target.duration;
+      setClips((prev) =>
+        prev
+          .filter((c) => c.id !== targetId)
+          .map((c) => {
+            if (c.trackId === targetTrackId && c.start >= deletedStart) {
+              return { ...c, start: Math.max(0, Number((c.start - deletedDuration).toFixed(3))) };
+            }
+            return c;
+          })
+      );
+      setSelectedClipId(null);
+      setSelectedClipIds([]);
+    }
+  }, [selectedClipId, clips, currentTime, recordHistory]);
+
+  // Delete Right (W): Ripple trim everything to the right of the playhead on the active clip
+  const handleDeleteRight = useCallback(() => {
+    let target = selectedClipId ? clips.find((c) => c.id === selectedClipId) : null;
+    if (!target) {
+      target = clips.find((c) => currentTime >= c.start && currentTime <= c.start + c.duration) || null;
+    }
+    if (!target) return;
+
+    recordHistory("Delete Right (W)");
+    const cutPoint = currentTime;
+
+    if (cutPoint > target.start && cutPoint < target.start + target.duration) {
+      const removedDuration = Number((target.start + target.duration - cutPoint).toFixed(3));
+      const targetTrackId = target.trackId;
+      const targetOldEnd = target.start + target.duration;
+
+      setClips((prev) =>
+        prev
+          .map((c) => {
+            if (c.id === target!.id) {
+              return {
+                ...c,
+                duration: Number((cutPoint - target!.start).toFixed(3)),
+              };
+            }
+            if (c.trackId === targetTrackId && c.start >= targetOldEnd - 0.01) {
+              return {
+                ...c,
+                start: Math.max(0, Number((c.start - removedDuration).toFixed(3))),
+              };
+            }
+            return c;
+          })
+          .filter((c) => c.duration > 0.05)
+      );
+    } else if (cutPoint <= target.start) {
+      const targetId = target.id;
+      const targetTrackId = target.trackId;
+      const deletedStart = target.start;
+      const deletedDuration = target.duration;
+      setClips((prev) =>
+        prev
+          .filter((c) => c.id !== targetId)
+          .map((c) => {
+            if (c.trackId === targetTrackId && c.start >= deletedStart) {
+              return { ...c, start: Math.max(0, Number((c.start - deletedDuration).toFixed(3))) };
+            }
+            return c;
+          })
+      );
+      setSelectedClipId(null);
+      setSelectedClipIds([]);
+    }
+  }, [selectedClipId, clips, currentTime, recordHistory]);
+
   const handleDuplicateClip = () => {
     if (!selectedClipId) return;
     recordHistory("Duplicate Clip");
@@ -1091,6 +1320,66 @@ function StudioEditorPage() {
     setClips((prev) => [...prev, copy]);
     setSelectedClipId(newId);
   };
+
+  // Desktop pro keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) {
+        return;
+      }
+
+      // Undo / Redo
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        setIsPlaying((p) => !p);
+      } else if (e.key.toLowerCase() === "q") {
+        e.preventDefault();
+        handleDeleteLeft();
+      } else if (e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        handleDeleteRight();
+      } else if (e.key === "s" || e.key === "S" || e.key === "c" || e.key === "C" || e.key === "k" || e.key === "K") {
+        e.preventDefault();
+        handleSplitClip();
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRippleDeleteClip();
+        } else {
+          handleDeleteClip();
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleDuplicateClip();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        handleSeek((t) => Math.max(0, Number((t - 0.04).toFixed(2))));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        handleSeek((t) => Math.min(totalDuration, Number((t + 0.04).toFixed(2))));
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        handleSeek(0);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [totalDuration, selectedClipId, clips, currentTime, handleUndo, handleRedo, handleDeleteLeft, handleDeleteRight, handleSplitClip, handleDeleteClip, handleRippleDeleteClip, handleDuplicateClip, handleSeek]);
 
   const handleRelinkFolder = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -1168,7 +1457,24 @@ function StudioEditorPage() {
   };
 
   const handleUpdateClip = (id: string, updates: Partial<TimelineClip>) => {
-    setClips((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+    recordHistory("Update Clip");
+    setClips((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        if (updates.speed !== undefined && updates.speed > 0 && updates.speed !== c.speed) {
+          const oldSpeed = c.speed && c.speed > 0 ? c.speed : 1.0;
+          const newSpeed = updates.speed;
+          const baseDuration = c.duration * oldSpeed;
+          const newDuration = Math.max(0.1, Number((baseDuration / newSpeed).toFixed(2)));
+          return {
+            ...c,
+            ...updates,
+            duration: newDuration,
+          };
+        }
+        return { ...c, ...updates };
+      })
+    );
   };
 
   const handleRelinkMedia = async (targetIdOrFile: string | File | null, maybeFile?: File) => {
@@ -1300,6 +1606,418 @@ function StudioEditorPage() {
     setSelectedClipId(newClip.id);
   };
 
+  const handleAddAdjustmentLayer = useCallback(
+    (duration: number = 5.0) => {
+      recordHistory("Add Color Grade Layer");
+      const videoTrackNums = clips
+        .map((c) => c.trackId)
+        .filter((id) => id?.startsWith("v"))
+        .map((id) => parseInt(id.replace("v", ""), 10))
+        .filter((n) => !isNaN(n));
+      const targetTrack = videoTrackNums.length > 1 ? "v2" : "v1";
+
+      const newClip: TimelineClip = {
+        id: `adj_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        name: "Color grade",
+        start: Number(currentTime.toFixed(2)),
+        duration,
+        trackId: targetTrack,
+        color: "#d97706",
+        type: "adjustment",
+        colorGrade: {
+          enabled: true,
+          presetName: "Color Grade",
+          exposure: 0,
+          brightness: 0,
+          contrast: 0,
+          saturation: 0,
+          highlights: 0,
+          shadows: 0,
+          temperature: 0,
+          tint: 0,
+          vibrance: 0,
+          gamma: 1.0,
+          lift: { x: 0, y: 0, luma: 0 },
+          gammaWheel: { x: 0, y: 0, luma: 0 },
+          gain: { x: 0, y: 0, luma: 0 },
+        },
+      };
+
+      setClips((prev) => [...prev, newClip]);
+      setSelectedClipId(newClip.id);
+      setActiveSidebarTab("inspector");
+      setIsLeftCollapsed(false);
+    },
+    [currentTime, clips, recordHistory, setSelectedClipId]
+  );
+
+  // Timeline Tracks derived from clips + base tracks
+  const timelineTracks = useMemo<TimelineTrack[]>(() => {
+    const trackIds = Array.from(new Set(clips.map((c) => c.trackId).filter(Boolean)));
+    if (!trackIds.includes("v1")) trackIds.push("v1");
+    if (!trackIds.includes("v2")) trackIds.push("v2");
+    if (!trackIds.includes("a1")) trackIds.push("a1");
+
+    const gridTracks: TimelineTrack[] = [];
+    if (trackIds.includes("grid") || trackIds.includes("layout") || trackIds.includes("stage") || clips.some((c) => c.type === "stage" || c.trackId === "grid" || c.trackId === "layout" || c.trackId === "stage")) {
+      gridTracks.push({
+        id: "grid",
+        name: "Grid",
+        type: "video" as const,
+      });
+    }
+
+    const vTracks = trackIds
+      .filter((id) => id.startsWith("v"))
+      .sort((a, b) => parseInt(b.replace(/\D/g, "") || "1", 10) - parseInt(a.replace(/\D/g, "") || "1", 10))
+      .map((id) => ({
+        id,
+        name: `Track ${id.replace(/\D/g, "") || "1"}`,
+        type: "video" as const,
+      }));
+
+    const aTracks = trackIds
+      .filter((id) => id.startsWith("a"))
+      .sort((a, b) => parseInt(a.replace(/\D/g, "") || "1", 10) - parseInt(b.replace(/\D/g, "") || "1", 10))
+      .map((id) => ({
+        id,
+        name: `Audio ${id.replace(/\D/g, "") || "1"}`,
+        type: "audio" as const,
+      }));
+
+    return [...gridTracks, ...vTracks, ...aTracks];
+  }, [clips]);
+
+  // Active Stage Compositor Clip
+  const activeStageClip = useMemo(() => {
+    const selected = clips.find(
+      (c) => c.id === selectedClipId && (c.type === "stage" || c.stageSlots)
+    );
+    if (selected) return selected;
+    return (
+      clips.find(
+        (c) =>
+          (c.type === "stage" || c.stageSlots) &&
+          currentTime >= c.start &&
+          currentTime < c.start + c.duration
+      ) || null
+    );
+  }, [clips, selectedClipId, currentTime]);
+
+  // Apply Stage / Layout Preset Node (pure orientation controller on top of timeline tracks)
+  const handleApplyStageNode = useCallback(
+    (preset: StagePreset, slots: StageSlot[], customDuration?: number) => {
+      recordHistory(`Apply Grid: ${preset.name}`);
+
+      const targetSelected = clips.find((c) => c.id === selectedClipId && c.type !== "stage");
+      const startSec = targetSelected ? targetSelected.start : Number(currentTime.toFixed(2));
+      const stageDuration = customDuration || (targetSelected ? targetSelected.duration : 6.0);
+
+      // Each slot targets the timeline track below it with smart role mapping:
+      const linkedSlots = preset.slots.map((s, idx) => {
+        let targetTrack = `v${idx + 1}`;
+        if (preset.id === "split-hero-right") {
+          if (s.slotId === "s3" || s.shortLabel === "H") targetTrack = "v1";
+          else if (s.slotId === "s1" || s.shortLabel === "TL") targetTrack = "v2";
+          else if (s.slotId === "s2" || s.shortLabel === "BL") targetTrack = "v3";
+        } else if (preset.id === "split-hero-bottom") {
+          if (s.slotId === "s3" || s.shortLabel === "H") targetTrack = "v1";
+          else if (s.slotId === "s1" || s.shortLabel === "TL") targetTrack = "v2";
+          else if (s.slotId === "s2" || s.shortLabel === "TR") targetTrack = "v3";
+        }
+        return {
+          ...s,
+          trackId: targetTrack,
+          mediaId: undefined,
+          mediaUrl: undefined,
+          mediaName: undefined,
+          cropMode: s.cropMode || "contain",
+          label: s.label || `Slot ${idx + 1}`,
+        };
+      });
+
+      const newStageClip: TimelineClip = {
+        id: `grid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        name: `Grid: ${preset.name}`,
+        start: startSec,
+        duration: stageDuration,
+        trackId: "grid",
+        color: "#3b82f6",
+        type: "stage",
+        stagePresetId: preset.id,
+        stagePresetName: preset.name,
+        stageSlots: linkedSlots,
+      };
+
+      // Pure orientation controller: DO NOT inject or force dummy media onto tracks!
+      setClips((prev) => [...prev, newStageClip]);
+      setSelectedClipId(newStageClip.id);
+      setActiveSidebarTab("stage");
+      setIsLeftCollapsed(false);
+    },
+    [currentTime, clips, selectedClipId, recordHistory, setSelectedClipId]
+  );
+
+  // Apply Camera Motion Preset (5.0s block labeled "Z...")
+  const handleApplyCameraMotion = useCallback(
+    (motion: CameraMotionPreset) => {
+      recordHistory(`Apply Camera Motion: ${motion.name}`);
+      const startSec = Number(currentTime.toFixed(2));
+      const motionDuration = 5.0;
+
+      const newMotionClip: TimelineClip = {
+        id: `motion_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        name: motion.shortLabel || "Z...",
+        start: startSec,
+        duration: motionDuration,
+        trackId: "layout",
+        color: "#2563eb",
+        type: "video",
+        transform: {
+          position: motion.transform.startPosition,
+          scale: { x: motion.transform.startScale, y: motion.transform.startScale },
+          rotation: 0,
+          anchor: { x: 0.5, y: 0.5 },
+          opacity: 1,
+          blendMode: "normal",
+          mirror: { horizontal: false, vertical: false },
+          keyframes: {
+            scale: [
+              { time: 0, value: { x: motion.transform.startScale, y: motion.transform.startScale } },
+              { time: motionDuration, value: { x: motion.transform.endScale, y: motion.transform.endScale } },
+            ],
+            position: [
+              { time: 0, value: motion.transform.startPosition },
+              { time: motionDuration, value: motion.transform.endPosition },
+            ],
+          },
+        },
+      };
+
+      setClips((prev) => [...prev, newMotionClip]);
+      setSelectedClipId(newMotionClip.id);
+    },
+    [currentTime, recordHistory, setSelectedClipId]
+  );
+
+  // Update Stage Slots in Inspector
+  const handleUpdateStageSlots = useCallback(
+    (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string) => {
+      setClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c;
+          return {
+            ...c,
+            stageSlots: slots,
+            stagePresetId: presetId || c.stagePresetId,
+            stagePresetName: presetName || c.stagePresetName,
+            name: presetName ? `Grid: ${presetName}` : c.name,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  // Assign media to an independent timeline track linked to a stage slot
+  const handleAssignMediaToSlotTrack = useCallback(
+    (
+      stageClipId: string,
+      slotId: string,
+      media: { name: string; url: string; type?: "video" | "image"; id?: string }
+    ) => {
+      recordHistory(`Assign to Layout Slot: ${media.name}`);
+      const stageClip = clips.find((c) => c.id === stageClipId);
+      if (!stageClip) return;
+
+      const slotIdx = (stageClip.stageSlots || []).findIndex((s) => s.slotId === slotId);
+      const targetTrackId = `v${slotIdx >= 0 ? slotIdx + 1 : 2}`;
+
+      const isImage =
+        media.type === "image" ||
+        media.url.endsWith(".png") ||
+        media.url.endsWith(".jpg") ||
+        media.url.endsWith(".jpeg") ||
+        media.url.endsWith(".webp") ||
+        media.url.includes("data:image");
+
+      const existingClip = clips.find(
+        (c) =>
+          c.trackId === targetTrackId &&
+          c.type !== "stage" &&
+          c.start < stageClip.start + stageClip.duration &&
+          c.start + c.duration > stageClip.start
+      );
+
+      let updatedClips = [...clips];
+      if (existingClip) {
+        updatedClips = updatedClips.map((c) =>
+          c.id === existingClip.id
+            ? {
+                ...c,
+                name: media.name,
+                url: media.url,
+                thumbnailUrl: media.url,
+                type: isImage ? ("image" as const) : ("video" as const),
+              }
+            : c
+        );
+      } else {
+        const newMediaClip: TimelineClip = {
+          id: `slot_media_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: media.name,
+          start: stageClip.start,
+          duration: stageClip.duration,
+          trackId: targetTrackId,
+          color: isImage ? "#6366f1" : "#3b82f6",
+          type: isImage ? "image" : "video",
+          url: media.url,
+          thumbnailUrl: media.url,
+        };
+        updatedClips.push(newMediaClip);
+      }
+
+      const updatedSlots = (stageClip.stageSlots || []).map((s) => {
+        if (s.slotId !== slotId) return s;
+        return {
+          ...s,
+          trackId: targetTrackId,
+          mediaId: media.id,
+          mediaUrl: media.url,
+          mediaName: media.name,
+        };
+      });
+
+      updatedClips = updatedClips.map((c) =>
+        c.id === stageClipId
+          ? {
+              ...c,
+              stageSlots: updatedSlots,
+            }
+          : c
+      );
+
+      setClips(updatedClips);
+    },
+    [clips, recordHistory]
+  );
+
+  // Expose Stage Compositor APIs for AI and MCP server
+  useEffect(() => {
+    (window as any).__AI_APPLY_STAGE__ = (presetId?: string) => {
+      const preset =
+        DEFAULT_STAGE_PRESETS.find((p) => p.id === presetId) ||
+        suggestStagePreset(uploadedMedia, clips);
+      const assigned = autoAssignSlots(preset, uploadedMedia, timelineTracks, clips);
+      handleApplyStageNode(preset, assigned, 6.0);
+      return { success: true, preset: preset.name, slots: assigned.length };
+    };
+
+    (window as any).__AI_SET_SLOT__ = (slotIndex: number, mediaOrTrackId: string) => {
+      if (!activeStageClip) return { error: "No active stage clip on timeline" };
+      const slots = activeStageClip.stageSlots || [];
+      const updated = slots.map((s, idx) => {
+        if (idx !== slotIndex) return s;
+        if (mediaOrTrackId.startsWith("v") || mediaOrTrackId.startsWith("a") || mediaOrTrackId === "layout") {
+          return { ...s, trackId: mediaOrTrackId, mediaId: undefined };
+        }
+        return { ...s, mediaId: mediaOrTrackId, trackId: undefined };
+      });
+      handleUpdateStageSlots(activeStageClip.id, updated);
+      return { success: true, slots: updated };
+    };
+
+    (window as any).__AI_SET_SLOT_CROP_MODE__ = (slotIndex: number, mode: "contain" | "cover") => {
+      if (!activeStageClip) return { error: "No active stage clip on timeline" };
+      const slots = activeStageClip.stageSlots || [];
+      const updated = slots.map((s, idx) => (idx === slotIndex ? { ...s, cropMode: mode } : s));
+      handleUpdateStageSlots(activeStageClip.id, updated);
+      return { success: true, slots: updated };
+    };
+
+    (window as any).__AI_GET_STAGE_STATE__ = () => {
+      return {
+        activeStageClip,
+        currentPreset: activeStageClip?.stagePresetName || null,
+        slots: activeStageClip?.stageSlots || [],
+        availablePresets: DEFAULT_STAGE_PRESETS.map((p) => ({ id: p.id, name: p.name, slots: p.slotCount })),
+      };
+    };
+
+    (window as any).__AI_APPLY_CAMERA_MOTION__ = (motionId?: string) => {
+      const motion = CAMERA_MOTION_PRESETS.find((m) => m.id === motionId) || CAMERA_MOTION_PRESETS[0];
+      handleApplyCameraMotion(motion);
+      return { success: true, motion: motion.name };
+    };
+
+    (window as any).__AI_GET_SELECTED_CLIP__ = () => {
+      const clip = clips.find((c) => c.id === selectedClipId) || null;
+      return {
+        clip,
+        colorGrade: clip?.colorGrade || globalPreviewGrade,
+        transform: activeTransform,
+        speed: clip?.speed ?? 1.0,
+        volume: clip?.volume ?? 1.0,
+        muted: clip?.muted ?? false,
+      };
+    };
+
+    (window as any).__AI_SET_CLIP_COLOR_GRADE__ = (grade: any, clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      handleUpdateColorGrade(grade);
+      return { success: true, clipId: targetId, grade };
+    };
+
+    (window as any).__AI_SET_CLIP_TRANSFORM__ = (transformUpdates: any, clipId?: string) => {
+      if (clipId && clipId !== selectedClipId) {
+        setSelectedClipId(clipId);
+      }
+      handleUpdateTransform(transformUpdates);
+      return { success: true, updates: transformUpdates };
+    };
+
+    (window as any).__AI_SET_CLIP_CROP__ = (cropUpdates: any, clipId?: string) => {
+      if (clipId && clipId !== selectedClipId) {
+        setSelectedClipId(clipId);
+      }
+      const existingCrop = activeTransform.crop || { top: 0, bottom: 0, left: 0, right: 0, aspectRatioPreset: "none" };
+      const mergedCrop = { ...existingCrop, ...cropUpdates };
+      handleUpdateTransform({ crop: mergedCrop });
+      return { success: true, crop: mergedCrop };
+    };
+
+    (window as any).__AI_SET_CLIP_COMPOSITING__ = (compositingUpdates: { opacity?: number; blendMode?: string; cornerRadius?: number }, clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      if (clipId && clipId !== selectedClipId) {
+        setSelectedClipId(clipId);
+      }
+      const transformPatch: any = {};
+      if (compositingUpdates.opacity !== undefined) transformPatch.opacity = compositingUpdates.opacity;
+      if (compositingUpdates.blendMode !== undefined) transformPatch.blendMode = compositingUpdates.blendMode;
+      if (Object.keys(transformPatch).length > 0) {
+        handleUpdateTransform(transformPatch);
+      }
+      if (compositingUpdates.cornerRadius !== undefined) {
+        handleUpdateClip(targetId, { cornerRadius: compositingUpdates.cornerRadius });
+      }
+      return { success: true, compositing: compositingUpdates };
+    };
+
+    (window as any).__AI_SET_CLIP_PLAYBACK__ = (playback: { speed?: number; volume?: number; muted?: boolean; reverse?: boolean }, clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      handleUpdateClip(targetId, playback);
+      return { success: true, clipId: targetId, playback };
+    };
+
+    (window as any).__AI_ADD_COLOR_GRADE_LAYER__ = (duration?: number) => {
+      handleAddAdjustmentLayer(duration);
+      return { success: true };
+    };
+  }, [uploadedMedia, clips, timelineTracks, activeStageClip, handleApplyStageNode, handleApplyCameraMotion, handleUpdateStageSlots, handleAddAdjustmentLayer]);
+
   const handleUpdateClipMirror = (horizontal: boolean, vertical: boolean) => {
     if (!selectedClipId) return;
     recordHistory("Mirror Clip");
@@ -1396,6 +2114,137 @@ function StudioEditorPage() {
     [currentTime, recordHistory]
   );
 
+  // AI Track and Clip Handlers
+  const handleCreateTrack = useCallback(
+    (type: "video" | "audio" = "video") => {
+      recordHistory(`Create ${type === "video" ? "Video" : "Audio"} Track`);
+      if (typeof window !== "undefined" && typeof (window as any).__AI_CREATE_TRACK__ === "function") {
+        return (window as any).__AI_CREATE_TRACK__(type);
+      }
+      return type === "video" ? "v2" : "a2";
+    },
+    [recordHistory]
+  );
+
+  const handleDeleteTrack = useCallback(
+    (trackId: string) => {
+      recordHistory(`Delete Track ${trackId}`);
+      setClips((prev) => prev.filter((c) => c.trackId !== trackId));
+      if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_DELETE_TRACK__ === "function") {
+        (window as any).__TIMELINE_DELETE_TRACK__(trackId);
+      }
+    },
+    [recordHistory]
+  );
+
+  const handleAddClipFromAi = useCallback(
+    (clipData: Partial<TimelineClip>) => {
+      recordHistory("AI Add Clip");
+      const id = clipData.id || `ai_clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const newClip: TimelineClip = {
+        id,
+        name: clipData.name || "AI Clip",
+        start: typeof clipData.start === "number" ? clipData.start : currentTime,
+        duration: typeof clipData.duration === "number" ? clipData.duration : 5.0,
+        trackId: clipData.trackId || (clipData.type === "audio" ? "a1" : "v1"),
+        color: clipData.color || (clipData.type === "audio" ? "#10b981" : "#3b82f6"),
+        url: clipData.url || "",
+        thumbnailUrl: clipData.thumbnailUrl,
+        type: clipData.type || "video",
+        ...clipData,
+      };
+      setClips((prev) => [...prev, newClip]);
+      setSelectedClipId(id);
+    },
+    [currentTime, recordHistory]
+  );
+
+  // Expose AI Timeline Control globally
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      (window as any).__AI_ADD_CLIP__ = handleAddClipFromAi;
+      (window as any).__AI_CREATE_TRACK__ = handleCreateTrack;
+      (window as any).__AI_DELETE_TRACK__ = handleDeleteTrack;
+      (window as any).__AI_SELECT_CLIP__ = (clipId: string) => {
+        setSelectedClipId(clipId);
+        setActiveSidebarTab("inspector");
+        setIsLeftCollapsed(false);
+        return { success: true, selectedClipId: clipId };
+      };
+      (window as any).__AI_UPDATE_CLIP__ = (clipId: string, updates: Partial<TimelineClip>) => {
+        handleUpdateClip(clipId, updates);
+        return { success: true, clipId, updates };
+      };
+      (window as any).__AI_SET_CLIP_NAME__ = (name: string, clipId?: string) => {
+        const targetId = clipId || selectedClipId;
+        if (!targetId) return { error: "No clip selected" };
+        handleUpdateClip(targetId, { name });
+        return { success: true, clipId: targetId, name };
+      };
+      (window as any).__AI_DELETE_CLIP__ = (clipId?: string) => {
+        const targetId = clipId || selectedClipId;
+        if (!targetId) return { error: "No clip selected" };
+        handleDeleteClip(targetId);
+        return { success: true, deletedClipId: targetId };
+      };
+      (window as any).__AI_DUPLICATE_CLIP__ = (clipId?: string) => {
+        const targetId = clipId || selectedClipId;
+        if (!targetId) return { error: "No clip selected" };
+        handleDuplicateClip(targetId);
+        return { success: true, duplicatedClipId: targetId };
+      };
+      (window as any).__AI_SPLIT_CLIP__ = (time?: number) => {
+        if (typeof time === "number") {
+          handleSeek(time);
+        }
+        handleSplitClip();
+        return { success: true, splitTime: time ?? currentTime };
+      };
+      (window as any).__AI_SEEK__ = (time: number) => {
+        handleSeek(time);
+        return { success: true, currentTime: time };
+      };
+      (window as any).__AI_GET_PROJECT_STATE__ = () => ({
+        currentTime,
+        isPlaying,
+        aspectRatio,
+        selectedClipId,
+        clipsCount: clips.length,
+        clips,
+      });
+    }
+    return () => {
+      if (typeof window !== "undefined") {
+        delete (window as any).__AI_ADD_CLIP__;
+        delete (window as any).__AI_CREATE_TRACK__;
+        delete (window as any).__AI_DELETE_TRACK__;
+        delete (window as any).__AI_SELECT_CLIP__;
+        delete (window as any).__AI_UPDATE_CLIP__;
+        delete (window as any).__AI_SET_CLIP_NAME__;
+        delete (window as any).__AI_DELETE_CLIP__;
+        delete (window as any).__AI_DUPLICATE_CLIP__;
+        delete (window as any).__AI_SPLIT_CLIP__;
+        delete (window as any).__AI_SEEK__;
+        delete (window as any).__AI_GET_PROJECT_STATE__;
+      }
+    };
+  }, [
+    handleAddClipFromAi,
+    handleCreateTrack,
+    handleDeleteTrack,
+    handleUpdateClip,
+    handleDeleteClip,
+    handleDuplicateClip,
+    handleSplitClip,
+    handleSeek,
+    setSelectedClipId,
+    selectedClipId,
+    currentTime,
+    isPlaying,
+    aspectRatio,
+    clips,
+  ]);
+
   // Hook live editor handlers into the local MCP Server Bridge
   useEffect(() => {
     mcpBridge.init({
@@ -1439,6 +2288,9 @@ function StudioEditorPage() {
       },
       onCaptureFrame: captureCurrentFrame,
       onAddText: handleAddTextOverlay,
+      onCreateTrack: handleCreateTrack,
+      onDeleteTrack: handleDeleteTrack,
+      onAddClip: handleAddClipFromAi,
     });
   }, [
     clips,
@@ -1453,6 +2305,9 @@ function StudioEditorPage() {
     handleSeek,
     captureCurrentFrame,
     handleAddTextOverlay,
+    handleCreateTrack,
+    handleDeleteTrack,
+    handleAddClipFromAi,
   ]);
 
   // Sync state mutations to MCP clients
@@ -1611,8 +2466,26 @@ function StudioEditorPage() {
             aspectRatio={aspectRatio}
             setAspectRatio={setAspectRatio}
             selectedClip={selectedClip || (activeVisualClip ? { ...activeVisualClip, colorGrade: activeVisualClip.colorGrade || globalPreviewGrade } : null)}
+            transform={activeTransform}
+            onUpdateTransform={handleUpdateTransform}
+            onUpdateClip={handleUpdateClip}
+            onSplitClip={handleSplitClip}
+            onDeleteClip={handleDeleteClip}
+            onDuplicateClip={handleDuplicateClip}
             onUpdateColorGrade={handleUpdateColorGrade}
+            onSelectClip={setSelectedClipId}
             timelineClips={clips}
+            tracks={timelineTracks}
+            currentTime={currentTime}
+            onApplyStageNode={handleApplyStageNode}
+            onApplyCameraMotion={handleApplyCameraMotion}
+            onCloseInspector={() => {
+              setSelectedClipId(null);
+              setActiveSidebarTab("media");
+            }}
+            onUpdateStageSlots={handleUpdateStageSlots}
+            onAssignMediaToSlotTrack={handleAssignMediaToSlotTrack}
+            activeStageClip={activeStageClip}
           />
         }
         centerCanvas={
@@ -1638,6 +2511,8 @@ function StudioEditorPage() {
             onRelinkMedia={(f) => handleRelinkMedia(null, f)}
             onRelinkFolder={handleRelinkFolder}
             colorGrade={selectedClip?.colorGrade || activeVisualClip?.colorGrade || globalPreviewGrade}
+            skimmerTime={skimmerTime}
+            onSelectClip={setSelectedClipId}
           />
         }
         rightPanel={
@@ -1663,9 +2538,12 @@ function StudioEditorPage() {
             onToggleSelectClip={handleToggleSelectClip}
             currentTime={currentTime}
             onSeek={handleSeek}
+            onHoverSeek={handleHoverSeek}
             totalDuration={totalDuration}
             onSplitClip={handleSplitClip}
             onDeleteClip={handleDeleteClip}
+            onDeleteLeft={handleDeleteLeft}
+            onDeleteRight={handleDeleteRight}
             onRippleDelete={handleRippleDeleteClip}
             onDuplicateClip={handleDuplicateClip}
             isPlaying={isPlaying}
@@ -1677,6 +2555,7 @@ function StudioEditorPage() {
             onDropFiles={handleUploadFiles}
             onUndo={handleUndo}
             onRedo={handleRedo}
+            onDeleteTrack={handleDeleteTrack}
             canUndo={canUndo}
             canRedo={canRedo}
             onToggleCollapseTimeline={() => setIsTimelineCollapsed((p) => !p)}
@@ -1693,10 +2572,7 @@ function StudioEditorPage() {
         onClose={() => setIsExportModalOpen(false)}
         projectName={projectName}
         clips={clips}
-        tracks={[
-          { id: "v1", name: "V1", type: "video" },
-          { id: "a1", name: "A1", type: "audio" },
-        ]}
+        tracks={timelineTracks}
         aspectRatio={aspectRatio}
       />
       {/* Global Drag Ghost Overlay for Smooth Pointer Drag */}
