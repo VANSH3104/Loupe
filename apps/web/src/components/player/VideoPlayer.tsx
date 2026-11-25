@@ -716,7 +716,7 @@ export function VideoPlayer({
   }, [isCropping, handleApplyCrop, handleCancelCrop]);
 
   const [activeDrag, setActiveDrag] = useState<{
-    type: "move" | "scale" | "scaleX" | "scaleY" | "rotate";
+    type: "move" | "scale" | "scaleX" | "scaleY" | "cropLeft" | "cropRight" | "cropTop" | "cropBottom" | "rotate";
     startX: number;
     startY: number;
     containerWidth: number;
@@ -733,9 +733,13 @@ export function VideoPlayer({
     initialScaleX: number;
     initialScaleY: number;
     initialRot: number;
+    initialCrop: { top: number; bottom: number; left: number; right: number };
   } | null>(null);
 
-  const startCanvasDrag = (e: React.MouseEvent, type: "move" | "scale" | "scaleX" | "scaleY" | "rotate") => {
+  const startCanvasDrag = (
+    e: React.MouseEvent,
+    type: "move" | "scale" | "scaleX" | "scaleY" | "cropLeft" | "cropRight" | "cropTop" | "cropBottom" | "rotate"
+  ) => {
     e.stopPropagation();
     e.preventDefault();
     const stageRect = canvasStageRef.current?.getBoundingClientRect() || {
@@ -749,6 +753,7 @@ export function VideoPlayer({
     const curPosX = transform?.positionX ?? 0;
     const curPosY = transform?.positionY ?? 0;
     const curRot = transform?.rotation ?? 0;
+    const curCrop = transform?.crop || { top: 0, bottom: 0, left: 0, right: 0 };
 
     // Calculate visual center of the clip on screen
     const clipCenterX = stageRect.left + stageRect.width / 2 + (curPosX / 100) * stageRect.width;
@@ -776,6 +781,12 @@ export function VideoPlayer({
       initialScaleX: curSx,
       initialScaleY: curSy,
       initialRot: curRot,
+      initialCrop: {
+        top: curCrop.top || 0,
+        bottom: curCrop.bottom || 0,
+        left: curCrop.left || 0,
+        right: curCrop.right || 0,
+      },
     });
   };
 
@@ -815,6 +826,46 @@ export function VideoPlayer({
         const ratioY = activeDrag.startDistY > 8 ? curDistY / activeDrag.startDistY : 1.0;
         const newSy = Math.max(0.1, Math.min(5.0, activeDrag.initialScaleY * ratioY));
         onUpdateTransform?.({ scaleY: Number(newSy.toFixed(2)) });
+      } else if (activeDrag.type === "cropLeft") {
+        const dx = e.clientX - activeDrag.startX;
+        const deltaPercentX = (dx / activeDrag.containerWidth) * 100;
+        const newLeft = Math.max(0, Math.min(100 - activeDrag.initialCrop.right - 5, activeDrag.initialCrop.left + deltaPercentX));
+        onUpdateTransform?.({
+          crop: {
+            ...activeDrag.initialCrop,
+            left: Number(newLeft.toFixed(1)),
+          },
+        });
+      } else if (activeDrag.type === "cropRight") {
+        const dx = e.clientX - activeDrag.startX;
+        const deltaPercentX = (dx / activeDrag.containerWidth) * 100;
+        const newRight = Math.max(0, Math.min(100 - activeDrag.initialCrop.left - 5, activeDrag.initialCrop.right - deltaPercentX));
+        onUpdateTransform?.({
+          crop: {
+            ...activeDrag.initialCrop,
+            right: Number(newRight.toFixed(1)),
+          },
+        });
+      } else if (activeDrag.type === "cropTop") {
+        const dy = e.clientY - activeDrag.startY;
+        const deltaPercentY = (dy / activeDrag.containerHeight) * 100;
+        const newTop = Math.max(0, Math.min(100 - activeDrag.initialCrop.bottom - 5, activeDrag.initialCrop.top + deltaPercentY));
+        onUpdateTransform?.({
+          crop: {
+            ...activeDrag.initialCrop,
+            top: Number(newTop.toFixed(1)),
+          },
+        });
+      } else if (activeDrag.type === "cropBottom") {
+        const dy = e.clientY - activeDrag.startY;
+        const deltaPercentY = (dy / activeDrag.containerHeight) * 100;
+        const newBottom = Math.max(0, Math.min(100 - activeDrag.initialCrop.top - 5, activeDrag.initialCrop.bottom - deltaPercentY));
+        onUpdateTransform?.({
+          crop: {
+            ...activeDrag.initialCrop,
+            bottom: Number(newBottom.toFixed(1)),
+          },
+        });
       } else if (activeDrag.type === "rotate") {
         const curAngle = Math.atan2(e.clientY - activeDrag.clipCenterY, e.clientX - activeDrag.clipCenterX) * (180 / Math.PI);
         const deltaAngle = curAngle - activeDrag.startAngle;
@@ -1289,83 +1340,75 @@ export function VideoPlayer({
                   <div
                     key={`gizmo_${clip.id}`}
                     style={visualStyle}
-                    className="absolute inset-0 pointer-events-auto border border-indigo-400/50"
+                    onMouseDown={(e) => {
+                      if (e.target === e.currentTarget) {
+                        startCanvasDrag(e, "move");
+                      }
+                    }}
+                    className="absolute inset-0 pointer-events-auto border border-zinc-400/60 cursor-move"
                   >
                     {/* Position & Scale readout badge */}
                     {(Math.abs(posX) > 0.5 || Math.abs(posY) > 0.5 || Math.abs(effScaleX - 1) > 0.05) && (
-                      <div className="absolute -top-7 left-2 px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-[9px] font-mono text-indigo-300 pointer-events-none">
+                      <div className="absolute -top-7 left-2 px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-[9px] font-mono text-zinc-300 pointer-events-none">
                         X: {Math.round(posX)}px Y: {Math.round(posY)}px {effScaleX !== 1 && `• ${effScaleX.toFixed(2)}x`}
                       </div>
                     )}
 
-                    {/* Center Move Handle */}
-                    <div
-                      onMouseDown={(e) => startCanvasDrag(e, "move")}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        onUpdateTransform?.({ positionX: 0, positionY: 0 });
-                      }}
-                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-indigo-600/90 hover:bg-indigo-500 border-2 border-white text-white flex items-center justify-center cursor-move shadow-xl transition active:scale-95 z-20"
-                      title="Drag to Reposition (Double-click to Center)"
-                    >
-                      <Move className="w-4 h-4" />
-                    </div>
-
                     {/* Top Rotate Handle */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "rotate")}
-                      className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#12141d]/90 hover:bg-indigo-600 border border-indigo-400/60 text-[9px] font-mono text-slate-200 flex items-center gap-1 cursor-ew-resize shadow-md transition z-20"
+                      className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#12141d]/90 hover:bg-zinc-700 border border-zinc-500 text-[9px] font-mono text-zinc-200 flex items-center gap-1 cursor-ew-resize shadow-md transition z-20"
                       title="Drag to Rotate"
                     >
-                      <RotateCw className="w-2.5 h-2.5" />
+                      <RotateCw className="w-2.5 h-2.5 text-zinc-300" />
                       <span>{Math.round(effRot)}°</span>
                     </div>
 
-                    {/* Edge Resize Handles: Independent Width (X) and Height (Y) */}
-                    {/* Left Edge Handle (Width X) */}
+                    {/* Edge Crop Handles: Interactive edge cropping (Left, Right, Top, Bottom) */}
+                    {/* Left Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
-                      className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-indigo-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Resize Width (X)"
+                      onMouseDown={(e) => startCanvasDrag(e, "cropLeft")}
+                      className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-zinc-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Crop Left"
                     />
-                    {/* Right Edge Handle (Width X) */}
+                    {/* Right Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
-                      className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-indigo-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Resize Width (X)"
+                      onMouseDown={(e) => startCanvasDrag(e, "cropRight")}
+                      className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-zinc-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Crop Right"
                     />
-                    {/* Top Edge Handle (Height Y) */}
+                    {/* Top Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
-                      className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-indigo-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Resize Height (Y)"
+                      onMouseDown={(e) => startCanvasDrag(e, "cropTop")}
+                      className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-zinc-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Crop Top"
                     />
-                    {/* Bottom Edge Handle (Height Y) */}
+                    {/* Bottom Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
-                      className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-indigo-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Resize Height (Y)"
+                      onMouseDown={(e) => startCanvasDrag(e, "cropBottom")}
+                      className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-zinc-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
+                      title="Drag to Crop Bottom"
                     />
 
                     {/* Corner Handles: Proportional Scale */}
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
+                      className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-xs bg-white border border-zinc-600 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
                       title="Drag Corner to Scale Proportionally"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
+                      className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-xs bg-white border border-zinc-600 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
                       title="Drag Corner to Scale Proportionally"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
+                      className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-xs bg-white border border-zinc-600 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
                       title="Drag Corner to Scale Proportionally"
                     />
                     <div
                       onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-white border border-indigo-600 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
+                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-white border border-zinc-600 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
                       title="Drag Corner to Scale Proportionally"
                     />
                   </div>
