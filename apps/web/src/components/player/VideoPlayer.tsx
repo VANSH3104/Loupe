@@ -619,6 +619,50 @@ export function VideoPlayer({
     }
   }, []);
 
+  const handleStartCropWithDrag = (
+    e: React.PointerEvent,
+    handle: "top" | "bottom" | "left" | "right",
+    clipId?: string
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+
+    const targetId = clipId || selectedClipId;
+    const targetClip = clips.find((c) => c.id === targetId);
+    if (!targetClip || targetClip.type === "audio") return;
+
+    const curCrop = transform?.crop || targetClip.transform?.crop || {
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
+      aspectRatioPreset: "none",
+    };
+    const initial = {
+      top: curCrop.top || 0,
+      bottom: curCrop.bottom || 0,
+      left: curCrop.left || 0,
+      right: curCrop.right || 0,
+    };
+    setDraftCrop(initial);
+    setIsCropping(true);
+
+    const rect = canvasStageRef.current?.getBoundingClientRect() || {
+      width: 800,
+      height: 450,
+    };
+
+    setCropDrag({
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      initialCrop: initial,
+      boxWidth: rect.width || 800,
+      boxHeight: rect.height || 450,
+    });
+  };
+
   const startCropHandleDrag = (
     e: React.PointerEvent,
     handle: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "top" | "bottom" | "left" | "right"
@@ -665,12 +709,21 @@ export function VideoPlayer({
           right = Math.max(0, Math.min(100 - cropDrag.initialCrop.left - 5, cropDrag.initialCrop.right - deltaXPercent));
         }
 
-        return {
-          top: Number(top.toFixed(2)),
-          bottom: Number(bottom.toFixed(2)),
-          left: Number(left.toFixed(2)),
-          right: Number(right.toFixed(2)),
+        const nextCrop = {
+          top: Number(top.toFixed(1)),
+          bottom: Number(bottom.toFixed(1)),
+          left: Number(left.toFixed(1)),
+          right: Number(right.toFixed(1)),
         };
+
+        onUpdateTransform?.({
+          crop: {
+            ...nextCrop,
+            aspectRatioPreset: cropPreset.toLowerCase() as any,
+          },
+        });
+
+        return nextCrop;
       });
     };
 
@@ -1364,30 +1417,30 @@ export function VideoPlayer({
                       <span>{Math.round(effRot)}°</span>
                     </div>
 
-                    {/* Edge Crop Handles: Interactive edge cropping (Left, Right, Top, Bottom) */}
+                    {/* Edge Crop Handles: Directly invokes interactive canvas crop mode */}
                     {/* Left Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "cropLeft")}
+                      onPointerDown={(e) => handleStartCropWithDrag(e, "left", clip.id)}
                       className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-zinc-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Crop Left"
+                      title="Crop Left"
                     />
                     {/* Right Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "cropRight")}
+                      onPointerDown={(e) => handleStartCropWithDrag(e, "right", clip.id)}
                       className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-2 h-7 rounded-full bg-white border border-zinc-600 cursor-ew-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Crop Right"
+                      title="Crop Right"
                     />
                     {/* Top Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "cropTop")}
+                      onPointerDown={(e) => handleStartCropWithDrag(e, "top", clip.id)}
                       className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-zinc-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Crop Top"
+                      title="Crop Top"
                     />
                     {/* Bottom Edge Crop Handle */}
                     <div
-                      onMouseDown={(e) => startCanvasDrag(e, "cropBottom")}
+                      onPointerDown={(e) => handleStartCropWithDrag(e, "bottom", clip.id)}
                       className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white border border-zinc-600 cursor-ns-resize hover:scale-125 transition shadow-sm z-20"
-                      title="Drag to Crop Bottom"
+                      title="Crop Bottom"
                     />
 
                     {/* Corner Handles: Proportional Scale */}
