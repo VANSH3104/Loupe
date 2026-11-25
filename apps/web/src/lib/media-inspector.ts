@@ -196,7 +196,7 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
     });
   }
 
-  // Video: Instant resolution on loadedmetadata, non-blocking thumbnail capture
+  // Video: Extract metadata & thumbnail frame reliably
   return new Promise((resolve) => {
     const video = document.createElement("video");
     video.preload = "auto";
@@ -223,33 +223,38 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
       });
     };
 
-    video.onloadedmetadata = () => {
-      // Resolve immediately so UI & timeline populate in <20ms
-      finish();
-
-      // Trigger background canvas snapshot for thumbnail without blocking
+    video.onloadeddata = () => {
       try {
         video.currentTime = Math.min(0.5, (video.duration || 10) / 2);
-      } catch {}
+      } catch {
+        finish();
+      }
     };
 
     video.onseeked = () => {
       try {
         const canvas = document.createElement("canvas");
-        canvas.width = Math.min(320, video.videoWidth || 320);
-        canvas.height = Math.min(180, video.videoHeight || 180);
+        const vw = video.videoWidth || 320;
+        const vh = video.videoHeight || 180;
+        const scale = Math.min(1, 280 / vw);
+        canvas.width = Math.max(80, Math.round(vw * scale));
+        canvas.height = Math.max(45, Math.round(vh * scale));
+
         const ctx = canvas.getContext("2d");
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          // cached in background
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+          finish(dataUrl);
+          return;
         }
       } catch {}
+      finish();
     };
 
-    // Timeout safety fallback: resolve within 200ms if browser metadata is sluggish
+    // Timeout safety fallback: resolve within 600ms if video seek is sluggish
     const timer = setTimeout(() => {
       finish();
-    }, 250);
+    }, 600);
 
     video.onerror = () => {
       clearTimeout(timer);
