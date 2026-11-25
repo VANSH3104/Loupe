@@ -1388,7 +1388,7 @@ export function ClipInspectorPanel({
                     value={cornerRadiusVal}
                     unit="%"
                     min={0}
-                    max={50}
+                    max={100}
                     step={1}
                     defaultValue={0}
                     onChange={(val) => onUpdateClip?.(selectedClip.id, { cornerRadius: val })}
