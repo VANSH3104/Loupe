@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import React, { useState, useRef } from "react";
 import {
   SlidersHorizontal,
   ChevronRight,
@@ -6,164 +6,163 @@ import {
   Check,
   ExternalLink,
   Sparkles,
+  Columns,
+  Activity,
+  ClipboardCopy,
+  ClipboardPaste,
+  RotateCcw,
+  Plus,
 } from "lucide-react";
 import { ColorWheels } from "./ColorWheels";
 import { ColorCurves } from "./ColorCurves";
-import { ColorSlider } from "./ColorSlider";
-import type { ClipColorGrade, ColorWheelValue } from "@/types/editor";
+import { ColorCapsule } from "./ColorCapsule";
+import { VideoScopes } from "./VideoScopes";
+import type { ClipColorGrade, ColorWheelValue, TimelineClip } from "@/types/editor";
+import { toast } from "sonner";
 
 interface GradePanelProps {
   grade: ClipColorGrade;
   onChangeGrade: (updated: Partial<ClipColorGrade>) => void;
   onCommit: () => void;
   onNavigateToLuts?: () => void;
+  selectedClip?: TimelineClip | null;
 }
 
 interface LookPreset {
   id: string;
   name: string;
   category: "Cinematic" | "Film" | "Creative" | "Vintage";
-  thumbnail: string;
   grade: Partial<ClipColorGrade>;
+  previewFilterCss: string;
+  fallbackThumbnail: string;
 }
 
 const LOOK_PRESETS: LookPreset[] = [
   {
-    id: "cinematic",
-    name: "Cinematic",
-    category: "Cinematic",
-    // Mountain landscape with cinematic contrast & cyan sky
-    thumbnail:
-      "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=260&q=80",
+    id: "faded_film",
+    name: "Faded Film",
+    category: "Film",
     grade: {
-      presetName: "Cinematic",
-      exposure: -0.15,
-      contrast: 25,
-      highlights: -15,
-      shadows: 10,
-      temperature: -4,
-      tint: 2,
-      saturation: 15,
-      vibrance: 20,
-      lutName: "Cinematic Teal",
-      lift: { x: -0.05, y: 0.05, luma: -0.02 },
-      gamma: { x: 0.02, y: -0.02, luma: 0.02 },
-      gain: { x: 0.08, y: -0.04, luma: 0.1 },
+      presetName: "Faded Film",
+      exposure: 0.05,
+      contrast: -8,
+      highlights: -20,
+      shadows: 25,
+      temperature: 8,
+      tint: 4,
+      saturation: -12,
+      vibrance: 5,
+      lift: { x: 0.04, y: 0.02, luma: 0.06 },
+      gamma: { x: 0.02, y: 0.02, luma: 0.02 },
+      gain: { x: 0.06, y: -0.02, luma: 0.04 },
     },
+    previewFilterCss: "contrast(90%) brightness(105%) saturate(88%) sepia(18%)",
+    fallbackThumbnail: "https://images.unsplash.com/photo-1518495973542-4542c06a5843?auto=format&fit=crop&w=260&q=80",
   },
   {
-    id: "teal-orange",
+    id: "technicolor",
+    name: "Technicolor",
+    category: "Creative",
+    grade: {
+      presetName: "Technicolor",
+      exposure: 0.0,
+      contrast: 32,
+      highlights: 5,
+      shadows: -8,
+      temperature: -2,
+      tint: 6,
+      saturation: 45,
+      vibrance: 30,
+      lift: { x: -0.06, y: 0.04, luma: -0.04 },
+      gamma: { x: 0.04, y: -0.02, luma: 0.03 },
+      gain: { x: 0.14, y: -0.06, luma: 0.16 },
+    },
+    previewFilterCss: "contrast(132%) saturate(145%) brightness(102%)",
+    fallbackThumbnail: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=260&q=80",
+  },
+  {
+    id: "newsreel",
+    name: "Newsreel",
+    category: "Film",
+    grade: {
+      presetName: "Newsreel",
+      exposure: 0.1,
+      contrast: 42,
+      highlights: 12,
+      shadows: -14,
+      temperature: 0,
+      tint: 0,
+      saturation: -100,
+      vibrance: -100,
+      lift: { x: 0, y: 0, luma: -0.06 },
+      gamma: { x: 0, y: 0, luma: 0 },
+      gain: { x: 0, y: 0, luma: 0.12 },
+    },
+    previewFilterCss: "grayscale(100%) contrast(140%) brightness(106%)",
+    fallbackThumbnail: "https://images.unsplash.com/photo-1488161628813-04466f872be2?auto=format&fit=crop&w=260&q=80",
+  },
+  {
+    id: "teal_orange",
     name: "Teal & Orange",
     category: "Cinematic",
-    // Warm sunlit peaks with deep teal shadows
-    thumbnail:
-      "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=260&q=80",
     grade: {
       presetName: "Teal & Orange",
       exposure: -0.1,
       contrast: 35,
-      highlights: -20,
-      shadows: 15,
-      temperature: 12,
-      tint: -2,
+      highlights: -18,
+      shadows: 14,
+      temperature: 14,
+      tint: -3,
       saturation: 30,
-      vibrance: 25,
-      lutName: "Teal & Orange",
+      vibrance: 22,
       lift: { x: -0.12, y: 0.08, luma: -0.04 },
       gamma: { x: 0.04, y: -0.02, luma: 0.03 },
-      gain: { x: 0.15, y: -0.08, luma: 0.18 },
+      gain: { x: 0.16, y: -0.08, luma: 0.18 },
     },
+    previewFilterCss: "contrast(135%) saturate(130%) hue-rotate(-5deg)",
+    fallbackThumbnail: "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=260&q=80",
   },
   {
-    id: "golden-hour",
+    id: "golden_hour",
     name: "Golden Hour",
     category: "Creative",
-    // Warm rich sunset meadow
-    thumbnail:
-      "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=260&q=80",
     grade: {
       presetName: "Golden Hour",
-      exposure: 0.1,
-      contrast: 20,
+      exposure: 0.08,
+      contrast: 22,
       highlights: -10,
-      shadows: 20,
+      shadows: 18,
       temperature: 24,
       tint: 4,
-      saturation: 35,
-      vibrance: 30,
-      lutName: "Golden Hour",
+      saturation: 32,
+      vibrance: 25,
       lift: { x: 0.04, y: -0.02, luma: 0.02 },
       gamma: { x: 0.08, y: -0.04, luma: 0.05 },
-      gain: { x: 0.18, y: -0.06, luma: 0.12 },
+      gain: { x: 0.18, y: -0.06, luma: 0.14 },
     },
+    previewFilterCss: "contrast(120%) saturate(130%) sepia(25%) brightness(108%)",
+    fallbackThumbnail: "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=260&q=80",
   },
   {
-    id: "moody",
-    name: "Moody",
+    id: "moody_noir",
+    name: "Moody Noir",
     category: "Film",
-    // Cool dark misty mountain pine forest
-    thumbnail:
-      "https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=260&q=80",
     grade: {
-      presetName: "Moody",
-      exposure: -0.35,
-      contrast: 40,
-      highlights: -30,
-      shadows: 5,
-      temperature: -14,
-      tint: -4,
-      saturation: -15,
-      vibrance: 10,
-      lutName: "Moody Noir",
+      presetName: "Moody Noir",
+      exposure: -0.3,
+      contrast: 38,
+      highlights: -28,
+      shadows: 6,
+      temperature: -12,
+      tint: -2,
+      saturation: -18,
+      vibrance: 8,
       lift: { x: -0.08, y: 0.06, luma: -0.08 },
       gamma: { x: -0.02, y: 0.02, luma: -0.02 },
-      gain: { x: -0.04, y: 0.08, luma: 0.05 },
+      gain: { x: -0.04, y: 0.08, luma: 0.06 },
     },
-  },
-  {
-    id: "film-stock",
-    name: "Film Stock",
-    category: "Film",
-    // Classic 35mm warm analog tones
-    thumbnail:
-      "https://images.unsplash.com/photo-1518495973542-4542c06a5843?auto=format&fit=crop&w=260&q=80",
-    grade: {
-      presetName: "Film Stock",
-      exposure: 0.0,
-      contrast: 18,
-      highlights: -12,
-      shadows: 18,
-      temperature: 8,
-      tint: 6,
-      saturation: 20,
-      vibrance: 15,
-      lutName: "Kodak Portra 400",
-      lift: { x: 0.02, y: 0.02, luma: 0.04 },
-      gamma: { x: 0.04, y: 0.02, luma: 0.02 },
-      gain: { x: 0.06, y: -0.02, luma: 0.08 },
-    },
-  },
-  {
-    id: "vintage",
-    name: "Vintage",
-    category: "Vintage",
-    thumbnail:
-      "https://images.unsplash.com/photo-1472214103451-9374bd1c798e?auto=format&fit=crop&w=260&q=80",
-    grade: {
-      presetName: "Vintage",
-      exposure: 0.05,
-      contrast: -10,
-      highlights: -25,
-      shadows: 30,
-      temperature: 15,
-      tint: 8,
-      saturation: -10,
-      vibrance: 5,
-      lutName: "CineStill 800T",
-      lift: { x: 0.05, y: -0.04, luma: 0.06 },
-      gamma: { x: 0.02, y: 0.04, luma: 0.02 },
-      gain: { x: 0.08, y: -0.05, luma: 0.05 },
-    },
+    previewFilterCss: "contrast(138%) saturate(80%) brightness(85%) hue-rotate(180deg)",
+    fallbackThumbnail: "https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=260&q=80",
   },
 ];
 
@@ -172,18 +171,21 @@ export function GradePanel({
   onChangeGrade,
   onCommit,
   onNavigateToLuts,
+  selectedClip,
 }: GradePanelProps) {
-  const [selectedCategory, setSelectedCategory] = useState<string>("All");
-  const [basicsOpen, setBasicsOpen] = useState(true);
-  const [hslOpen, setHslOpen] = useState(false);
-  const [colorMatchOpen, setColorMatchOpen] = useState(false);
-  const [effectsOpen, setEffectsOpen] = useState(false);
+  // 3-way Submode Switcher matching Screenshot 1, 2, 3: Adjust / Wheels / Curves
+  const [submode, setSubmode] = useState<"adjust" | "wheels" | "curves">("adjust");
+  const [showScopes, setShowScopes] = useState<boolean>(false);
+  const [isSplitCompare, setIsSplitCompare] = useState<boolean>(false);
+  const [copiedGrade, setCopiedGrade] = useState<ClipColorGrade | null>(null);
 
   const carouselRef = useRef<HTMLDivElement | null>(null);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
 
-  const filteredLooks = LOOK_PRESETS.filter(
-    (l) => selectedCategory === "All" || l.category === selectedCategory
-  );
+  // Safe wheel defaults
+  const lift: ColorWheelValue = grade.lift || { x: 0, y: 0, luma: grade.liftLuma || 0 };
+  const gamma: ColorWheelValue = grade.gamma || (grade as any).gammaWheel || { x: 0, y: 0, luma: grade.gammaLuma || 0 };
+  const gain: ColorWheelValue = grade.gain || { x: 0, y: 0, luma: grade.gainLuma || 0 };
 
   const handleApplyLook = (preset: LookPreset) => {
     onChangeGrade({
@@ -192,35 +194,180 @@ export function GradePanel({
       lutName: preset.grade.lutName || preset.name,
       enabled: true,
     });
+    onCommit();
+    toast.success(`Applied Look: ${preset.name}`);
   };
 
-  const scrollCarouselRight = () => {
-    carouselRef.current?.scrollBy({ left: 160, behavior: "smooth" });
+  const handleCopyGrade = () => {
+    setCopiedGrade(grade);
+    toast.success("Color grade copied to clipboard");
   };
 
-  // Safe defaults
-  const lift: ColorWheelValue = grade.lift || { x: 0, y: 0, luma: grade.liftLuma || 0 };
-  const gamma: ColorWheelValue = grade.gamma || { x: 0, y: 0, luma: grade.gammaLuma || 0 };
-  const gain: ColorWheelValue = grade.gain || { x: 0, y: 0, luma: grade.gainLuma || 0 };
+  const handlePasteGrade = () => {
+    if (!copiedGrade) {
+      toast.error("No color grade copied yet");
+      return;
+    }
+    onChangeGrade({ ...copiedGrade });
+    onCommit();
+    toast.success("Color grade pasted");
+  };
+
+  const handleResetAll = () => {
+    onChangeGrade({
+      enabled: true,
+      presetName: "None",
+      exposure: 0,
+      brightness: 0,
+      contrast: 0,
+      saturation: 0,
+      temperature: 0,
+      tint: 0,
+      highlights: 0,
+      shadows: 0,
+      vibrance: 0,
+      gamma: 1.0,
+      lift: { x: 0, y: 0, luma: 0 },
+      gammaWheel: { x: 0, y: 0, luma: 0 },
+      gain: { x: 0, y: 0, luma: 0 },
+      curves: undefined,
+      lutName: "None",
+      lutIntensity: 100,
+    });
+    onCommit();
+    toast.success("Reset color grade");
+  };
+
+  const handleImportCube = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const text = event.target?.result as string;
+      if (text) {
+        const name = file.name.replace(/\.cube$/i, "");
+        onChangeGrade({
+          presetName: name,
+          lutName: name,
+          lutCategory: "custom",
+          lutCubeData: text,
+          lutIntensity: 100,
+          enabled: true,
+        });
+        onCommit();
+        toast.success(`Imported and applied LUT: ${name}`);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
+  // Determine media preview URL: use clip thumbnail or actual clip URL
+  const previewMediaUrl = selectedClip?.thumbnail || selectedClip?.url;
+
+  const toggleSplitCompare = () => {
+    setIsSplitCompare((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        (window as any).__COLOR_SPLIT_COMPARE__ = next;
+        window.dispatchEvent(new CustomEvent("color-split-compare-change", { detail: next }));
+      }
+      toast.info(next ? "Split comparison enabled (Left: Original | Right: Graded)" : "Split view disabled");
+      return next;
+    });
+  };
 
   return (
-    <div className="flex-1 flex flex-col gap-2.5 p-2.5 overflow-y-auto pr-2 scrollbar-thin select-none">
-      {/* 1. LOOKS CAROUSEL SECTION */}
-      <div className="flex flex-col gap-1.5 shrink-0">
-        {/* Header row: Title + Clean 'View All LUTs' action on far right */}
-        <div className="flex items-center justify-between px-0.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-200 tracking-tight">Preset Looks</span>
-            <span className="text-[9px] font-mono text-slate-500 bg-[#121522] px-1 py-0.2 rounded border border-white/[0.04]">
-              {filteredLooks.length}
-            </span>
-          </div>
+    <div className="flex-1 flex flex-col gap-3 p-3 overflow-y-auto scrollbar-thin select-none bg-[#101116] text-zinc-200">
+      {/* Hidden file picker for .cube LUT import */}
+      <input
+        ref={importFileRef}
+        type="file"
+        accept=".cube"
+        onChange={handleImportCube}
+        className="hidden"
+      />
 
+      {/* 1. TOP QUICK ACTION BAR matching Screenshot 5 */}
+      <div className="flex items-center justify-between bg-[#15161e] p-1 rounded-xl border border-[#232532]">
+        <div className="flex items-center gap-1">
+          {/* Split Screen Comparison */}
+          <button
+            type="button"
+            onClick={toggleSplitCompare}
+            className={`p-2 rounded-lg transition cursor-pointer ${
+              isSplitCompare
+                ? "bg-zinc-700 text-white shadow-xs"
+                : "text-zinc-400 hover:text-white hover:bg-[#1f202b]"
+            }`}
+            title="Split Comparison [|]"
+          >
+            <Columns className="w-4 h-4" />
+          </button>
+
+          {/* Scopes Visualizer Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowScopes((prev) => !prev)}
+            className={`p-2 rounded-lg transition cursor-pointer ${
+              showScopes
+                ? "bg-zinc-700 text-white shadow-xs"
+                : "text-zinc-400 hover:text-white hover:bg-[#1f202b]"
+            }`}
+            title="Toggle Video Scopes (Waveform / Parade / Vector / Histogram)"
+          >
+            <Activity className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {/* Copy Grade */}
+          <button
+            type="button"
+            onClick={handleCopyGrade}
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1f202b] transition cursor-pointer"
+            title="Copy Grade"
+          >
+            <ClipboardCopy className="w-4 h-4" />
+          </button>
+
+          {/* Paste Grade */}
+          <button
+            type="button"
+            onClick={handlePasteGrade}
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1f202b] transition cursor-pointer"
+            title="Paste Grade"
+          >
+            <ClipboardPaste className="w-4 h-4" />
+          </button>
+
+          {/* Reset Grade */}
+          <button
+            type="button"
+            onClick={handleResetAll}
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-[#1f202b] transition cursor-pointer"
+            title="Reset All Adjustments"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* 2. REAL-TIME VIDEO SCOPES DISPLAY (When toggled on) matching Screenshot 5 */}
+      {showScopes && (
+        <VideoScopes grade={grade} clipName={selectedClip?.name} />
+      )}
+
+      {/* 3. LOOKS FILMSTRIP CAROUSEL WITH REAL CLIP PREVIEW matching Screenshot 4 */}
+      <div className="flex flex-col gap-2 shrink-0">
+        <div className="flex items-center justify-between px-0.5">
+          <span className="text-xs font-semibold text-zinc-300 tracking-tight">Looks</span>
           {onNavigateToLuts && (
             <button
               type="button"
               onClick={onNavigateToLuts}
-              className="flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-indigo-300 transition cursor-pointer"
+              className="flex items-center gap-1 text-[10px] font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
             >
               <span>Library</span>
               <ExternalLink className="w-2.5 h-2.5" />
@@ -228,338 +375,261 @@ export function GradePanel({
           )}
         </div>
 
-        {/* Categories Row (Dedicated scrollable row without text collision) */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-          {(["All", "Cinematic", "Film", "Creative", "Vintage"] as const).map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer shrink-0 ${
-                selectedCategory === cat
-                  ? "bg-[#202538] text-slate-100 border border-white/[0.08]"
-                  : "bg-[#11131e] hover:bg-[#181c2c] text-slate-400 hover:text-slate-200 border border-transparent"
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={scrollCarouselRight}
-            className="p-1 rounded-md bg-[#11131e] hover:bg-[#181c2c] text-slate-400 hover:text-white transition cursor-pointer shrink-0 ml-auto"
-            title="Next looks"
-          >
-            <ChevronRight className="w-3 h-3" />
-          </button>
-        </div>
-
-        {/* Thumbnail Cards Row */}
         <div
           ref={carouselRef}
-          className="flex items-center gap-2 overflow-x-auto scrollbar-none py-1 scroll-smooth"
+          className="flex items-center gap-2.5 overflow-x-auto scrollbar-none py-1 scroll-smooth"
         >
-          {filteredLooks.map((look) => {
+          {LOOK_PRESETS.map((look) => {
             const isSelected = grade.presetName === look.name;
             return (
               <button
                 key={look.id}
                 type="button"
                 onClick={() => handleApplyLook(look)}
-                className={`flex flex-col rounded-lg overflow-hidden shrink-0 w-28 border transition-all text-left cursor-pointer group relative ${
-                  isSelected
-                    ? "border-indigo-400/90 ring-1 ring-indigo-400/30 bg-[#121524]"
-                    : "border-[#191d2d] hover:border-[#2b314a] bg-[#0c0e17]"
+                className={`flex flex-col items-center shrink-0 cursor-pointer group transition ${
+                  isSelected ? "scale-102" : "opacity-80 hover:opacity-100"
                 }`}
+                title={`Apply ${look.name}`}
               >
-                {/* 16:9 Image Thumbnail */}
-                <div className="w-full aspect-video relative bg-[#090b10] overflow-hidden">
+                {/* 16:9 Thumbnail showing user clip with look applied */}
+                <div
+                  className={`w-22 h-13 rounded-lg overflow-hidden border relative bg-[#090a0f] transition ${
+                    isSelected
+                      ? "border-zinc-300 ring-2 ring-zinc-500/50 shadow-md"
+                      : "border-[#252733] group-hover:border-zinc-400"
+                  }`}
+                >
                   <img
-                    src={look.thumbnail}
+                    src={previewMediaUrl || look.fallbackThumbnail}
                     alt={look.name}
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    style={{ filter: look.previewFilterCss }}
+                    className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
                   />
                   {isSelected && (
-                    <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                    <div className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-white text-zinc-900 flex items-center justify-center shadow-xs">
                       <Check className="w-2.5 h-2.5 stroke-[3]" />
                     </div>
                   )}
                 </div>
 
-                {/* Name Label */}
-                <div className="p-1.5 bg-[#0e1018] flex items-center justify-between border-t border-[#161928]">
-                  <span className="text-[10px] font-medium text-slate-300 truncate leading-tight">
-                    {look.name}
-                  </span>
-                </div>
+                <span
+                  className={`text-[10px] mt-1.5 truncate max-w-[88px] text-center transition ${
+                    isSelected ? "text-white font-semibold" : "text-zinc-400 group-hover:text-zinc-200"
+                  }`}
+                >
+                  {look.name}
+                </span>
               </button>
             );
           })}
+
+          {/* + Import Card matching Screenshot 4 */}
+          <button
+            type="button"
+            onClick={() => importFileRef.current?.click()}
+            className="flex flex-col items-center shrink-0 cursor-pointer group transition opacity-80 hover:opacity-100"
+            title="Import .cube 3D LUT"
+          >
+            <div className="w-22 h-13 rounded-lg border border-[#252733] group-hover:border-zinc-400 bg-[#14151c] flex items-center justify-center text-zinc-400 group-hover:text-white transition">
+              <Plus className="w-5 h-5 stroke-[1.5]" />
+            </div>
+            <span className="text-[10px] mt-1.5 text-zinc-400 group-hover:text-white font-medium">
+              Import
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* 2. COLOR WHEELS */}
-      <ColorWheels
-        lift={lift}
-        gamma={gamma}
-        gain={gain}
-        onChangeLift={(val) => onChangeGrade({ lift: val })}
-        onChangeGamma={(val) => onChangeGrade({ gamma: val })}
-        onChangeGain={(val) => onChangeGrade({ gain: val })}
-        onCommit={onCommit}
-      />
-
-      {/* 3. SPLINE CURVES */}
-      <ColorCurves
-        curves={grade.curves}
-        onChangeCurve={(channel, points) => {
-          onChangeGrade({
-            curves: {
-              ...(grade.curves || {}),
-              [channel]: points,
-            },
-          });
-        }}
-        onCommit={onCommit}
-      />
-
-      {/* 4. BASICS SECTION (2-Column Sliders) */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
+      {/* 4. 3-WAY SUBMODE SWITCHER: [ Adjust ] [ Wheels ] [ Curves ] matching Screenshots 1, 2, 3 */}
+      <div className="p-1 bg-[#13141b] rounded-xl border border-[#21232e] flex items-center gap-1 shrink-0">
         <button
           type="button"
-          onClick={() => setBasicsOpen((prev) => !prev)}
-          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-200 hover:bg-[#131622] transition cursor-pointer"
+          onClick={() => setSubmode("adjust")}
+          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
+            submode === "adjust"
+              ? "bg-[#252836] text-white shadow-xs border border-white/10"
+              : "text-zinc-400 hover:text-white"
+          }`}
         >
-          <div className="flex items-center gap-1.5">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Basics</span>
-          </div>
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-              basicsOpen ? "" : "-rotate-90"
-            }`}
-          />
+          Adjust
         </button>
-
-        {basicsOpen && (
-          <div className="p-2.5 pt-1.5 border-t border-[#181b29] grid grid-cols-2 gap-x-3.5 gap-y-2">
-            {/* Left Column */}
-            <ColorSlider
-              label="Exposure"
-              value={grade.exposure ?? 0}
-              min={-5}
-              max={5}
-              step={0.05}
-              format={(v) => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2))}
-              onChange={(v) => onChangeGrade({ exposure: v })}
-              onChangeEnd={onCommit}
-            />
-
-            {/* Right Column: Temperature */}
-            <ColorSlider
-              label="Temperature"
-              value={grade.temperature ?? 0}
-              min={-100}
-              max={100}
-              step={1}
-              gradient="temperature"
-              onChange={(v) => onChangeGrade({ temperature: v })}
-              onChangeEnd={onCommit}
-            />
-
-            {/* Left Column: Contrast */}
-            <ColorSlider
-              label="Contrast"
-              value={grade.contrast ?? 0}
-              min={-100}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ contrast: v })}
-              onChangeEnd={onCommit}
-            />
-
-            {/* Right Column: Tint */}
-            <ColorSlider
-              label="Tint"
-              value={grade.tint ?? 0}
-              min={-100}
-              max={100}
-              step={1}
-              gradient="tint"
-              onChange={(v) => onChangeGrade({ tint: v })}
-              onChangeEnd={onCommit}
-            />
-
-            {/* Left Column: Highlights */}
-            <ColorSlider
-              label="Highlights"
-              value={grade.highlights ?? 0}
-              min={-100}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ highlights: v })}
-              onChangeEnd={onCommit}
-            />
-
-            {/* Right Column: Saturation */}
-            <ColorSlider
-              label="Saturation"
-              value={grade.saturation ?? 100}
-              min={-100}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ saturation: v })}
-              onChangeEnd={onCommit}
-            />
-
-            {/* Left Column: Shadows */}
-            <ColorSlider
-              label="Shadows"
-              value={grade.shadows ?? 0}
-              min={-100}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ shadows: v })}
-              onChangeEnd={onCommit}
-            />
-
-            {/* Right Column: Vibrance */}
-            <ColorSlider
-              label="Vibrance"
-              value={grade.vibrance ?? 0}
-              min={-100}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ vibrance: v })}
-              onChangeEnd={onCommit}
-            />
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => setSubmode("wheels")}
+          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
+            submode === "wheels"
+              ? "bg-[#252836] text-white shadow-xs border border-white/10"
+              : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          Wheels
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubmode("curves")}
+          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
+            submode === "curves"
+              ? "bg-[#252836] text-white shadow-xs border border-white/10"
+              : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          Curves
+        </button>
       </div>
 
-      {/* 5. COLLAPSIBLE ACCORDION: HSL */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
-        <button
-          type="button"
-          onClick={() => setHslOpen((p) => !p)}
-          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#131622] transition cursor-pointer"
-        >
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full border border-indigo-400 flex items-center justify-center">
-              <div className="w-1 h-1 rounded-full bg-indigo-400" />
-            </div>
-            <span>HSL</span>
-          </div>
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 transition-transform ${hslOpen ? "" : "-rotate-90"}`}
-          />
-        </button>
-
-        {hslOpen && (
-          <div className="p-2.5 border-t border-[#181b29] space-y-2 text-[11px] text-slate-400">
-            <div className="flex items-center justify-between">
-              <span>Hue Target</span>
-              <div className="flex items-center gap-1.5">
-                {["#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4", "#3b82f6", "#a855f7"].map(
-                  (dotHex, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      style={{ background: dotHex }}
-                      className="w-3.5 h-3.5 rounded-full border border-black/40 hover:scale-125 transition cursor-pointer shadow-xs"
-                      title={dotHex}
-                    />
-                  )
-                )}
-              </div>
+      {/* 5. SUBMODE 1: ADJUST (Tactile Split-Capsule Controls) matching Screenshot 1 */}
+      {submode === "adjust" && (
+        <div className="flex flex-col gap-4">
+          {/* Section: Light */}
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-semibold text-zinc-300">Light</span>
+            <div className="flex flex-col gap-1.5">
+              <ColorCapsule
+                label="Exposure"
+                value={grade.exposure ?? 0}
+                defaultValue={0}
+                min={-5}
+                max={5}
+                step={0.05}
+                decimals={2}
+                onChange={(val) => onChangeGrade({ exposure: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Brightness"
+                value={grade.brightness ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ brightness: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Contrast"
+                value={grade.contrast ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ contrast: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Highlights"
+                value={grade.highlights ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ highlights: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Shadows"
+                value={grade.shadows ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ shadows: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Gamma"
+                value={typeof grade.gamma === "number" ? grade.gamma : 1.0}
+                defaultValue={1.0}
+                min={0.2}
+                max={3.0}
+                step={0.05}
+                decimals={2}
+                onChange={(val) => onChangeGrade({ gamma: val })}
+                onCommit={onCommit}
+              />
             </div>
           </div>
-        )}
-      </div>
 
-      {/* 6. COLLAPSIBLE ACCORDION: Color Match */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
-        <button
-          type="button"
-          onClick={() => setColorMatchOpen((p) => !p)}
-          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#131622] transition cursor-pointer"
-        >
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-3 h-3 text-indigo-400" />
-            <span>Color Match</span>
+          {/* Section: Color */}
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-semibold text-zinc-300">Color</span>
+            <div className="flex flex-col gap-1.5">
+              <ColorCapsule
+                label="Temperature"
+                value={grade.temperature ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ temperature: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Tint"
+                value={grade.tint ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ tint: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Saturation"
+                value={grade.saturation ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ saturation: val })}
+                onCommit={onCommit}
+              />
+              <ColorCapsule
+                label="Vibrance"
+                value={grade.vibrance ?? 0}
+                defaultValue={0}
+                min={-100}
+                max={100}
+                step={1}
+                onChange={(val) => onChangeGrade({ vibrance: val })}
+                onCommit={onCommit}
+              />
+            </div>
           </div>
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-              colorMatchOpen ? "" : "-rotate-90"
-            }`}
+        </div>
+      )}
+
+      {/* 6. SUBMODE 2: WHEELS */}
+      {submode === "wheels" && (
+        <div className="space-y-3">
+          <ColorWheels
+            lift={lift}
+            gamma={gamma}
+            gain={gain}
+            onChangeLift={(val) => onChangeGrade({ lift: val })}
+            onChangeGamma={(val) => onChangeGrade({ gamma: val, gammaWheel: val })}
+            onChangeGain={(val) => onChangeGrade({ gain: val })}
+            onCommit={onCommit}
           />
-        </button>
+        </div>
+      )}
 
-        {colorMatchOpen && (
-          <div className="p-2.5 border-t border-[#181b29] space-y-2 text-[11px] text-slate-400">
-            <p className="text-[10px] text-slate-500">
-              Match this clip's lighting and tone with another clip on the timeline or an uploaded reference image.
-            </p>
-            <button
-              type="button"
-              className="w-full py-1.5 rounded-md bg-[#131624] hover:bg-[#1c2236] text-slate-300 hover:text-white border border-[#202538] text-[10px] font-medium transition cursor-pointer"
-            >
-              Match Selected Timeline Clip
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* 7. COLLAPSIBLE ACCORDION: Effects */}
-      <div className="flex flex-col rounded-lg bg-[#0e1018] border border-[#181b29] overflow-hidden shrink-0">
-        <button
-          type="button"
-          onClick={() => setEffectsOpen((p) => !p)}
-          className="flex items-center justify-between p-2 text-xs font-semibold text-slate-300 hover:text-white hover:bg-[#131622] transition cursor-pointer"
-        >
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-3 h-3 text-indigo-400" />
-            <span>Effects</span>
-          </div>
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-              effectsOpen ? "" : "-rotate-90"
-            }`}
+      {/* 7. SUBMODE 3: CURVES (By Tone & By Color) matching Screenshots 2 & 3 */}
+      {submode === "curves" && (
+        <div className="space-y-3">
+          <ColorCurves
+            curves={grade.curves}
+            onChangeCurve={(channel, points) => {
+              onChangeGrade({
+                curves: {
+                  ...(grade.curves || {}),
+                  [channel]: points,
+                },
+              });
+            }}
+            onCommit={onCommit}
           />
-        </button>
-
-        {effectsOpen && (
-          <div className="p-2.5 border-t border-[#181b29] space-y-2">
-            <ColorSlider
-              label="Vignette"
-              value={grade.vignette ?? 0}
-              min={0}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ vignette: v })}
-              onChangeEnd={onCommit}
-            />
-            <ColorSlider
-              label="Film Grain"
-              value={grade.filmGrain ?? 0}
-              min={0}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ filmGrain: v })}
-              onChangeEnd={onCommit}
-            />
-            <ColorSlider
-              label="Halation"
-              value={grade.halation ?? 0}
-              min={0}
-              max={100}
-              step={1}
-              onChange={(v) => onChangeGrade({ halation: v })}
-              onChangeEnd={onCommit}
-            />
-          </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

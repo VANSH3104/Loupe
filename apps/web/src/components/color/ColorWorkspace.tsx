@@ -264,6 +264,7 @@ export function ColorWorkspace({
           onChangeGrade={handleChangeGrade}
           onCommit={handleCommit}
           onNavigateToLuts={() => setActiveTab("luts")}
+          selectedClip={selectedClip}
         />
       )}
 

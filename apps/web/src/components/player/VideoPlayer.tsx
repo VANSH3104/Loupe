@@ -295,10 +295,11 @@ function computeGrading(inputCg?: any, id: string = "default") {
   bMult += highlightAdjust + whitesAdjust;
 
   // Gamma (midtones tint/shift)
-  if (cg.gamma && typeof cg.gamma === "object") {
-    const mx = cg.gamma.x || 0;
-    const my = cg.gamma.y || 0;
-    const luma = (cg.gamma.luma || 0) * 0.20;
+  const gammaObj = (cg.gamma && typeof cg.gamma === "object") ? cg.gamma : (cg.gammaWheel && typeof cg.gammaWheel === "object") ? cg.gammaWheel : null;
+  if (gammaObj) {
+    const mx = gammaObj.x || 0;
+    const my = gammaObj.y || 0;
+    const luma = (gammaObj.luma || 0) * 0.20;
     const rGamma = (mx * 0.20 + my * 0.10) + luma;
     const gGamma = (-mx * 0.10 + my * 0.20) + luma;
     const bGamma = (-mx * 0.10 - my * 0.20) + luma;
@@ -308,6 +309,11 @@ function computeGrading(inputCg?: any, id: string = "default") {
     rOffset += rGamma * 0.5;
     gOffset += gGamma * 0.5;
     bOffset += bGamma * 0.5;
+  } else if (typeof cg.gamma === "number" && cg.gamma > 0 && Math.abs(cg.gamma - 1.0) > 0.01) {
+    const gammaFactor = Math.pow(1 / cg.gamma, 0.7);
+    rMult *= gammaFactor;
+    gMult *= gammaFactor;
+    bMult *= gammaFactor;
   }
 
   // Temperature (Kelvin balance: warm orange vs cool blue)
@@ -331,7 +337,7 @@ function computeGrading(inputCg?: any, id: string = "default") {
     rMult *= Math.max(0.2, 1 - absTint * 0.15);
   }
 
-  const brightness = Math.max(0, 100 + exposure * 25);
+  const brightness = Math.max(0, 100 + exposure * 25 + (cg.brightness || 0));
   const filterId = `cg_filter_${id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   const hasMatrix =
@@ -394,8 +400,19 @@ export function VideoPlayer({
   const [showGrid, setShowGrid] = useState(false);
   const [showSafeAreas, setShowSafeAreas] = useState(false);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
+  const [isColorSplitCompare, setIsColorSplitCompare] = useState<boolean>(
+    () => typeof window !== "undefined" && Boolean((window as any).__COLOR_SPLIT_COMPARE__)
+  );
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
   const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const handleSplitChange = (e: any) => {
+      setIsColorSplitCompare(Boolean(e.detail));
+    };
+    window.addEventListener("color-split-compare-change", handleSplitChange);
+    return () => window.removeEventListener("color-split-compare-change", handleSplitChange);
+  }, []);
 
   // When hovering on timeline, effective preview time tracks cursor point by point; otherwise tracks playhead
   const effectiveTime = !isPlaying && skimmerTime !== null && skimmerTime !== undefined ? skimmerTime : currentTime;
@@ -1509,6 +1526,19 @@ export function VideoPlayer({
                           </defs>
                         </svg>
                       )}
+                      {/* Split Comparison Left (Original Un-graded) for Images */}
+                      {isColorSplitCompare && isSelected && (
+                        <img
+                          src={clip.url}
+                          alt={`${clip.name} (Original)`}
+                          style={{
+                            ...visualStyle,
+                            filter: undefined,
+                            clipPath: "polygon(0 0, 50% 0, 50% 100%, 0 100%)",
+                          }}
+                          className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
+                        />
+                      )}
                       <img
                         src={clip.url}
                         alt={clip.name}
@@ -1518,9 +1548,31 @@ export function VideoPlayer({
                           onSelectClip?.(clip.id);
                           startCanvasDrag(e, "move");
                         }}
-                        style={visualStyle}
+                        style={{
+                          ...visualStyle,
+                          clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : visualStyle.clipPath,
+                        }}
                         className="absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center transition-transform duration-75"
                       />
+                      {/* Split Comparison Center Divider */}
+                      {isColorSplitCompare && isSelected && (
+                        <div
+                          style={{
+                            transform: visualStyle.transform,
+                            zIndex: ((visualStyle.zIndex as number) || 10) + 1,
+                          }}
+                          className="absolute inset-0 pointer-events-none"
+                        >
+                          <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-white shadow-[0_0_8px_rgba(0,0,0,0.8)]">
+                            <span className="absolute top-3 -left-16 px-1.5 py-0.5 rounded bg-black/80 text-[8px] font-mono font-bold text-zinc-300 border border-white/20 select-none">
+                              ORIGINAL
+                            </span>
+                            <span className="absolute top-3 left-2 px-1.5 py-0.5 rounded bg-black/80 text-[8px] font-mono font-bold text-zinc-300 border border-white/20 select-none">
+                              GRADED
+                            </span>
+                          </div>
+                        </div>
+                      )}
                       {renderGizmo}
                     </div>
                   );
@@ -1555,6 +1607,25 @@ export function VideoPlayer({
                           </defs>
                         </svg>
                       )}
+                      {/* Split Comparison Left (Original Un-graded) for Video */}
+                      {isColorSplitCompare && isSelected && (
+                        <video
+                          src={clip.url}
+                          playsInline
+                          muted
+                          style={{
+                            ...visualStyle,
+                            filter: undefined,
+                            clipPath: "polygon(0 0, 50% 0, 50% 100%, 0 100%)",
+                          }}
+                          className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
+                          ref={(el) => {
+                            if (el && videoRef.current) {
+                              el.currentTime = videoRef.current.currentTime;
+                            }
+                          }}
+                        />
+                      )}
                       <video
                         ref={clip.id === topVideoClip?.id ? videoRef : undefined}
                         src={clip.url}
@@ -1571,9 +1642,31 @@ export function VideoPlayer({
                           onSelectClip?.(clip.id);
                           startCanvasDrag(e, "move");
                         }}
-                        style={visualStyle}
+                        style={{
+                          ...visualStyle,
+                          clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : visualStyle.clipPath,
+                        }}
                         className="absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center transition-transform duration-75"
                       />
+                      {/* Split Comparison Center Divider */}
+                      {isColorSplitCompare && isSelected && (
+                        <div
+                          style={{
+                            transform: visualStyle.transform,
+                            zIndex: ((visualStyle.zIndex as number) || 10) + 1,
+                          }}
+                          className="absolute inset-0 pointer-events-none"
+                        >
+                          <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-white shadow-[0_0_8px_rgba(0,0,0,0.8)]">
+                            <span className="absolute top-3 -left-16 px-1.5 py-0.5 rounded bg-black/80 text-[8px] font-mono font-bold text-zinc-300 border border-white/20 select-none">
+                              ORIGINAL
+                            </span>
+                            <span className="absolute top-3 left-2 px-1.5 py-0.5 rounded bg-black/80 text-[8px] font-mono font-bold text-zinc-300 border border-white/20 select-none">
+                              GRADED
+                            </span>
+                          </div>
+                        </div>
+                      )}
                       {renderGizmo}
                     </div>
                   );

@@ -1,5 +1,5 @@
 import React, { useState, useRef } from "react";
-import { RotateCcw } from "lucide-react";
+import { RotateCcw, Plus } from "lucide-react";
 import type { CurvePoint } from "@/types/editor";
 
 interface ColorCurvesProps {
@@ -9,8 +9,10 @@ interface ColorCurvesProps {
     g?: CurvePoint[];
     b?: CurvePoint[];
     saturation?: CurvePoint[];
+    hue?: CurvePoint[];
+    brightness?: CurvePoint[];
   };
-  onChangeCurve: (channel: "rgb" | "r" | "g" | "b" | "saturation", points: CurvePoint[]) => void;
+  onChangeCurve: (channel: "rgb" | "r" | "g" | "b" | "saturation" | "hue" | "brightness", points: CurvePoint[]) => void;
   onCommit: () => void;
 }
 
@@ -21,8 +23,9 @@ const DEFAULT_CURVE_POINTS: CurvePoint[] = [
 
 export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProps) {
   const [curveMode, setCurveMode] = useState<"tone" | "color">("tone");
-  const [activeChannel, setActiveChannel] = useState<"rgb" | "r" | "g" | "b" | "saturation">("rgb");
+  const [activeChannel, setActiveChannel] = useState<"rgb" | "r" | "g" | "b" | "saturation" | "hue" | "brightness">("rgb");
   const [activePointIndex, setActivePointIndex] = useState<number | null>(null);
+  const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const points =
@@ -58,7 +61,7 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
     return path;
   };
 
-  const canvasWidth = 260;
+  const canvasWidth = 280;
   const canvasHeight = 220;
   const pathData = generatePathData(canvasWidth, canvasHeight);
 
@@ -69,21 +72,24 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (activePointIndex === null || !svgRef.current) return;
+    if (!svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
     const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const ny = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / rect.height));
 
-    const updated = [...sortedPoints];
-    if (activePointIndex === 0) {
-      updated[0] = { x: 0, y: Number(ny.toFixed(3)) };
-    } else if (activePointIndex === sortedPoints.length - 1) {
-      updated[sortedPoints.length - 1] = { x: 1, y: Number(ny.toFixed(3)) };
+    if (activePointIndex !== null) {
+      const updated = [...sortedPoints];
+      if (activePointIndex === 0) {
+        updated[0] = { x: 0, y: Number(ny.toFixed(3)) };
+      } else if (activePointIndex === sortedPoints.length - 1) {
+        updated[sortedPoints.length - 1] = { x: 1, y: Number(ny.toFixed(3)) };
+      } else {
+        updated[activePointIndex] = { x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) };
+      }
+      onChangeCurve(activeChannel, updated);
     } else {
-      updated[activePointIndex] = { x: Number(nx.toFixed(3)), y: Number(ny.toFixed(3)) };
+      setHoverPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
     }
-
-    onChangeCurve(activeChannel, updated);
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
@@ -120,6 +126,10 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
         return "#3b82f6";
       case "saturation":
         return "#f59e0b";
+      case "hue":
+        return "#a855f7";
+      case "brightness":
+        return "#38bdf8";
       default:
         return "#ffffff";
     }
@@ -128,9 +138,9 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
   const strokeColor = getChannelColor();
 
   return (
-    <div className="flex flex-col gap-3 select-none">
-      {/* Sub-Pills: [ By tone ] [ By color ] matching Image 9 */}
-      <div className="p-1 bg-[#141620] rounded-xl border border-[#232635] flex items-center gap-1">
+    <div className="flex flex-col gap-2.5 select-none">
+      {/* 1. Sub-Pills: [ By tone ] [ By color ] matching Screenshots 2 & 3 */}
+      <div className="p-1 bg-[#13141b] rounded-xl border border-[#21232e] flex items-center gap-1">
         <button
           type="button"
           onClick={() => {
@@ -140,7 +150,7 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
           className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
             curveMode === "tone"
               ? "bg-[#252836] text-white shadow-xs border border-white/10"
-              : "text-slate-400 hover:text-white"
+              : "text-zinc-400 hover:text-white"
           }`}
         >
           By tone
@@ -149,104 +159,137 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
           type="button"
           onClick={() => {
             setCurveMode("color");
-            setActiveChannel("r");
+            setActiveChannel("saturation");
           }}
           className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
             curveMode === "color"
               ? "bg-[#252836] text-white shadow-xs border border-white/10"
-              : "text-slate-400 hover:text-white"
+              : "text-zinc-400 hover:text-white"
           }`}
         >
           By color
         </button>
       </div>
 
-      {/* Channels Row matching Image 9 */}
-      <div className="flex items-center justify-between px-1 text-xs">
-        <div className="flex items-center gap-2">
-          {/* All (White) */}
-          <button
-            type="button"
-            onClick={() => setActiveChannel("rgb")}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-              activeChannel === "rgb"
-                ? "bg-[#252836] text-white shadow-xs border border-white/10"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            All
-          </button>
+      {/* 2. Channel Chips */}
+      {curveMode === "tone" ? (
+        <div className="flex items-center justify-between px-0.5 text-xs">
+          <div className="flex items-center gap-1.5">
+            {/* All (Master RGB) */}
+            <button
+              type="button"
+              onClick={() => setActiveChannel("rgb")}
+              className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                activeChannel === "rgb"
+                  ? "bg-[#252836] text-white shadow-xs border border-white/20"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              All
+            </button>
 
-          {/* R */}
-          <button
-            type="button"
-            onClick={() => setActiveChannel("r")}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md transition cursor-pointer ${
-              activeChannel === "r"
-                ? "bg-[#252836] text-red-400 shadow-xs border border-red-500/30"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-red-500" />
-            <span className="font-semibold text-xs">R</span>
-          </button>
+            {/* Red Channel */}
+            <button
+              type="button"
+              onClick={() => setActiveChannel("r")}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition cursor-pointer ${
+                activeChannel === "r"
+                  ? "bg-[#252836] text-red-400 shadow-xs border border-red-500/30"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+              <span className="font-semibold text-xs">R</span>
+            </button>
 
-          {/* G */}
-          <button
-            type="button"
-            onClick={() => setActiveChannel("g")}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md transition cursor-pointer ${
-              activeChannel === "g"
-                ? "bg-[#252836] text-green-400 shadow-xs border border-green-500/30"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-green-500" />
-            <span className="font-semibold text-xs">G</span>
-          </button>
+            {/* Green Channel */}
+            <button
+              type="button"
+              onClick={() => setActiveChannel("g")}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition cursor-pointer ${
+                activeChannel === "g"
+                  ? "bg-[#252836] text-green-400 shadow-xs border border-green-500/30"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
+              <span className="font-semibold text-xs">G</span>
+            </button>
 
-          {/* B */}
-          <button
-            type="button"
-            onClick={() => setActiveChannel("b")}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md transition cursor-pointer ${
-              activeChannel === "b"
-                ? "bg-[#252836] text-blue-400 shadow-xs border border-blue-500/30"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-blue-500" />
-            <span className="font-semibold text-xs">B</span>
-          </button>
+            {/* Blue Channel */}
+            <button
+              type="button"
+              onClick={() => setActiveChannel("b")}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition cursor-pointer ${
+                activeChannel === "b"
+                  ? "bg-[#252836] text-blue-400 shadow-xs border border-blue-500/30"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+              <span className="font-semibold text-xs">B</span>
+            </button>
 
-          <span className="text-slate-600 font-mono">|</span>
+            <span className="text-zinc-600 font-mono">|</span>
 
-          {/* Saturation */}
+            {/* Saturation */}
+            <button
+              type="button"
+              onClick={() => setActiveChannel("saturation")}
+              className={`px-2 py-0.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                activeChannel === "saturation"
+                  ? "bg-[#252836] text-amber-300 shadow-xs border border-amber-500/30"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              Saturation
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* By color chips matching Screenshot 3: [ Saturation ] [ Hue ] [ Brightness ] */
+        <div className="flex items-center gap-1.5 px-0.5 text-xs">
           <button
             type="button"
             onClick={() => setActiveChannel("saturation")}
-            className={`px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
+            className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition cursor-pointer ${
               activeChannel === "saturation"
-                ? "bg-[#252836] text-amber-300 shadow-xs border border-amber-500/30"
-                : "text-slate-400 hover:text-white"
+                ? "bg-[#252836] text-white shadow-xs border border-white/20"
+                : "text-zinc-400 hover:text-white"
             }`}
           >
             Saturation
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveChannel("hue")}
+            className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+              activeChannel === "hue"
+                ? "bg-[#252836] text-white shadow-xs border border-white/20"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            Hue
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveChannel("brightness")}
+            className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+              activeChannel === "brightness"
+                ? "bg-[#252836] text-white shadow-xs border border-white/20"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            Brightness
+          </button>
         </div>
+      )}
 
-        <button
-          type="button"
-          onClick={handleResetCurve}
-          className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-          title="Reset Active Curve"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* SVG Interactive Spline Canvas matching Image 9 */}
-      <div className="relative w-full h-56 bg-[#111217] rounded-xl border border-[#232532] overflow-hidden select-none">
+      {/* 3. SVG Interactive Spline Canvas */}
+      <div
+        className="relative w-full h-56 bg-[#0f1015] rounded-xl border border-[#222430] overflow-hidden select-none"
+        onMouseLeave={() => setHoverPos(null)}
+      >
         <svg
           ref={svgRef}
           viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
@@ -257,104 +300,153 @@ export function ColorCurves({ curves, onChangeCurve, onCommit }: ColorCurvesProp
           className="w-full h-full cursor-crosshair"
         >
           <defs>
-            <linearGradient id="waveformGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.12" />
-              <stop offset="50%" stopColor="#ffffff" stopOpacity="0.05" />
+            <linearGradient id="curveWaveformGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.10" />
+              <stop offset="60%" stopColor="#ffffff" stopOpacity="0.04" />
               <stop offset="100%" stopColor="#ffffff" stopOpacity="0.01" />
             </linearGradient>
           </defs>
 
-          {/* 4x4 Grid Lines matching Image 9 */}
-          <line x1="65" y1="0" x2="65" y2={canvasHeight} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-          <line x1="130" y1="0" x2="130" y2={canvasHeight} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-          <line x1="195" y1="0" x2="195" y2={canvasHeight} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+          {/* 4x4 Grid Lines matching Screenshot 2 */}
+          <line x1={canvasWidth * 0.25} y1="0" x2={canvasWidth * 0.25} y2={canvasHeight} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+          <line x1={canvasWidth * 0.50} y1="0" x2={canvasWidth * 0.50} y2={canvasHeight} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+          <line x1={canvasWidth * 0.75} y1="0" x2={canvasWidth * 0.75} y2={canvasHeight} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
 
-          <line x1="0" y1="55" x2={canvasWidth} y2="55" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-          <line x1="0" y1="110" x2={canvasWidth} y2="110" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-          <line x1="0" y1="165" x2={canvasWidth} y2="165" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+          <line x1="0" y1={canvasHeight * 0.25} x2={canvasWidth} y2={canvasHeight * 0.25} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+          <line x1="0" y1={canvasHeight * 0.50} x2={canvasWidth} y2={canvasHeight * 0.50} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+          <line x1="0" y1={canvasHeight * 0.75} x2={canvasWidth} y2={canvasHeight * 0.75} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
 
-          {/* Realistic Luminance Waveform / Histogram Hills matching Image 9 */}
+          {/* Reference Diagonal Dashed Line y = x matching Screenshot 2 */}
+          <line
+            x1="0"
+            y1={canvasHeight}
+            x2={canvasWidth}
+            y2="0"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth="1.2"
+            strokeDasharray="4 4"
+          />
+
+          {/* Realistic Background Histogram Silhouette */}
           <path
             d={`
               M 0 ${canvasHeight}
-              L 0 170
-              L 10 150
-              L 16 180
-              L 22 145
-              L 28 175
-              L 34 140
-              L 40 160
-              L 46 170
-              L 52 140
-              L 58 175
-              L 64 165
-              L 70 180
-              L 76 150
-              L 82 170
-              L 88 190
-              L 96 175
-              L 104 200
-              L 112 185
-              L 120 205
-              L 130 195
-              L 140 210
-              L 155 205
-              L 170 215
-              L 185 210
-              L 200 218
-              L 220 215
-              L 240 218
-              L 260 220
-              L 260 ${canvasHeight}
+              L 0 175
+              L 12 155
+              L 18 185
+              L 25 140
+              L 32 178
+              L 42 135
+              L 50 162
+              L 60 175
+              L 70 138
+              L 80 180
+              L 95 160
+              L 110 182
+              L 130 145
+              L 145 172
+              L 165 192
+              L 185 170
+              L 205 205
+              L 225 180
+              L 245 208
+              L 265 195
+              L ${canvasWidth} 210
+              L ${canvasWidth} ${canvasHeight}
               Z
             `}
-            fill="url(#waveformGrad)"
+            fill="url(#curveWaveformGrad)"
           />
 
-          {/* Spline Curve Line */}
+          {/* Smooth Spline Curve Line */}
           <path
             d={pathData}
             fill="none"
             stroke={strokeColor}
-            strokeWidth="2.2"
+            strokeWidth="2.4"
             strokeLinecap="round"
           />
 
-          {/* Control Knots */}
-          {sortedPoints.map((p, idx) => {
-            const cx = p.x * canvasWidth;
-            const cy = (1 - p.y) * canvasHeight;
-            const isPointActive = activePointIndex === idx;
+          {/* Hollow Circle Control Points matching Screenshot 2 */}
+          {sortedPoints.map((pt, idx) => {
+            const px = pt.x * canvasWidth;
+            const py = (1 - pt.y) * canvasHeight;
+            const isActive = activePointIndex === idx;
 
             return (
               <g key={idx}>
-                {/* Outer halo */}
+                {/* Invisible hit target for smooth dragging */}
                 <circle
-                  cx={cx}
-                  cy={cy}
-                  r={isPointActive ? 7 : 5.5}
-                  fill="#111217"
-                  stroke={strokeColor}
-                  strokeWidth="2.2"
+                  cx={px}
+                  cy={py}
+                  r="12"
+                  fill="transparent"
+                  className="cursor-pointer"
                   onPointerDown={(e) => handlePointerDownPoint(idx, e)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (idx > 0 && idx < sortedPoints.length - 1) {
-                      const filtered = sortedPoints.filter((_, i) => i !== idx);
-                      onChangeCurve(activeChannel, filtered);
-                      onCommit();
-                    }
-                  }}
-                  className="cursor-pointer transition-transform hover:scale-125"
                 />
-                {/* Inner center dot for endpoints */}
-                {(idx === 0 || idx === sortedPoints.length - 1) && (
-                  <circle cx={cx} cy={cy} r="1.5" fill="#111217" pointerEvents="none" />
-                )}
+                {/* Visible hollow circle handle */}
+                <circle
+                  cx={px}
+                  cy={py}
+                  r="5"
+                  fill="#111217"
+                  stroke={isActive ? "#60a5fa" : "#ffffff"}
+                  strokeWidth="2.5"
+                  className="transition-transform hover:scale-125"
+                  style={{ pointerEvents: "none" }}
+                />
               </g>
             );
           })}
         </svg>
+
+        {/* Hover "Click to add" Indicator matching Screenshot 3 */}
+        {hoverPos && activePointIndex === null && (
+          <div
+            className="absolute pointer-events-none px-2 py-0.5 rounded bg-zinc-900/90 border border-zinc-700 text-[10px] text-zinc-200 font-mono shadow-md"
+            style={{
+              left: Math.min(canvasWidth - 90, hoverPos.x + 8),
+              top: Math.max(10, hoverPos.y - 25),
+            }}
+          >
+            Click to add
+          </div>
+        )}
+      </div>
+
+      {/* 4. Bottom Spectrum Bar & Actions matching Screenshots 2 & 3 */}
+      <div className="flex items-center gap-2 px-0.5">
+        {/* Spectrum Bar */}
+        <div className="flex-1 h-2 rounded-full overflow-hidden border border-zinc-700/50 relative">
+          {curveMode === "color" ? (
+            <div className="w-full h-full bg-gradient-to-r from-red-500 via-yellow-400 via-green-500 via-cyan-400 via-blue-500 via-magenta-500 to-red-500" />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-r from-black via-zinc-500 to-white" />
+          )}
+        </div>
+
+        {/* Quick Add and Reset Buttons */}
+        <button
+          type="button"
+          onClick={() => {
+            const newPoints = [...sortedPoints, { x: 0.5, y: 0.5 }];
+            onChangeCurve(activeChannel, newPoints);
+            onCommit();
+          }}
+          className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
+          title="Add Center Point"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleResetCurve}
+          className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition cursor-pointer"
+          title="Reset Curve"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+        </button>
       </div>
     </div>
   );
