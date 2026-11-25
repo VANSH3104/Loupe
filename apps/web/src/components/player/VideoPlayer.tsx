@@ -16,6 +16,10 @@ import {
   AlertTriangle,
   Link2,
   FolderSearch,
+  Check,
+  X,
+  Crop,
+  ChevronDown,
 } from "lucide-react";
 import type { AspectRatio, TimelineClip } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
@@ -44,6 +48,8 @@ interface VideoPlayerProps {
   onRelinkMedia?: (file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
   colorGrade?: any;
+  skimmerTime?: number | null;
+  onSelectClip?: (id: string | null) => void;
 }
 
 function hexToRgb(hex: string) {
@@ -102,6 +108,45 @@ function evaluateCurve(
   }
 
   return values.join(" ");
+}
+
+function mergeColorGrades(baseCg?: any, adjCg?: any) {
+  if (!adjCg || adjCg.enabled === false) return baseCg;
+  if (!baseCg || baseCg.enabled === false) return adjCg;
+
+  return {
+    ...baseCg,
+    presetName: adjCg.presetName || baseCg.presetName,
+    exposure: (baseCg.exposure || 0) + (adjCg.exposure || 0),
+    brightness: (baseCg.brightness || 0) + (adjCg.brightness || 0),
+    contrast: (baseCg.contrast || 0) + (adjCg.contrast || 0),
+    highlights: (baseCg.highlights || 0) + (adjCg.highlights || 0),
+    shadows: (baseCg.shadows || 0) + (adjCg.shadows || 0),
+    temperature: (baseCg.temperature || 0) + (adjCg.temperature || 0),
+    tint: (baseCg.tint || 0) + (adjCg.tint || 0),
+    saturation: (baseCg.saturation || 0) + (adjCg.saturation || 0),
+    vibrance: (baseCg.vibrance || 0) + (adjCg.vibrance || 0),
+    gamma: (baseCg.gamma || 1.0) * (adjCg.gamma || 1.0),
+    lift: {
+      x: (baseCg.lift?.x || 0) + (adjCg.lift?.x || 0),
+      y: (baseCg.lift?.y || 0) + (adjCg.lift?.y || 0),
+      luma: (baseCg.lift?.luma || 0) + (adjCg.lift?.luma || 0),
+    },
+    gammaWheel: {
+      x: (baseCg.gammaWheel?.x || 0) + (adjCg.gammaWheel?.x || 0),
+      y: (baseCg.gammaWheel?.y || 0) + (adjCg.gammaWheel?.y || 0),
+      luma: (baseCg.gammaWheel?.luma || 0) + (adjCg.gammaWheel?.luma || 0),
+    },
+    gain: {
+      x: (baseCg.gain?.x || 0) + (adjCg.gain?.x || 0),
+      y: (baseCg.gain?.y || 0) + (adjCg.gain?.y || 0),
+      luma: (baseCg.gain?.luma || 0) + (adjCg.gain?.luma || 0),
+    },
+    curves: adjCg.curves || baseCg.curves,
+    lutName: adjCg.lutName && adjCg.lutName !== "None" ? adjCg.lutName : baseCg.lutName,
+    lutIntensity: adjCg.lutIntensity ?? baseCg.lutIntensity,
+    enabled: true,
+  };
 }
 
 function computeGrading(inputCg?: any, id: string = "default") {
@@ -338,6 +383,8 @@ export function VideoPlayer({
   onRelinkMedia,
   onRelinkFolder,
   colorGrade,
+  skimmerTime,
+  onSelectClip,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -347,17 +394,47 @@ export function VideoPlayer({
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
   const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Multitrack Compositor: Find visual clips active at currentTime (ordered base v1 to top overlays)
+  // When hovering on timeline, effective preview time tracks cursor point by point; otherwise tracks playhead
+  const effectiveTime = !isPlaying && skimmerTime !== null && skimmerTime !== undefined ? skimmerTime : currentTime;
+
+  // Multitrack Compositor: Find visual clips active at effectiveTime (ordered base v1 to top overlays)
   const activeVisualClips = useMemo(() => {
     if (!clips || clips.length === 0) return [];
     return clips
-      .filter((c) => c.trackId !== "ai1" && c.type !== "audio" && currentTime >= (c.start - 0.005) && currentTime < (c.start + c.duration))
+      .filter(
+        (c) =>
+          c.trackId !== "ai1" &&
+          c.type !== "audio" &&
+          c.type !== "adjustment" &&
+          effectiveTime >= c.start - 0.005 &&
+          effectiveTime < c.start + c.duration
+      )
       .sort((a, b) => {
         const aTrack = parseInt(a.trackId?.replace(/\D/g, "") || "1", 10);
         const bTrack = parseInt(b.trackId?.replace(/\D/g, "") || "1", 10);
         return aTrack - bTrack;
       });
-  }, [clips, currentTime]);
+  }, [clips, effectiveTime]);
+
+  // Active Adjustment / Color Grade Layer at effectiveTime (if any)
+  const activeAdjustmentClip = useMemo(() => {
+    return clips.find(
+      (c) =>
+        (c.type === "adjustment" || c.name.toLowerCase().includes("color grade")) &&
+        effectiveTime >= c.start - 0.005 &&
+        effectiveTime < c.start + c.duration
+    );
+  }, [clips, effectiveTime]);
+
+  // Active Stage Compositor Node (if playhead intersects a stage layout block)
+  const activeStageClip = useMemo(() => {
+    return clips.find(
+      (c) =>
+        (c.type === "stage" || (c.stageSlots && c.stageSlots.length > 0)) &&
+        effectiveTime >= c.start - 0.005 &&
+        effectiveTime < c.start + c.duration
+    );
+  }, [clips, effectiveTime]);
 
   // Timecode (MM:SS.FF at 24fps)
   const formatTimecode = useCallback((sec: number) => {
@@ -436,6 +513,186 @@ export function VideoPlayer({
   // Interactive on-canvas Bounding Box transform dragging (Move, Scale, ScaleX, ScaleY, Rotate)
   const canvasStageRef = useRef<HTMLDivElement | null>(null);
 
+  // Interactive On-Canvas Crop State matching user reference
+  const [isCropping, setIsCropping] = useState(false);
+  const [cropPreset, setCropPreset] = useState("Free");
+  const [isCropRatioOpen, setIsCropRatioOpen] = useState(false);
+  const cropRatioMenuRef = useRef<HTMLDivElement | null>(null);
+  const [draftCrop, setDraftCrop] = useState<{ top: number; bottom: number; left: number; right: number }>({
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+  });
+
+  const [cropDrag, setCropDrag] = useState<{
+    handle: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "top" | "bottom" | "left" | "right";
+    startX: number;
+    startY: number;
+    initialCrop: { top: number; bottom: number; left: number; right: number };
+    boxWidth: number;
+    boxHeight: number;
+  } | null>(null);
+
+  const handleStartCrop = useCallback(
+    (clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      const targetClip = clips.find((c) => c.id === targetId);
+      if (!targetClip || targetClip.type === "audio") return;
+
+      const curCrop = transform?.crop || targetClip.transform?.crop || {
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
+        aspectRatioPreset: "none",
+      };
+      setDraftCrop({
+        top: curCrop.top || 0,
+        bottom: curCrop.bottom || 0,
+        left: curCrop.left || 0,
+        right: curCrop.right || 0,
+      });
+      const p = curCrop.aspectRatioPreset;
+      setCropPreset(p && p !== "none" ? p.toUpperCase() : "Free");
+      setIsCropping(true);
+    },
+    [clips, selectedClipId, transform]
+  );
+
+  const handleApplyCrop = useCallback(() => {
+    onUpdateTransform?.({
+      crop: {
+        top: Math.round(draftCrop.top),
+        bottom: Math.round(draftCrop.bottom),
+        left: Math.round(draftCrop.left),
+        right: Math.round(draftCrop.right),
+        aspectRatioPreset: cropPreset.toLowerCase() as any,
+      },
+    });
+    setIsCropping(false);
+  }, [draftCrop, cropPreset, onUpdateTransform]);
+
+  const handleCancelCrop = useCallback(() => {
+    setIsCropping(false);
+  }, []);
+
+  const handleApplyRatioPreset = useCallback((preset: string) => {
+    setCropPreset(preset);
+    setIsCropRatioOpen(false);
+
+    if (preset === "Free") {
+      return;
+    }
+    if (preset === "Original" || preset === "16:9") {
+      setDraftCrop({ top: 0, bottom: 0, left: 0, right: 0 });
+    } else if (preset === "4:3") {
+      setDraftCrop({ top: 0, bottom: 0, left: 12.5, right: 12.5 });
+    } else if (preset === "1:1") {
+      setDraftCrop({ top: 0, bottom: 0, left: 21.875, right: 21.875 });
+    } else if (preset === "9:16") {
+      setDraftCrop({ top: 0, bottom: 0, left: 34.375, right: 34.375 });
+    } else if (preset === "21:9") {
+      setDraftCrop({ top: 12, bottom: 12, left: 0, right: 0 });
+    }
+  }, []);
+
+  const startCropHandleDrag = (
+    e: React.PointerEvent,
+    handle: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "top" | "bottom" | "left" | "right"
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+
+    const rect = canvasStageRef.current?.getBoundingClientRect() || {
+      width: 800,
+      height: 450,
+    };
+
+    setCropDrag({
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      initialCrop: { ...draftCrop },
+      boxWidth: rect.width || 800,
+      boxHeight: rect.height || 450,
+    });
+  };
+
+  useEffect(() => {
+    if (!cropDrag) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const deltaXPercent = ((e.clientX - cropDrag.startX) / cropDrag.boxWidth) * 100;
+      const deltaYPercent = ((e.clientY - cropDrag.startY) / cropDrag.boxHeight) * 100;
+
+      setDraftCrop(() => {
+        let { top, bottom, left, right } = cropDrag.initialCrop;
+
+        if (cropDrag.handle.includes("top")) {
+          top = Math.max(0, Math.min(100 - cropDrag.initialCrop.bottom - 5, cropDrag.initialCrop.top + deltaYPercent));
+        }
+        if (cropDrag.handle.includes("bottom")) {
+          bottom = Math.max(0, Math.min(100 - cropDrag.initialCrop.top - 5, cropDrag.initialCrop.bottom - deltaYPercent));
+        }
+        if (cropDrag.handle.includes("left")) {
+          left = Math.max(0, Math.min(100 - cropDrag.initialCrop.right - 5, cropDrag.initialCrop.left + deltaXPercent));
+        }
+        if (cropDrag.handle.includes("right")) {
+          right = Math.max(0, Math.min(100 - cropDrag.initialCrop.left - 5, cropDrag.initialCrop.right - deltaXPercent));
+        }
+
+        return {
+          top: Number(top.toFixed(2)),
+          bottom: Number(bottom.toFixed(2)),
+          left: Number(left.toFixed(2)),
+          right: Number(right.toFixed(2)),
+        };
+      });
+    };
+
+    const handlePointerUp = () => {
+      setCropDrag(null);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, [cropDrag]);
+
+  // Global exposure & keyboard handlers for crop
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      (window as any).__START_CANVAS_CROP__ = handleStartCrop;
+      (window as any).__APPLY_CANVAS_CROP__ = handleApplyCrop;
+      (window as any).__CANCEL_CANVAS_CROP__ = handleCancelCrop;
+    }
+    return () => {
+      if (typeof window !== "undefined") {
+        delete (window as any).__START_CANVAS_CROP__;
+        delete (window as any).__APPLY_CANVAS_CROP__;
+        delete (window as any).__CANCEL_CANVAS_CROP__;
+      }
+    };
+  }, [handleStartCrop, handleApplyCrop, handleCancelCrop]);
+
+  useEffect(() => {
+    if (!isCropping) return;
+    const handleCropKeys = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleCancelCrop();
+      } else if (e.key === "Enter") {
+        handleApplyCrop();
+      }
+    };
+    window.addEventListener("keydown", handleCropKeys);
+    return () => window.removeEventListener("keydown", handleCropKeys);
+  }, [isCropping, handleApplyCrop, handleCancelCrop]);
+
   const [activeDrag, setActiveDrag] = useState<{
     type: "move" | "scale" | "scaleX" | "scaleY" | "rotate";
     startX: number;
@@ -507,14 +764,13 @@ export function VideoPlayer({
       if (activeDrag.type === "move") {
         const dx = e.clientX - activeDrag.startX;
         const dy = e.clientY - activeDrag.startY;
-        // 1:1 cursor-tracking: screen pixels converted directly into container percentage
-        const deltaPercentX = (dx / (activeDrag.containerWidth || 1)) * 100;
-        const deltaPercentY = (dy / (activeDrag.containerHeight || 1)) * 100;
-        const newPosX = Math.round(activeDrag.initialPosX + deltaPercentX);
-        const newPosY = Math.round(activeDrag.initialPosY + deltaPercentY);
+        // Direct 1:1 pixel cursor-tracking on canvas
+        const newPosX = Math.round(activeDrag.initialPosX + dx);
+        const newPosY = Math.round(activeDrag.initialPosY + dy);
         onUpdateTransform?.({
           positionX: newPosX,
           positionY: newPosY,
+          position: { x: newPosX, y: newPosY },
         });
       } else if (activeDrag.type === "scale") {
         // Proportional Uniform scale (from corner handles, maintaining aspect ratio)
@@ -624,7 +880,9 @@ export function VideoPlayer({
 
         {/* Center: Clean Timecode */}
         <div className="text-xs font-mono font-medium text-slate-300 tracking-wider">
-          <span className="text-[#f0b75e]">{formatTimecode(currentTime)}</span>
+          <span className={skimmerTime !== null && skimmerTime !== undefined ? "text-sky-400 font-bold" : "text-[#f0b75e]"}>
+            {formatTimecode(effectiveTime)}
+          </span>
           <span className="text-slate-600 mx-1">/</span>
           <span className="text-slate-500 text-[10px]">{formatTimecode(totalDuration)}</span>
         </div>
@@ -648,8 +906,7 @@ export function VideoPlayer({
       <div className="flex-1 w-full flex items-center justify-center min-h-0 relative z-10 py-1">
         <div
           ref={canvasStageRef}
-          onClick={() => setIsPlaying((prev) => !prev)}
-          className={`relative bg-black overflow-hidden flex items-center justify-center transition-all duration-150 cursor-pointer ${getAspectClass()} ${
+          className={`relative bg-black overflow-hidden flex items-center justify-center transition-all duration-150 select-none ${getAspectClass()} ${
             isFullscreen ? "w-full h-full max-w-none max-h-none rounded-none border-0 shadow-none" : "rounded-md border border-[#161822]"
           }`}
         >
@@ -680,8 +937,205 @@ export function VideoPlayer({
             className="hidden"
           />
 
-          {/* MULTITRACK COMPOSITOR: Render active clips intersecting playhead */}
-          {activeVisualClips.length > 0 ? (
+          {/* STAGE COMPOSITOR: Render multi-slot canvas when stage node is active */}
+          {activeStageClip && activeStageClip.stageSlots && activeStageClip.stageSlots.length > 0 ? (
+            <div className="absolute inset-0 z-20 p-0 flex items-center justify-center">
+              <div className="relative w-full h-full">
+                {activeStageClip.stageSlots.map((slot, slotIdx) => {
+                  const trackClip = slot.trackId
+                    ? clips.find(
+                        (c) =>
+                          c.trackId === slot.trackId &&
+                          c.type !== "stage" &&
+                          effectiveTime >= c.start - 0.005 &&
+                          effectiveTime < c.start + c.duration
+                      )
+                    : null;
+
+                  const isSelected = Boolean(selectedClipId && trackClip && selectedClipId === trackClip.id);
+                  // Source of truth: active timeline clip if track is assigned, else fallback static media
+                  const mediaUrl = slot.trackId ? (trackClip ? trackClip.url : null) : (slot.mediaUrl || null);
+                  const isImg =
+                    trackClip?.type === "image" ||
+                    Boolean(
+                      mediaUrl &&
+                        (mediaUrl.endsWith(".jpg") ||
+                          mediaUrl.endsWith(".png") ||
+                          mediaUrl.endsWith(".jpeg") ||
+                          mediaUrl.endsWith(".webp") ||
+                          mediaUrl.includes("data:image"))
+                    );
+
+                  const clipT = (trackClip?.transform || defaultClipTransform()) as any;
+                  const posX = isSelected && transform ? transform.positionX : (clipT.positionX ?? (typeof clipT.position === "object" ? clipT.position?.x : 0) ?? 0);
+                  const posY = isSelected && transform ? transform.positionY : (clipT.positionY ?? (typeof clipT.position === "object" ? clipT.position?.y : 0) ?? 0);
+                  const curScaleX = isSelected && transform ? (transform.scaleX ?? transform.scale ?? 1.0) : (clipT.scaleX ?? (typeof clipT.scale === "object" ? clipT.scale?.x : clipT.scale) ?? 1.0);
+                  const curScaleY = isSelected && transform ? (transform.scaleY ?? transform.scale ?? 1.0) : (clipT.scaleY ?? (typeof clipT.scale === "object" ? clipT.scale?.y : clipT.scale) ?? 1.0);
+                  const effMirrorH = isSelected && transform?.mirror ? transform.mirror.horizontal : Boolean(clipT.mirror?.horizontal);
+                  const effMirrorV = isSelected && transform?.mirror ? transform.mirror.vertical : Boolean(clipT.mirror?.vertical);
+                  const effScaleX = curScaleX * (effMirrorH ? -1 : 1);
+                  const effScaleY = curScaleY * (effMirrorV ? -1 : 1);
+                  const rot = isSelected && transform ? transform.rotation : (clipT.rotation ?? 0);
+
+                  const baseGrade = trackClip?.colorGrade || colorGrade;
+                  const effectiveGrade = activeAdjustmentClip?.colorGrade
+                    ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
+                    : baseGrade;
+                  const slotGrading = computeGrading(effectiveGrade, slot.slotId);
+                  const itemStyle: React.CSSProperties = {
+                    transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${rot}deg)`,
+                    objectFit: slot.cropMode === "cover" ? "cover" : "contain",
+                    filter: slotGrading.filterCss,
+                  };
+
+                  const isInspectingStage = selectedClipId === activeStageClip.id;
+
+                  return (
+                    <div
+                      key={slot.slotId}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        if (trackClip) {
+                          onSelectClip?.(trackClip.id);
+                        } else {
+                          onSelectClip?.(activeStageClip.id);
+                        }
+                      }}
+                      style={{
+                        left: `${slot.rect.x}%`,
+                        top: `${slot.rect.y}%`,
+                        width: `${slot.rect.width}%`,
+                        height: `${slot.rect.height}%`,
+                        zIndex: isSelected ? 40 : 10 + slotIdx * 5,
+                      }}
+                      className={`absolute p-0 overflow-hidden cursor-pointer select-none transition-all ${
+                        isSelected
+                          ? "border-2 border-[#38bdf8] shadow-[0_0_15px_rgba(56,189,248,0.4)] z-40"
+                          : "border border-transparent hover:border-[#38bdf8]/40"
+                      }`}
+                    >
+                      <div
+                        className="relative w-full h-full flex items-center justify-center overflow-hidden cursor-move"
+                        onMouseDown={(e) => {
+                          if (trackClip) {
+                            onSelectClip?.(trackClip.id);
+                            startCanvasDrag(e, "move");
+                          }
+                        }}
+                      >
+                        {mediaUrl ? (
+                          isImg ? (
+                            <img
+                              src={mediaUrl}
+                              alt={slot.label}
+                              style={itemStyle}
+                              className="w-full h-full pointer-events-none transition-transform duration-75"
+                            />
+                          ) : (
+                            <video
+                              src={mediaUrl}
+                              style={itemStyle}
+                              className="w-full h-full pointer-events-none transition-transform duration-75"
+                              muted
+                              playsInline
+                              autoPlay={isPlaying}
+                              ref={(el) => {
+                                if (el) {
+                                  const offset = trackClip?.offset || 0;
+                                  const targetTime = trackClip
+                                    ? Math.max(0, effectiveTime - trackClip.start + offset)
+                                    : effectiveTime;
+                                  if (Math.abs(el.currentTime - targetTime) > 0.15) {
+                                    el.currentTime = targetTime;
+                                  }
+                                  if (isPlaying && el.paused) {
+                                    el.play().catch(() => {});
+                                  } else if (!isPlaying && !el.paused) {
+                                    el.pause();
+                                  }
+                                }
+                              }}
+                            />
+                          )
+                        ) : null}
+
+                        {/* Interactive Selection Bounding Box with transform resize handles (when frame is selected) */}
+                        {isSelected && (
+                          <div className="absolute inset-0 pointer-events-auto z-40">
+                            {/* Position & Zoom readout badge */}
+                            <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/85 backdrop-blur-xs border border-sky-400/40 text-[9px] font-mono text-sky-200 pointer-events-none shadow-md flex items-center gap-1.5 z-50">
+                              <span>X: {Math.round(posX)}% Y: {Math.round(posY)}%</span>
+                              {curScaleX !== 1 && <span>• {curScaleX.toFixed(2)}x</span>}
+                              {rot !== 0 && <span>• {Math.round(rot)}°</span>}
+                            </div>
+
+                            {/* Center Move Handle */}
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "move")}
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                onUpdateTransform?.({ positionX: 0, positionY: 0 });
+                              }}
+                              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-sky-500 hover:bg-sky-400 border-2 border-white text-white flex items-center justify-center cursor-move shadow-xl transition active:scale-95 z-50"
+                              title="Drag to Pan / Place Media (Double-click to Center)"
+                            >
+                              <Move className="w-4 h-4" />
+                            </div>
+
+                            {/* Top rotation handle */}
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "rotate")}
+                              className="absolute -top-3 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black/90 hover:bg-sky-500 border border-sky-400 text-[9px] font-mono text-white flex items-center gap-1 cursor-ew-resize shadow-md transition z-50"
+                              title="Drag to Rotate"
+                            >
+                              <RotateCw className="w-2.5 h-2.5" />
+                              <span>{Math.round(rot)}°</span>
+                            </div>
+
+                            {/* Corner scale handles */}
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -top-1.5 -left-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nwse-resize hover:scale-125 transition z-50"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -top-1.5 -right-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nesw-resize hover:scale-125 transition z-50"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -bottom-1.5 -left-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nesw-resize hover:scale-125 transition z-50"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -bottom-1.5 -right-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nwse-resize hover:scale-125 transition z-50"
+                            />
+
+                            {/* Mid-edge width & height handles */}
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
+                              className="absolute -top-1 left-1/2 -translate-x-1/2 w-4 h-1.5 bg-white rounded-full border border-[#38bdf8] cursor-ns-resize hover:scale-125 transition z-50"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
+                              className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-4 h-1.5 bg-white rounded-full border border-[#38bdf8] cursor-ns-resize hover:scale-125 transition z-50"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
+                              className="absolute top-1/2 -left-1 -translate-y-1/2 w-1.5 h-4 bg-white rounded-full border border-[#38bdf8] cursor-ew-resize hover:scale-125 transition z-50"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
+                              className="absolute top-1/2 -right-1 -translate-y-1/2 w-1.5 h-4 bg-white rounded-full border border-[#38bdf8] cursor-ew-resize hover:scale-125 transition z-50"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : activeVisualClips.length > 0 ? (
             (() => {
               const topVideoClip = [...activeVisualClips].reverse().find((c) => c.url && c.type === "video");
 
@@ -735,47 +1189,66 @@ export function VideoPlayer({
                   clip.type === "image" ||
                   Boolean(clip.url && (clip.url.endsWith(".jpg") || clip.url.endsWith(".png") || clip.url.endsWith(".webp") || clip.url.endsWith(".svg") || clip.url.includes("data:image")));
 
-                const clipT = clip.transform || defaultClipTransform();
+                const clipT = (clip.transform || defaultClipTransform()) as any;
                 
                 // Single source of truth for transform:
                 // When selected and active transform exists, use transform; otherwise use clipT
-                const posX = isSelected && transform ? transform.positionX : clipT.position.x;
-                const posY = isSelected && transform ? transform.positionY : clipT.position.y;
-                const curScaleX = isSelected && transform ? (transform.scaleX ?? transform.scale ?? 1.0) : (clipT.scale.x ?? 1.0);
-                const curScaleY = isSelected && transform ? (transform.scaleY ?? transform.scale ?? 1.0) : (clipT.scale.y ?? 1.0);
-                let effScaleX = curScaleX * (clipT.mirror?.horizontal ? -1 : 1) * videoScale;
-                let effScaleY = curScaleY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
-                const effRot = isSelected && transform ? transform.rotation : clipT.rotation;
-                const effOpacity = isSelected && transform?.opacity !== undefined ? transform.opacity : (clipT.opacity ?? 1.0);
+                const posX = isSelected && transform ? transform.positionX : (clipT.positionX ?? (typeof clipT.position === "object" ? clipT.position?.x : 0) ?? 0);
+                const posY = isSelected && transform ? transform.positionY : (clipT.positionY ?? (typeof clipT.position === "object" ? clipT.position?.y : 0) ?? 0);
+                const curScaleX = isSelected && transform ? (transform.scaleX ?? transform.scale ?? 1.0) : (clipT.scaleX ?? (typeof clipT.scale === "object" ? clipT.scale?.x : clipT.scale) ?? 1.0);
+                const curScaleY = isSelected && transform ? (transform.scaleY ?? transform.scale ?? 1.0) : (clipT.scaleY ?? (typeof clipT.scale === "object" ? clipT.scale?.y : clipT.scale) ?? 1.0);
+                const effMirrorH = isSelected && transform?.mirror ? transform.mirror.horizontal : Boolean(clipT.mirror?.horizontal);
+                const effMirrorV = isSelected && transform?.mirror ? transform.mirror.vertical : Boolean(clipT.mirror?.vertical);
+
+                let effScaleX = curScaleX * (effMirrorH ? -1 : 1) * videoScale;
+                let effScaleY = curScaleY * (effMirrorV ? -1 : 1) * videoScale;
+                const effRot = isSelected && transform ? transform.rotation : (clipT.rotation ?? 0);
+                const effOpacity = isSelected && transform?.opacity !== undefined
+                  ? (transform.opacity > 1 ? transform.opacity / 100 : transform.opacity)
+                  : (clipT.opacity !== undefined ? (clipT.opacity > 1 ? clipT.opacity / 100 : clipT.opacity) : 1.0);
 
                 // Dynamic keyframe interpolation for animated zooms/pacing
                 if (clipT.keyframes?.scale && clipT.keyframes.scale.length >= 2) {
-                  const elapsed = Math.max(0, currentTime - clip.start);
+                  const elapsed = Math.max(0, effectiveTime - clip.start);
                   const progress = Math.min(1, Math.max(0, elapsed / (clip.duration || 1)));
                   const startVal = clipT.keyframes.scale[0].value;
                   const endVal = clipT.keyframes.scale[1].value;
                   const curX = startVal.x + (endVal.x - startVal.x) * progress;
                   const curY = startVal.y + (endVal.y - startVal.y) * progress;
-                  effScaleX = curX * (clipT.mirror?.horizontal ? -1 : 1) * videoScale;
-                  effScaleY = curY * (clipT.mirror?.vertical ? -1 : 1) * videoScale;
+                  effScaleX = curX * (effMirrorH ? -1 : 1) * videoScale;
+                  effScaleY = curY * (effMirrorV ? -1 : 1) * videoScale;
                 }
 
-                // Compute real-time Color Grading filter from clip.colorGrade or global colorGrade
-                const activeCg = clip.colorGrade || colorGrade;
+                // Compute real-time Color Grading filter from clip.colorGrade composited with active adjustment layer
+                const baseGrade = clip.colorGrade || colorGrade;
+                const activeCg = activeAdjustmentClip?.colorGrade
+                  ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
+                  : baseGrade;
                 const { filterCss, matrixValues, filterId, curveTables } = computeGrading(activeCg, clip.id);
 
+                const effCrop = isSelected && transform?.crop ? transform.crop : clipT.crop;
+                let clipPathCss: string | undefined = undefined;
+                if (effCrop && !isCropping && (effCrop.top || effCrop.bottom || effCrop.left || effCrop.right)) {
+                  clipPathCss = `inset(${effCrop.top}% ${effCrop.right}% ${effCrop.bottom}% ${effCrop.left}%)`;
+                }
+                const effCornerRadius = clip.cornerRadius ?? 0;
+                const effBlend = (isSelected && transform?.blendMode ? transform.blendMode : clipT.blendMode) || "normal";
+                const effBlendCss = effBlend !== "normal" ? effBlend : undefined;
+
                 const visualStyle: React.CSSProperties = {
-                  transform: `translate(${posX}%, ${posY}%) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
+                  transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
                   opacity: effOpacity,
                   filter: filterCss,
-                  mixBlendMode: clipT.blendMode && clipT.blendMode !== "normal" ? clipT.blendMode : undefined,
+                  mixBlendMode: effBlendCss as any,
+                  clipPath: clipPathCss,
+                  borderRadius: effCornerRadius ? `${effCornerRadius}%` : undefined,
                   zIndex: 10 + idx,
                 };
 
                 const isRegion = clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url);
 
-                // Gizmo ONLY visible when paused, not fullscreen, and explicitly selected
-                const renderGizmo = isSelected && !isRegion && !isFullscreen && !isPlaying && (
+                // Gizmo ONLY visible when paused, not fullscreen, explicitly selected, and not cropping
+                const renderGizmo = isSelected && !isRegion && !isFullscreen && !isPlaying && !isCropping && (
                   <div
                     key={`gizmo_${clip.id}`}
                     style={visualStyle}
@@ -784,7 +1257,7 @@ export function VideoPlayer({
                     {/* Position & Scale readout badge */}
                     {(Math.abs(posX) > 0.5 || Math.abs(posY) > 0.5 || Math.abs(effScaleX - 1) > 0.05) && (
                       <div className="absolute -top-7 left-2 px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-[9px] font-mono text-indigo-300 pointer-events-none">
-                        X: {Math.round(posX)}% Y: {Math.round(posY)}% {effScaleX !== 1 && `• ${effScaleX.toFixed(2)}x`}
+                        X: {Math.round(posX)}px Y: {Math.round(posY)}px {effScaleX !== 1 && `• ${effScaleX.toFixed(2)}x`}
                       </div>
                     )}
 
@@ -894,8 +1367,13 @@ export function VideoPlayer({
                         src={clip.url}
                         alt={clip.name}
                         onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          onSelectClip?.(clip.id);
+                          startCanvasDrag(e, "move");
+                        }}
                         style={visualStyle}
-                        className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
+                        className="absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center transition-transform duration-75"
                       />
                       {renderGizmo}
                     </div>
@@ -936,9 +1414,19 @@ export function VideoPlayer({
                         src={clip.url}
                         playsInline
                         muted={isMuted}
+                        onLoadedMetadata={(e) => {
+                          const vid = e.currentTarget;
+                          const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
+                          vid.playbackRate = clipSpeed;
+                        }}
                         onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          onSelectClip?.(clip.id);
+                          startCanvasDrag(e, "move");
+                        }}
                         style={visualStyle}
-                        className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center transition-transform duration-75"
+                        className="absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center transition-transform duration-75"
                       />
                       {renderGizmo}
                     </div>
@@ -1049,7 +1537,7 @@ export function VideoPlayer({
             <div className="w-full h-full flex flex-col items-center justify-center bg-[#07080d] text-slate-500 p-6 select-none">
               <span className="text-xs font-mono text-slate-400">00:00:00:00 • NO CLIP AT PLAYHEAD</span>
               <span className="text-[10px] text-slate-600 mt-1">
-                Playhead ({formatTimecode(currentTime)}) is outside visual clip bounds
+                Playhead ({formatTimecode(effectiveTime)}) is outside visual clip bounds
               </span>
             </div>
           )}
@@ -1084,75 +1572,246 @@ export function VideoPlayer({
               <div />
             </div>
           )}
+          {/* On-Canvas Interactive Crop Overlay matching user screenshot */}
+          {isCropping && (
+            <div className="absolute inset-0 z-40 pointer-events-none select-none">
+              {/* Dark Mask Top */}
+              <div
+                style={{ height: `${draftCrop.top}%` }}
+                className="absolute top-0 inset-x-0 bg-black/65 backdrop-blur-[0.5px]"
+              />
+              {/* Dark Mask Bottom */}
+              <div
+                style={{ height: `${draftCrop.bottom}%` }}
+                className="absolute bottom-0 inset-x-0 bg-black/65 backdrop-blur-[0.5px]"
+              />
+              {/* Dark Mask Left */}
+              <div
+                style={{
+                  top: `${draftCrop.top}%`,
+                  bottom: `${draftCrop.bottom}%`,
+                  width: `${draftCrop.left}%`,
+                }}
+                className="absolute left-0 bg-black/65 backdrop-blur-[0.5px]"
+              />
+              {/* Dark Mask Right */}
+              <div
+                style={{
+                  top: `${draftCrop.top}%`,
+                  bottom: `${draftCrop.bottom}%`,
+                  width: `${draftCrop.right}%`,
+                }}
+                className="absolute right-0 bg-black/65 backdrop-blur-[0.5px]"
+              />
+
+              {/* The Interactive Bounding Crop Box */}
+              <div
+                style={{
+                  top: `${draftCrop.top}%`,
+                  bottom: `${draftCrop.bottom}%`,
+                  left: `${draftCrop.left}%`,
+                  right: `${draftCrop.right}%`,
+                }}
+                className="absolute border border-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+              >
+                {/* 4 Corner Angle Brackets (white bold right angles) */}
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "top-left")}
+                  className="absolute -top-1 -left-1 w-5 h-5 pointer-events-auto cursor-nwse-resize z-50 hover:scale-125 transition-transform"
+                  title="Crop Corner"
+                >
+                  <div className="w-full h-full border-t-[3.5px] border-l-[3.5px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]" />
+                </div>
+
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "top-right")}
+                  className="absolute -top-1 -right-1 w-5 h-5 pointer-events-auto cursor-nesw-resize z-50 hover:scale-125 transition-transform"
+                  title="Crop Corner"
+                >
+                  <div className="w-full h-full border-t-[3.5px] border-r-[3.5px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]" />
+                </div>
+
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "bottom-left")}
+                  className="absolute -bottom-1 -left-1 w-5 h-5 pointer-events-auto cursor-nesw-resize z-50 hover:scale-125 transition-transform"
+                  title="Crop Corner"
+                >
+                  <div className="w-full h-full border-b-[3.5px] border-l-[3.5px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]" />
+                </div>
+
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "bottom-right")}
+                  className="absolute -bottom-1 -right-1 w-5 h-5 pointer-events-auto cursor-nwse-resize z-50 hover:scale-125 transition-transform"
+                  title="Crop Corner"
+                >
+                  <div className="w-full h-full border-b-[3.5px] border-r-[3.5px] border-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]" />
+                </div>
+
+                {/* 4 Mid-Edge White Rounded Pills */}
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "top")}
+                  className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-8 h-2 bg-white rounded-full border border-black/40 shadow-md cursor-ns-resize pointer-events-auto hover:scale-110 transition z-50"
+                  title="Crop Top"
+                />
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "bottom")}
+                  className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-8 h-2 bg-white rounded-full border border-black/40 shadow-md cursor-ns-resize pointer-events-auto hover:scale-110 transition z-50"
+                  title="Crop Bottom"
+                />
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "left")}
+                  className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-2 h-8 bg-white rounded-full border border-black/40 shadow-md cursor-ew-resize pointer-events-auto hover:scale-110 transition z-50"
+                  title="Crop Left"
+                />
+                <div
+                  onPointerDown={(e) => startCropHandleDrag(e, "right")}
+                  className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-2 h-8 bg-white rounded-full border border-black/40 shadow-md cursor-ew-resize pointer-events-auto hover:scale-110 transition z-50"
+                  title="Crop Right"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Floating Bottom Transport Bar */}
-      <div className="bg-[#11131c]/95 backdrop-blur-md border border-[#1f2230] px-4 py-1.5 rounded-full flex items-center gap-3.5 text-slate-300 shadow-xl shrink-0 z-30">
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setCurrentTime(0);
-          }}
-          className="p-1 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-          title="Return to Start"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-        </button>
+      {/* Floating Bottom Action Bar: On-Canvas Crop Toolbar (Image 1) OR Transport Bar */}
+      {isCropping ? (
+        <div className="bg-[#12141c]/95 backdrop-blur-md border border-[#2b2e40] px-4 py-2 rounded-full flex items-center gap-3 text-slate-300 shadow-2xl shrink-0 z-50">
+          {/* Cancel Button */}
+          <button
+            type="button"
+            onClick={handleCancelCrop}
+            className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-white transition cursor-pointer"
+            title="Cancel Crop (Esc)"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>Cancel</span>
+            <span className="text-[10px] text-slate-500 font-mono">Esc</span>
+          </button>
 
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            stepFrames(-1);
-          }}
-          className="p-1 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-          title="Step 1 Frame Back (Left Arrow)"
-        >
-          <ChevronLeft className="w-3.5 h-3.5" />
-        </button>
+          <div className="w-[1px] h-4 bg-white/15" />
 
-        {/* Play / Pause Toggle Button */}
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsPlaying((prev) => !prev);
-          }}
-          className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:bg-slate-200 transition active:scale-95 shadow-md cursor-pointer"
-          title="Play / Pause (Space)"
-        >
-          {isPlaying ? (
-            <Pause className="w-3.5 h-3.5 fill-current" />
-          ) : (
-            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-          )}
-        </button>
+          {/* Ratio Dropdown */}
+          <div ref={cropRatioMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setIsCropRatioOpen((v) => !v)}
+              className="flex items-center gap-1.5 text-xs text-slate-200 hover:text-white transition cursor-pointer"
+              title="Aspect Ratio Preset"
+            >
+              <Crop className="w-3.5 h-3.5 text-slate-400" />
+              <span className="font-medium">{cropPreset}</span>
+              <ChevronDown className="w-3 h-3 text-slate-400" />
+            </button>
 
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            stepFrames(1);
-          }}
-          className="p-1 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-          title="Step 1 Frame Forward (Right Arrow)"
-        >
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
+            {isCropRatioOpen && (
+              <div className="absolute bottom-full left-0 mb-2 w-32 rounded-xl bg-[#141624] border border-[#2b2e42] shadow-2xl py-1 z-50 divide-y divide-[#1e2232]">
+                {["Free", "Original", "16:9", "9:16", "4:3", "1:1", "21:9"].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleApplyRatioPreset(preset)}
+                    className={`w-full px-3 py-1.5 text-left text-xs transition cursor-pointer ${
+                      cropPreset === preset
+                        ? "text-indigo-400 font-bold bg-white/[0.04]"
+                        : "text-slate-300 hover:bg-white/[0.08] hover:text-white"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
-        <div className="h-3 w-px bg-[#262a3c]" />
+          <div className="w-[1px] h-4 bg-white/15" />
 
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsMuted((prev) => !prev);
-          }}
-          className={`p-1 rounded-full transition cursor-pointer ${
-            isMuted ? "text-red-400" : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
-          }`}
-          title={isMuted ? "Unmute" : "Mute"}
-        >
-          {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-        </button>
-      </div>
+          {/* Live Dimension Readout */}
+          <span className="text-xs font-mono text-slate-400">
+            {Math.max(10, Math.round(((100 - draftCrop.left - draftCrop.right) / 100) * 1920))} ×{" "}
+            {Math.max(10, Math.round(((100 - draftCrop.top - draftCrop.bottom) / 100) * 1080))}
+          </span>
+
+          {/* Apply Button */}
+          <button
+            type="button"
+            onClick={handleApplyCrop}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-black font-semibold text-xs hover:bg-slate-200 shadow-sm active:scale-95 transition cursor-pointer"
+            title="Apply Crop (Enter)"
+          >
+            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Apply</span>
+            <span className="text-[10px] opacity-60 font-mono">↵</span>
+          </button>
+        </div>
+      ) : (
+        /* Floating Bottom Transport Bar */
+        <div className="bg-[#11131c]/95 backdrop-blur-md border border-[#1f2230] px-4 py-1.5 rounded-full flex items-center gap-3.5 text-slate-300 shadow-xl shrink-0 z-30">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setCurrentTime(0);
+            }}
+            className="p-1 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
+            title="Return to Start"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              stepFrames(-1);
+            }}
+            className="p-1 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
+            title="Step 1 Frame Back (Left Arrow)"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Play / Pause Toggle Button */}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsPlaying((prev) => !prev);
+            }}
+            className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:bg-slate-200 transition active:scale-95 shadow-md cursor-pointer"
+            title="Play / Pause (Space)"
+          >
+            {isPlaying ? (
+              <Pause className="w-3.5 h-3.5 fill-current" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+            )}
+          </button>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              stepFrames(1);
+            }}
+            className="p-1 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
+            title="Step 1 Frame Forward (Right Arrow)"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="h-3 w-px bg-[#262a3c]" />
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsMuted((prev) => !prev);
+            }}
+            className={`p-1 rounded-full transition cursor-pointer ${
+              isMuted ? "text-red-400" : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
+            }`}
+            title={isMuted ? "Unmute" : "Mute"}
+          >
+            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
