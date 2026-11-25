@@ -20,6 +20,7 @@ import {
   X,
   Crop,
   ChevronDown,
+  FastForward,
 } from "lucide-react";
 import type { AspectRatio, TimelineClip } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
@@ -878,13 +879,28 @@ export function VideoPlayer({
           </button>
         </div>
 
-        {/* Center: Clean Timecode */}
-        <div className="text-xs font-mono font-medium text-slate-300 tracking-wider">
+        {/* Center: Clean Timecode & Active Playback Speed */}
+        <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-slate-300 tracking-wider">
           <span className={skimmerTime !== null && skimmerTime !== undefined ? "text-sky-400 font-bold" : "text-[#f0b75e]"}>
             {formatTimecode(effectiveTime)}
           </span>
           <span className="text-slate-600 mx-1">/</span>
           <span className="text-slate-500 text-[10px]">{formatTimecode(totalDuration)}</span>
+          {(() => {
+            const activeSpeedClip = selectedClipId ? clips.find((c) => c.id === selectedClipId) : activeVisualClips[activeVisualClips.length - 1];
+            if (activeSpeedClip?.speed && activeSpeedClip.speed !== 1.0) {
+              return (
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold ml-1 cursor-help"
+                  title={`Active Speed: ${activeSpeedClip.speed}x (Fast Forward)`}
+                >
+                  <FastForward className="w-2.5 h-2.5" />
+                  <span>{activeSpeedClip.speed}x</span>
+                </span>
+              );
+            }
+            return null;
+          })()}
         </div>
 
         {/* Right: Fullscreen */}
