@@ -30,6 +30,7 @@ import {
   Settings,
   Clock,
   Maximize2,
+  FastForward,
 } from "lucide-react";
 import { ColorWheels } from "@/components/color/ColorWheels";
 import { ColorCurves } from "@/components/color/ColorCurves";
@@ -277,9 +278,9 @@ function StepperPill({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      className="flex-1 min-w-0 flex items-center justify-between h-8 bg-[#181a24] border border-[#272b3c] hover:border-indigo-500/50 rounded-lg px-2 transition select-none group cursor-ew-resize relative"
+      className="flex-1 min-w-0 flex items-center justify-between h-8 bg-[#1a1b22] border border-[#292a34] hover:border-zinc-500 rounded-lg px-2 transition select-none group cursor-ew-resize relative"
     >
-      <span className="text-[11px] font-mono text-slate-400 font-semibold shrink-0 pr-1 select-none pointer-events-none">
+      <span className="text-[11px] font-mono text-zinc-400 font-semibold shrink-0 pr-1 select-none pointer-events-none">
         {prefix}
       </span>
 
@@ -299,8 +300,8 @@ function StepperPill({
           className="flex-1 min-w-0 bg-transparent text-white text-center text-xs font-mono font-medium focus:outline-none cursor-text"
         />
       ) : (
-        <span className="flex-1 min-w-0 text-center text-xs font-mono text-slate-200 hover:text-white truncate whitespace-nowrap px-0.5 pointer-events-none">
-          {Math.round(safeVal)} <span className="text-slate-400 text-[10px]">{unit}</span>
+        <span className="flex-1 min-w-0 text-center text-xs font-mono text-zinc-200 hover:text-white truncate whitespace-nowrap px-0.5 pointer-events-none">
+          {Math.round(safeVal)} <span className="text-zinc-400 text-[10px]">{unit}</span>
         </span>
       )}
 
@@ -312,7 +313,7 @@ function StepperPill({
             e.stopPropagation();
             onChange(Math.min(max, safeVal + step));
           }}
-          className="text-slate-400 hover:text-indigo-400 transition cursor-pointer p-0.5"
+          className="text-zinc-400 hover:text-white transition cursor-pointer p-0.5"
         >
           <ChevronUp className="w-2.5 h-2.5" />
         </button>
@@ -322,7 +323,7 @@ function StepperPill({
             e.stopPropagation();
             onChange(Math.max(min, safeVal - step));
           }}
-          className="text-slate-400 hover:text-indigo-400 transition cursor-pointer p-0.5"
+          className="text-zinc-400 hover:text-white transition cursor-pointer p-0.5"
         >
           <ChevronDown className="w-2.5 h-2.5" />
         </button>
@@ -332,7 +333,7 @@ function StepperPill({
 }
 
 /**
- * Violet slider row matching Scale & Rotation in Image:
+ * Grey tactile slider row matching professional NLE styling:
  * [ Label ]  ──────────●──────  [ Value Unit ]
  */
 interface SliderRowProps {
@@ -384,9 +385,9 @@ function SliderRow({
 
   return (
     <div className="flex items-center justify-between gap-3 select-none">
-      <span className="text-xs text-slate-300 font-medium w-16 shrink-0">{label}</span>
+      <span className="text-xs text-zinc-300 font-medium w-16 shrink-0">{label}</span>
 
-      {/* Custom Violet Range Slider Track */}
+      {/* Custom Neutral Grey Range Slider Track */}
       <div className="flex-1 relative flex items-center h-5">
         <input
           type="range"
@@ -395,15 +396,15 @@ function SliderRow({
           step={step}
           value={value}
           onChange={(e) => onChange(parseFloat(e.target.value))}
-          className="w-full h-1 bg-[#222533] rounded-full appearance-none cursor-pointer focus:outline-none accent-[#8b5cf6]"
+          className="w-full h-1 bg-[#262832] rounded-full appearance-none cursor-pointer focus:outline-none accent-zinc-200"
           style={{
-            background: `linear-gradient(to right, #8b5cf6 0%, #8b5cf6 ${percentage}%, #222533 ${percentage}%, #222533 100%)`,
+            background: `linear-gradient(to right, #a1a1aa 0%, #a1a1aa ${percentage}%, #262832 ${percentage}%, #262832 100%)`,
           }}
         />
       </div>
 
       {/* Value Readout Capsule */}
-      <div className="w-20 h-7 bg-[#181a24] border border-[#272b3c] hover:border-slate-500 rounded-md flex items-center justify-center px-2 shrink-0 transition select-none">
+      <div className="w-20 h-7 bg-[#1a1b22] border border-[#292a34] hover:border-zinc-500 rounded-md flex items-center justify-center px-2 shrink-0 transition select-none">
         {isEditing ? (
           <input
             type="number"
@@ -424,7 +425,7 @@ function SliderRow({
               setInputVal(decimals > 0 ? safeVal.toFixed(decimals) : Math.round(safeVal).toString());
               setIsEditing(true);
             }}
-            className="text-xs font-mono text-slate-200 cursor-text hover:text-white truncate whitespace-nowrap"
+            className="text-xs font-mono text-zinc-200 cursor-text hover:text-white truncate whitespace-nowrap"
           >
             {displayVal} {unit}
           </span>
@@ -516,30 +517,30 @@ function ScrubCapsule({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onDoubleClick={handleDoubleClick}
-      className={`relative flex items-center h-9 rounded-lg bg-[#181a24] border transition cursor-ew-resize select-none overflow-hidden ${
+      className={`relative flex items-center h-9 rounded-lg bg-[#181920] border transition cursor-ew-resize select-none overflow-hidden ${
         isDragging
-          ? "border-indigo-400 ring-1 ring-indigo-500/40 bg-[#1c1e28]"
-          : "border-[#272b3c] hover:border-slate-500"
+          ? "border-zinc-400 ring-1 ring-zinc-400/40 bg-[#22232b]"
+          : "border-[#272832] hover:border-zinc-500"
       }`}
     >
       {fillRatio !== undefined && (
         <div
-          className="absolute inset-y-0 left-0 bg-[#292d3f] pointer-events-none transition-all duration-75"
+          className="absolute inset-y-0 left-0 bg-[#282934] pointer-events-none transition-all duration-75"
           style={{ width: `${Math.max(0, Math.min(100, fillRatio * 100))}%` }}
         />
       )}
 
-      <div className="relative z-10 px-3 h-full flex items-center bg-[#212433] border-r border-[#2d3142] text-[11px] font-medium text-slate-300 shrink-0">
+      <div className="relative z-10 px-3 h-full flex items-center bg-[#21222a] border-r border-[#2c2d38] text-[11px] font-medium text-zinc-300 shrink-0">
         {label}
       </div>
 
       {hasTicks && (
         <div className="relative z-10 flex-1 flex items-center justify-center gap-1.5 px-3 pointer-events-none opacity-40">
-          <div className="w-[1px] h-2 bg-slate-500" />
-          <div className="w-[1px] h-2.5 bg-slate-500" />
+          <div className="w-[1px] h-2 bg-zinc-500" />
+          <div className="w-[1px] h-2.5 bg-zinc-500" />
           <div className="w-[1.5px] h-3.5 bg-white" />
-          <div className="w-[1px] h-2.5 bg-slate-500" />
-          <div className="w-[1px] h-2 bg-slate-500" />
+          <div className="w-[1px] h-2.5 bg-zinc-500" />
+          <div className="w-[1px] h-2 bg-zinc-500" />
         </div>
       )}
 
@@ -556,7 +557,7 @@ function ScrubCapsule({
               if (e.key === "Escape") setIsEditing(false);
             }}
             autoFocus
-            className="w-16 bg-[#12141c] text-white text-right text-xs font-mono px-1 py-0.5 rounded border border-indigo-400 focus:outline-none"
+            className="w-16 bg-[#121318] text-white text-right text-xs font-mono px-1 py-0.5 rounded border border-zinc-400 focus:outline-none"
           />
         ) : (
           <div
@@ -565,7 +566,7 @@ function ScrubCapsule({
               setEditString(value.toString());
               setIsEditing(true);
             }}
-            className="flex items-center gap-1.5 cursor-text text-xs font-mono text-slate-200 hover:text-white"
+            className="flex items-center gap-1.5 cursor-text text-xs font-mono text-zinc-200 hover:text-white"
           >
             <span>
               {displayVal}
@@ -803,14 +804,14 @@ export function ClipInspectorPanel({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#0c0d14] select-none text-slate-200">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#101114] select-none text-zinc-200">
       {/* ========================================================================= */}
-      {/* 1. TOP HEADER: Matching screenshot (Thumbnail + Name + Subtitle + Menu)    */}
+      {/* 1. TOP HEADER: Matching screenshot (Track 1 / Name + Video · 4.3s + Menu) */}
       {/* ========================================================================= */}
-      <div className="p-3 border-b border-[#1c1f2e] flex items-center justify-between shrink-0 bg-[#0d0f18] relative">
+      <div className="p-3 border-b border-[#202127] flex items-center justify-between shrink-0 bg-[#131418] relative">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {/* Thumbnail rounded box */}
-          <div className="w-12 h-8 rounded-lg overflow-hidden border border-[#272b3c] bg-[#161824] shrink-0 relative flex items-center justify-center">
+          <div className="w-12 h-8 rounded-lg overflow-hidden border border-[#272832] bg-[#18191f] shrink-0 relative flex items-center justify-center">
             {selectedClip.thumbnailUrl || selectedClip.url ? (
               <img
                 src={selectedClip.thumbnailUrl || selectedClip.url}
@@ -818,39 +819,52 @@ export function ClipInspectorPanel({
                 className="w-full h-full object-cover"
               />
             ) : (
-              <Layers className="w-4 h-4 text-slate-500" />
+              <Layers className="w-4 h-4 text-zinc-500" />
             )}
           </div>
 
-          {/* Name & Subtitle */}
+          {/* Name & Subtitle matching the user's screenshot: Track 1 / Movie on 11-09- */}
           <div className="min-w-0 flex-1">
-            {isEditingName ? (
-              <input
-                type="text"
-                value={clipNameInput}
-                onChange={(e) => setClipNameInput(e.target.value)}
-                onBlur={commitRename}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitRename();
-                  if (e.key === "Escape") setIsEditingName(false);
-                }}
-                autoFocus
-                className="bg-[#181a26] text-white text-xs font-semibold px-1.5 py-0.5 rounded border border-indigo-500 focus:outline-none w-full"
-              />
-            ) : (
-              <div
-                onDoubleClick={() => {
-                  setClipNameInput(selectedClip.name);
-                  setIsEditingName(true);
-                }}
-                className="text-white font-bold text-xs truncate cursor-pointer hover:text-indigo-300 transition"
-                title="Double click to rename"
-              >
-                {selectedClip.name}
-              </div>
-            )}
-            <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-              {trackDisplayName} · {clipType} · {clipDurationFormatted}
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="text-zinc-400 font-medium shrink-0">{trackDisplayName}</span>
+              <span className="text-zinc-600 font-sans">/</span>
+              {isEditingName ? (
+                <input
+                  type="text"
+                  value={clipNameInput}
+                  onChange={(e) => setClipNameInput(e.target.value)}
+                  onBlur={commitRename}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitRename();
+                    if (e.key === "Escape") setIsEditingName(false);
+                  }}
+                  autoFocus
+                  className="bg-[#1c1d24] text-white text-xs font-semibold px-1.5 py-0.5 rounded border border-zinc-500 focus:outline-none w-full"
+                />
+              ) : (
+                <div
+                  onDoubleClick={() => {
+                    setClipNameInput(selectedClip.name);
+                    setIsEditingName(true);
+                  }}
+                  className="text-white font-semibold text-xs truncate cursor-pointer hover:text-zinc-200 transition"
+                  title="Double click to rename"
+                >
+                  {selectedClip.name}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 mt-0.5 truncate">
+              <span>{clipType} · {clipDurationFormatted}</span>
+              {selectedClip.speed && selectedClip.speed !== 1.0 && (
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-mono cursor-help"
+                  title={`Playback Speed: ${selectedClip.speed}x (Fast Forward)`}
+                >
+                  <FastForward className="w-2.5 h-2.5 text-zinc-300" />
+                  <span>{selectedClip.speed}x</span>
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -861,14 +875,14 @@ export function ClipInspectorPanel({
             <button
               type="button"
               onClick={() => setIsMenuOpen((v) => !v)}
-              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+              className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
               title="Clip options"
             >
               <MoreVertical className="w-4 h-4" />
             </button>
 
             {isMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-44 bg-[#141624] border border-[#262a3d] rounded-xl shadow-2xl py-1 z-50 divide-y divide-[#1e2232]">
+              <div className="absolute right-0 top-full mt-1.5 w-44 bg-[#181920] border border-[#272832] rounded-xl shadow-2xl py-1 z-50 divide-y divide-[#202129]">
                 <div className="py-1">
                   <button
                     type="button"
@@ -877,7 +891,7 @@ export function ClipInspectorPanel({
                       setIsEditingName(true);
                       setIsMenuOpen(false);
                     }}
-                    className="w-full px-3 py-1.5 text-left text-xs text-slate-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                    className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
                   >
                     <span>Rename Clip</span>
                   </button>
@@ -888,10 +902,10 @@ export function ClipInspectorPanel({
                         onDuplicateClip(selectedClip.id);
                         setIsMenuOpen(false);
                       }}
-                      className="w-full px-3 py-1.5 text-left text-xs text-slate-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
                     >
                       <span>Duplicate Clip</span>
-                      <Copy className="w-3 h-3 text-slate-500" />
+                      <Copy className="w-3 h-3 text-zinc-500" />
                     </button>
                   )}
                   {onSplitClip && (
@@ -901,10 +915,10 @@ export function ClipInspectorPanel({
                         onSplitClip(selectedClip.id);
                         setIsMenuOpen(false);
                       }}
-                      className="w-full px-3 py-1.5 text-left text-xs text-slate-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
                     >
                       <span>Split at Playhead</span>
-                      <Scissors className="w-3 h-3 text-slate-500" />
+                      <Scissors className="w-3 h-3 text-zinc-500" />
                     </button>
                   )}
                 </div>
@@ -930,7 +944,7 @@ export function ClipInspectorPanel({
           {onClose && (
             <button
               onClick={onClose}
-              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+              className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
               title="Close Inspector"
             >
               <X className="w-4 h-4" />
@@ -940,34 +954,34 @@ export function ClipInspectorPanel({
       </div>
 
       {/* ========================================================================= */}
-      {/* 2. PRIMARY TABS: [ General ] [ Color ] with subtle purple active pill      */}
+      {/* 2. PRIMARY TABS: [ General ] [ Color ] with subtle neutral grey pill       */}
       {/* ========================================================================= */}
       {isVisual && (
-        <div className="p-2 border-b border-[#1c1f2e] bg-[#11131c]">
-          <div className="relative flex items-center bg-[#090b10] p-1 rounded-xl border border-[#1f2231]">
-            {/* Animated sliding indicator pill */}
+        <div className="p-2 border-b border-[#202127] bg-[#121316]">
+          <div className="relative flex items-center bg-[#0d0e11] p-1 rounded-xl border border-[#1f2026]">
+            {/* Animated sliding indicator pill in neutral dark grey */}
             <div
-              className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-lg bg-[#272147] border border-purple-500/30 shadow-xs transition-all duration-200 ease-out pointer-events-none ${
+              className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-lg bg-[#24252c] border border-zinc-600/50 shadow-xs transition-all duration-200 ease-out pointer-events-none ${
                 activeMode === "general" ? "left-1" : "left-[calc(50%+2px)]"
               }`}
             />
             <button
               onClick={() => setActiveMode("general")}
               className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
-                activeMode === "general" ? "text-purple-200" : "text-slate-400 hover:text-white"
+                activeMode === "general" ? "text-white" : "text-zinc-400 hover:text-white"
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-purple-400" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300" />
               <span>General</span>
             </button>
 
             <button
               onClick={() => setActiveMode("color")}
               className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
-                activeMode === "color" ? "text-purple-200" : "text-slate-400 hover:text-white"
+                activeMode === "color" ? "text-white" : "text-zinc-400 hover:text-white"
               }`}
             >
-              <Palette className="w-3.5 h-3.5 text-purple-400" />
+              <Palette className="w-3.5 h-3.5 text-zinc-300" />
               <span>Color</span>
             </button>
           </div>
@@ -979,7 +993,7 @@ export function ClipInspectorPanel({
       {/* ========================================================================= */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin">
         {/* ========================================================================= */}
-        {/* TAB 1: GENERAL (Matching the user's uploaded screenshot)                  */}
+        {/* TAB 1: GENERAL                                                            */}
         {/* ========================================================================= */}
         {activeMode === "general" && (
           <div className="space-y-3">
@@ -987,20 +1001,20 @@ export function ClipInspectorPanel({
             {/* CARD 1: TRANSFORM (Position, Size, Scale, Rotation, Flip)              */}
             {/* --------------------------------------------------------------------- */}
             {isVisual && (
-              <div className="rounded-xl bg-[#13151f] border border-[#212433] overflow-hidden">
+              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
               {/* Card Header */}
               <div
                 onClick={() => toggleSection("transform")}
                 className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
               >
                 <div className="flex items-center gap-2">
-                  <Move className="w-3.5 h-3.5 text-purple-400" />
+                  <Move className="w-3.5 h-3.5 text-zinc-300" />
                   <span className="text-xs font-bold text-white tracking-tight">Transform</span>
                 </div>
                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    className="text-slate-400 hover:text-purple-400 transition"
+                    className="text-zinc-400 hover:text-white transition"
                     title="Keyframe"
                   >
                     <span className="text-xs">◇</span>
@@ -1008,7 +1022,7 @@ export function ClipInspectorPanel({
                   <button
                     type="button"
                     onClick={handleResetTransform}
-                    className="text-slate-400 hover:text-white transition"
+                    className="text-zinc-400 hover:text-white transition"
                     title="Reset Transform"
                   >
                     <RotateCcw className="w-3 h-3" />
@@ -1016,7 +1030,7 @@ export function ClipInspectorPanel({
                   <button
                     type="button"
                     onClick={() => toggleSection("transform")}
-                    className="text-slate-400 hover:text-white transition ml-1"
+                    className="text-zinc-400 hover:text-white transition ml-1"
                   >
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform ${
@@ -1028,10 +1042,10 @@ export function ClipInspectorPanel({
               </div>
 
               {openSections.transform && (
-                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1a1c2a]">
+                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1e1f27]">
                   {/* Row 1: Position X / Y */}
                   <div className="flex items-center justify-between gap-2.5">
-                    <span className="text-xs text-slate-300 font-medium w-16 shrink-0">Position</span>
+                    <span className="text-xs text-zinc-300 font-medium w-16 shrink-0">Position</span>
                     <div className="flex-1 flex items-center gap-2">
                       <StepperPill
                         prefix="X"
@@ -1052,7 +1066,7 @@ export function ClipInspectorPanel({
 
                   {/* Row 2: Size W / H with Aspect Lock link icon */}
                   <div className="flex items-center justify-between gap-2.5">
-                    <span className="text-xs text-slate-300 font-medium w-16 shrink-0">Size</span>
+                    <span className="text-xs text-zinc-300 font-medium w-16 shrink-0">Size</span>
                     <div className="flex-1 flex items-center gap-1.5">
                       <StepperPill
                         prefix="W"
@@ -1082,14 +1096,14 @@ export function ClipInspectorPanel({
                         }}
                       />
 
-                      {/* Aspect Ratio Lock Button */}
+                      {/* Aspect Ratio Lock Button in Neutral Grey */}
                       <button
                         type="button"
                         onClick={() => onUpdateTransform?.({ lockAspect: !isAspectLocked })}
                         className={`p-1.5 rounded-md transition cursor-pointer shrink-0 ${
                           isAspectLocked
-                            ? "bg-purple-600/30 text-purple-300 border border-purple-500/50"
-                            : "bg-[#181a24] text-slate-400 border border-[#272b3c] hover:text-white"
+                            ? "bg-zinc-700 text-white border border-zinc-500 shadow-xs"
+                            : "bg-[#1c1d24] text-zinc-400 border border-[#282933] hover:text-white"
                         }`}
                         title={isAspectLocked ? "Proportions Locked" : "Proportions Unlocked"}
                       >
@@ -1160,9 +1174,9 @@ export function ClipInspectorPanel({
                     onChange={(val) => onUpdateTransform?.({ rotation: val })}
                   />
 
-                  {/* Row 5: Flip Horizontal & Vertical */}
+                  {/* Row 5: Flip Horizontal & Vertical in Neutral Grey */}
                   <div className="flex items-center justify-between gap-2.5 pt-1">
-                    <span className="text-xs text-slate-300 font-medium w-16 shrink-0">Flip</span>
+                    <span className="text-xs text-zinc-300 font-medium w-16 shrink-0">Flip</span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -1176,8 +1190,8 @@ export function ClipInspectorPanel({
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
                           isFlippedH
-                            ? "bg-purple-600/30 text-purple-300 border border-purple-500/50"
-                            : "bg-[#181a24] text-slate-300 border border-[#272b3c] hover:bg-white/[0.04]"
+                            ? "bg-zinc-700 text-white border border-zinc-500 shadow-xs"
+                            : "bg-[#1c1d24] text-zinc-300 border border-[#282933] hover:bg-white/[0.04]"
                         }`}
                         title="Flip Horizontal"
                       >
@@ -1196,8 +1210,8 @@ export function ClipInspectorPanel({
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
                           isFlippedV
-                            ? "bg-purple-600/30 text-purple-300 border border-purple-500/50"
-                            : "bg-[#181a24] text-slate-300 border border-[#272b3c] hover:bg-white/[0.04]"
+                            ? "bg-zinc-700 text-white border border-zinc-500 shadow-xs"
+                            : "bg-[#1c1d24] text-zinc-300 border border-[#282933] hover:bg-white/[0.04]"
                         }`}
                         title="Flip Vertical"
                       >
@@ -1211,22 +1225,22 @@ export function ClipInspectorPanel({
             )}
 
             {/* --------------------------------------------------------------------- */}
-            {/* CARD 2: CROP (Interactive on-canvas crop + presets & manual insets)   */}
+            {/* CARD 2: CROP (Presets & Canvas Crop Tool)                             */}
             {/* --------------------------------------------------------------------- */}
             {isVisual && (
-              <div className="rounded-xl bg-[#13151f] border border-[#212433] overflow-hidden">
+              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
               <div
                 onClick={() => toggleSection("crop")}
                 className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
               >
                 <div className="flex items-center gap-2">
-                  <Crop className="w-3.5 h-3.5 text-purple-400" />
+                  <Crop className="w-3.5 h-3.5 text-zinc-300" />
                   <span className="text-xs font-bold text-white tracking-tight">Crop</span>
                 </div>
                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    className="text-slate-400 hover:text-purple-400 transition"
+                    className="text-zinc-400 hover:text-white transition"
                     title="Keyframe"
                   >
                     <span className="text-xs">◇</span>
@@ -1234,7 +1248,7 @@ export function ClipInspectorPanel({
                   <button
                     type="button"
                     onClick={handleResetCrop}
-                    className="text-slate-400 hover:text-white transition"
+                    className="text-zinc-400 hover:text-white transition"
                     title="Reset Crop"
                   >
                     <RotateCcw className="w-3 h-3" />
@@ -1242,7 +1256,7 @@ export function ClipInspectorPanel({
                   <button
                     type="button"
                     onClick={() => toggleSection("crop")}
-                    className="text-slate-400 hover:text-white transition ml-1"
+                    className="text-zinc-400 hover:text-white transition ml-1"
                   >
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform ${
@@ -1254,7 +1268,7 @@ export function ClipInspectorPanel({
               </div>
 
               {openSections.crop && (
-                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1a1c2a]">
+                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1e1f27]">
                   {/* Aspect Ratio Preset Buttons: None, 16:9, 4:3, 1:1 */}
                   <div className="grid grid-cols-4 gap-1.5">
                     {[
@@ -1292,8 +1306,8 @@ export function ClipInspectorPanel({
                           }}
                           className={`py-1.5 px-1 rounded-lg text-xs font-medium text-center transition cursor-pointer ${
                             isActive
-                              ? "bg-[#2d224d] text-purple-200 border border-purple-500/60 shadow-xs"
-                              : "bg-[#181a24] text-slate-400 border border-[#272b3c] hover:text-white"
+                              ? "bg-zinc-700 text-white border border-zinc-500 shadow-xs"
+                              : "bg-[#1c1d24] text-zinc-400 border border-[#282933] hover:text-white"
                           }`}
                         >
                           {p.label}
@@ -1306,9 +1320,9 @@ export function ClipInspectorPanel({
                   <button
                     type="button"
                     onClick={() => (window as any).__START_CANVAS_CROP__?.(selectedClip.id)}
-                    className="w-full py-2 px-3 rounded-lg bg-[#272147] hover:bg-[#342b5f] text-purple-200 border border-purple-500/50 font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs hover:shadow"
+                    className="w-full py-2 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-600 font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs hover:shadow"
                   >
-                    <Crop className="w-3.5 h-3.5 text-purple-300" />
+                    <Crop className="w-3.5 h-3.5 text-zinc-300" />
                     <span>Edit Crop on Canvas</span>
                   </button>
                 </div>
@@ -1320,24 +1334,24 @@ export function ClipInspectorPanel({
             {/* CARD 3: COMPOSITING (Opacity, Blend Mode, Corner Radius)               */}
             {/* --------------------------------------------------------------------- */}
             {isVisual && (
-              <div className="rounded-xl bg-[#13151f] border border-[#212433] overflow-hidden">
+              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
               <div
                 onClick={() => toggleSection("compositing")}
                 className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
               >
                 <div className="flex items-center gap-2">
-                  <Layers className="w-3.5 h-3.5 text-purple-400" />
+                  <Layers className="w-3.5 h-3.5 text-zinc-300" />
                   <span className="text-xs font-bold text-white tracking-tight">Compositing</span>
                 </div>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
                     openSections.compositing ? "" : "-rotate-90"
                   }`}
                 />
               </div>
 
               {openSections.compositing && (
-                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1a1c2a]">
+                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1e1f27]">
                   {/* Opacity */}
                   <SliderRow
                     label="Opacity"
@@ -1352,19 +1366,19 @@ export function ClipInspectorPanel({
 
                   {/* Blend Mode Dropdown */}
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs text-slate-300 font-medium w-16 shrink-0">Blend</span>
+                    <span className="text-xs text-zinc-300 font-medium w-16 shrink-0">Blend</span>
                     <select
                       value={blendMode}
                       onChange={(e) => onUpdateTransform?.({ blendMode: e.target.value })}
-                      className="flex-1 h-8 bg-[#181a24] border border-[#272b3c] rounded-lg px-2.5 text-xs text-slate-200 font-medium focus:outline-none cursor-pointer capitalize"
+                      className="flex-1 h-8 bg-[#1c1d24] border border-[#282933] rounded-lg px-2.5 text-xs text-zinc-200 font-medium focus:outline-none cursor-pointer capitalize"
                     >
-                      <option value="normal" className="bg-[#181a24]">Normal</option>
-                      <option value="screen" className="bg-[#181a24]">Screen</option>
-                      <option value="multiply" className="bg-[#181a24]">Multiply</option>
-                      <option value="overlay" className="bg-[#181a24]">Overlay</option>
-                      <option value="darken" className="bg-[#181a24]">Darken</option>
-                      <option value="lighten" className="bg-[#181a24]">Lighten</option>
-                      <option value="color-dodge" className="bg-[#181a24]">Color Dodge</option>
+                      <option value="normal" className="bg-[#1c1d24]">Normal</option>
+                      <option value="screen" className="bg-[#1c1d24]">Screen</option>
+                      <option value="multiply" className="bg-[#1c1d24]">Multiply</option>
+                      <option value="overlay" className="bg-[#1c1d24]">Overlay</option>
+                      <option value="darken" className="bg-[#1c1d24]">Darken</option>
+                      <option value="lighten" className="bg-[#1c1d24]">Lighten</option>
+                      <option value="color-dodge" className="bg-[#1c1d24]">Color Dodge</option>
                     </select>
                   </div>
 
@@ -1385,42 +1399,86 @@ export function ClipInspectorPanel({
             )}
 
             {/* --------------------------------------------------------------------- */}
-            {/* CARD 4: PLAYBACK (Speed, Reverse) - Videos only                       */}
+            {/* CARD 4: PLAYBACK (Speed, Reverse) - Both Video and Audio Clips        */}
             {/* --------------------------------------------------------------------- */}
-            {isVideo && (
-              <div className="rounded-xl bg-[#13151f] border border-[#212433] overflow-hidden">
+            {(isVideo || isAudio) && (
+              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
               <div
                 onClick={() => toggleSection("playback")}
                 className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
               >
                 <div className="flex items-center gap-2">
-                  <Gauge className="w-3.5 h-3.5 text-purple-400" />
+                  <Gauge className="w-3.5 h-3.5 text-zinc-300" />
                   <span className="text-xs font-bold text-white tracking-tight">Playback</span>
+                  {currentSpeed !== 1.0 && (
+                    <span
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-300 cursor-help"
+                      title={`Playback Speed: ${currentSpeed}x (Fast Forward)`}
+                    >
+                      <FastForward className="w-2.5 h-2.5 text-zinc-300" />
+                      <span>{currentSpeed}x</span>
+                    </span>
+                  )}
                 </div>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
                     openSections.playback ? "" : "-rotate-90"
                   }`}
                 />
               </div>
 
               {openSections.playback && (
-                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1a1c2a]">
+                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1e1f27]">
                   {/* Reverse Playback iOS Switch */}
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-[#181a24] border border-[#272b3c]">
-                    <span className="text-xs text-slate-300 font-medium">Reverse playback</span>
+                  <div className="flex items-center justify-between p-2 rounded-lg bg-[#1c1d24] border border-[#282933]">
+                    <span className="text-xs text-zinc-300 font-medium">Reverse playback</span>
                     <button
                       type="button"
                       onClick={() => onUpdateClip?.(selectedClip.id, { reverse: !isReversed })}
                       className={`w-10 h-5 rounded-full transition p-0.5 cursor-pointer ${
-                        isReversed ? "bg-purple-600" : "bg-[#2d3144]"
+                        isReversed ? "bg-zinc-200" : "bg-[#282934]"
                       }`}
                     >
                       <div
                         className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                          isReversed ? "translate-x-5" : "translate-x-0"
+                          isReversed ? "translate-x-5 !bg-zinc-950" : "translate-x-0"
                         }`}
                       />
+                    </button>
+                  </div>
+
+                  {/* Speed Header + Fast Forward Badge & Sync Audio Speed Button */}
+                  <div className="flex items-center justify-between pb-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-zinc-300 font-medium">Speed</span>
+                      {currentSpeed !== 1.0 && (
+                        <span
+                          className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-300 cursor-help"
+                          title={`Fast Forward: ${currentSpeed}x playback speed`}
+                        >
+                          <FastForward className="w-2.5 h-2.5 text-zinc-300" />
+                          <span>{currentSpeed}x</span>
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetType = isVideo ? "audio" : "video";
+                        const peerClips = clips.filter((c) => c.type === targetType);
+                        peerClips.forEach((p) => {
+                          onUpdateClip?.(p.id, { speed: currentSpeed });
+                        });
+                      }}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#202129] hover:bg-[#282934] border border-[#2d2e3a] hover:border-zinc-500 text-zinc-300 hover:text-white text-[11px] font-medium transition cursor-pointer"
+                      title={
+                        isVideo
+                          ? "Sync Audio Speed: Match audio clip playback speed with video"
+                          : "Sync Video Speed: Match video clip playback speed with audio"
+                      }
+                    >
+                      <Volume2 className="w-3 h-3 text-zinc-400" />
+                      <span>{isVideo ? "Sync Audio Speed" : "Sync Video Speed"}</span>
                     </button>
                   </div>
 
@@ -1437,7 +1495,7 @@ export function ClipInspectorPanel({
                     onChange={(val) => onUpdateClip?.(selectedClip.id, { speed: val })}
                   />
 
-                  {/* Quick Speed Pills */}
+                  {/* Quick Speed Pills in Neutral Grey */}
                   <div className="grid grid-cols-6 gap-1">
                     {[0.5, 1.0, 1.25, 1.5, 2.0, 4.0].map((spd) => {
                       const isActive = Math.abs(currentSpeed - spd) < 0.01;
@@ -1448,9 +1506,10 @@ export function ClipInspectorPanel({
                           onClick={() => onUpdateClip?.(selectedClip.id, { speed: spd })}
                           className={`py-1 text-[11px] font-mono rounded transition cursor-pointer ${
                             isActive
-                              ? "bg-purple-600/30 text-purple-300 border border-purple-500/50 font-bold"
-                              : "bg-[#181a24] text-slate-400 border border-[#272b3c] hover:text-white"
+                              ? "bg-zinc-700 text-white border border-zinc-500 font-bold shadow-xs"
+                              : "bg-[#1c1d24] text-zinc-400 border border-[#282933] hover:text-white"
                           }`}
+                          title={`Set speed to ${spd}x`}
                         >
                           {spd}x
                         </button>
@@ -1466,33 +1525,33 @@ export function ClipInspectorPanel({
             {/* CARD 5: AUDIO (Volume, Mute) - Audio clips only                       */}
             {/* --------------------------------------------------------------------- */}
             {isAudio && (
-              <div className="rounded-xl bg-[#13151f] border border-[#212433] overflow-hidden">
+              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
               <div
                 onClick={() => toggleSection("audio")}
                 className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
               >
                 <div className="flex items-center gap-2">
-                  <Volume2 className="w-3.5 h-3.5 text-purple-400" />
+                  <Volume2 className="w-3.5 h-3.5 text-zinc-300" />
                   <span className="text-xs font-bold text-white tracking-tight">Audio</span>
                 </div>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
                     openSections.audio ? "" : "-rotate-90"
                   }`}
                 />
               </div>
 
               {openSections.audio && (
-                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1a1c2a]">
+                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1e1f27]">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-300 font-medium">Mute Clip</span>
+                    <span className="text-xs text-zinc-300 font-medium">Mute Clip</span>
                     <button
                       type="button"
                       onClick={() => onUpdateClip?.(selectedClip.id, { muted: !isMuted })}
                       className={`p-1.5 rounded-lg border transition ${
                         isMuted
                           ? "bg-red-500/20 border-red-500/50 text-red-300"
-                          : "bg-[#181a24] border-[#272b3c] text-slate-400 hover:text-white"
+                          : "bg-[#1c1d24] border-[#282933] text-zinc-400 hover:text-white"
                       }`}
                     >
                       {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -1522,16 +1581,16 @@ export function ClipInspectorPanel({
         )}
 
         {/* ========================================================================= */}
-        {/* TAB 2: COLOR GRADING (Adjust, Wheels, Curves)                             */}
+        {/* TAB 2: COLOR GRADING (Adjust, Wheels, Curves) in Neutral Grey              */}
         {/* ========================================================================= */}
         {activeMode === "color" && (
           <div className="space-y-4">
             {/* Quick Action Bar: Split Compare, Auto Balance, Copy, Paste, Reset */}
-            <div className="flex items-center justify-between bg-[#13151f] p-1.5 rounded-xl border border-[#212433]">
+            <div className="flex items-center justify-between bg-[#16171d] p-1.5 rounded-xl border border-[#24252d]">
               <button
                 type="button"
                 onClick={() => {}}
-                className="p-2 rounded-lg hover:bg-[#1a1c29] text-slate-400 hover:text-white transition"
+                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
                 title="Split Comparison [|]"
               >
                 <Columns className="w-4 h-4" />
@@ -1548,16 +1607,16 @@ export function ClipInspectorPanel({
                     saturation: 10,
                   });
                 }}
-                className="p-2 rounded-lg hover:bg-[#1a1c29] text-slate-400 hover:text-white transition"
+                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
                 title="Auto Color Balance"
               >
-                <Sparkles className="w-4 h-4 text-purple-400" />
+                <Sparkles className="w-4 h-4 text-zinc-300" />
               </button>
 
               <button
                 type="button"
                 onClick={handleCopyGrade}
-                className="p-2 rounded-lg hover:bg-[#1a1c29] text-slate-400 hover:text-white transition"
+                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
                 title="Copy Color Grade"
               >
                 <ClipboardCopy className="w-4 h-4" />
@@ -1566,7 +1625,7 @@ export function ClipInspectorPanel({
               <button
                 type="button"
                 onClick={handlePasteGrade}
-                className="p-2 rounded-lg hover:bg-[#1a1c29] text-slate-400 hover:text-white transition"
+                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
                 title="Paste Color Grade"
               >
                 <ClipboardPaste className="w-4 h-4" />
@@ -1575,7 +1634,7 @@ export function ClipInspectorPanel({
               <button
                 type="button"
                 onClick={handleResetGrade}
-                className="p-2 rounded-lg hover:bg-[#1a1c29] text-slate-400 hover:text-white transition"
+                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
                 title="Reset Color Grade"
               >
                 <RotateCcw className="w-4 h-4" />
@@ -1584,7 +1643,7 @@ export function ClipInspectorPanel({
 
             {/* Looks Filmstrip Carousel */}
             <div className="space-y-2">
-              <span className="text-xs font-semibold text-slate-300">Looks</span>
+              <span className="text-xs font-semibold text-zinc-300">Looks</span>
               <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
                 {CLIP_LOOKS.map((look) => {
                   const isActive = (cg.presetName || "None") === look.name;
@@ -1598,8 +1657,8 @@ export function ClipInspectorPanel({
                       <div
                         className={`w-19 h-13 rounded-lg overflow-hidden border relative transition ${
                           isActive
-                            ? "border-purple-400 ring-2 ring-purple-500/50 scale-102"
-                            : "border-[#2c3042] opacity-75 group-hover:opacity-100 group-hover:border-slate-400"
+                            ? "border-zinc-300 ring-2 ring-zinc-500/50 scale-102"
+                            : "border-[#2c2d36] opacity-75 group-hover:opacity-100 group-hover:border-zinc-400"
                         }`}
                       >
                         <img
@@ -1610,7 +1669,7 @@ export function ClipInspectorPanel({
                       </div>
                       <span
                         className={`text-[10px] mt-1 truncate max-w-[76px] transition ${
-                          isActive ? "text-purple-300 font-medium" : "text-slate-400"
+                          isActive ? "text-white font-medium" : "text-zinc-400"
                         }`}
                       >
                         {look.name}
@@ -1621,10 +1680,10 @@ export function ClipInspectorPanel({
               </div>
             </div>
 
-            {/* Submode Switcher: Adjust / Wheels / Curves with animated sliding pill */}
-            <div className="relative p-1 bg-[#13151f] rounded-xl border border-[#212433] flex items-center">
+            {/* Submode Switcher: Adjust / Wheels / Curves with animated sliding pill in neutral grey */}
+            <div className="relative p-1 bg-[#16171d] rounded-xl border border-[#24252d] flex items-center">
               <div
-                className={`absolute top-1 bottom-1 w-[calc(33.333%-2.67px)] rounded-lg bg-[#272147] border border-purple-500/40 shadow-xs transition-all duration-200 ease-out pointer-events-none ${
+                className={`absolute top-1 bottom-1 w-[calc(33.333%-2.67px)] rounded-lg bg-[#24252c] border border-zinc-600/50 shadow-xs transition-all duration-200 ease-out pointer-events-none ${
                   colorSubmode === "adjust"
                     ? "left-1"
                     : colorSubmode === "wheels"
@@ -1635,7 +1694,7 @@ export function ClipInspectorPanel({
               <button
                 onClick={() => setColorSubmode("adjust")}
                 className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
-                  colorSubmode === "adjust" ? "text-purple-200" : "text-slate-400 hover:text-white"
+                  colorSubmode === "adjust" ? "text-white" : "text-zinc-400 hover:text-white"
                 }`}
               >
                 Adjust
@@ -1643,7 +1702,7 @@ export function ClipInspectorPanel({
               <button
                 onClick={() => setColorSubmode("wheels")}
                 className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
-                  colorSubmode === "wheels" ? "text-purple-200" : "text-slate-400 hover:text-white"
+                  colorSubmode === "wheels" ? "text-white" : "text-zinc-400 hover:text-white"
                 }`}
               >
                 Wheels
@@ -1651,7 +1710,7 @@ export function ClipInspectorPanel({
               <button
                 onClick={() => setColorSubmode("curves")}
                 className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
-                  colorSubmode === "curves" ? "text-purple-200" : "text-slate-400 hover:text-white"
+                  colorSubmode === "curves" ? "text-white" : "text-zinc-400 hover:text-white"
                 }`}
               >
                 Curves
