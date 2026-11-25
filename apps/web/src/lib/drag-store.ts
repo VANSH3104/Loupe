@@ -97,13 +97,25 @@ export function initiatePointerDrag(
 
     if (!isDragging) return;
 
-    // Detect element under cursor
+    // Detect element under cursor and resolve track
     const elements = document.elementsFromPoint(ev.clientX, ev.clientY);
     const trackEl = elements.find((el) => el.getAttribute("data-track-lane-id"));
-    const timelineEl = elements.find((el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id"));
-
-    const targetTrackId = trackEl ? trackEl.getAttribute("data-track-lane-id") : null;
+    const timelineEl = elements.find(
+      (el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id")
+    );
     const isOverTimeline = Boolean(timelineEl || trackEl);
+
+    let targetTrackId: string | null = null;
+
+    if (isOverTimeline && typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
+      const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
+      if (res) {
+        targetTrackId = res.trackId;
+        (window as any).__TIMELINE_SET_HOVER_TRACK__?.(res.trackId);
+      }
+    } else {
+      targetTrackId = trackEl ? trackEl.getAttribute("data-track-lane-id") : null;
+    }
 
     notify({
       media,
@@ -118,17 +130,34 @@ export function initiatePointerDrag(
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
 
+    if (typeof window !== "undefined") {
+      (window as any).__TIMELINE_SET_HOVER_TRACK__?.(null);
+    }
+
     if (isDragging) {
       const elements = document.elementsFromPoint(ev.clientX, ev.clientY);
       const trackEl = elements.find((el) => el.getAttribute("data-track-lane-id"));
-      const timelineEl = elements.find((el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id"));
+      const timelineEl = elements.find(
+        (el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id")
+      );
 
       if (trackEl || timelineEl) {
-        const trackId = trackEl
-          ? trackEl.getAttribute("data-track-lane-id")!
-          : (media.type === "audio" ? "a1" : "v1");
-        
-        onDropMedia(media, trackId, ev.clientX);
+        let finalTrackId: string | null = null;
+        if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
+          const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
+          if (res) {
+            finalTrackId = res.trackId;
+          }
+        }
+        if (!finalTrackId) {
+          finalTrackId = trackEl
+            ? trackEl.getAttribute("data-track-lane-id")!
+            : media.type === "audio"
+            ? "a1"
+            : "v1";
+        }
+
+        onDropMedia(media, finalTrackId, ev.clientX);
       }
     }
 

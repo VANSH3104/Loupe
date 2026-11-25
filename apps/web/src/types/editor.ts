@@ -2,6 +2,8 @@ export type AspectRatio = "16:9" | "9:16" | "1:1" | "21:9";
 
 export type SidebarTab =
   | "media"
+  | "stage"
+  | "inspector"
   | "templates"
   | "color"
   | "audio"
@@ -9,6 +11,33 @@ export type SidebarTab =
   | "text"
   | "connectors"
   | "settings";
+
+export interface StageSlot {
+  slotId: string;
+  label: string;
+  shortLabel?: string;
+  rect: {
+    x: number;      // 0 to 100 (% of canvas width)
+    y: number;      // 0 to 100 (% of canvas height)
+    width: number;  // 0 to 100 (% of canvas width)
+    height: number; // 0 to 100 (% of canvas height)
+  };
+  trackId?: string;     // e.g. "v1", "v2", "v3"
+  mediaId?: string;     // media library id
+  mediaUrl?: string;    // explicit url or thumbnail
+  mediaName?: string;   // friendly display name
+  cropMode?: "cover" | "contain" | "stretch";
+}
+
+export interface StagePreset {
+  id: string;
+  name: string;
+  category: "basic" | "split" | "creative" | "track" | "custom";
+  description: string;
+  slotCount: number;
+  slots: StageSlot[];
+  isCustom?: boolean;
+}
 
 export interface UploadedMedia {
   id: string;
@@ -52,7 +81,7 @@ export interface TimelineClip {
   trackId: string;
   color: string;
   url?: string;
-  type?: "video" | "audio" | "image" | "text";
+  type?: "video" | "audio" | "image" | "text" | "adjustment" | "stage";
   offset?: number; // sourceIn
   filePath?: string;
   thumbnailUrl?: string;
@@ -63,6 +92,8 @@ export interface TimelineClip {
   timelineOut?: number;
   speed?: number;
   volume?: number;
+  reverse?: boolean;
+  cornerRadius?: number;
   linkedClipId?: string;
   muted?: boolean;
   disabled?: boolean;
@@ -75,6 +106,9 @@ export interface TimelineClip {
     color?: string;
     position?: string;
   };
+  stagePresetId?: string;
+  stagePresetName?: string;
+  stageSlots?: StageSlot[];
 }
 
 export interface ColorGradeState {

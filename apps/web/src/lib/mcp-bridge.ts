@@ -26,6 +26,9 @@ export interface McpBridgeHandlers {
   onPlaybackControl: (action: "play" | "pause" | "toggle" | "seek", seekTime?: number) => void;
   onCaptureFrame: (time?: number) => Promise<{ dataUrl?: string; currentTime: number; aspectRatio: string; activeClipName?: string }>;
   onAddText?: (params: { text: string; startTime?: number; duration?: number; fontSize?: number; color?: string; behindSubject?: boolean }) => void;
+  onCreateTrack?: (type: "video" | "audio") => string;
+  onDeleteTrack?: (trackId: string) => boolean | void;
+  onAddClip?: (clip: Partial<TimelineClip>) => void;
 }
 
 class McpBridgeClient {
@@ -175,6 +178,110 @@ class McpBridgeClient {
           } else {
             response.success = false;
             response.error = "Text addition handler not available in current view";
+          }
+          break;
+        }
+
+        case "CREATE_TRACK": {
+          if (this.handlers.onCreateTrack) {
+            const trackId = this.handlers.onCreateTrack(payload.type || "video");
+            response.data = { trackId };
+            response.message = `Created new ${payload.type || "video"} track: ${trackId}`;
+          } else if (typeof window !== "undefined" && (window as any).__AI_CREATE_TRACK__) {
+            const trackId = (window as any).__AI_CREATE_TRACK__(payload.type || "video");
+            response.data = { trackId };
+            response.message = `Created new ${payload.type || "video"} track: ${trackId}`;
+          } else {
+            response.success = false;
+            response.error = "Track creation handler not available";
+          }
+          break;
+        }
+
+        case "DELETE_TRACK": {
+          if (this.handlers.onDeleteTrack) {
+            this.handlers.onDeleteTrack(payload.trackId);
+            response.message = `Deleted track: ${payload.trackId}`;
+          } else if (typeof window !== "undefined" && (window as any).__AI_DELETE_TRACK__) {
+            (window as any).__AI_DELETE_TRACK__(payload.trackId);
+            response.message = `Deleted track: ${payload.trackId}`;
+          } else {
+            response.success = false;
+            response.error = "Track deletion handler not available";
+          }
+          break;
+        }
+
+        case "APPLY_STAGE_PRESET": {
+          if (typeof window !== "undefined" && (window as any).__AI_APPLY_STAGE__) {
+            const res = (window as any).__AI_APPLY_STAGE__(payload?.presetId);
+            response.data = res;
+            response.message = `Applied Stage Preset: ${res?.preset || payload?.presetId}`;
+          } else {
+            response.success = false;
+            response.error = "Stage Compositor handler not available";
+          }
+          break;
+        }
+
+        case "SUGGEST_STAGE_PRESET": {
+          if (typeof window !== "undefined" && (window as any).__AI_SUGGEST_STAGE__) {
+            const res = (window as any).__AI_SUGGEST_STAGE__();
+            response.data = res;
+            response.message = `Suggested Stage Preset: ${res?.name}`;
+          } else {
+            response.success = false;
+            response.error = "Stage suggest handler not available";
+          }
+          break;
+        }
+
+        case "SET_CLIP_COLOR_GRADE": {
+          this.handlers.onApplyColorGrade(payload);
+          response.message = `Updated clip color grade: ${payload.presetName || "Custom Grade"}`;
+          break;
+        }
+
+        case "APPLY_LOOK": {
+          this.handlers.onApplyColorGrade(payload);
+          response.message = `Applied look: ${payload.name || payload.presetName}`;
+          break;
+        }
+
+        case "ADD_COLOR_GRADE_LAYER": {
+          if (typeof window !== "undefined" && (window as any).__AI_ADD_COLOR_GRADE_LAYER__) {
+            const res = (window as any).__AI_ADD_COLOR_GRADE_LAYER__(payload?.duration);
+            response.data = res;
+            response.message = `Added Color Grade Layer (${payload?.duration || 5}s) to timeline`;
+          } else {
+            response.success = false;
+            response.error = "Add color grade layer handler not available";
+          }
+          break;
+        }
+
+        case "GET_CLIP_INSPECTION": {
+          const state = this.handlers.getState();
+          const target = state.clips.find((c) => c.id === (payload?.clipId || state.selectedClipId));
+          response.data = {
+            clip: target,
+            colorGrade: target?.colorGrade || state.activeColorGrade,
+            transform: target?.transform || state.activeTransform,
+            playback: { speed: target?.speed ?? 1.0, volume: target?.volume ?? 1.0, muted: target?.muted ?? false },
+          };
+          break;
+        }
+
+        case "ADD_CLIP": {
+          if (this.handlers.onAddClip) {
+            this.handlers.onAddClip(payload);
+            response.message = `Added clip to timeline: ${payload.name || "AI Clip"}`;
+          } else if (typeof window !== "undefined" && (window as any).__AI_ADD_CLIP__) {
+            (window as any).__AI_ADD_CLIP__(payload);
+            response.message = `Added clip to timeline: ${payload.name || "AI Clip"}`;
+          } else {
+            response.success = false;
+            response.error = "Add clip handler not available";
           }
           break;
         }

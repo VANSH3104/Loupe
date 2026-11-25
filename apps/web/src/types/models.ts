@@ -64,14 +64,26 @@ export interface ClipTransform {
   scaleY?: number;
   positionX: number; // offset in px
   positionY: number; // offset in px
+  position?: { x: number; y: number };
+  width?: number; // width in px
+  height?: number; // height in px
+  lockAspect?: boolean;
   rotation: number; // degrees
-  opacity: number; // 0 to 1
+  opacity: number; // 0 to 1 or 0 to 100
+  blendMode?: string;
+  mirror?: {
+    horizontal: boolean;
+    vertical: boolean;
+  };
   crop?: {
     top: number;
     bottom: number;
     left: number;
     right: number;
+    aspectRatioPreset?: "none" | "16:9" | "4:3" | "1:1" | "custom";
   };
+  anchor?: { x: number; y: number };
+  keyframes?: any;
 }
 
 export interface Clip {
