@@ -1,5 +1,6 @@
 import {
   FolderClosed,
+  Grid2x2,
   LayoutGrid,
   Palette,
   Type,
@@ -27,6 +28,7 @@ export function NavRail({
   // Pure, non-duplicate, distinct studio tabs
   const navItems: Array<{ id: SidebarTab; label: string; icon: React.ReactNode }> = [
     { id: "media", label: "Media", icon: <FolderClosed className="w-4 h-4" /> },
+    { id: "stage", label: "Grid", icon: <Grid2x2 className="w-4 h-4" /> },
     { id: "templates", label: "Templates", icon: <LayoutGrid className="w-4 h-4" /> },
     { id: "color", label: "Color", icon: <Palette className="w-4 h-4" /> },
     { id: "text", label: "Text", icon: <Type className="w-4 h-4" /> },
@@ -56,11 +58,9 @@ export function NavRail({
             <button
               key={item.id}
               onClick={() => handleTabClick(item.id)}
-              className={`w-full py-2 px-1 rounded-lg flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+              className={`w-full py-2 px-1 rounded-lg flex flex-col items-center justify-center gap-1 transition cursor-pointer relative ${
                 isActive
-                  ? item.id === "color"
-                    ? "text-white bg-purple-600 shadow-md shadow-purple-600/30 font-semibold"
-                    : "text-white bg-white/[0.09] shadow-xs font-semibold"
+                  ? "text-white bg-[#1e202d] border border-white/10 shadow-xs font-semibold"
                   : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
               }`}
               title={item.label}

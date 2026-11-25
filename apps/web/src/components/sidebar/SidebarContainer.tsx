@@ -1,4 +1,5 @@
 import { MediaPanel } from "./MediaPanel";
+import { StagePanel } from "./StagePanel";
 import { TemplatesPanel } from "./TemplatesPanel";
 import { ColorPanel } from "./ColorPanel";
 import { AudioPanel } from "./AudioPanel";
@@ -6,8 +7,18 @@ import { SubtitlesPanel } from "./SubtitlesPanel";
 import { TextPanel } from "./TextPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
 import { SettingsPanel } from "./SettingsPanel";
+import { ClipInspectorPanel } from "./ClipInspectorPanel";
+import type { ClipTransform } from "@/types/models";
 import { X, Maximize2, Minimize2 } from "lucide-react";
-import type { SidebarTab, UploadedMedia, AspectRatio, TimelineClip } from "@/types/editor";
+import type {
+  SidebarTab,
+  UploadedMedia,
+  AspectRatio,
+  TimelineClip,
+  TimelineTrack,
+  StagePreset,
+  StageSlot,
+} from "@/types/editor";
 
 interface SidebarContainerProps {
   activeTab: SidebarTab;
@@ -29,6 +40,21 @@ interface SidebarContainerProps {
   selectedClip?: TimelineClip | null;
   onUpdateColorGrade?: (grade: any) => void;
   timelineClips?: TimelineClip[];
+  tracks?: TimelineTrack[];
+  currentTime?: number;
+  onApplyStageNode?: (preset: StagePreset, slots: StageSlot[], duration?: number) => void;
+  onApplyCameraMotion?: (motion: any) => void;
+  onCloseInspector?: () => void;
+  onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string) => void;
+  onAssignMediaToSlotTrack?: (stageClipId: string, slotId: string, media: { name: string; url: string; type?: "video" | "image"; id?: string }) => void;
+  activeStageClip?: TimelineClip | null;
+  transform?: ClipTransform;
+  onUpdateTransform?: (updates: Partial<ClipTransform>) => void;
+  onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
+  onSplitClip?: (clipId: string) => void;
+  onDeleteClip?: (clipId: string) => void;
+  onDuplicateClip?: (clipId: string) => void;
+  onSelectClip?: (id: string) => void;
 }
 
 export function SidebarContainer({
@@ -50,9 +76,26 @@ export function SidebarContainer({
   selectedClip,
   onUpdateColorGrade,
   timelineClips,
+  tracks,
+  currentTime,
+  onApplyStageNode,
+  onApplyCameraMotion,
+  onCloseInspector,
+  onUpdateStageSlots,
+  onAssignMediaToSlotTrack,
+  activeStageClip,
+  transform,
+  onUpdateTransform,
+  onUpdateClip,
+  onSplitClip,
+  onDeleteClip,
+  onDuplicateClip,
+  onSelectClip,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
+    stage: "Grid",
+    inspector: "Clip Inspector",
     templates: "Timeline Presets",
     color: "Color Grading & Wheels",
     audio: "Fairlight Audio",
@@ -64,42 +107,45 @@ export function SidebarContainer({
 
   return (
     <div className="w-full h-full flex flex-col bg-[#11131b] select-none">
-      <div className="h-10 px-3.5 border-b border-[#1f2230] flex items-center justify-between bg-[#0e1017]">
-        <span className="font-semibold text-xs tracking-wide text-white uppercase font-mono">
-          {titles[activeTab]}
-        </span>
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] font-mono text-slate-500">
-            {activeTab === "media" ? `${mediaList.length} clips` : "Ready"}
+      {/* Top Header: Hidden for Clip Inspector so Inspector owns the top bar matching Image 1 & 2 */}
+      {activeTab !== "inspector" && (
+        <div className="h-10 px-3.5 border-b border-[#1f2230] flex items-center justify-between bg-[#0e1017] shrink-0">
+          <span className="font-semibold text-xs tracking-wide text-white uppercase font-mono">
+            {titles[activeTab]}
           </span>
-          {onToggleFullHeight && (
-            <button
-              onClick={onToggleFullHeight}
-              className={`p-1 rounded transition cursor-pointer ${
-                isFullHeight
-                  ? "text-indigo-400 bg-indigo-500/15 hover:bg-indigo-500/25"
-                  : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
-              }`}
-              title={isFullHeight ? "Restore standard drawer height" : "Extend drawer to full height (span past timeline)"}
-            >
-              {isFullHeight ? (
-                <Minimize2 className="w-3.5 h-3.5" />
-              ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-          {onToggleCollapse && (
-            <button
-              onClick={onToggleCollapse}
-              className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-              title="Close drawer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-mono text-slate-500">
+              {activeTab === "media" ? `${mediaList.length} clips` : "Ready"}
+            </span>
+            {onToggleFullHeight && (
+              <button
+                onClick={onToggleFullHeight}
+                className={`p-1 rounded transition cursor-pointer ${
+                  isFullHeight
+                    ? "text-indigo-400 bg-indigo-500/15 hover:bg-indigo-500/25"
+                    : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
+                }`}
+                title={isFullHeight ? "Restore standard drawer height" : "Extend drawer to full height (span past timeline)"}
+              >
+                {isFullHeight ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+            {onToggleCollapse && (
+              <button
+                onClick={onToggleCollapse}
+                className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
+                title="Close drawer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="flex-1 overflow-hidden flex flex-col">
         {activeTab === "media" && (
@@ -114,6 +160,36 @@ export function SidebarContainer({
             onRelinkMedia={onRelinkMedia}
             onRelinkFolder={onRelinkFolder}
             timelineClips={timelineClips}
+          />
+        )}
+        {activeTab === "stage" && (
+          <StagePanel
+            mediaList={mediaList}
+            clips={timelineClips || []}
+            tracks={tracks || []}
+            currentTime={currentTime || 0}
+            onApplyStageNode={onApplyStageNode || (() => {})}
+            onApplyCameraMotion={onApplyCameraMotion}
+            onCloseInspector={onCloseInspector}
+            onUpdateStageSlots={onUpdateStageSlots}
+            onAssignMediaToSlotTrack={onAssignMediaToSlotTrack}
+            onUploadMedia={onUploadFiles}
+            activeStageClip={activeStageClip}
+          />
+        )}
+        {activeTab === "inspector" && (
+          <ClipInspectorPanel
+            selectedClip={selectedClip || null}
+            clips={timelineClips}
+            onSelectClip={onSelectClip}
+            transform={transform}
+            onUpdateTransform={onUpdateTransform}
+            onUpdateClip={onUpdateClip}
+            onUpdateColorGrade={onUpdateColorGrade}
+            onSplitClip={onSplitClip}
+            onDeleteClip={onDeleteClip}
+            onDuplicateClip={onDuplicateClip}
+            onClose={onCloseInspector}
           />
         )}
         {activeTab === "templates" && (

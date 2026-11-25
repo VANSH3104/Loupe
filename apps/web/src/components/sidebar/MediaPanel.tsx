@@ -7,7 +7,6 @@ import {
   LayoutGrid,
   List,
   Search,
-  Eye,
   Play,
   Image as ImageIcon,
   AlertTriangle,
@@ -17,6 +16,7 @@ import {
 } from "lucide-react";
 import type { UploadedMedia, TimelineClip } from "@/types/editor";
 import { setGlobalDraggedMedia, scheduleClearDraggedMedia, initiatePointerDrag } from "@/lib/drag-store";
+import { useVideoThumbnail } from "@/lib/video-thumbnails";
 
 interface MediaPanelProps {
   mediaList: UploadedMedia[];
@@ -44,7 +44,6 @@ function formatDuration(seconds: number): string {
 interface MediaCardProps {
   media: UploadedMedia;
   isActive: boolean;
-  isAdded: boolean;
   onSelect: (m: UploadedMedia) => void;
   onAdd?: (m: UploadedMedia) => void;
   onDelete: (id: string) => void;
@@ -55,7 +54,6 @@ interface MediaCardProps {
 function MediaCard({
   media,
   isActive,
-  isAdded,
   onSelect,
   onAdd,
   onDelete,
@@ -64,6 +62,7 @@ function MediaCard({
 }: MediaCardProps) {
   const [isHovered, setIsHovered] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const thumb = useVideoThumbnail(media.url, media.thumbnailUrl);
 
   useEffect(() => {
     if (media.type === "video" && videoRef.current) {
@@ -142,10 +141,10 @@ function MediaCard({
                 isHovered ? "opacity-100 z-10" : "opacity-0 z-0"
               }`}
             />
-            {/* Poster Thumbnail */}
-            {media.thumbnailUrl && !media.thumbnailUrl.endsWith(".mov") && !media.thumbnailUrl.endsWith(".mp4") ? (
+            {/* Poster Thumbnail (Shown even when NOT hovered) */}
+            {thumb ? (
               <img
-                src={media.thumbnailUrl}
+                src={thumb}
                 alt={media.name}
                 draggable={false}
                 className="w-full h-full object-cover pointer-events-none select-none"
@@ -179,18 +178,18 @@ function MediaCard({
           </div>
         )}
 
-        {/* Floating Action Buttons on Hover (from Image 2) */}
+        {/* Floating Action Buttons on Hover */}
         <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition duration-150 z-20">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onSelect(media);
+              onAdd?.(media);
             }}
-            className="w-7 h-7 rounded-lg bg-black/60 hover:bg-black/90 text-white/90 hover:text-white border border-white/10 backdrop-blur-md flex items-center justify-center transition active:scale-95 cursor-pointer shadow-sm"
-            title="Preview in Player"
+            className="w-7 h-7 rounded-lg bg-black/75 hover:bg-white text-white hover:text-black border border-white/20 backdrop-blur-md flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer shadow-sm"
+            title="Add to Timeline (+)"
           >
-            <Eye className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -205,8 +204,8 @@ function MediaCard({
           </button>
         </div>
 
-        {/* Bottom Badges on Thumbnail (Duration & Added Status from Image 2) */}
-        <div className="absolute bottom-2 inset-x-2 flex items-center justify-between pointer-events-none z-10">
+        {/* Duration badge on thumbnail */}
+        <div className="absolute bottom-2 left-2 pointer-events-none z-10">
           {media.type !== "image" ? (
             <span className="px-1.5 py-0.5 rounded text-[9px] font-mono text-slate-200 bg-black/75 border border-white/10 backdrop-blur-xs">
               {formatDuration(media.duration)}
@@ -214,12 +213,6 @@ function MediaCard({
           ) : (
             <span className="px-1.5 py-0.5 rounded text-[9px] font-mono text-slate-300 bg-black/75 border border-white/10 backdrop-blur-xs">
               {media.dimensions || "IMG"}
-            </span>
-          )}
-
-          {isAdded && (
-            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-medium text-emerald-300 bg-black/75 border border-emerald-500/40 backdrop-blur-xs">
-              Added
             </span>
           )}
         </div>
@@ -252,7 +245,7 @@ export function MediaPanel({
   onAddMediaClipAtClientX,
   onRelinkMedia,
   onRelinkFolder,
-  timelineClips = [],
+  timelineClips: _timelineClips = [],
 }: MediaPanelProps) {
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
@@ -262,13 +255,6 @@ export function MediaPanel({
   const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);
-
-  // Set of media URLs / names currently present on the timeline
-  const addedMediaSet = new Set<string>();
-  for (const c of timelineClips) {
-    if (c.url) addedMediaSet.add(c.url);
-    if (c.name) addedMediaSet.add(c.name.toLowerCase().trim());
-  }
 
   // Filtered media
   const filteredMedia = mediaList.filter((item) => {
@@ -450,16 +436,12 @@ export function MediaPanel({
           <div className="grid grid-cols-2 gap-2.5">
             {filteredMedia.map((m) => {
               const isActive = activeMediaUrl === m.url;
-              const isAdded =
-                addedMediaSet.has(m.url) ||
-                addedMediaSet.has(m.name.toLowerCase().trim());
 
               return (
                 <MediaCard
                   key={m.id}
                   media={m}
                   isActive={isActive}
-                  isAdded={isAdded}
                   onSelect={onSelectMedia}
                   onAdd={onAddToTimeline}
                   onDelete={onDeleteMedia}
@@ -481,9 +463,6 @@ export function MediaPanel({
           <div className="flex flex-col space-y-1">
             {filteredMedia.map((m) => {
               const isActive = activeMediaUrl === m.url;
-              const isAdded =
-                addedMediaSet.has(m.url) ||
-                addedMediaSet.has(m.name.toLowerCase().trim());
 
               return (
                 <div
@@ -535,11 +514,6 @@ export function MediaPanel({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {isAdded && (
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/20">
-                        Added
-                      </span>
-                    )}
                     <button
                       type="button"
                       onClick={(e) => {

@@ -19,9 +19,9 @@ interface StudioWorkspaceProps {
   onToggleRightCollapse?: () => void;
 }
 
-const DEFAULT_LEFT_WIDTH = 300;
-const MIN_LEFT_WIDTH = 220;
-const MAX_LEFT_WIDTH = 540;
+const DEFAULT_LEFT_WIDTH = 340;
+const MIN_LEFT_WIDTH = 340;
+const MAX_LEFT_WIDTH = 580;
 
 const DEFAULT_RIGHT_WIDTH = 320;
 const MIN_RIGHT_WIDTH = 240;
@@ -53,7 +53,9 @@ export function StudioWorkspace({
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (typeof parsed.leftWidth === "number") return parsed.leftWidth;
+        if (typeof parsed.leftWidth === "number") {
+          return Math.max(MIN_LEFT_WIDTH, Math.min(MAX_LEFT_WIDTH, parsed.leftWidth));
+        }
       }
     } catch {}
     return DEFAULT_LEFT_WIDTH;
@@ -219,7 +221,7 @@ export function StudioWorkspace({
           }}
           className="h-full shrink-0 relative overflow-hidden bg-[#10121a] flex flex-col z-10 border-r border-[#1e2230]"
         >
-          <div className="w-full h-full min-w-[200px] flex flex-col">
+          <div className="w-full h-full min-w-[340px] flex flex-col">
             {leftPanel}
           </div>
         </div>
@@ -295,7 +297,7 @@ export function StudioWorkspace({
           className={`relative group w-[6px] -mr-[3px] h-full cursor-col-resize z-30 flex items-center justify-center transition-colors ${
             isDragging === "right" ? "bg-[#8b5cf6]" : "hover:bg-[#8b5cf6]/60 bg-transparent"
           }`}
-          title="Double-click edge to toggle inspector (Drag to resize)"
+          title="Double-click edge to toggle AI Copilot (Drag to resize)"
         >
           <div className="absolute inset-y-0 right-[2px] w-[1px] bg-[#1d212e] group-hover:bg-[#8b5cf6] transition-colors" />
           <div className="hidden group-hover:flex w-1 h-8 rounded-full bg-white/80 shadow-md transition" />
@@ -340,7 +342,7 @@ export function StudioWorkspace({
             }}
             className="h-full shrink-0 relative overflow-hidden bg-[#10121a] flex flex-col z-10"
           >
-            <div className="w-full h-full min-w-[200px] flex flex-col">
+            <div className="w-full h-full min-w-[340px] flex flex-col">
               {leftPanel}
             </div>
           </div>
@@ -415,7 +417,7 @@ export function StudioWorkspace({
         className={`relative group w-[6px] -mr-[3px] h-full cursor-col-resize z-30 flex items-center justify-center transition-colors ${
           isDragging === "right" ? "bg-[#8b5cf6]" : "hover:bg-[#8b5cf6]/60 bg-transparent"
         }`}
-        title="Double-click edge to toggle inspector (Drag to resize)"
+        title="Double-click edge to toggle AI Copilot (Drag to resize)"
       >
         <div className="absolute inset-y-0 right-[2px] w-[1px] bg-[#1d212e] group-hover:bg-[#8b5cf6] transition-colors" />
         <div className="hidden group-hover:flex w-1 h-8 rounded-full bg-white/80 shadow-md transition" />

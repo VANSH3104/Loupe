@@ -403,13 +403,13 @@ export function EditorHeader({
           <ToggleTimelineIcon active={!isTimelineCollapsed} className="w-4 h-4" />
         </button>
 
-        {/* Toggle Right Sidebar (Inspector) */}
+        {/* Toggle Right Sidebar (AI Copilot) */}
         <button
           onClick={onToggleRightCollapse}
           className={`p-1.5 rounded hover:bg-white/[0.08] transition cursor-pointer ${
             !isRightCollapsed ? "text-indigo-400" : "text-slate-500 hover:text-slate-300"
           }`}
-          title="Toggle Secondary Side Bar (Inspector)"
+          title="Toggle AI Copilot Panel"
         >
           <ToggleRightSidebarIcon active={!isRightCollapsed} className="w-4 h-4" />
         </button>
