@@ -3,7 +3,7 @@
  * Compliant with published Cube LUT Specification 1.0 (Adobe, DaVinci Resolve, Filmcraft)
  */
 
-import type { ColorGradeState } from "@/components/sidebar/ColorPanel";
+import type { ColorGradeState } from "@/types/editor";
 
 export interface LutItem {
   id: string;

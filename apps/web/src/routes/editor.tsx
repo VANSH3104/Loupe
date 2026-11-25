@@ -162,7 +162,117 @@ function StudioEditorPage() {
     }
   }, [selectedClipId, clips]);
 
-  const handleUpdateTransform = (delta: Partial<ClipTransform>) => {
+  // Undo / Redo History Stack (Robust multi-step reversible architecture)
+  interface HistorySnapshot {
+    clips: TimelineClip[];
+    aspectRatio: AspectRatio;
+    transform: ClipTransform;
+    actionName: string;
+  }
+
+  const [history, setHistory] = useState<{
+    past: HistorySnapshot[];
+    future: HistorySnapshot[];
+  }>({ past: [], future: [] });
+
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
+
+  // Preserve valid relinked URLs when restoring older edit snapshots
+  const preserveRelinkedUrls = useCallback(
+    (restoredClips: TimelineClip[], currentClips: TimelineClip[]) => {
+      const currentUrlMap = new Map<string, { url?: string; filePath?: string }>();
+      for (const c of currentClips) {
+        if (c.url && !c.offline) {
+          currentUrlMap.set(c.id, { url: c.url, filePath: c.filePath });
+        }
+      }
+      return restoredClips.map((c) => {
+        const active = currentUrlMap.get(c.id);
+        if (active && active.url) {
+          return {
+            ...c,
+            url: active.url,
+            filePath: active.filePath || c.filePath,
+            offline: false,
+          };
+        }
+        return c;
+      });
+    },
+    []
+  );
+
+  const recordHistory = useCallback(
+    (actionName: string) => {
+      setHistory((prev) => ({
+        past: [
+          ...prev.past.slice(-30),
+          {
+            clips: JSON.parse(JSON.stringify(clips)),
+            aspectRatio,
+            transform: { ...activeTransform },
+            actionName,
+          },
+        ],
+        future: [],
+      }));
+    },
+    [clips, aspectRatio, activeTransform]
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistory((prev) => {
+      if (prev.past.length === 0) return prev;
+      const last = prev.past[prev.past.length - 1];
+      const newPast = prev.past.slice(0, -1);
+
+      const currentSnapshot: HistorySnapshot = {
+        clips: JSON.parse(JSON.stringify(clips)),
+        aspectRatio,
+        transform: { ...activeTransform },
+        actionName: "Current",
+      };
+
+      setClips(preserveRelinkedUrls(last.clips, clips));
+      setAspectRatio(last.aspectRatio);
+      setActiveTransform(last.transform);
+
+      return {
+        past: newPast,
+        future: [currentSnapshot, ...prev.future],
+      };
+    });
+  }, [clips, aspectRatio, activeTransform, preserveRelinkedUrls]);
+
+  const handleRedo = useCallback(() => {
+    setHistory((prev) => {
+      if (prev.future.length === 0) return prev;
+      const next = prev.future[0];
+      const newFuture = prev.future.slice(1);
+
+      const currentSnapshot: HistorySnapshot = {
+        clips: JSON.parse(JSON.stringify(clips)),
+        aspectRatio,
+        transform: { ...activeTransform },
+        actionName: "Current",
+      };
+
+      setClips(preserveRelinkedUrls(next.clips, clips));
+      setAspectRatio(next.aspectRatio);
+      setActiveTransform(next.transform);
+
+      return {
+        past: [...prev.past, currentSnapshot],
+        future: newFuture,
+      };
+    });
+  }, [clips, aspectRatio, activeTransform, preserveRelinkedUrls]);
+
+  const handleUpdateTransform = (delta: Partial<ClipTransform>, recordUndo: boolean = false) => {
+    if (recordUndo) {
+      recordHistory(delta.crop ? "Crop Clip" : "Transform Clip");
+    }
     setActiveTransform((prev) => {
       const updated = { ...prev, ...delta };
       if (delta.mirror) {
@@ -343,113 +453,6 @@ function StudioEditorPage() {
       saveProject(updated);
     }
   };
-
-  // Undo / Redo History Stack (Robust multi-step reversible architecture)
-  interface HistorySnapshot {
-    clips: TimelineClip[];
-    aspectRatio: AspectRatio;
-    transform: ClipTransform;
-    actionName: string;
-  }
-
-  const [history, setHistory] = useState<{
-    past: HistorySnapshot[];
-    future: HistorySnapshot[];
-  }>({ past: [], future: [] });
-
-  const canUndo = history.past.length > 0;
-  const canRedo = history.future.length > 0;
-
-  // Preserve valid relinked URLs when restoring older edit snapshots
-  const preserveRelinkedUrls = useCallback(
-    (restoredClips: TimelineClip[], currentClips: TimelineClip[]) => {
-      const currentUrlMap = new Map<string, { url?: string; filePath?: string }>();
-      for (const c of currentClips) {
-        if (c.url && !c.offline) {
-          currentUrlMap.set(c.id, { url: c.url, filePath: c.filePath });
-        }
-      }
-      return restoredClips.map((c) => {
-        const active = currentUrlMap.get(c.id);
-        if (active && active.url) {
-          return {
-            ...c,
-            url: active.url,
-            filePath: active.filePath || c.filePath,
-            offline: false,
-          };
-        }
-        return c;
-      });
-    },
-    []
-  );
-
-  const recordHistory = useCallback(
-    (actionName: string) => {
-      setHistory((prev) => ({
-        past: [
-          ...prev.past.slice(-30),
-          {
-            clips: JSON.parse(JSON.stringify(clips)),
-            aspectRatio,
-            transform: { ...activeTransform },
-            actionName,
-          },
-        ],
-        future: [],
-      }));
-    },
-    [clips, aspectRatio, activeTransform]
-  );
-
-  const handleUndo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.past.length === 0) return prev;
-      const last = prev.past[prev.past.length - 1];
-      const newPast = prev.past.slice(0, -1);
-
-      const currentSnapshot: HistorySnapshot = {
-        clips: JSON.parse(JSON.stringify(clips)),
-        aspectRatio,
-        transform: { ...activeTransform },
-        actionName: "Current",
-      };
-
-      setClips(preserveRelinkedUrls(last.clips, clips));
-      setAspectRatio(last.aspectRatio);
-      setActiveTransform(last.transform);
-
-      return {
-        past: newPast,
-        future: [currentSnapshot, ...prev.future],
-      };
-    });
-  }, [clips, aspectRatio, activeTransform, preserveRelinkedUrls]);
-
-  const handleRedo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.future.length === 0) return prev;
-      const next = prev.future[0];
-      const newFuture = prev.future.slice(1);
-
-      const currentSnapshot: HistorySnapshot = {
-        clips: JSON.parse(JSON.stringify(clips)),
-        aspectRatio,
-        transform: { ...activeTransform },
-        actionName: "Current",
-      };
-
-      setClips(preserveRelinkedUrls(next.clips, clips));
-      setAspectRatio(next.aspectRatio);
-      setActiveTransform(next.transform);
-
-      return {
-        past: [...prev.past, currentSnapshot],
-        future: newFuture,
-      };
-    });
-  }, [clips, aspectRatio, activeTransform, preserveRelinkedUrls]);
 
   // Debounced auto-save changes to disk & localStorage (400ms buffer keeps interactions 120fps smooth)
   useEffect(() => {
@@ -2627,6 +2630,7 @@ function StudioEditorPage() {
             setAspectRatio={setAspectRatio}
             transform={activeTransform}
             onUpdateTransform={handleUpdateTransform}
+            onRecordHistory={recordHistory}
             onDropFiles={handleUploadFiles}
             onRelinkMedia={(f) => handleRelinkMedia(null, f)}
             onRelinkFolder={handleRelinkFolder}

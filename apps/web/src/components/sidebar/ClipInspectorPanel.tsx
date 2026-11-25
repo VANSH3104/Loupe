@@ -32,13 +32,10 @@ import {
   Maximize2,
   FastForward,
 } from "lucide-react";
-import { ColorWheels } from "@/components/color/ColorWheels";
-import { ColorCurves } from "@/components/color/ColorCurves";
+import { ColorWorkspace } from "@/components/color/ColorWorkspace";
 import type {
   TimelineClip,
   ClipColorGrade,
-  ColorWheelValue,
-  CurvePoint,
 } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 
@@ -47,7 +44,7 @@ export interface ClipInspectorPanelProps {
   clips?: TimelineClip[];
   onSelectClip?: (id: string) => void;
   transform?: ClipTransform;
-  onUpdateTransform?: (updates: Partial<ClipTransform>) => void;
+  onUpdateTransform?: (updates: Partial<ClipTransform>, recordUndo?: boolean) => void;
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onUpdateColorGrade?: (grade: ClipColorGrade) => void;
   onSplitClip?: (clipId: string) => void;
@@ -55,141 +52,6 @@ export interface ClipInspectorPanelProps {
   onDuplicateClip?: (clipId: string) => void;
   onClose?: () => void;
 }
-
-export interface LookPresetItem {
-  id: string;
-  name: string;
-  thumbnail: string;
-  grade: Partial<ClipColorGrade>;
-}
-
-export const CLIP_LOOKS: LookPresetItem[] = [
-  {
-    id: "none",
-    name: "None",
-    thumbnail:
-      "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=160&q=80",
-    grade: {
-      presetName: "None",
-      exposure: 0,
-      brightness: 0,
-      contrast: 0,
-      saturation: 0,
-      highlights: 0,
-      shadows: 0,
-      temperature: 0,
-      tint: 0,
-      vibrance: 0,
-      lift: { x: 0, y: 0, luma: 0 },
-      gamma: { x: 0, y: 0, luma: 0 },
-      gain: { x: 0, y: 0, luma: 0 },
-      lutName: "None",
-    },
-  },
-  {
-    id: "cinematic",
-    name: "Cinematic",
-    thumbnail:
-      "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=160&q=80",
-    grade: {
-      presetName: "Cinematic",
-      exposure: -0.1,
-      brightness: -2,
-      contrast: 22,
-      highlights: -15,
-      shadows: 10,
-      temperature: -4,
-      tint: 2,
-      saturation: 15,
-      vibrance: 8,
-      lift: { x: -0.06, y: 0.04, luma: -0.02 },
-      gamma: { x: 0.02, y: -0.02, luma: 0.02 },
-      gain: { x: 0.08, y: -0.04, luma: 0.08 },
-    },
-  },
-  {
-    id: "bw",
-    name: "Black & White",
-    thumbnail:
-      "https://images.unsplash.com/photo-1488161628813-04466f872be2?auto=format&fit=crop&w=160&q=80",
-    grade: {
-      presetName: "Black & White",
-      exposure: 0.05,
-      brightness: 0,
-      contrast: 40,
-      highlights: 10,
-      shadows: -10,
-      saturation: -100,
-      vibrance: -100,
-      lift: { x: 0, y: 0, luma: -0.05 },
-      gamma: { x: 0, y: 0, luma: 0 },
-      gain: { x: 0, y: 0, luma: 0.1 },
-    },
-  },
-  {
-    id: "vintage",
-    name: "Vintage",
-    thumbnail:
-      "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&w=160&q=80",
-    grade: {
-      presetName: "Vintage",
-      exposure: 0.1,
-      brightness: 4,
-      contrast: -10,
-      highlights: -25,
-      shadows: 30,
-      temperature: 16,
-      tint: 6,
-      saturation: -12,
-      vibrance: -5,
-      lift: { x: 0.08, y: 0.02, luma: 0.08 },
-      gamma: { x: 0.02, y: 0.04, luma: 0.02 },
-      gain: { x: 0.12, y: 0.04, luma: -0.04 },
-    },
-  },
-  {
-    id: "teal-orange",
-    name: "Teal & Orange",
-    thumbnail:
-      "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=160&q=80",
-    grade: {
-      presetName: "Teal & Orange",
-      exposure: -0.05,
-      brightness: 0,
-      contrast: 30,
-      highlights: -18,
-      shadows: 14,
-      temperature: 10,
-      tint: -2,
-      saturation: 25,
-      vibrance: 12,
-      lift: { x: -0.12, y: 0.08, luma: -0.04 },
-      gamma: { x: 0.04, y: -0.02, luma: 0.03 },
-      gain: { x: 0.14, y: -0.06, luma: 0.15 },
-    },
-  },
-  {
-    id: "golden-hour",
-    name: "Golden Hour",
-    thumbnail:
-      "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=160&q=80",
-    grade: {
-      presetName: "Golden Hour",
-      exposure: 0.08,
-      brightness: 2,
-      contrast: 18,
-      highlights: -8,
-      shadows: 16,
-      temperature: 22,
-      tint: 4,
-      saturation: 30,
-      vibrance: 15,
-      lift: { x: 0.04, y: -0.02, luma: 0.02 },
-      gamma: { x: 0.08, y: -0.04, luma: 0.05 },
-      gain: { x: 0.18, y: -0.06, luma: 0.12 },
-    },
-  },
-];
 
 /**
  * Stepper pill matching Image: Position X / Y, Size W / H.
@@ -435,150 +297,6 @@ function SliderRow({
   );
 }
 
-/**
- * Tactile scrub capsule matching Color Adjustments (Exposure, Brightness, etc.)
- */
-interface ScrubCapsuleProps {
-  label: string;
-  value: number;
-  defaultValue?: number;
-  min?: number;
-  max?: number;
-  step?: number;
-  decimals?: number;
-  unit?: string;
-  hasTicks?: boolean;
-  fillRatio?: number;
-  onChange: (val: number) => void;
-}
-
-function ScrubCapsule({
-  label,
-  value,
-  defaultValue = 0,
-  min = -100,
-  max = 100,
-  step = 1,
-  decimals = 0,
-  unit = "",
-  hasTicks = false,
-  fillRatio,
-  onChange,
-}: ScrubCapsuleProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [editString, setEditString] = useState("");
-  const [isDragging, setIsDragging] = useState(false);
-  const startXRef = useRef(0);
-  const startValRef = useRef(0);
-
-  const displayVal = decimals > 0 ? value.toFixed(decimals) : Math.round(value).toString();
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    if (isEditing) return;
-    startXRef.current = e.clientX;
-    startValRef.current = value;
-    setIsDragging(true);
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging) return;
-    const deltaX = e.clientX - startXRef.current;
-    const scaleFactor = (max - min) / 250;
-    const rawVal = startValRef.current + deltaX * (step < 1 ? step * 0.8 : scaleFactor);
-    const clamped = Math.max(min, Math.min(max, rawVal));
-    const snapped = Math.round(clamped / step) * step;
-    onChange(Number(snapped.toFixed(decimals)));
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (isDragging) {
-      (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
-      setIsDragging(false);
-    }
-  };
-
-  const handleDoubleClick = () => {
-    onChange(defaultValue);
-  };
-
-  const commitInlineEdit = () => {
-    const parsed = parseFloat(editString);
-    if (!isNaN(parsed)) {
-      const clamped = Math.max(min, Math.min(max, parsed));
-      onChange(Number(clamped.toFixed(decimals)));
-    }
-    setIsEditing(false);
-  };
-
-  return (
-    <div
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onDoubleClick={handleDoubleClick}
-      className={`relative flex items-center h-9 rounded-lg bg-[#181920] border transition cursor-ew-resize select-none overflow-hidden ${
-        isDragging
-          ? "border-zinc-400 ring-1 ring-zinc-400/40 bg-[#22232b]"
-          : "border-[#272832] hover:border-zinc-500"
-      }`}
-    >
-      {fillRatio !== undefined && (
-        <div
-          className="absolute inset-y-0 left-0 bg-[#282934] pointer-events-none transition-all duration-75"
-          style={{ width: `${Math.max(0, Math.min(100, fillRatio * 100))}%` }}
-        />
-      )}
-
-      <div className="relative z-10 px-3 h-full flex items-center bg-[#21222a] border-r border-[#2c2d38] text-[11px] font-medium text-zinc-300 shrink-0">
-        {label}
-      </div>
-
-      {hasTicks && (
-        <div className="relative z-10 flex-1 flex items-center justify-center gap-1.5 px-3 pointer-events-none opacity-40">
-          <div className="w-[1px] h-2 bg-zinc-500" />
-          <div className="w-[1px] h-2.5 bg-zinc-500" />
-          <div className="w-[1.5px] h-3.5 bg-white" />
-          <div className="w-[1px] h-2.5 bg-zinc-500" />
-          <div className="w-[1px] h-2 bg-zinc-500" />
-        </div>
-      )}
-
-      <div className="relative z-10 flex-1 flex items-center justify-end px-3">
-        {isEditing ? (
-          <input
-            type="number"
-            step={step}
-            value={editString}
-            onChange={(e) => setEditString(e.target.value)}
-            onBlur={commitInlineEdit}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commitInlineEdit();
-              if (e.key === "Escape") setIsEditing(false);
-            }}
-            autoFocus
-            className="w-16 bg-[#121318] text-white text-right text-xs font-mono px-1 py-0.5 rounded border border-zinc-400 focus:outline-none"
-          />
-        ) : (
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditString(value.toString());
-              setIsEditing(true);
-            }}
-            className="flex items-center gap-1.5 cursor-text text-xs font-mono text-zinc-200 hover:text-white"
-          >
-            <span>
-              {displayVal}
-              {unit}
-            </span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function ClipInspectorPanel({
   selectedClip,
   clips = [],
@@ -594,8 +312,6 @@ export function ClipInspectorPanel({
 }: ClipInspectorPanelProps) {
   // Only two primary tabs as requested: "General" and "Color"
   const [activeMode, setActiveMode] = useState<"general" | "color">("general");
-  const [colorSubmode, setColorSubmode] = useState<"adjust" | "wheels" | "curves">("adjust");
-  const [copiedGrade, setCopiedGrade] = useState<ClipColorGrade | null>(null);
 
   // Accordion open/collapse states
   const [openSections, setOpenSections] = useState({
@@ -641,73 +357,6 @@ export function ClipInspectorPanel({
       </div>
     );
   }
-
-  // Active color grade with safe defaults
-  const cg: ClipColorGrade = selectedClip.colorGrade || {
-    enabled: true,
-    presetName: "None",
-    exposure: 0,
-    brightness: 0,
-    contrast: 0,
-    saturation: 0,
-    temperature: 0,
-    tint: 0,
-    highlights: 0,
-    shadows: 0,
-    gamma: 1.0,
-    vibrance: 0,
-    lift: { x: 0, y: 0, luma: 0 },
-    gammaWheel: { x: 0, y: 0, luma: 0 },
-    gain: { x: 0, y: 0, luma: 0 },
-    lutName: "None",
-    lutIntensity: 100,
-  };
-
-  const handleGradeChange = (patch: Partial<ClipColorGrade>) => {
-    const updated: ClipColorGrade = { ...cg, ...patch, enabled: true };
-    if (onUpdateColorGrade) {
-      onUpdateColorGrade(updated);
-    }
-    if (onUpdateClip) {
-      onUpdateClip(selectedClip.id, { colorGrade: updated });
-    }
-  };
-
-  const handleApplyLook = (look: LookPresetItem) => {
-    handleGradeChange(look.grade);
-  };
-
-  const handleCopyGrade = () => {
-    setCopiedGrade(cg);
-  };
-
-  const handlePasteGrade = () => {
-    if (copiedGrade) {
-      handleGradeChange(copiedGrade);
-    }
-  };
-
-  const handleResetGrade = () => {
-    const resetGrade: ClipColorGrade = {
-      enabled: true,
-      presetName: "None",
-      exposure: 0,
-      brightness: 0,
-      contrast: 0,
-      saturation: 0,
-      temperature: 0,
-      tint: 0,
-      highlights: 0,
-      shadows: 0,
-      gamma: 1.0,
-      vibrance: 0,
-      lift: { x: 0, y: 0, luma: 0 },
-      gammaWheel: { x: 0, y: 0, luma: 0 },
-      gain: { x: 0, y: 0, luma: 0 },
-      curves: undefined,
-    };
-    handleGradeChange(resetGrade);
-  };
 
   const trackNum = selectedClip.trackId?.replace(/\D/g, "") || "1";
   const trackDisplayName = selectedClip.trackId?.startsWith("a")
@@ -792,7 +441,7 @@ export function ClipInspectorPanel({
         right: 0,
         aspectRatioPreset: "none",
       },
-    });
+    }, true);
   };
 
   // Rename commit
@@ -989,13 +638,10 @@ export function ClipInspectorPanel({
       )}
 
       {/* ========================================================================= */}
-      {/* 3. MAIN SCROLLABLE CONTENT AREA                                           */}
+      {/* 3. MAIN CONTENT AREA                                                      */}
       {/* ========================================================================= */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin">
-        {/* ========================================================================= */}
-        {/* TAB 1: GENERAL                                                            */}
-        {/* ========================================================================= */}
-        {activeMode === "general" && (
+      {activeMode === "general" ? (
+        <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin">
           <div className="space-y-3">
             {/* --------------------------------------------------------------------- */}
             {/* CARD 1: TRANSFORM (Position, Size, Scale, Rotation, Flip)              */}
@@ -1302,7 +948,7 @@ export function ClipInspectorPanel({
                                 right,
                                 aspectRatioPreset: p.id as any,
                               },
-                            });
+                            }, true);
                           }}
                           className={`py-1.5 px-1 rounded-lg text-xs font-medium text-center transition cursor-pointer ${
                             isActive
@@ -1579,290 +1225,20 @@ export function ClipInspectorPanel({
             </div>
             )}
           </div>
-        )}
-
-        {/* ========================================================================= */}
-        {/* TAB 2: COLOR GRADING (Adjust, Wheels, Curves) in Neutral Grey              */}
-        {/* ========================================================================= */}
-        {activeMode === "color" && (
-          <div className="space-y-4">
-            {/* Quick Action Bar: Split Compare, Auto Balance, Copy, Paste, Reset */}
-            <div className="flex items-center justify-between bg-[#16171d] p-1.5 rounded-xl border border-[#24252d]">
-              <button
-                type="button"
-                onClick={() => {}}
-                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
-                title="Split Comparison [|]"
-              >
-                <Columns className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleGradeChange({
-                    exposure: 0.05,
-                    contrast: 15,
-                    highlights: -10,
-                    shadows: 8,
-                    saturation: 10,
-                  });
-                }}
-                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
-                title="Auto Color Balance"
-              >
-                <Sparkles className="w-4 h-4 text-zinc-300" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCopyGrade}
-                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
-                title="Copy Color Grade"
-              >
-                <ClipboardCopy className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePasteGrade}
-                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
-                title="Paste Color Grade"
-              >
-                <ClipboardPaste className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleResetGrade}
-                className="p-2 rounded-lg hover:bg-[#202129] text-zinc-400 hover:text-white transition"
-                title="Reset Color Grade"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Looks Filmstrip Carousel */}
-            <div className="space-y-2">
-              <span className="text-xs font-semibold text-zinc-300">Looks</span>
-              <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
-                {CLIP_LOOKS.map((look) => {
-                  const isActive = (cg.presetName || "None") === look.name;
-                  return (
-                    <button
-                      key={look.id}
-                      onClick={() => handleApplyLook(look)}
-                      className="group flex flex-col items-center shrink-0 cursor-pointer transition"
-                      title={`Apply ${look.name} Look`}
-                    >
-                      <div
-                        className={`w-19 h-13 rounded-lg overflow-hidden border relative transition ${
-                          isActive
-                            ? "border-zinc-300 ring-2 ring-zinc-500/50 scale-102"
-                            : "border-[#2c2d36] opacity-75 group-hover:opacity-100 group-hover:border-zinc-400"
-                        }`}
-                      >
-                        <img
-                          src={look.thumbnail}
-                          alt={look.name}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <span
-                        className={`text-[10px] mt-1 truncate max-w-[76px] transition ${
-                          isActive ? "text-white font-medium" : "text-zinc-400"
-                        }`}
-                      >
-                        {look.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Submode Switcher: Adjust / Wheels / Curves with animated sliding pill in neutral grey */}
-            <div className="relative p-1 bg-[#16171d] rounded-xl border border-[#24252d] flex items-center">
-              <div
-                className={`absolute top-1 bottom-1 w-[calc(33.333%-2.67px)] rounded-lg bg-[#24252c] border border-zinc-600/50 shadow-xs transition-all duration-200 ease-out pointer-events-none ${
-                  colorSubmode === "adjust"
-                    ? "left-1"
-                    : colorSubmode === "wheels"
-                    ? "left-[calc(33.333%+1px)]"
-                    : "left-[calc(66.666%+1px)]"
-                }`}
-              />
-              <button
-                onClick={() => setColorSubmode("adjust")}
-                className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
-                  colorSubmode === "adjust" ? "text-white" : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Adjust
-              </button>
-              <button
-                onClick={() => setColorSubmode("wheels")}
-                className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
-                  colorSubmode === "wheels" ? "text-white" : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Wheels
-              </button>
-              <button
-                onClick={() => setColorSubmode("curves")}
-                className={`relative z-10 flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer text-center ${
-                  colorSubmode === "curves" ? "text-white" : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Curves
-              </button>
-            </div>
-
-            {/* Submode 1: Adjust */}
-            {colorSubmode === "adjust" && (
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-slate-300">Light</span>
-                  <div className="space-y-2">
-                    <ScrubCapsule
-                      label="Exposure"
-                      value={cg.exposure ?? 0}
-                      defaultValue={0}
-                      min={-5}
-                      max={5}
-                      step={0.05}
-                      decimals={2}
-                      onChange={(val) => handleGradeChange({ exposure: val })}
-                    />
-                    <ScrubCapsule
-                      label="Brightness"
-                      value={cg.brightness ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      onChange={(val) => handleGradeChange({ brightness: val })}
-                    />
-                    <ScrubCapsule
-                      label="Contrast"
-                      value={cg.contrast ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      onChange={(val) => handleGradeChange({ contrast: val })}
-                    />
-                    <ScrubCapsule
-                      label="Highlights"
-                      value={cg.highlights ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      hasTicks
-                      onChange={(val) => handleGradeChange({ highlights: val })}
-                    />
-                    <ScrubCapsule
-                      label="Shadows"
-                      value={cg.shadows ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      onChange={(val) => handleGradeChange({ shadows: val })}
-                    />
-                    <ScrubCapsule
-                      label="Gamma"
-                      value={cg.gamma ?? 1.0}
-                      defaultValue={1.0}
-                      min={0.2}
-                      max={3.0}
-                      step={0.05}
-                      decimals={2}
-                      onChange={(val) => handleGradeChange({ gamma: val })}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-slate-300">Color</span>
-                  <div className="space-y-2">
-                    <ScrubCapsule
-                      label="Temperature"
-                      value={cg.temperature ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      onChange={(val) => handleGradeChange({ temperature: val })}
-                    />
-                    <ScrubCapsule
-                      label="Tint"
-                      value={cg.tint ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      onChange={(val) => handleGradeChange({ tint: val })}
-                    />
-                    <ScrubCapsule
-                      label="Saturation"
-                      value={cg.saturation ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      onChange={(val) => handleGradeChange({ saturation: val })}
-                    />
-                    <ScrubCapsule
-                      label="Vibrance"
-                      value={cg.vibrance ?? 0}
-                      defaultValue={0}
-                      min={-100}
-                      max={100}
-                      step={1}
-                      onChange={(val) => handleGradeChange({ vibrance: val })}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Submode 2: Wheels */}
-            {colorSubmode === "wheels" && (
-              <div className="space-y-3">
-                <ColorWheels
-                  lift={cg.lift || { x: 0, y: 0, luma: 0 }}
-                  gamma={cg.gammaWheel || { x: 0, y: 0, luma: 0 }}
-                  gain={cg.gain || { x: 0, y: 0, luma: 0 }}
-                  onChange={(wheel, val) => {
-                    if (wheel === "lift") handleGradeChange({ lift: val });
-                    else if (wheel === "gamma") handleGradeChange({ gammaWheel: val });
-                    else if (wheel === "gain") handleGradeChange({ gain: val });
-                  }}
-                  onResetAll={() => {
-                    handleGradeChange({
-                      lift: { x: 0, y: 0, luma: 0 },
-                      gammaWheel: { x: 0, y: 0, luma: 0 },
-                      gain: { x: 0, y: 0, luma: 0 },
-                    });
-                  }}
-                />
-              </div>
-            )}
-
-            {/* Submode 3: Curves */}
-            {colorSubmode === "curves" && (
-              <div className="space-y-3">
-                <ColorCurves
-                  curves={cg.curves}
-                  onChange={(curves) => handleGradeChange({ curves })}
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+          <ColorWorkspace
+            selectedClip={selectedClip}
+            onUpdateColorGrade={(grade) => {
+              onUpdateColorGrade?.(grade);
+              if (onUpdateClip) {
+                onUpdateClip(selectedClip.id, { colorGrade: grade });
+              }
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

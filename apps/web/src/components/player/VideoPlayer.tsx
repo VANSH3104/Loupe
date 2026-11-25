@@ -44,7 +44,8 @@ interface VideoPlayerProps {
   aspectRatio: AspectRatio;
   setAspectRatio?: (aspect: AspectRatio) => void;
   transform?: ClipTransform;
-  onUpdateTransform?: (t: Partial<ClipTransform>) => void;
+  onUpdateTransform?: (t: Partial<ClipTransform>, recordUndo?: boolean) => void;
+  onRecordHistory?: (actionName: string) => void;
   onDropFiles: (files: FileList | null) => void;
   onRelinkMedia?: (file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
@@ -380,6 +381,7 @@ export function VideoPlayer({
   aspectRatio,
   transform = { scale: 1, positionX: 0, positionY: 0, rotation: 0, opacity: 1 },
   onUpdateTransform,
+  onRecordHistory,
   onDropFiles,
   onRelinkMedia,
   onRelinkFolder,
@@ -583,6 +585,7 @@ export function VideoPlayer({
   );
 
   const handleApplyCrop = useCallback(() => {
+    onRecordHistory?.("Apply Crop");
     onUpdateTransform?.({
       crop: {
         top: Math.round(draftCrop.top),
@@ -591,15 +594,16 @@ export function VideoPlayer({
         right: Math.round(draftCrop.right),
         aspectRatioPreset: cropPreset.toLowerCase() as any,
       },
-    });
+    }, true);
     setIsCropping(false);
-  }, [draftCrop, cropPreset, onUpdateTransform]);
+  }, [draftCrop, cropPreset, onUpdateTransform, onRecordHistory]);
 
   const handleCancelCrop = useCallback(() => {
     setIsCropping(false);
   }, []);
 
   const handleApplyRatioPreset = useCallback((preset: string) => {
+    onRecordHistory?.(`Crop Preset: ${preset}`);
     setCropPreset(preset);
     setIsCropRatioOpen(false);
 
@@ -617,7 +621,7 @@ export function VideoPlayer({
     } else if (preset === "21:9") {
       setDraftCrop({ top: 12, bottom: 12, left: 0, right: 0 });
     }
-  }, []);
+  }, [onRecordHistory]);
 
   const handleStartCropWithDrag = (
     e: React.PointerEvent,
@@ -631,6 +635,8 @@ export function VideoPlayer({
     const targetId = clipId || selectedClipId;
     const targetClip = clips.find((c) => c.id === targetId);
     if (!targetClip || targetClip.type === "audio") return;
+
+    onRecordHistory?.("Crop Clip");
 
     const curCrop = transform?.crop || targetClip.transform?.crop || {
       top: 0,
@@ -670,6 +676,8 @@ export function VideoPlayer({
     e.stopPropagation();
     e.preventDefault();
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+
+    onRecordHistory?.("Crop Clip");
 
     const rect = canvasStageRef.current?.getBoundingClientRect() || {
       width: 800,
@@ -758,7 +766,11 @@ export function VideoPlayer({
   useEffect(() => {
     if (!isCropping) return;
     const handleCropKeys = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleCancelCrop();
+      } else if (e.key === "Escape") {
         handleCancelCrop();
       } else if (e.key === "Enter") {
         handleApplyCrop();
@@ -795,6 +807,7 @@ export function VideoPlayer({
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    onRecordHistory?.(`Transform ${type}`);
     const stageRect = canvasStageRef.current?.getBoundingClientRect() || {
       width: 800,
       height: 450,

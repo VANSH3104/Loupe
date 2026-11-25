@@ -1,7 +1,6 @@
 import { MediaPanel } from "./MediaPanel";
 import { StagePanel } from "./StagePanel";
 import { TemplatesPanel } from "./TemplatesPanel";
-import { ColorPanel } from "./ColorPanel";
 import { AudioPanel } from "./AudioPanel";
 import { SubtitlesPanel } from "./SubtitlesPanel";
 import { TextPanel } from "./TextPanel";
@@ -194,12 +193,6 @@ export function SidebarContainer({
         )}
         {activeTab === "templates" && (
           <TemplatesPanel currentAspect={aspectRatio} onSelectAspect={setAspectRatio} />
-        )}
-        {activeTab === "color" && (
-          <ColorPanel
-            selectedClip={selectedClip || null}
-            onUpdateColorGrade={onUpdateColorGrade || (() => {})}
-          />
         )}
         {activeTab === "audio" && <AudioPanel />}
         {activeTab === "subtitles" && <SubtitlesPanel />}

@@ -5,7 +5,6 @@ export type SidebarTab =
   | "stage"
   | "inspector"
   | "templates"
-  | "color"
   | "audio"
   | "subtitles"
   | "text"
