@@ -1465,8 +1465,9 @@ export function ClipInspectorPanel({
                       type="button"
                       onClick={() => {
                         const targetType = isVideo ? "audio" : "video";
-                        const peerClips = clips.filter((c) => c.type === targetType);
-                        peerClips.forEach((p) => {
+                        const allClips = clips && clips.length > 0 ? clips : ((window as any).__AI_GET_PROJECT_STATE__?.()?.clips || []);
+                        const peerClips = allClips.filter((c: any) => c.type === targetType);
+                        peerClips.forEach((p: any) => {
                           onUpdateClip?.(p.id, { speed: currentSpeed });
                         });
                       }}
