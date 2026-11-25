@@ -437,6 +437,27 @@ export function VideoPlayer({
     );
   }, [clips, effectiveTime]);
 
+  // Hardware Playback Rate & Pitch Synchronization for Video Monitor
+  useEffect(() => {
+    const activeVideoClip = clips.find(
+      (c) =>
+        c.type === "video" &&
+        c.url &&
+        effectiveTime >= c.start - 0.005 &&
+        effectiveTime < c.start + c.duration
+    );
+    if (videoRef.current && activeVideoClip) {
+      const spd = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
+      if (videoRef.current.playbackRate !== spd) {
+        videoRef.current.playbackRate = spd;
+        videoRef.current.defaultPlaybackRate = spd;
+      }
+      if ("preservesPitch" in videoRef.current) {
+        (videoRef.current as any).preservesPitch = true;
+      }
+    }
+  }, [clips, effectiveTime, videoRef]);
+
   // Timecode (MM:SS.FF at 24fps)
   const formatTimecode = useCallback((sec: number) => {
     const totalFrames = Math.floor(sec * 24);
