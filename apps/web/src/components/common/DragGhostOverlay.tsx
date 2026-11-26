@@ -47,13 +47,18 @@ export function DragGhostOverlay() {
           <span className="text-[9px] font-mono font-bold uppercase px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
             {m.format || m.type}
           </span>
-          {ghost.isOverTimeline ? (
+          {ghost.isOverCanvas ? (
+            <span className="text-[9px] font-mono text-cyan-400 font-bold flex items-center gap-0.5">
+              <span>Drop →</span>
+              <span>Canvas ({Math.round(ghost.canvasX ?? 50)}%, {Math.round(ghost.canvasY ?? 50)}%)</span>
+            </span>
+          ) : ghost.isOverTimeline ? (
             <span className="text-[9px] font-mono text-emerald-400 font-bold flex items-center gap-0.5">
               <span>Drop →</span>
               <span>{ghost.targetTrackId ? ghost.targetTrackId.toUpperCase() : "Timeline"}</span>
             </span>
           ) : (
-            <span className="text-[9px] font-mono text-slate-400">Drag to timeline</span>
+            <span className="text-[9px] font-mono text-slate-400">Drag to canvas or timeline</span>
           )}
         </div>
       </div>

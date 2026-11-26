@@ -27,7 +27,8 @@ import { executeEngineCommand } from "@/lib/engine-bus";
 import { executeAiEditorPrompt } from "@/lib/ai-service";
 import { defaultClipTransform } from "@/types/editor";
 import { mcpBridge } from "@/lib/mcp-bridge";
-import { DEFAULT_STAGE_PRESETS, suggestStagePreset, autoAssignSlots } from "@/lib/stage-presets";
+import { DEFAULT_STAGE_PRESETS, suggestStagePreset, autoAssignSlots, createNewStageSlot } from "@/lib/stage-presets";
+import { screenToCanvasCoordinates, computeDroppedObjectRect } from "@/lib/canvas-coords";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
@@ -76,7 +77,8 @@ function StudioEditorPage() {
     if (id) {
       const clip = clips.find((c) => c.id === id);
       if (clip) {
-        setActiveSidebarTab("inspector");
+        const isStageClip = clip.type === "stage" || Boolean(clip.stageSlots);
+        setActiveSidebarTab(isStageClip ? "stage" : "inspector");
         setIsLeftCollapsed(false);
       }
     }
@@ -90,7 +92,8 @@ function StudioEditorPage() {
     });
     const clip = clips.find((c) => c.id === id);
     if (clip) {
-      setActiveSidebarTab("inspector");
+      const isStageClip = clip.type === "stage" || Boolean(clip.stageSlots);
+      setActiveSidebarTab(isStageClip ? "stage" : "inspector");
       setIsLeftCollapsed(false);
     }
   }, [clips]);
@@ -2050,6 +2053,141 @@ function StudioEditorPage() {
     [clips, recordHistory]
   );
 
+  // Precision Drag-and-Drop placement directly onto the Stage Composition Canvas
+  const handleDropMediaOnCanvas = useCallback(
+    (media: UploadedMedia, screenX: number, screenY: number) => {
+      recordHistory(`Drop ${media.name} to Canvas`);
+
+      const canvasEl =
+        (document.querySelector("[data-stage-container]") as HTMLElement) ||
+        (document.querySelector("[data-canvas-stage]") as HTMLElement);
+      if (!canvasEl) return;
+
+      const coords = screenToCanvasCoordinates(screenX, screenY, canvasEl);
+      const rect = computeDroppedObjectRect(coords);
+
+      const isImage =
+        media.type === "image" ||
+        media.url.endsWith(".png") ||
+        media.url.endsWith(".jpg") ||
+        media.url.endsWith(".jpeg") ||
+        media.url.endsWith(".webp") ||
+        media.url.includes("data:image");
+
+      if (activeStageClip) {
+        // Active Stage composition exists -> add as an independent video/image layer
+        const currentSlots = activeStageClip.stageSlots || [];
+        const nextTrackNum = currentSlots.length + 1;
+        const targetTrackId = `v${nextTrackNum}`;
+
+        const { slots: updatedSlots, newSlotId } = createNewStageSlot(currentSlots, {
+          rect,
+          trackId: targetTrackId,
+          media: {
+            id: media.id,
+            name: media.name,
+            url: media.url,
+            type: isImage ? "image" : "video",
+          },
+          label: media.name,
+        });
+
+        const newMediaClip: TimelineClip = {
+          id: `slot_media_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: media.name,
+          start: activeStageClip.start,
+          duration: activeStageClip.duration,
+          trackId: targetTrackId,
+          color: isImage ? "#6366f1" : "#3b82f6",
+          type: isImage ? "image" : "video",
+          url: media.url,
+          thumbnailUrl: media.thumbnailUrl || media.url,
+        };
+
+        const updatedClips = clips
+          .map((c) => (c.id === activeStageClip.id ? { ...c, stageSlots: updatedSlots } : c))
+          .concat(newMediaClip);
+
+        setClips(updatedClips);
+        setSelectedSlotIds([newSlotId]);
+        setActiveSidebarTab("stage");
+        toast.success(`Placed "${media.name}" on Canvas`);
+      } else {
+        // No active Stage clip at playhead -> Create new Stage Composition clip
+        const stageDuration = 6.0;
+        const stageStart = Number(currentTime.toFixed(2));
+        const stageClipId = `stage_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        const slotId = `slot_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+
+        const baseSlot: StageSlot = {
+          slotId,
+          label: media.name,
+          shortLabel: "L1",
+          rect,
+          trackId: "v1",
+          mediaId: media.id,
+          mediaUrl: media.url,
+          mediaName: media.name,
+          cropMode: "contain",
+          zIndex: 1,
+          opacity: 1,
+          rotation: 0,
+          scaleX: 1,
+          scaleY: 1,
+          anchorX: 50,
+          anchorY: 50,
+          visible: true,
+          locked: false,
+        };
+
+        const newMediaClip: TimelineClip = {
+          id: `slot_media_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          name: media.name,
+          start: stageStart,
+          duration: stageDuration,
+          trackId: "v1",
+          color: isImage ? "#6366f1" : "#3b82f6",
+          type: isImage ? "image" : "video",
+          url: media.url,
+          thumbnailUrl: media.thumbnailUrl || media.url,
+        };
+
+        const newStageClip: TimelineClip = {
+          id: stageClipId,
+          name: `Grid: ${media.name}`,
+          start: stageStart,
+          duration: stageDuration,
+          trackId: "stage",
+          color: "#8b5cf6",
+          type: "stage",
+          stagePresetId: "custom",
+          stagePresetName: "Custom Composition",
+          stageSlots: [baseSlot],
+        };
+
+        setClips((prev) => [...prev, newMediaClip, newStageClip]);
+        setSelectedClipId(stageClipId);
+        setSelectedSlotIds([slotId]);
+        setActiveSidebarTab("stage");
+        toast.success(`Placed "${media.name}" on Canvas`);
+      }
+    },
+    [clips, activeStageClip, currentTime, recordHistory]
+  );
+
+  const handleDropFilesOnCanvas = useCallback(
+    async (files: FileList | null, screenX: number, screenY: number) => {
+      if (!files || files.length === 0) return;
+      const fileList = Array.from(files);
+      for (const file of fileList) {
+        const item = await inspectMediaFile(file);
+        setUploadedMedia((prev) => [...prev, item]);
+        handleDropMediaOnCanvas(item, screenX, screenY);
+      }
+    },
+    [handleDropMediaOnCanvas]
+  );
+
   // Expose Stage Compositor APIs for AI and MCP server
   useEffect(() => {
     (window as any).__AI_APPLY_STAGE__ = (presetId?: string) => {
@@ -2711,6 +2849,7 @@ function StudioEditorPage() {
             onDeleteMedia={handleDeleteMedia}
             onAddToTimeline={handleAddToTimeline}
             onAddMediaClipAtClientX={handleAddMediaClipAtClientX}
+            onDropMediaOnCanvas={handleDropMediaOnCanvas}
             onRelinkMedia={handleRelinkMedia}
             onRelinkFolder={handleRelinkFolder}
             isFullHeight={isSidebarFullHeight}
@@ -2764,6 +2903,8 @@ function StudioEditorPage() {
             onUpdateTransform={handleUpdateTransform}
             onRecordHistory={recordHistory}
             onDropFiles={handleUploadFiles}
+            onDropMediaOnCanvas={handleDropMediaOnCanvas}
+            onDropFilesOnCanvas={handleDropFilesOnCanvas}
             onRelinkMedia={(f) => handleRelinkMedia(null, f)}
             onRelinkFolder={handleRelinkFolder}
             colorGrade={selectedClip?.colorGrade || activeVisualClip?.colorGrade || (clips.length === 0 ? globalPreviewGrade : undefined)}
@@ -2772,6 +2913,10 @@ function StudioEditorPage() {
             onUpdateStageSlots={handleUpdateStageSlots}
             selectedSlotIds={selectedSlotIds}
             onSelectSlotIds={setSelectedSlotIds}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            canUndo={canUndo}
+            canRedo={canRedo}
           />
         }
         rightPanel={

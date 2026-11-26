@@ -29,6 +29,7 @@ interface SidebarContainerProps {
   onDeleteMedia: (id: string) => void;
   onAddToTimeline?: (m: UploadedMedia) => void;
   onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
+  onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
   onToggleCollapse?: () => void;
   isFullHeight?: boolean;
   onToggleFullHeight?: () => void;
@@ -67,6 +68,7 @@ export function SidebarContainer({
   onDeleteMedia,
   onAddToTimeline,
   onAddMediaClipAtClientX,
+  onDropMediaOnCanvas,
   onToggleCollapse,
   isFullHeight = false,
   onToggleFullHeight,
@@ -160,6 +162,7 @@ export function SidebarContainer({
             onDeleteMedia={onDeleteMedia}
             onAddToTimeline={onAddToTimeline}
             onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+            onDropMediaOnCanvas={onDropMediaOnCanvas}
             onRelinkMedia={onRelinkMedia}
             onRelinkFolder={onRelinkFolder}
             timelineClips={timelineClips}

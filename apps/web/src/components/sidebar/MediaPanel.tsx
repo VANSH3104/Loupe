@@ -26,6 +26,7 @@ interface MediaPanelProps {
   onDeleteMedia: (id: string) => void;
   onAddToTimeline?: (m: UploadedMedia) => void;
   onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
+  onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
   timelineClips?: TimelineClip[];
@@ -243,6 +244,7 @@ export function MediaPanel({
   onDeleteMedia,
   onAddToTimeline,
   onAddMediaClipAtClientX,
+  onDropMediaOnCanvas,
   onRelinkMedia,
   onRelinkFolder,
   timelineClips: _timelineClips = [],
@@ -450,9 +452,16 @@ export function MediaPanel({
                     relinkInputRef.current?.click();
                   }}
                   onPointerDragStart={(e) => {
-                    initiatePointerDrag(e, m, (draggedMedia, targetTrackId, clientX) => {
-                      onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
-                    });
+                    initiatePointerDrag(
+                      e,
+                      m,
+                      (draggedMedia, targetTrackId, clientX) => {
+                        onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
+                      },
+                      (draggedMedia, clientX, clientY) => {
+                        onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
+                      }
+                    );
                   }}
                 />
               );
@@ -485,9 +494,16 @@ export function MediaPanel({
                   onClick={() => onSelectMedia(m)}
                   onDoubleClick={() => onAddToTimeline?.(m)}
                   onPointerDown={(e) => {
-                    initiatePointerDrag(e, m, (draggedMedia, targetTrackId, clientX) => {
-                      onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
-                    });
+                    initiatePointerDrag(
+                      e,
+                      m,
+                      (draggedMedia, targetTrackId, clientX) => {
+                        onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
+                      },
+                      (draggedMedia, clientX, clientY) => {
+                        onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
+                      }
+                    );
                   }}
                   className={`group px-2.5 py-2 rounded-lg border flex items-center justify-between text-xs transition cursor-grab active:cursor-grabbing ${
                     isActive

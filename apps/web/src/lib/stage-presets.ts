@@ -977,21 +977,36 @@ export function duplicateStageSlot(slots: StageSlot[], slotId: string): { slots:
   return { slots: [...slots, copy], newSlotId: newId };
 }
 
-export function createNewStageSlot(slots: StageSlot[], trackId?: string): { slots: StageSlot[]; newSlotId: string } {
+export function createNewStageSlot(
+  slots: StageSlot[],
+  trackIdOrOptions?: string | {
+    rect?: StageSlotRect;
+    trackId?: string;
+    media?: { id?: string; name?: string; url?: string; type?: "video" | "image" };
+    label?: string;
+  }
+): { slots: StageSlot[]; newSlotId: string } {
+  const options = typeof trackIdOrOptions === "object" ? trackIdOrOptions : { trackId: trackIdOrOptions };
   const newId = `slot_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const maxZ = slots.reduce((max, s, i) => Math.max(max, s.zIndex ?? i), 0);
   const index = slots.length + 1;
+
+  const defaultRect: StageSlotRect = options.rect || {
+    x: Number((15 + ((index * 5) % 30)).toFixed(2)),
+    y: Number((15 + ((index * 5) % 30)).toFixed(2)),
+    width: 40,
+    height: 40,
+  };
+
   const newSlot: StageSlot = {
     slotId: newId,
-    label: `Video Layer ${index}`,
+    label: options.label || (options.media?.name ? options.media.name : `Video Layer ${index}`),
     shortLabel: `L${index}`,
-    rect: {
-      x: Number((15 + ((index * 5) % 30)).toFixed(2)),
-      y: Number((15 + ((index * 5) % 30)).toFixed(2)),
-      width: 40,
-      height: 40,
-    },
-    trackId: trackId || `v${index}`,
+    rect: defaultRect,
+    trackId: options.trackId || `v${index}`,
+    mediaId: options.media?.id,
+    mediaUrl: options.media?.url,
+    mediaName: options.media?.name,
     cropMode: "contain",
     zIndex: maxZ + 1,
     opacity: 1,

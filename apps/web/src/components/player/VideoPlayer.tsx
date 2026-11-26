@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
+import { memo, useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
 import Moveable from "react-moveable";
 import {
   Play,
@@ -26,13 +26,31 @@ import {
   Lock,
   Eye,
   EyeOff,
+  Undo2,
+  Redo2,
+  Copy,
+  Trash2,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  ArrowUp,
+  ArrowDown,
+  MousePointer2,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
-import type { AspectRatio, StageSlot, TimelineClip } from "@/types/editor";
+import type { AspectRatio, StageSlot, TimelineClip, UploadedMedia } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { BUILTIN_LUTS } from "@/lib/lut-generator";
+import { alignStageSlots, reorderStageSlot, duplicateStageSlot } from "@/lib/stage-presets";
 import { LOOK_PRESETS } from "@/components/color/GradePanel";
 import { monotoneCubicInterpolation } from "#/lib/rgb-curve";
+import {
+  screenToCanvasCoordinates,
+  computeDroppedObjectRect,
+  type CanvasCoordinates,
+} from "@/lib/canvas-coords";
+import { subscribeDragGhost, getGlobalDraggedMedia } from "@/lib/drag-store";
 
 interface VideoPlayerProps {
   videoUrl: string | null;
@@ -54,6 +72,8 @@ interface VideoPlayerProps {
   onUpdateTransform?: (t: Partial<ClipTransform>, recordUndo?: boolean) => void;
   onRecordHistory?: (actionName: string) => void;
   onDropFiles: (files: FileList | null) => void;
+  onDropMediaOnCanvas?: (media: UploadedMedia, screenX: number, screenY: number) => void;
+  onDropFilesOnCanvas?: (files: FileList | null, screenX: number, screenY: number) => void;
   onRelinkMedia?: (file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
   colorGrade?: any;
@@ -62,6 +82,10 @@ interface VideoPlayerProps {
   onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string, recordUndo?: boolean) => void;
   selectedSlotIds?: string[];
   onSelectSlotIds?: (ids: string[]) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
 }
 
 function hexToRgb(hex: string) {
@@ -776,6 +800,90 @@ export function computeGrading(inputCg?: any, id: string = "default") {
   return result;
 }
 
+/**
+ * Isolated, memoized media renderer for each Stage composition slot.
+ * Keeps <video> element identity, playback state, and seeking completely
+ * decoupled from selection overlays and Moveable interaction updates.
+ */
+const StageSlotMedia = memo(function StageSlotMedia({
+  mediaUrl,
+  isImg,
+  label,
+  shortLabel,
+  trackId,
+  itemStyle,
+  isPlaying,
+  effectiveTime,
+  trackStart,
+  trackOffset,
+}: {
+  mediaUrl: string | null;
+  isImg: boolean;
+  label: string;
+  shortLabel?: string;
+  trackId?: string;
+  itemStyle: React.CSSProperties;
+  isPlaying: boolean;
+  effectiveTime: number;
+  trackStart?: number;
+  trackOffset?: number;
+}) {
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = videoElRef.current;
+    if (!el || isImg || !mediaUrl) return;
+
+    const targetTime =
+      trackStart !== undefined
+        ? Math.max(0, effectiveTime - trackStart + (trackOffset || 0))
+        : effectiveTime;
+
+    if (Math.abs(el.currentTime - targetTime) > 0.15) {
+      el.currentTime = targetTime;
+    }
+    if (isPlaying && el.paused) {
+      el.play().catch(() => {});
+    } else if (!isPlaying && !el.paused) {
+      el.pause();
+    }
+  }, [mediaUrl, isImg, isPlaying, effectiveTime, trackStart, trackOffset]);
+
+  if (!mediaUrl) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center border border-dashed border-[#292a34] bg-[#101116]/80 text-zinc-500 text-[10px] font-mono pointer-events-none">
+        <span className="font-medium text-zinc-300">{shortLabel || label}</span>
+        <span className="text-[9px] text-zinc-500 mt-0.5">
+          {trackId ? trackId.toUpperCase() : "Unassigned"}
+        </span>
+      </div>
+    );
+  }
+
+  if (isImg) {
+    return (
+      <img
+        src={mediaUrl}
+        alt={label}
+        style={itemStyle}
+        className="w-full h-full pointer-events-none select-none"
+      />
+    );
+  }
+
+  return (
+    <video
+      ref={videoElRef}
+      src={mediaUrl}
+      style={itemStyle}
+      className="w-full h-full pointer-events-none select-none"
+      muted
+      playsInline
+      autoPlay={isPlaying}
+    />
+  );
+});
+
 export function VideoPlayer({
   videoUrl,
   videoRef,
@@ -789,11 +897,14 @@ export function VideoPlayer({
   setCurrentTime,
   totalDuration,
   videoScale,
+  setVideoScale,
   aspectRatio,
   transform = { scale: 1, positionX: 0, positionY: 0, rotation: 0, opacity: 1 },
   onUpdateTransform,
   onRecordHistory,
   onDropFiles,
+  onDropMediaOnCanvas,
+  onDropFilesOnCanvas,
   onRelinkMedia,
   onRelinkFolder,
   colorGrade,
@@ -802,6 +913,10 @@ export function VideoPlayer({
   onUpdateStageSlots,
   selectedSlotIds = [],
   onSelectSlotIds,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -809,11 +924,50 @@ export function VideoPlayer({
   const [showSafeAreas, setShowSafeAreas] = useState(false);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [clipToOutput, setClipToOutput] = useState(false);
+  const [isInteractingSlot, setIsInteractingSlot] = useState(false);
   const [stageSize, setStageSize] = useState({ width: 800, height: 450 });
+  const [hoverDropCoords, setHoverDropCoords] = useState<CanvasCoordinates | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const moveableRef = useRef<Moveable | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
+
+  // Register high-precision canvas coordinate resolver and drop executor for drag-store
+  useEffect(() => {
+    (window as any).__CANVAS_RESOLVE_COORDS__ = (clientX: number, clientY: number) => {
+      const el = stageContainerRef.current || canvasStageRef.current;
+      if (!el) return null;
+      return screenToCanvasCoordinates(clientX, clientY, el);
+    };
+
+    (window as any).__CANVAS_DROP_MEDIA__ = (media: UploadedMedia, clientX: number, clientY: number) => {
+      onDropMediaOnCanvas?.(media, clientX, clientY);
+    };
+
+    return () => {
+      delete (window as any).__CANVAS_RESOLVE_COORDS__;
+      delete (window as any).__CANVAS_DROP_MEDIA__;
+    };
+  }, [onDropMediaOnCanvas]);
+
+  // Subscribe to live drag ghost for smooth, rAF-aligned placement preview
+  useEffect(() => {
+    return subscribeDragGhost((state) => {
+      if (state?.isOverCanvas && state.canvasX !== undefined && state.canvasY !== undefined) {
+        setHoverDropCoords({
+          xPercent: state.canvasX,
+          yPercent: state.canvasY,
+          xPx: 0,
+          yPx: 0,
+          canvasWidth: 0,
+          canvasHeight: 0,
+          isInside: true,
+        });
+      } else {
+        setHoverDropCoords((prev) => (prev ? null : prev));
+      }
+    });
+  }, []);
 
   useEffect(() => {
     const el = stageContainerRef.current;
@@ -929,56 +1083,136 @@ export function VideoPlayer({
     [setCurrentTime, totalDuration]
   );
 
-  const toggleFullscreen = () => {
-    const nextState = !isFullscreen;
-    setIsFullscreen(nextState);
+  const [showControls, setShowControls] = useState(true);
+  const [isHoveringControls, setIsHoveringControls] = useState(false);
+  const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    // If running in Tauri desktop environment, also toggle the window fullscreen state
-    if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-      import("@tauri-apps/api/window")
-        .then(({ getCurrentWindow }) => {
-          const win = getCurrentWindow();
-          win.setFullscreen(nextState).catch(() => {});
-        })
-        .catch(() => {});
+  const resetControlsTimer = useCallback(() => {
+    setShowControls(true);
+    if (hideControlsTimerRef.current) {
+      clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
     }
+    // Auto-hide controls in full view after 2.5s of inactivity unless hovering the toolbar
+    if (isFullscreen && !isHoveringControls) {
+      hideControlsTimerRef.current = setTimeout(() => {
+        setShowControls(false);
+      }, 2500);
+    }
+  }, [isFullscreen, isHoveringControls]);
 
-    // Try standard HTML5 Fullscreen API on document
-    try {
-      if (nextState) {
-        if (!document.fullscreenElement) {
-          const docEl = document.documentElement as any;
-          if (docEl.requestFullscreen) {
-            docEl.requestFullscreen().catch(() => {});
-          } else if (docEl.webkitRequestFullscreen) {
-            docEl.webkitRequestFullscreen();
-          }
-        }
-      } else {
-        if (document.fullscreenElement) {
-          const doc = document as any;
-          if (doc.exitFullscreen) {
-            doc.exitFullscreen().catch(() => {});
-          } else if (doc.webkitExitFullscreen) {
-            doc.webkitExitFullscreen();
-          }
-        }
+  const toggleFullscreen = useCallback(() => {
+    setIsFullscreen((prev) => {
+      const nextState = !prev;
+
+      // Tauri desktop fullscreen
+      if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+        import("@tauri-apps/api/window")
+          .then(({ getCurrentWindow }) => {
+            const win = getCurrentWindow();
+            win.setFullscreen(nextState).catch(() => {});
+          })
+          .catch(() => {});
       }
-    } catch {
-      // DOM fallback state (fixed inset-0 z-50) handles fullscreen seamlessly
-    }
-  };
 
-  // Keyboard shortcut to exit fullscreen on Escape
+      // Standard HTML5 Fullscreen API on document
+      try {
+        if (nextState) {
+          if (!document.fullscreenElement) {
+            const docEl = document.documentElement as any;
+            if (docEl.requestFullscreen) {
+              docEl.requestFullscreen().catch(() => {});
+            } else if (docEl.webkitRequestFullscreen) {
+              docEl.webkitRequestFullscreen();
+            }
+          }
+        } else {
+          if (document.fullscreenElement) {
+            const doc = document as any;
+            if (doc.exitFullscreen) {
+              doc.exitFullscreen().catch(() => {});
+            } else if (doc.webkitExitFullscreen) {
+              doc.webkitExitFullscreen();
+            }
+          }
+        }
+      } catch {}
+
+      return nextState;
+    });
+  }, []);
+
+  // Listen for browser fullscreen change events (e.g. Esc pressed natively)
   useEffect(() => {
-    const handleFsKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isFullscreen) {
-        toggleFullscreen();
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement && isFullscreen) {
+        setIsFullscreen(false);
       }
     };
-    window.addEventListener("keydown", handleFsKey);
-    return () => window.removeEventListener("keydown", handleFsKey);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+    };
   }, [isFullscreen]);
+
+  // Reset or clear auto-hide timer when entering/exiting full view
+  useEffect(() => {
+    if (isFullscreen) {
+      resetControlsTimer();
+    } else {
+      setShowControls(true);
+      if (hideControlsTimerRef.current) {
+        clearTimeout(hideControlsTimerRef.current);
+        hideControlsTimerRef.current = null;
+      }
+    }
+  }, [isFullscreen, resetControlsTimer]);
+
+  // Keyboard shortcuts: F (toggle Full View), Esc (exit), Space (play/pause), ArrowLeft/Right (frame step)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+
+      // F / f: Toggle Full View (dedicated cinema monitor mode)
+      if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
+      // Escape: Exit Full View
+      if (e.key === "Escape" && isFullscreen) {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
+      // In Full View: Space toggles play/pause, Arrow keys step frame
+      if (isFullscreen) {
+        if (e.code === "Space") {
+          e.preventDefault();
+          setIsPlaying((p) => !p);
+          resetControlsTimer();
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          stepFrames(-1);
+          resetControlsTimer();
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          stepFrames(1);
+          resetControlsTimer();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isFullscreen, toggleFullscreen, stepFrames, setIsPlaying, resetControlsTimer]);
 
   // Interactive on-canvas Bounding Box transform dragging (Move, Scale, ScaleX, ScaleY, Rotate)
   const canvasStageRef = useRef<HTMLDivElement | null>(null);
@@ -1412,102 +1646,199 @@ export function VideoPlayer({
     }
   };
 
+  const getFullscreenAspectClass = () => {
+    switch (aspectRatio) {
+      case "9:16":
+        return "h-full w-auto max-w-full max-h-full aspect-[9/16]";
+      case "1:1":
+        return "h-full w-auto max-w-full max-h-full aspect-square";
+      case "21:9":
+        return "w-full h-auto max-w-full max-h-full aspect-[21/9]";
+      case "16:9":
+      default:
+        return "w-full h-auto max-w-full max-h-full aspect-video";
+    }
+  };
+
   return (
     <section
       id="canvas-viewport"
+      onMouseMove={isFullscreen ? resetControlsTimer : undefined}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
         onDropFiles(e.dataTransfer.files);
       }}
-      className={`w-full bg-[#090a0f] flex flex-col items-center justify-between p-3 select-none transition-all duration-150 ${
+      className={`w-full select-none transition-all duration-150 ${
         isFullscreen
-          ? "fixed inset-0 z-50 h-screen w-screen max-w-none max-h-none overflow-hidden"
-          : "flex-1 h-full relative overflow-hidden"
+          ? `fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center overflow-hidden ${
+              showControls ? "cursor-default" : "cursor-none"
+            }`
+          : "flex-1 h-full relative overflow-hidden bg-[#090a0f] flex flex-col items-center justify-between p-3"
       }`}
     >
-      {/* Top Utility Bar: Guides, Grid, Clean Timecode, Fullscreen */}
-      <div className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-mono text-slate-400 shrink-0 relative z-10">
-        {/* Left: Guides & Grid Overlays */}
-        <div className="flex items-center gap-1.5">
-          {/* Grid Toggle */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowGrid((prev) => !prev);
-            }}
-            className={`p-1.5 rounded transition cursor-pointer ${
-              showGrid
-                ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
-                : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
-            }`}
-            title="Toggle Rule-of-Thirds Grid"
-          >
-            <Grid className="w-3.5 h-3.5" />
-          </button>
+      {/* Normal Editor Mode Top Utility Bar */}
+      {!isFullscreen && (
+        <div className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-mono text-slate-400 shrink-0 relative z-10">
+          {/* Left: Guides & Grid Overlays */}
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowGrid((prev) => !prev);
+              }}
+              className={`p-1.5 rounded transition cursor-pointer ${
+                showGrid
+                  ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
+                  : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+              }`}
+              title="Toggle Rule-of-Thirds Grid"
+            >
+              <Grid className="w-3.5 h-3.5" />
+            </button>
 
-          {/* Safe Area Guides Toggle */}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowSafeAreas((prev) => !prev);
+              }}
+              className={`p-1.5 rounded transition cursor-pointer ${
+                showSafeAreas
+                  ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
+                  : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+              }`}
+              title="Toggle Action & Title Safe Areas"
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Center: Clean Timecode & Active Playback Speed */}
+          <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-slate-300 tracking-wider">
+            <span className={skimmerTime !== null && skimmerTime !== undefined ? "text-sky-400 font-bold" : "text-[#f0b75e]"}>
+              {formatTimecode(effectiveTime)}
+            </span>
+            <span className="text-slate-600 mx-1">/</span>
+            <span className="text-slate-500 text-[10px]">{formatTimecode(totalDuration)}</span>
+            {(() => {
+              const activeSpeedClip = selectedClipId ? clips.find((c) => c.id === selectedClipId) : activeVisualClips[activeVisualClips.length - 1];
+              if (activeSpeedClip?.speed && activeSpeedClip.speed !== 1.0) {
+                return (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold ml-1 cursor-help"
+                    title={`Active Speed: ${activeSpeedClip.speed}x (Fast Forward)`}
+                  >
+                    <FastForward className="w-2.5 h-2.5" />
+                    <span>{activeSpeedClip.speed}x</span>
+                  </span>
+                );
+              }
+              return null;
+            })()}
+          </div>
+
+          {/* Right: Full View Button */}
+          <div className="flex items-center gap-1.5 text-[10px] font-mono">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleFullscreen();
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#14151a] border border-[#24252d] text-zinc-300 hover:text-white hover:bg-[#24252d] transition cursor-pointer text-[11px] font-sans font-medium shadow-xs"
+              title="Full View Video Preview (F)"
+            >
+              <Maximize className="w-3 h-3 text-zinc-400" />
+              <span>Full View</span>
+              <kbd className="px-1 py-0.2 rounded bg-zinc-800 border border-zinc-700 text-[9px] font-mono text-zinc-400">F</kbd>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Dedicated Full View Mode Top Bar (auto-fades with mouse inactivity) */}
+      {isFullscreen && (
+        <div
+          className={`fixed top-6 inset-x-8 z-[10000] flex items-center justify-between pointer-events-none transition-all duration-300 ${
+            showControls ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-4"
+          }`}
+        >
+          <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#101116]/90 backdrop-blur-md border border-[#24252d] text-zinc-300 text-xs shadow-2xl pointer-events-auto">
+            <span className="font-semibold text-white tracking-tight">{mediaName || "Full View Preview"}</span>
+            <span className="text-zinc-600">•</span>
+            <span className="font-mono text-[11px] text-amber-400 font-medium">{formatTimecode(effectiveTime)}</span>
+            <span className="text-zinc-600">/</span>
+            <span className="font-mono text-[10px] text-zinc-500">{formatTimecode(totalDuration)}</span>
+            <span className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[9px] font-mono text-zinc-300">{aspectRatio}</span>
+          </div>
+
           <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowSafeAreas((prev) => !prev);
-            }}
-            className={`p-1.5 rounded transition cursor-pointer ${
-              showSafeAreas
-                ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
-                : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
-            }`}
-            title="Toggle Action & Title Safe Areas"
+            type="button"
+            onClick={toggleFullscreen}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#101116]/90 backdrop-blur-md border border-[#24252d] text-zinc-300 hover:text-white hover:bg-white/[0.08] text-xs font-medium shadow-2xl pointer-events-auto transition cursor-pointer"
+            title="Exit Full View (Esc / F)"
           >
-            <Crosshair className="w-3.5 h-3.5" />
+            <Minimize className="w-3.5 h-3.5" />
+            <span>Exit Full View</span>
+            <kbd className="px-1 py-0.2 rounded bg-zinc-800 border border-zinc-700 text-[9px] font-mono text-zinc-400">Esc</kbd>
           </button>
         </div>
-
-        {/* Center: Clean Timecode & Active Playback Speed */}
-        <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-slate-300 tracking-wider">
-          <span className={skimmerTime !== null && skimmerTime !== undefined ? "text-sky-400 font-bold" : "text-[#f0b75e]"}>
-            {formatTimecode(effectiveTime)}
-          </span>
-          <span className="text-slate-600 mx-1">/</span>
-          <span className="text-slate-500 text-[10px]">{formatTimecode(totalDuration)}</span>
-          {(() => {
-            const activeSpeedClip = selectedClipId ? clips.find((c) => c.id === selectedClipId) : activeVisualClips[activeVisualClips.length - 1];
-            if (activeSpeedClip?.speed && activeSpeedClip.speed !== 1.0) {
-              return (
-                <span
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold ml-1 cursor-help"
-                  title={`Active Speed: ${activeSpeedClip.speed}x (Fast Forward)`}
-                >
-                  <FastForward className="w-2.5 h-2.5" />
-                  <span>{activeSpeedClip.speed}x</span>
-                </span>
-              );
-            }
-            return null;
-          })()}
-        </div>
-
-        {/* Right: Fullscreen */}
-        <div className="flex items-center gap-1.5 text-[10px] font-mono">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleFullscreen();
-            }}
-            className="p-1.5 rounded bg-[#11131c] border border-[#1f2230] text-slate-400 hover:text-white transition cursor-pointer"
-            title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
-          >
-            {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Main Video Monitor Canvas */}
-      <div className="flex-1 w-full flex items-center justify-center min-h-0 relative z-10 py-1">
+      <div className={`w-full flex items-center justify-center min-h-0 relative z-10 ${isFullscreen ? "h-full flex-1 p-0" : "flex-1 py-1"}`}>
         <div
           ref={canvasStageRef}
-          className={`relative bg-black overflow-hidden flex items-center justify-center transition-all duration-150 select-none ${getAspectClass()} ${
-            isFullscreen ? "w-full h-full max-w-none max-h-none rounded-none border-0 shadow-none" : "rounded-md border border-[#161822]"
+          data-canvas-stage="true"
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            const el = stageContainerRef.current || canvasStageRef.current;
+            if (el) {
+              const coords = screenToCanvasCoordinates(e.clientX, e.clientY, el);
+              setHoverDropCoords(coords);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!canvasStageRef.current?.contains(e.relatedTarget as Node)) {
+              setHoverDropCoords(null);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setHoverDropCoords(null);
+            const clientX = e.clientX;
+            const clientY = e.clientY;
+
+            // 1. Check dragged media from Media Library
+            let draggedMedia: UploadedMedia | null = null;
+            const json = e.dataTransfer.getData("media-item") || e.dataTransfer.getData("application/json");
+            if (json) {
+              try {
+                draggedMedia = JSON.parse(json);
+              } catch {}
+            }
+            if (!draggedMedia) {
+              draggedMedia = getGlobalDraggedMedia();
+            }
+
+            if (draggedMedia) {
+              onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
+              return;
+            }
+
+            // 2. Desktop OS files
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              if (onDropFilesOnCanvas) {
+                onDropFilesOnCanvas(e.dataTransfer.files, clientX, clientY);
+              } else {
+                onDropFiles(e.dataTransfer.files);
+              }
+            }
+          }}
+          className={`relative bg-black overflow-hidden flex items-center justify-center select-none ${
+            isFullscreen
+              ? `shadow-2xl rounded-none border-0 ${getFullscreenAspectClass()}`
+              : `rounded-md border border-[#161822] transition-all duration-150 ${getAspectClass()}`
           }`}
         >
           {/* Hidden file input for DaVinci Resolve style Media Relinking */}
@@ -1619,11 +1950,12 @@ export function VideoPlayer({
                   };
                 });
                 onUpdateStageSlots(activeStageClip.id, updated, undefined, undefined, true);
+                requestAnimationFrame(() => moveableRef.current?.updateRect());
               };
 
               return (
                 <div
-                  className="absolute inset-0 z-20 flex items-center justify-center"
+                  className="absolute inset-0 z-20 flex flex-col items-center justify-center"
                   onMouseDown={(e) => {
                     if (e.target === e.currentTarget || e.target === stageContainerRef.current) {
                       onSelectSlotIds?.([]);
@@ -1631,44 +1963,275 @@ export function VideoPlayer({
                     }
                   }}
                 >
-                  {/* Floating Composition Canvas Toolbar */}
-                  {!isPlaying && (
+                  {/* Contextual Top Toolbar (Native Filmcraft Color Grading UI Tokens) */}
+                  {!isPlaying && !isFullscreen && (
                     <div
                       onMouseDown={(e) => e.stopPropagation()}
-                      className="absolute top-2 right-2 z-50 flex items-center gap-1 px-2 py-1 rounded-lg bg-black/80 backdrop-blur-md border border-white/10 shadow-lg text-[10px]"
+                      className="absolute -top-9 left-1/2 -translate-x-1/2 z-50 flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-[#14151a]/95 backdrop-blur-md border border-[#24252d] shadow-lg text-[10px] whitespace-nowrap"
                     >
+                      <span className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#24252d] text-zinc-200 font-medium">
+                        <MousePointer2 className="w-3 h-3 text-zinc-400" />
+                        <span>{singleSelectedSlot ? singleSelectedSlot.label : effectiveSelectedIds.length > 1 ? `${effectiveSelectedIds.length} Selected` : "Canvas"}</span>
+                      </span>
+
+                      {effectiveSelectedIds.length > 0 && (
+                        <>
+                          <div className="w-px h-3.5 bg-[#24252d] mx-1" />
+
+                          {singleSelectedSlot && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const modes: ("contain" | "cover" | "stretch")[] = ["contain", "cover", "stretch"];
+                                  const nextMode = modes[(modes.indexOf(singleSelectedSlot.cropMode || "contain") + 1) % modes.length];
+                                  const next = allSlots.map((s) =>
+                                    s.slotId === singleSelectedSlot.slotId ? { ...s, cropMode: nextMode } : s
+                                  );
+                                  onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                                }}
+                                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer capitalize"
+                                title="Cycle Fit Mode (Contain / Cover / Stretch)"
+                              >
+                                <Crop className="w-3 h-3" />
+                                <span>{singleSelectedSlot.cropMode || "contain"}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = allSlots.map((s) =>
+                                    s.slotId === singleSelectedSlot.slotId
+                                      ? { ...s, rotation: (((s.rotation ?? 0) + 90) % 360) }
+                                      : s
+                                  );
+                                  onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                                  requestAnimationFrame(() => moveableRef.current?.updateRect());
+                                }}
+                                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                                title="Rotate +90°"
+                              >
+                                <RotateCw className="w-3 h-3" />
+                              </button>
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = alignStageSlots(allSlots, effectiveSelectedIds, "center-h");
+                              onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                              requestAnimationFrame(() => moveableRef.current?.updateRect());
+                            }}
+                            className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                            title="Center Horizontally"
+                          >
+                            <AlignCenterHorizontal className="w-3 h-3" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = alignStageSlots(allSlots, effectiveSelectedIds, "center-v");
+                              onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                              requestAnimationFrame(() => moveableRef.current?.updateRect());
+                            }}
+                            className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                            title="Center Vertically"
+                          >
+                            <AlignCenterVertical className="w-3 h-3" />
+                          </button>
+
+                          {singleSelectedSlot && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = reorderStageSlot(allSlots, singleSelectedSlot.slotId, "forward");
+                                  onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                                }}
+                                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                                title="Bring Forward"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = reorderStageSlot(allSlots, singleSelectedSlot.slotId, "backward");
+                                  onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                                }}
+                                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                                title="Send Backward"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const { slots: next, newSlotId } = duplicateStageSlot(allSlots, singleSelectedSlot.slotId);
+                                  onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                                  onSelectSlotIds?.([newSlotId]);
+                                }}
+                                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                                title="Duplicate Object"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                              {allSlots.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = allSlots.filter((s) => s.slotId !== singleSelectedSlot.slotId);
+                                    onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                                    onSelectSlotIds?.([]);
+                                  }}
+                                  className="p-1 rounded text-zinc-400 hover:text-rose-400 hover:bg-white/[0.04] transition cursor-pointer"
+                                  title="Delete Object"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </>
+                      )}
+
+                      <div className="w-px h-3.5 bg-[#24252d] mx-1" />
+
                       <button
                         type="button"
                         onClick={() => setSnapEnabled((p) => !p)}
                         className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
                           snapEnabled
-                            ? "bg-sky-500/20 text-sky-300 border border-sky-400/40"
-                            : "text-zinc-400 hover:text-zinc-200"
+                            ? "bg-[#24252d] text-white"
+                            : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
                         }`}
-                        title="Toggle Smart Snapping & Guides"
+                        title="Toggle Smart Snapping"
                       >
                         <Magnet className="w-3 h-3" />
                         <span>Snap</span>
                       </button>
+
                       <button
                         type="button"
                         onClick={() => setClipToOutput((p) => !p)}
                         className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
                           clipToOutput
-                            ? "bg-indigo-500/20 text-indigo-300 border border-indigo-400/40"
-                            : "text-zinc-400 hover:text-zinc-200"
+                            ? "bg-[#24252d] text-white"
+                            : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
                         }`}
-                        title={clipToOutput ? "Clipping to Output Frame" : "Showing Overflow Outside Boundary"}
+                        title={clipToOutput ? "Clipped to Output Frame" : "Show Overflow Outside Boundary"}
                       >
-                        <Crop className="w-3 h-3" />
+                        <Eye className="w-3 h-3" />
                         <span>{clipToOutput ? "Clipped" : "Overflow"}</span>
                       </button>
+
+                      {setVideoScale && (
+                        <>
+                          <div className="w-px h-3.5 bg-[#24252d] mx-1" />
+                          <button
+                            type="button"
+                            onClick={() => setVideoScale((s) => Math.max(0.25, Number((s - 0.15).toFixed(2))))}
+                            className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] cursor-pointer"
+                            title="Zoom Out"
+                          >
+                            <ZoomOut className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVideoScale(1)}
+                            className="px-1 text-zinc-300 hover:text-white font-mono cursor-pointer"
+                            title="Fit to Canvas (100%)"
+                          >
+                            {Math.round(videoScale * 100)}%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVideoScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))))}
+                            className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] cursor-pointer"
+                            title="Zoom In"
+                          >
+                            <ZoomIn className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
+
+                      {(onUndo || onRedo) && (
+                        <>
+                          <div className="w-px h-3.5 bg-[#24252d] mx-1" />
+                          <button
+                            type="button"
+                            disabled={!canUndo}
+                            onClick={onUndo}
+                            className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] disabled:opacity-25 cursor-pointer"
+                            title="Undo (Cmd+Z)"
+                          >
+                            <Undo2 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canRedo}
+                            onClick={onRedo}
+                            className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] disabled:opacity-25 cursor-pointer"
+                            title="Redo (Cmd+Shift+Z)"
+                          >
+                            <Redo2 className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
 
                   {/* Output Boundary Frame */}
                   <div
                     ref={stageContainerRef}
+                    data-stage-container="true"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = "copy";
+                      if (stageContainerRef.current) {
+                        const coords = screenToCanvasCoordinates(e.clientX, e.clientY, stageContainerRef.current);
+                        setHoverDropCoords(coords);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!stageContainerRef.current?.contains(e.relatedTarget as Node)) {
+                        setHoverDropCoords(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setHoverDropCoords(null);
+                      const clientX = e.clientX;
+                      const clientY = e.clientY;
+
+                      let draggedMedia: UploadedMedia | null = null;
+                      const json = e.dataTransfer.getData("media-item") || e.dataTransfer.getData("application/json");
+                      if (json) {
+                        try {
+                          draggedMedia = JSON.parse(json);
+                        } catch {}
+                      }
+                      if (!draggedMedia) {
+                        draggedMedia = getGlobalDraggedMedia();
+                      }
+
+                      if (draggedMedia) {
+                        onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
+                        return;
+                      }
+
+                      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                        if (onDropFilesOnCanvas) {
+                          onDropFilesOnCanvas(e.dataTransfer.files, clientX, clientY);
+                        } else {
+                          onDropFiles(e.dataTransfer.files);
+                        }
+                      }
+                    }}
                     className={`relative w-full h-full ${
                       clipToOutput || isPlaying
                         ? "overflow-hidden"
@@ -1710,7 +2273,8 @@ export function VideoPlayer({
                       const effScaleY = curScaleY * (effMirrorV ? -1 : 1);
                       const innerRot = clipT.rotation ?? 0;
 
-                      const baseGrade = slot.colorGradeOverride || trackClip?.colorGrade || (isSlotSelected ? colorGrade : undefined);
+                      // CRITICAL: Never alter color grade based on selection state!
+                      const baseGrade = slot.colorGradeOverride || trackClip?.colorGrade;
                       const effectiveGrade = activeAdjustmentClip?.colorGrade
                         ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
                         : baseGrade;
@@ -1763,73 +2327,38 @@ export function VideoPlayer({
                             transformOrigin: `${slot.anchorX ?? 50}% ${slot.anchorY ?? 50}%`,
                             opacity: slot.opacity ?? 1,
                             borderRadius: slot.cornerRadius ? `${slot.cornerRadius}px` : undefined,
-                            zIndex: (slot.zIndex ?? originalIndex) + (isSlotSelected ? 50 : 10),
+                            // CRITICAL: Keep exact layer zIndex regardless of selection so videos never jump/disappear!
+                            zIndex: (slot.zIndex ?? originalIndex) + 10,
                           }}
                           className={`absolute p-0 overflow-hidden select-none ${
                             slot.locked ? "cursor-not-allowed" : "cursor-move"
-                          } ${
-                            isSlotSelected && !isPlaying
-                              ? "ring-1 ring-sky-400"
-                              : !isPlaying
-                                ? "hover:ring-1 hover:ring-sky-400/50"
-                                : ""
                           }`}
                         >
-                          <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-[#0c0e16]">
-                            {mediaUrl ? (
-                              isImg ? (
-                                <img
-                                  src={mediaUrl}
-                                  alt={slot.label}
-                                  style={itemStyle}
-                                  className="w-full h-full pointer-events-none"
-                                />
-                              ) : (
-                                <video
-                                  src={mediaUrl}
-                                  style={itemStyle}
-                                  className="w-full h-full pointer-events-none"
-                                  muted
-                                  playsInline
-                                  autoPlay={isPlaying}
-                                  ref={(el) => {
-                                    if (el) {
-                                      const offset = trackClip?.offset || 0;
-                                      const targetTime = trackClip
-                                        ? Math.max(0, effectiveTime - trackClip.start + offset)
-                                        : effectiveTime;
-                                      if (Math.abs(el.currentTime - targetTime) > 0.15) {
-                                        el.currentTime = targetTime;
-                                      }
-                                      if (isPlaying && el.paused) {
-                                        el.play().catch(() => {});
-                                      } else if (!isPlaying && !el.paused) {
-                                        el.pause();
-                                      }
-                                    }
-                                  }}
-                                />
-                              )
-                            ) : (
-                              <div className="w-full h-full flex flex-col items-center justify-center border border-dashed border-white/15 text-zinc-500 text-[10px] font-mono pointer-events-none">
-                                <span className="font-semibold text-zinc-300">{slot.shortLabel || slot.label}</span>
-                                <span className="text-[9px] text-zinc-500 mt-0.5">
-                                  {slot.trackId ? slot.trackId.toUpperCase() : "Unassigned"}
-                                </span>
-                              </div>
-                            )}
+                          <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-transparent">
+                            <StageSlotMedia
+                              mediaUrl={mediaUrl}
+                              isImg={isImg}
+                              label={slot.label}
+                              shortLabel={slot.shortLabel}
+                              trackId={slot.trackId}
+                              itemStyle={itemStyle}
+                              isPlaying={isPlaying}
+                              effectiveTime={effectiveTime}
+                              trackStart={trackClip?.start}
+                              trackOffset={trackClip?.offset}
+                            />
 
                             {/* Lock Badge */}
-                            {slot.locked && !isPlaying && (
-                              <div className="absolute top-1.5 right-1.5 p-1 rounded bg-black/75 text-amber-400 pointer-events-none">
+                            {slot.locked && !isPlaying && !isFullscreen && (
+                              <div className="absolute top-1.5 right-1.5 p-1 rounded bg-black/75 text-zinc-300 pointer-events-none">
                                 <Lock className="w-3 h-3" />
                               </div>
                             )}
 
-                            {/* Compact Live Dimension Readout when selected */}
-                            {isSlotSelected && !isPlaying && (
-                              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-sky-400/30 text-[9px] font-mono text-sky-200 pointer-events-none">
-                                {slot.label} • {Math.round(slot.rect.width)}%×{Math.round(slot.rect.height)}%
+                            {/* Live Dimension Readout only while actively dragging/resizing/rotating */}
+                            {isSlotSelected && isInteractingSlot && !isPlaying && !isFullscreen && (
+                              <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#101116]/90 border border-[#24252d] text-[9px] font-mono text-zinc-200 pointer-events-none shadow">
+                                {Math.round(slot.rect.width)}% × {Math.round(slot.rect.height)}%
                                 {(slot.rotation ?? 0) !== 0 ? ` • ${Math.round(slot.rotation ?? 0)}°` : ""}
                               </div>
                             )}
@@ -1838,12 +2367,13 @@ export function VideoPlayer({
                       );
                     })}
 
-                    {/* Moveable Interactive Handles (Drag, Resize, Rotate, Multi-Select, Snap) */}
-                    {!isPlaying && selectedTargets.length > 0 && (
+                    {/* Moveable Interactive Selection Overlay (Completely Separate From Video Rendering, origin=false) */}
+                    {!isPlaying && !isFullscreen && selectedTargets.length > 0 && (
                       <Moveable
                         ref={moveableRef}
                         target={selectedTargets.length === 1 ? selectedTargets[0] : selectedTargets}
                         container={stageContainerRef.current}
+                        origin={false}
                         draggable={true}
                         resizable={true}
                         rotatable={true}
@@ -1885,16 +2415,19 @@ export function VideoPlayer({
                           stageSize.height,
                         ]}
                         elementGuidelines={otherGuidelines}
+                        onDragStart={() => setIsInteractingSlot(true)}
                         onDrag={(e) => {
                           e.target.style.left = `${e.left}px`;
                           e.target.style.top = `${e.top}px`;
                         }}
                         onDragEnd={(e) => {
+                          setIsInteractingSlot(false);
                           const slotId = e.target.getAttribute("data-slot-id");
                           if (slotId && e.lastEvent) {
                             commitSlotRectFromDom(e.target as HTMLElement, slotId);
                           }
                         }}
+                        onDragGroupStart={() => setIsInteractingSlot(true)}
                         onDragGroup={(e) => {
                           e.events.forEach((ev) => {
                             ev.target.style.left = `${ev.left}px`;
@@ -1902,6 +2435,7 @@ export function VideoPlayer({
                           });
                         }}
                         onDragGroupEnd={(e) => {
+                          setIsInteractingSlot(false);
                           if (!onUpdateStageSlots || !stageSize.width || !stageSize.height) return;
                           const updates = new Map<string, { x: number; y: number }>();
                           e.events.forEach((ev) => {
@@ -1922,6 +2456,7 @@ export function VideoPlayer({
                             onUpdateStageSlots(activeStageClip.id, nextSlots, undefined, undefined, true);
                           }
                         }}
+                        onResizeStart={() => setIsInteractingSlot(true)}
                         onResize={(e) => {
                           e.target.style.width = `${e.width}px`;
                           e.target.style.height = `${e.height}px`;
@@ -1929,11 +2464,13 @@ export function VideoPlayer({
                           e.target.style.top = `${e.drag.top}px`;
                         }}
                         onResizeEnd={(e) => {
+                          setIsInteractingSlot(false);
                           const slotId = e.target.getAttribute("data-slot-id");
                           if (slotId && e.lastEvent) {
                             commitSlotRectFromDom(e.target as HTMLElement, slotId);
                           }
                         }}
+                        onResizeGroupStart={() => setIsInteractingSlot(true)}
                         onResizeGroup={(e) => {
                           e.events.forEach((ev) => {
                             ev.target.style.width = `${ev.width}px`;
@@ -1943,6 +2480,7 @@ export function VideoPlayer({
                           });
                         }}
                         onResizeGroupEnd={(e) => {
+                          setIsInteractingSlot(false);
                           if (!onUpdateStageSlots || !stageSize.width || !stageSize.height) return;
                           const updates = new Map<string, { x: number; y: number; width: number; height: number }>();
                           e.events.forEach((ev) => {
@@ -1965,21 +2503,25 @@ export function VideoPlayer({
                             onUpdateStageSlots(activeStageClip.id, nextSlots, undefined, undefined, true);
                           }
                         }}
+                        onRotateStart={() => setIsInteractingSlot(true)}
                         onRotate={(e) => {
                           e.target.style.transform = `rotate(${e.rotation}deg)`;
                         }}
                         onRotateEnd={(e) => {
+                          setIsInteractingSlot(false);
                           const slotId = e.target.getAttribute("data-slot-id");
                           if (slotId && e.lastEvent) {
                             commitSlotRectFromDom(e.target as HTMLElement, slotId, e.lastEvent.rotation);
                           }
                         }}
+                        onRotateGroupStart={() => setIsInteractingSlot(true)}
                         onRotateGroup={(e) => {
                           e.events.forEach((ev) => {
                             ev.target.style.transform = `rotate(${ev.rotation}deg)`;
                           });
                         }}
                         onRotateGroupEnd={(e) => {
+                          setIsInteractingSlot(false);
                           if (!onUpdateStageSlots) return;
                           const updates = new Map<string, number>();
                           e.events.forEach((ev) => {
@@ -1997,6 +2539,29 @@ export function VideoPlayer({
                         }}
                       />
                     )}
+
+                    {/* Live Drag & Drop Placement Preview Box */}
+                    {hoverDropCoords && !isPlaying && !isFullscreen && (() => {
+                      const previewRect = computeDroppedObjectRect(hoverDropCoords);
+                      return (
+                        <div
+                          style={{
+                            left: `${previewRect.x}%`,
+                            top: `${previewRect.y}%`,
+                            width: `${previewRect.width}%`,
+                            height: `${previewRect.height}%`,
+                            zIndex: 9999,
+                          }}
+                          className="absolute pointer-events-none border-2 border-dashed border-cyan-400 bg-cyan-500/10 rounded flex flex-col items-center justify-center text-center p-2 backdrop-blur-[1px] transition-all duration-75 shadow-[0_0_20px_rgba(6,182,212,0.3)]"
+                        >
+                          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#101116]/95 border border-cyan-500/40 text-[9px] font-mono text-cyan-200 shadow">
+                            <span className="font-semibold">Drop to Place</span>
+                            <span className="text-zinc-500">•</span>
+                            <span>{Math.round(previewRect.x)}%, {Math.round(previewRect.y)}%</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );
@@ -2603,6 +3168,30 @@ export function VideoPlayer({
               </div>
             </div>
           )}
+
+          {/* Live Drag & Drop Placement Preview Box (When no active Stage clip exists) */}
+          {(!activeStageClip || !activeStageClip.stageSlots || activeStageClip.stageSlots.length === 0) &&
+            hoverDropCoords && !isPlaying && !isFullscreen && (() => {
+              const previewRect = computeDroppedObjectRect(hoverDropCoords);
+              return (
+                <div
+                  style={{
+                    left: `${previewRect.x}%`,
+                    top: `${previewRect.y}%`,
+                    width: `${previewRect.width}%`,
+                    height: `${previewRect.height}%`,
+                    zIndex: 9999,
+                  }}
+                  className="absolute pointer-events-none border-2 border-dashed border-cyan-400 bg-cyan-500/10 rounded flex flex-col items-center justify-center text-center p-2 backdrop-blur-[1px] transition-all duration-75 shadow-[0_0_20px_rgba(6,182,212,0.3)]"
+                >
+                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#101116]/95 border border-cyan-500/40 text-[9px] font-mono text-cyan-200 shadow">
+                    <span className="font-semibold">Drop to Place</span>
+                    <span className="text-zinc-500">•</span>
+                    <span>{Math.round(previewRect.x)}%, {Math.round(previewRect.y)}%</span>
+                  </div>
+                </div>
+              );
+            })()}
         </div>
       </div>
 
@@ -2676,8 +3265,102 @@ export function VideoPlayer({
             <span className="text-[10px] opacity-60 font-mono">↵</span>
           </button>
         </div>
+      ) : isFullscreen ? (
+        /* Floating Dedicated Full View Cinema Toolbar (auto-hides on mouse inactivity) */
+        <div
+          onMouseEnter={() => setIsHoveringControls(true)}
+          onMouseLeave={() => setIsHoveringControls(false)}
+          className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[10000] flex items-center gap-3.5 px-4 py-2 rounded-2xl bg-[#101116]/90 backdrop-blur-xl border border-[#24252d] shadow-2xl transition-all duration-300 ${
+            showControls ? "opacity-100 translate-y-0 pointer-events-auto" : "opacity-0 translate-y-4 pointer-events-none"
+          }`}
+        >
+          {/* Return to start */}
+          <button
+            type="button"
+            onClick={() => setCurrentTime(0)}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+            title="Return to Start (Home)"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+
+          {/* Previous frame */}
+          <button
+            type="button"
+            onClick={() => stepFrames(-1)}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+            title="Previous Frame (Left Arrow)"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          {/* Play / Pause button */}
+          <button
+            type="button"
+            onClick={() => setIsPlaying((p) => !p)}
+            className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:bg-zinc-200 active:scale-95 transition shadow-lg cursor-pointer"
+            title="Play / Pause (Space)"
+          >
+            {isPlaying ? (
+              <Pause className="w-4 h-4 fill-current" />
+            ) : (
+              <Play className="w-4 h-4 fill-current ml-0.5" />
+            )}
+          </button>
+
+          {/* Next frame */}
+          <button
+            type="button"
+            onClick={() => stepFrames(1)}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+            title="Next Frame (Right Arrow)"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+
+          <div className="w-px h-4 bg-[#24252d]" />
+
+          {/* Timecode */}
+          <div className="flex items-center gap-1 font-mono text-xs text-zinc-300 px-1">
+            <span className="text-amber-400 font-semibold">{formatTimecode(effectiveTime)}</span>
+            <span className="text-zinc-600">/</span>
+            <span className="text-zinc-500 text-[11px]">{formatTimecode(totalDuration)}</span>
+          </div>
+
+          <div className="w-px h-4 bg-[#24252d]" />
+
+          {/* Volume / Mute */}
+          <button
+            type="button"
+            onClick={() => setIsMuted((m) => !m)}
+            className={`p-1.5 rounded-lg transition cursor-pointer ${
+              isMuted ? "text-rose-400 bg-rose-500/10" : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+            }`}
+            title={isMuted ? "Unmute" : "Mute"}
+          >
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          {/* Aspect ratio */}
+          <span className="px-1.5 py-0.5 rounded bg-[#16171d] border border-[#24252d] text-[10px] font-mono text-zinc-400">
+            {aspectRatio}
+          </span>
+
+          <div className="w-px h-4 bg-[#24252d]" />
+
+          {/* Exit Full View */}
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 hover:text-white transition text-xs font-medium cursor-pointer"
+            title="Exit Full View (Esc / F)"
+          >
+            <Minimize className="w-3.5 h-3.5" />
+            <span>Exit</span>
+          </button>
+        </div>
       ) : (
-        /* Floating Bottom Transport Bar */
+        /* Floating Bottom Transport Bar (Normal mode) */
         <div className="bg-[#11131c]/95 backdrop-blur-md border border-[#1f2230] px-4 py-1.5 rounded-full flex items-center gap-3.5 text-slate-300 shadow-xl shrink-0 z-30">
           <button
             onClick={(e) => {

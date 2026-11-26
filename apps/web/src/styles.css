@@ -79,3 +79,37 @@
     background: #3b4260;
   }
 }
+
+/* Filmcraft Composition Canvas Selection Overlay (react-moveable) */
+.moveable-control-box {
+  --moveable-color: rgba(255, 255, 255, 0.85);
+}
+
+.moveable-control-box .moveable-line {
+  background: rgba(255, 255, 255, 0.85) !important;
+  height: 1px !important;
+  width: 1px !important;
+}
+
+.moveable-control-box .moveable-line.moveable-direction {
+  opacity: 0.85;
+}
+
+.moveable-control-box .moveable-control {
+  width: 8px !important;
+  height: 8px !important;
+  margin-top: -4px !important;
+  margin-left: -4px !important;
+  border: 1.5px solid #101116 !important;
+  background: #ffffff !important;
+  border-radius: 9999px !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.moveable-control-box .moveable-rotation .moveable-rotation-control {
+  width: 10px !important;
+  height: 10px !important;
+  margin-left: -5px !important;
+  border: 1.5px solid #101116 !important;
+  background: #e4e4e7 !important;
+}

@@ -6,6 +6,9 @@ export interface DragGhostState {
   y: number;
   isOverTimeline: boolean;
   targetTrackId?: string | null;
+  isOverCanvas?: boolean;
+  canvasX?: number;
+  canvasY?: number;
 }
 
 type DragListener = (state: DragGhostState | null) => void;
@@ -78,7 +81,8 @@ export function clearGlobalDraggedMedia() {
 export function initiatePointerDrag(
   e: React.PointerEvent,
   media: UploadedMedia,
-  onDropMedia: (media: UploadedMedia, trackId: string, clientX: number) => void
+  onDropMedia: (media: UploadedMedia, trackId: string, clientX: number) => void,
+  onDropCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void
 ) {
   // Only trigger on primary left mouse button
   if (e.button !== 0) return;
@@ -86,10 +90,16 @@ export function initiatePointerDrag(
   const startX = e.clientX;
   const startY = e.clientY;
   let isDragging = false;
+  let rafId: number | null = null;
+  let pendingEv: PointerEvent | null = null;
 
   setGlobalDraggedMedia(media);
 
-  const onPointerMove = (ev: PointerEvent) => {
+  const processMove = () => {
+    rafId = null;
+    const ev = pendingEv;
+    if (!ev) return;
+
     const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
     if (!isDragging && dist > 5) {
       isDragging = true;
@@ -97,16 +107,27 @@ export function initiatePointerDrag(
 
     if (!isDragging) return;
 
-    // Detect element under cursor and resolve track
+    // Detect element under cursor (batched once per animation frame)
     const elements = document.elementsFromPoint(ev.clientX, ev.clientY);
+
+    // Canvas hit-test
+    const canvasEl = elements.find(
+      (el) =>
+        el.getAttribute("data-canvas-stage") ||
+        el.getAttribute("data-stage-container") ||
+        el.closest?.("[data-canvas-stage]") ||
+        el.closest?.("[data-stage-container]")
+    );
+    const isOverCanvas = Boolean(canvasEl);
+
+    // Timeline hit-test
     const trackEl = elements.find((el) => el.getAttribute("data-track-lane-id"));
     const timelineEl = elements.find(
       (el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id")
     );
-    const isOverTimeline = Boolean(timelineEl || trackEl);
+    const isOverTimeline = !isOverCanvas && Boolean(timelineEl || trackEl);
 
     let targetTrackId: string | null = null;
-
     if (isOverTimeline && typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
       const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
       if (res) {
@@ -115,6 +136,15 @@ export function initiatePointerDrag(
       }
     } else {
       targetTrackId = trackEl ? trackEl.getAttribute("data-track-lane-id") : null;
+      if (!isOverTimeline && typeof window !== "undefined") {
+        (window as any).__TIMELINE_SET_HOVER_TRACK__?.(null);
+      }
+    }
+
+    // Resolve canvas coordinates if over canvas
+    let canvasCoords: { xPercent: number; yPercent: number } | null = null;
+    if (isOverCanvas && typeof window !== "undefined" && typeof (window as any).__CANVAS_RESOLVE_COORDS__ === "function") {
+      canvasCoords = (window as any).__CANVAS_RESOLVE_COORDS__(ev.clientX, ev.clientY);
     }
 
     notify({
@@ -123,10 +153,24 @@ export function initiatePointerDrag(
       y: ev.clientY,
       isOverTimeline,
       targetTrackId,
+      isOverCanvas,
+      canvasX: canvasCoords?.xPercent,
+      canvasY: canvasCoords?.yPercent,
     });
   };
 
+  const onPointerMove = (ev: PointerEvent) => {
+    pendingEv = ev;
+    if (rafId === null) {
+      rafId = requestAnimationFrame(processMove);
+    }
+  };
+
   const onPointerUp = (ev: PointerEvent) => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
 
@@ -136,28 +180,47 @@ export function initiatePointerDrag(
 
     if (isDragging) {
       const elements = document.elementsFromPoint(ev.clientX, ev.clientY);
-      const trackEl = elements.find((el) => el.getAttribute("data-track-lane-id"));
-      const timelineEl = elements.find(
-        (el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id")
+
+      // Check canvas drop first
+      const canvasEl = elements.find(
+        (el) =>
+          el.getAttribute("data-canvas-stage") ||
+          el.getAttribute("data-stage-container") ||
+          el.closest?.("[data-canvas-stage]") ||
+          el.closest?.("[data-stage-container]")
       );
 
-      if (trackEl || timelineEl) {
-        let finalTrackId: string | null = null;
-        if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
-          const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
-          if (res) {
-            finalTrackId = res.trackId;
-          }
+      if (canvasEl) {
+        if (onDropCanvas) {
+          onDropCanvas(media, ev.clientX, ev.clientY);
+        } else if (typeof window !== "undefined" && typeof (window as any).__CANVAS_DROP_MEDIA__ === "function") {
+          (window as any).__CANVAS_DROP_MEDIA__(media, ev.clientX, ev.clientY);
         }
-        if (!finalTrackId) {
-          finalTrackId = trackEl
-            ? trackEl.getAttribute("data-track-lane-id")!
-            : media.type === "audio"
-            ? "a1"
-            : "v1";
-        }
+      } else {
+        // Fall back to timeline drop
+        const trackEl = elements.find((el) => el.getAttribute("data-track-lane-id"));
+        const timelineEl = elements.find(
+          (el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id")
+        );
 
-        onDropMedia(media, finalTrackId, ev.clientX);
+        if (trackEl || timelineEl) {
+          let finalTrackId: string | null = null;
+          if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
+            const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
+            if (res) {
+              finalTrackId = res.trackId;
+            }
+          }
+          if (!finalTrackId) {
+            finalTrackId = trackEl
+              ? trackEl.getAttribute("data-track-lane-id")!
+              : media.type === "audio"
+              ? "a1"
+              : "v1";
+          }
+
+          onDropMedia(media, finalTrackId, ev.clientX);
+        }
       }
     }
 

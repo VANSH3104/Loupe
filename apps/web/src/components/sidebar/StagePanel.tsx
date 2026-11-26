@@ -17,7 +17,6 @@ import {
   RotateCw,
   ArrowLeftRight,
   Crop,
-  Sparkles,
   Eye,
   EyeOff,
   Lock,
@@ -106,6 +105,10 @@ export function StagePanel({
   // Accordion open/collapse states for organizing
   const [isPresetsOpen, setIsPresetsOpen] = useState(true);
   const [isCameraMotionOpen, setIsCameraMotionOpen] = useState(true);
+  const [isLayersOpen, setIsLayersOpen] = useState(true);
+  const [isInspectorSectionOpen, setIsInspectorSectionOpen] = useState(true);
+  const [isSwitchGridOpen, setIsSwitchGridOpen] = useState(false);
+  const [isAssignmentOpen, setIsAssignmentOpen] = useState(true);
 
   // Search query
   const [searchQuery, setSearchQuery] = useState("");
@@ -243,14 +246,6 @@ export function StagePanel({
     const updated = currentSlots.map((s) => (s.slotId === slotId ? { ...s, cropMode: mode } : s));
     if (onUpdateStageSlots) {
       onUpdateStageSlots(activeStageClip.id, updated);
-    }
-  };
-
-  const handleAutoAssignAll = () => {
-    if (!activeStageClip) return;
-    const assigned = autoAssignSlots(activePreset, mediaList, tracks, clips);
-    if (onUpdateStageSlots) {
-      onUpdateStageSlots(activeStageClip.id, assigned);
     }
   };
 
@@ -411,7 +406,7 @@ export function StagePanel({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#0e1017] select-none text-slate-200">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#101116] select-none text-zinc-200">
       {/* Hidden file input for slot media upload */}
       <input
         ref={fileUploadInputRef}
@@ -422,26 +417,26 @@ export function StagePanel({
       />
 
       {/* ========================================================================= */}
-      {/* CASE 1: INSPECTOR VIEW (Matching Screenshot: media_1795538309289_15567de6) */}
+      {/* CASE 1: INSPECTOR VIEW (Native Filmcraft Color Grading UI Tokens)         */}
       {/* ========================================================================= */}
       {isInspectorMode && activeStageClip ? (
-        <div className="flex-1 flex flex-col h-full overflow-y-auto p-3 space-y-4">
+        <div className="flex-1 flex flex-col h-full overflow-y-auto p-3 space-y-3">
           {/* Breadcrumb Header */}
-          <div className="flex items-center justify-between border-b border-[#1c1f2e] pb-2">
+          <div className="flex items-center justify-between border-b border-[#24252d] pb-2">
             <div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                <span className="text-slate-400">Grid /</span>
-                <span className="text-indigo-400 font-bold">{activePreset.name}</span>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200 tracking-tight">
+                <span className="text-zinc-400">Grid /</span>
+                <span className="text-white">{activePreset.name}</span>
               </div>
-              <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                Grid · {activeStageClip.duration.toFixed(1)}s
+              <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                {activeStageClip.duration.toFixed(1)}s
               </div>
             </div>
 
             {onCloseInspector && (
               <button
                 onClick={onCloseInspector}
-                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
                 title="Close Inspector"
               >
                 <X className="w-4 h-4" />
@@ -449,51 +444,57 @@ export function StagePanel({
             )}
           </div>
 
-          {/* Orientation & Adjustment Bar */}
-          <div className="flex items-center gap-1.5 p-1 bg-[#131624] rounded-lg border border-[#202538]">
+          {/* Orientation & Adjustment Bar (Segmented Control matching GradePanel) */}
+          <div className="flex items-center gap-1 p-1 bg-[#16171d] rounded-lg border border-[#24252d]">
             <button
               onClick={handleToggleOrientation}
-              className="flex-1 py-1 px-2 rounded-md bg-[#181c2e] hover:bg-indigo-600/30 hover:text-white text-slate-300 text-[10px] font-medium flex items-center justify-center gap-1 transition cursor-pointer"
+              className="flex-1 py-1 px-2 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.04] text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
               title="Toggle horizontal rows vs vertical columns orientation"
             >
-              <RotateCw className="w-3 h-3 text-indigo-400" />
+              <RotateCw className="w-3.5 h-3.5" />
               <span>Orientation</span>
             </button>
 
             <button
               onClick={handleSwapSlots}
-              className="flex-1 py-1 px-2 rounded-md bg-[#181c2e] hover:bg-indigo-600/30 hover:text-white text-slate-300 text-[10px] font-medium flex items-center justify-center gap-1 transition cursor-pointer"
+              className="flex-1 py-1 px-2 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.04] text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
               title="Swap slot positions (flip left/right or top/bottom)"
             >
-              <ArrowLeftRight className="w-3 h-3 text-indigo-400" />
+              <ArrowLeftRight className="w-3.5 h-3.5" />
               <span>Swap</span>
             </button>
 
             <button
               onClick={handleToggleCropMode}
-              className="py-1 px-2 rounded-md bg-[#181c2e] hover:bg-indigo-600/30 hover:text-white text-slate-300 text-[10px] font-medium flex items-center justify-center gap-1 transition cursor-pointer"
+              className="py-1 px-2 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.04] text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
               title="Toggle Cover (Fill Frame) vs Fit (Entire Image)"
             >
-              <Crop className="w-3 h-3 text-indigo-400" />
+              <Crop className="w-3.5 h-3.5" />
               <span>{currentSlots[0]?.cropMode === "contain" ? "Fit" : "Cover"}</span>
             </button>
           </div>
 
-          {/* COMPOSITION OBJECTS & LAYER MANAGER */}
-          <div className="space-y-2 pt-2 border-t border-[#1c1f2e]">
+          {/* COMPOSITION OBJECTS & LAYER MANAGER (Collapsible) */}
+          <div className="space-y-2 pt-2 border-t border-[#24252d]">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-sky-400" />
+              <button
+                type="button"
+                onClick={() => setIsLayersOpen((p) => !p)}
+                className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200 hover:text-white cursor-pointer transition tracking-tight"
+              >
+                {isLayersOpen ? <ChevronDown className="w-3.5 h-3.5 text-zinc-400" /> : <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />}
+                <Layers className="w-3.5 h-3.5 text-zinc-400" />
                 <span>Layers ({currentSlots.length})</span>
-              </span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   const { slots: nextSlots, newSlotId } = createNewStageSlot(currentSlots);
                   onUpdateStageSlots?.(activeStageClip.id, nextSlots, undefined, undefined, true);
                   onSelectSlotIds?.([newSlotId]);
+                  setIsLayersOpen(true);
                 }}
-                className="flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-[10px] font-medium cursor-pointer transition"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#16171d] hover:bg-[#24252d] border border-[#24252d] text-zinc-300 hover:text-white text-[10px] font-medium cursor-pointer transition"
                 title="Add new video object to composition"
               >
                 <Plus className="w-3 h-3" />
@@ -501,6 +502,8 @@ export function StagePanel({
               </button>
             </div>
 
+            {isLayersOpen && (
+            <>
             {/* Layer List (top z-index first) */}
             <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
               {[...currentSlots]
@@ -526,8 +529,8 @@ export function StagePanel({
                       }}
                       className={`flex items-center justify-between px-2 py-1.5 rounded-lg border text-[11px] cursor-pointer transition ${
                         isSel
-                          ? "bg-sky-500/15 border-sky-400/60 text-white"
-                          : "bg-[#131624] hover:bg-[#191d2e] border-[#202538] text-slate-300"
+                          ? "bg-[#24252d] border-zinc-500 text-white"
+                          : "bg-[#14151a] hover:bg-[#1a1b22] border-[#24252d] text-zinc-400 hover:text-zinc-200"
                       } ${isHidden ? "opacity-50" : ""}`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -622,7 +625,7 @@ export function StagePanel({
 
             {/* Align & Distribute Bar (when 1+ objects selected) */}
             {selectedSlotIds.length > 0 && (
-              <div className="flex items-center justify-between gap-1 p-1 rounded-lg bg-[#131624] border border-[#202538]">
+              <div className="flex items-center justify-between gap-1 p-1 rounded-lg bg-[#16171d] border border-[#24252d]">
                 {(
                   [
                     { id: "left", icon: AlignLeft, label: "Align Left" },
@@ -658,10 +661,12 @@ export function StagePanel({
                 })}
               </div>
             )}
+            </>
+            )}
           </div>
 
-          {/* CONTEXTUAL OBJECT TRANSFORM INSPECTOR */}
-          {selectedSlotIds.length === 1 && (() => {
+          {/* CONTEXTUAL OBJECT TRANSFORM INSPECTOR (Collapsible, shown when object selected) */}
+          {selectedSlotIds.length === 1 ? (() => {
             const selSlot = currentSlots.find((s) => s.slotId === selectedSlotIds[0]);
             if (!selSlot) return null;
 
@@ -677,18 +682,23 @@ export function StagePanel({
             };
 
             return (
-              <div className="space-y-2.5 p-2.5 rounded-xl bg-[#111420] border border-[#22273a]">
+              <div className="space-y-2.5 p-2.5 rounded-lg bg-[#14151a] border border-[#24252d]">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-sky-300 truncate">
-                    Object: {selSlot.label}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsInspectorSectionOpen((p) => !p)}
+                    className="flex items-center gap-1 text-[11px] font-semibold text-zinc-200 truncate cursor-pointer"
+                  >
+                    {isInspectorSectionOpen ? <ChevronDown className="w-3 h-3 text-zinc-400" /> : <ChevronRight className="w-3 h-3 text-zinc-400" />}
+                    <span className="truncate">Properties: {selSlot.label}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => updateSelectedSlot({ aspectLocked: !selSlot.aspectLocked }, true)}
                     className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer transition ${
                       selSlot.aspectLocked
-                        ? "bg-sky-500/20 border-sky-400/50 text-sky-200"
-                        : "bg-[#171a29] border-[#262b40] text-slate-400 hover:text-white"
+                        ? "bg-[#24252d] border-zinc-500 text-white"
+                        : "bg-[#16171d] border-[#24252d] text-zinc-400 hover:text-white"
                     }`}
                     title="Lock Aspect Ratio during resize"
                   >
@@ -697,10 +707,13 @@ export function StagePanel({
                   </button>
                 </div>
 
+                {isInspectorSectionOpen && (
+                <>
+
                 {/* Position & Size Numeric Grid */}
                 <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
-                    <span className="text-slate-400 font-mono">X%</span>
+                  <label className="flex items-center justify-between bg-[#16171d] px-2 py-1 rounded border border-[#24252d]">
+                    <span className="text-zinc-400 font-mono">X%</span>
                     <input
                       type="number"
                       step="1"
@@ -709,8 +722,8 @@ export function StagePanel({
                       className="w-14 bg-transparent text-right text-white font-mono focus:outline-none"
                     />
                   </label>
-                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
-                    <span className="text-slate-400 font-mono">Y%</span>
+                  <label className="flex items-center justify-between bg-[#16171d] px-2 py-1 rounded border border-[#24252d]">
+                    <span className="text-zinc-400 font-mono">Y%</span>
                     <input
                       type="number"
                       step="1"
@@ -719,8 +732,8 @@ export function StagePanel({
                       className="w-14 bg-transparent text-right text-white font-mono focus:outline-none"
                     />
                   </label>
-                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
-                    <span className="text-slate-400 font-mono">W%</span>
+                  <label className="flex items-center justify-between bg-[#16171d] px-2 py-1 rounded border border-[#24252d]">
+                    <span className="text-zinc-400 font-mono">W%</span>
                     <input
                       type="number"
                       min="2"
@@ -730,8 +743,8 @@ export function StagePanel({
                       className="w-14 bg-transparent text-right text-white font-mono focus:outline-none"
                     />
                   </label>
-                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
-                    <span className="text-slate-400 font-mono">H%</span>
+                  <label className="flex items-center justify-between bg-[#16171d] px-2 py-1 rounded border border-[#24252d]">
+                    <span className="text-zinc-400 font-mono">H%</span>
                     <input
                       type="number"
                       min="2"
@@ -745,8 +758,8 @@ export function StagePanel({
 
                 {/* Rotation, Scale, Corner Radius */}
                 <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                  <label className="flex items-center justify-between bg-[#161926] px-1.5 py-1 rounded border border-[#23283c]">
-                    <span className="text-slate-400 font-mono">Rot</span>
+                  <label className="flex items-center justify-between bg-[#16171d] px-1.5 py-1 rounded border border-[#24252d]">
+                    <span className="text-zinc-400 font-mono">Rot</span>
                     <input
                       type="number"
                       step="1"
@@ -755,8 +768,8 @@ export function StagePanel({
                       className="w-10 bg-transparent text-right text-white font-mono focus:outline-none"
                     />
                   </label>
-                  <label className="flex items-center justify-between bg-[#161926] px-1.5 py-1 rounded border border-[#23283c]">
-                    <span className="text-slate-400 font-mono">Scale</span>
+                  <label className="flex items-center justify-between bg-[#16171d] px-1.5 py-1 rounded border border-[#24252d]">
+                    <span className="text-zinc-400 font-mono">Scale</span>
                     <input
                       type="number"
                       min="0.1"
@@ -770,8 +783,8 @@ export function StagePanel({
                       className="w-10 bg-transparent text-right text-white font-mono focus:outline-none"
                     />
                   </label>
-                  <label className="flex items-center justify-between bg-[#161926] px-1.5 py-1 rounded border border-[#23283c]">
-                    <span className="text-slate-400 font-mono">Rad</span>
+                  <label className="flex items-center justify-between bg-[#16171d] px-1.5 py-1 rounded border border-[#24252d]">
+                    <span className="text-zinc-400 font-mono">Rad</span>
                     <input
                       type="number"
                       min="0"
@@ -786,24 +799,24 @@ export function StagePanel({
 
                 {/* Opacity Slider */}
                 <div className="flex items-center gap-2 text-[10px]">
-                  <span className="text-slate-400 font-mono w-12">Opacity</span>
+                  <span className="text-zinc-400 font-mono w-12">Opacity</span>
                   <input
                     type="range"
                     min="0"
                     max="100"
                     value={Math.round((selSlot.opacity ?? 1) * 100)}
                     onChange={(e) => updateSelectedSlot({ opacity: Number(e.target.value) / 100 })}
-                    className="flex-1 accent-sky-400 h-1 bg-[#22273a] rounded cursor-pointer"
+                    className="flex-1 accent-zinc-200 h-1 bg-[#24252d] rounded cursor-pointer"
                   />
-                  <span className="text-white font-mono w-8 text-right">
+                  <span className="text-zinc-200 font-mono w-8 text-right">
                     {Math.round((selSlot.opacity ?? 1) * 100)}%
                   </span>
                 </div>
 
-                {/* Crop & Fit */}
+                {/* Crop & Fit (Segmented Control matching GradePanel) */}
                 <div className="flex items-center justify-between gap-1 text-[10px]">
-                  <span className="text-slate-400 font-mono">Fit</span>
-                  <div className="flex items-center gap-1">
+                  <span className="text-zinc-400 font-mono">Fit</span>
+                  <div className="flex items-center gap-0.5 p-0.5 bg-[#16171d] border border-[#24252d] rounded-md">
                     {(["contain", "cover", "stretch"] as const).map((mode) => (
                       <button
                         key={mode}
@@ -811,8 +824,8 @@ export function StagePanel({
                         onClick={() => updateSelectedSlot({ cropMode: mode }, true)}
                         className={`px-2 py-0.5 rounded capitalize cursor-pointer transition ${
                           (selSlot.cropMode || "contain") === mode
-                            ? "bg-sky-600 text-white font-semibold"
-                            : "bg-[#161926] text-slate-400 hover:text-white"
+                            ? "bg-[#24252d] text-white font-semibold shadow-xs"
+                            : "text-zinc-400 hover:text-zinc-200"
                         }`}
                       >
                         {mode}
@@ -850,16 +863,31 @@ export function StagePanel({
                     </div>
                   </div>
                 )}
+                </>
+                )}
               </div>
             );
-          })()}
+          })() : (
+            <div className="px-2.5 py-2 rounded-lg bg-[#111420]/60 border border-[#1d2133] text-[10px] text-slate-400 text-center">
+              Click any video on the canvas to transform, resize, rotate, or adjust properties.
+            </div>
+          )}
 
-          {/* Quick Preset Switcher Grid (3 Columns) */}
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-medium text-slate-400">
-              Switch Grid
-            </span>
-            <div className="grid grid-cols-3 gap-2">
+          {/* Collapsible Layout Presets Switcher */}
+          <div className="space-y-1.5 pt-2 border-t border-[#1c1f2e]">
+            <button
+              type="button"
+              onClick={() => setIsSwitchGridOpen((p) => !p)}
+              className="flex items-center justify-between w-full text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer transition"
+            >
+              <span className="flex items-center gap-1">
+                {isSwitchGridOpen ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Switch Starting Layout</span>
+              </span>
+              <span className="text-[9px] font-mono text-slate-500">{activePreset.name}</span>
+            </button>
+            {isSwitchGridOpen && (
+            <div className="grid grid-cols-3 gap-2 pt-1">
               {DEFAULT_STAGE_PRESETS.slice(0, 12).map((preset) => {
                 const isSelected = preset.id === activePreset.id;
                 const theme = getPresetTheme(preset.id);
@@ -903,29 +931,29 @@ export function StagePanel({
                 );
               })}
             </div>
+            )}
           </div>
 
-          {/* Grid assignment Section */}
+          {/* Grid assignment Section (Collapsible) */}
           <div className="space-y-2 pt-2 border-t border-[#1c1f2e]">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">
-                Grid assignment
-              </span>
+              <button
+                type="button"
+                onClick={() => setIsAssignmentOpen((p) => !p)}
+                className="flex items-center gap-1 text-xs font-semibold text-white hover:text-indigo-300 cursor-pointer transition"
+              >
+                {isAssignmentOpen ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Source Assignment</span>
+              </button>
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] font-mono text-indigo-300 bg-indigo-950/70 border border-indigo-500/30 px-1.5 py-0.5 rounded">
                   {currentSlots.length} slots
                 </span>
-                <button
-                  onClick={handleAutoAssignAll}
-                  className="p-1 rounded hover:bg-white/[0.08] text-indigo-400 hover:text-indigo-300 transition"
-                  title="AI Auto-assign all slots"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                </button>
               </div>
             </div>
 
             {/* Grid assignment cards in a scrollable container */}
+            {isAssignmentOpen && (
             <div className="max-h-[340px] overflow-y-auto pr-1 space-y-2 scrollbar-thin">
               <div className="grid grid-cols-2 gap-2 p-2 bg-[#090b11] border border-[#1e2235] rounded-xl">
                 {currentSlots.map((slot, sIdx) => {
@@ -1134,6 +1162,7 @@ export function StagePanel({
                 })}
               </div>
             </div>
+            )}
           </div>
         </div>
       ) : (
