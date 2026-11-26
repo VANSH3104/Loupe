@@ -361,47 +361,12 @@ export function StagePanel({
     );
   }, [allPresets, searchQuery]);
 
-  // Helper for preset visual theme colors (matching user screenshots)
-  const getPresetTheme = (id: string) => {
-    if (id.includes("3col")) {
-      return {
-        gradient: "from-emerald-700/80 via-teal-800 to-slate-900",
-        border: "border-emerald-500/40",
-        slotBg: "bg-emerald-400/25 border-emerald-300/40 text-emerald-100",
-      };
-    }
-    if (id.includes("4col")) {
-      return {
-        gradient: "from-purple-700/80 via-indigo-900 to-slate-900",
-        border: "border-purple-500/40",
-        slotBg: "bg-purple-300/25 border-purple-200/40 text-purple-100",
-      };
-    }
-    if (id.includes("2x2") || id.includes("2x3") || id.includes("3x3")) {
-      return {
-        gradient: "from-cyan-700/80 via-blue-900 to-slate-900",
-        border: "border-cyan-500/40",
-        slotBg: "bg-cyan-300/25 border-cyan-200/40 text-cyan-100",
-      };
-    }
-    if (id.includes("3row")) {
-      return {
-        gradient: "from-rose-700/80 via-pink-900 to-slate-900",
-        border: "border-rose-500/40",
-        slotBg: "bg-rose-300/25 border-rose-200/40 text-rose-100",
-      };
-    }
-    if (id.includes("4row") || id.includes("2row")) {
-      return {
-        gradient: "from-amber-600/80 via-orange-900 to-slate-900",
-        border: "border-amber-500/40",
-        slotBg: "bg-amber-300/25 border-amber-200/40 text-amber-100",
-      };
-    }
+  // Helper for preset visual theme colors (matching Filmcraft's native dark neutral theme)
+  const getPresetTheme = (_id: string) => {
     return {
-      gradient: "from-blue-600/80 via-indigo-800 to-slate-900",
-      border: "border-blue-500/40",
-      slotBg: "bg-blue-300/25 border-blue-200/40 text-blue-100",
+      gradient: "bg-[#101116]",
+      border: "border-[#24252d]",
+      slotBg: "bg-[#1e2029] border-[#2e303b] text-zinc-300",
     };
   };
 
@@ -534,7 +499,7 @@ export function StagePanel({
                       } ${isHidden ? "opacity-50" : ""}`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[9px] font-mono px-1 rounded bg-white/10 text-slate-300 shrink-0">
+                        <span className="text-[9px] font-mono px-1 rounded bg-white/10 text-zinc-300 shrink-0">
                           {slot.trackId?.toUpperCase() || "OBJ"}
                         </span>
                         <span className="truncate font-medium">{slot.label}</span>
@@ -547,7 +512,7 @@ export function StagePanel({
                             const next = reorderStageSlot(currentSlots, slot.slotId, "forward");
                             onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                           }}
-                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
                           title="Bring Forward"
                         >
                           <ArrowUp className="w-3 h-3" />
@@ -558,7 +523,7 @@ export function StagePanel({
                             const next = reorderStageSlot(currentSlots, slot.slotId, "backward");
                             onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                           }}
-                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
                           title="Send Backward"
                         >
                           <ArrowDown className="w-3 h-3" />
@@ -573,7 +538,7 @@ export function StagePanel({
                             );
                             onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                           }}
-                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
                           title={isHidden ? "Show Layer" : "Hide Layer"}
                         >
                           {isHidden ? <EyeOff className="w-3 h-3 text-rose-400" /> : <Eye className="w-3 h-3" />}
@@ -586,7 +551,7 @@ export function StagePanel({
                             );
                             onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                           }}
-                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
                           title={slot.locked ? "Unlock Object" : "Lock Object"}
                         >
                           {slot.locked ? <Lock className="w-3 h-3 text-amber-400" /> : <Unlock className="w-3 h-3" />}
@@ -598,7 +563,7 @@ export function StagePanel({
                             onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                             onSelectSlotIds?.([newSlotId]);
                           }}
-                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
                           title="Duplicate Object"
                         >
                           <Copy className="w-3 h-3" />
@@ -611,7 +576,7 @@ export function StagePanel({
                               onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                               onSelectSlotIds?.(selectedSlotIds.filter((id) => id !== slot.slotId));
                             }}
-                            className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer"
+                            className="p-1 rounded hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400 cursor-pointer"
                             title="Delete Object"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -650,8 +615,8 @@ export function StagePanel({
                       }}
                       className={`p-1 rounded transition ${
                         disabled
-                          ? "opacity-30 cursor-not-allowed text-slate-500"
-                          : "hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+                          ? "opacity-30 cursor-not-allowed text-zinc-600"
+                          : "hover:bg-white/10 text-zinc-300 hover:text-white cursor-pointer"
                       }`}
                       title={label}
                     >
@@ -836,8 +801,8 @@ export function StagePanel({
 
                 {/* Quick Proportional Split Helper for 2-column compositions (70/30, 60/40, 50/50) */}
                 {currentSlots.length === 2 && (
-                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-white/5 text-[9px]">
-                    <span className="text-slate-400 font-mono">Split</span>
+                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#24252d] text-[9px]">
+                    <span className="text-zinc-400 font-mono">Split</span>
                     <div className="flex items-center gap-1">
                       {[
                         { label: "50/50", left: 50 },
@@ -855,7 +820,7 @@ export function StagePanel({
                             ];
                             onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                           }}
-                          className="px-1.5 py-0.5 rounded bg-[#161926] hover:bg-sky-500/20 text-slate-300 hover:text-sky-200 font-mono cursor-pointer transition"
+                          className="px-1.5 py-0.5 rounded bg-[#16171d] hover:bg-[#24252d] text-zinc-300 hover:text-white border border-[#24252d] font-mono cursor-pointer transition"
                         >
                           {ratio.label}
                         </button>
@@ -868,23 +833,23 @@ export function StagePanel({
               </div>
             );
           })() : (
-            <div className="px-2.5 py-2 rounded-lg bg-[#111420]/60 border border-[#1d2133] text-[10px] text-slate-400 text-center">
+            <div className="px-2.5 py-2 rounded-lg bg-[#14151a] border border-[#24252d] text-[10px] text-zinc-400 text-center">
               Click any video on the canvas to transform, resize, rotate, or adjust properties.
             </div>
           )}
 
           {/* Collapsible Layout Presets Switcher */}
-          <div className="space-y-1.5 pt-2 border-t border-[#1c1f2e]">
+          <div className="space-y-1.5 pt-2 border-t border-[#24252d]">
             <button
               type="button"
               onClick={() => setIsSwitchGridOpen((p) => !p)}
-              className="flex items-center justify-between w-full text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer transition"
+              className="flex items-center justify-between w-full text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer transition"
             >
               <span className="flex items-center gap-1">
-                {isSwitchGridOpen ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+                {isSwitchGridOpen ? <ChevronDown className="w-3.5 h-3.5 text-zinc-400" /> : <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />}
                 <span>Switch Starting Layout</span>
               </span>
-              <span className="text-[9px] font-mono text-slate-500">{activePreset.name}</span>
+              <span className="text-[9px] font-mono text-zinc-500">{activePreset.name}</span>
             </button>
             {isSwitchGridOpen && (
             <div className="grid grid-cols-3 gap-2 pt-1">
@@ -897,12 +862,12 @@ export function StagePanel({
                     onClick={() => handleSwitchPresetInInspector(preset)}
                     className={`group p-1.5 rounded-xl border transition cursor-pointer flex flex-col gap-1 items-center text-center ${
                       isSelected
-                        ? "bg-indigo-950/60 border-indigo-500 shadow-md ring-1 ring-indigo-500/80"
-                        : "bg-[#131624] hover:bg-[#1a1e32] border-[#202538] hover:border-slate-500"
+                        ? "bg-[#16171d] border-zinc-400 shadow-sm ring-1 ring-zinc-400/50"
+                        : "bg-[#14151a] hover:bg-[#1a1b22] border-[#24252d] hover:border-zinc-500"
                     }`}
                   >
                     {/* Visual thumbnail */}
-                    <div className={`relative w-full aspect-[16/10] rounded-md bg-gradient-to-br ${theme.gradient} border border-white/[0.08] overflow-hidden p-0.5`}>
+                    <div className="relative w-full aspect-[16/10] rounded-md bg-[#101116] border border-[#24252d] overflow-hidden p-0.5">
                       <div className="relative w-full h-full rounded">
                         {preset.slots.map((s) => (
                           <div
@@ -915,7 +880,7 @@ export function StagePanel({
                             }}
                             className={`absolute border rounded-[2px] flex items-center justify-center transition text-[7px] font-bold ${
                               isSelected
-                                ? "bg-indigo-600/60 border-white/60 text-white"
+                                ? "bg-zinc-700 border-zinc-400 text-white"
                                 : theme.slotBg
                             }`}
                           >
@@ -924,7 +889,7 @@ export function StagePanel({
                         ))}
                       </div>
                     </div>
-                    <span className="text-[9px] font-medium text-slate-300 group-hover:text-white truncate w-full leading-tight">
+                    <span className="text-[9px] font-medium text-zinc-300 group-hover:text-white truncate w-full leading-tight">
                       {preset.name.replace(/\(.*\)/, "").trim()}
                     </span>
                   </button>
@@ -935,18 +900,18 @@ export function StagePanel({
           </div>
 
           {/* Grid assignment Section (Collapsible) */}
-          <div className="space-y-2 pt-2 border-t border-[#1c1f2e]">
+          <div className="space-y-2 pt-2 border-t border-[#24252d]">
             <div className="flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => setIsAssignmentOpen((p) => !p)}
-                className="flex items-center gap-1 text-xs font-semibold text-white hover:text-indigo-300 cursor-pointer transition"
+                className="flex items-center gap-1 text-xs font-semibold text-white hover:text-zinc-200 cursor-pointer transition"
               >
-                {isAssignmentOpen ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+                {isAssignmentOpen ? <ChevronDown className="w-3.5 h-3.5 text-zinc-400" /> : <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />}
                 <span>Source Assignment</span>
               </button>
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-mono text-indigo-300 bg-indigo-950/70 border border-indigo-500/30 px-1.5 py-0.5 rounded">
+                <span className="text-[10px] font-mono text-zinc-300 bg-[#16171d] border border-[#24252d] px-1.5 py-0.5 rounded">
                   {currentSlots.length} slots
                 </span>
               </div>
@@ -955,7 +920,7 @@ export function StagePanel({
             {/* Grid assignment cards in a scrollable container */}
             {isAssignmentOpen && (
             <div className="max-h-[340px] overflow-y-auto pr-1 space-y-2 scrollbar-thin">
-              <div className="grid grid-cols-2 gap-2 p-2 bg-[#090b11] border border-[#1e2235] rounded-xl">
+              <div className="grid grid-cols-2 gap-2 p-2 bg-[#14151a] border border-[#24252d] rounded-xl">
                 {currentSlots.map((slot, sIdx) => {
                   const isAssigned = Boolean(slot.trackId || slot.mediaUrl);
                   const isPopoverOpen = activePopoverSlotId === slot.slotId;
@@ -974,9 +939,9 @@ export function StagePanel({
                           type="button"
                           className={`w-full h-24 p-2 rounded-xl border transition flex flex-col justify-between text-left cursor-pointer relative overflow-hidden group ${
                             isAssigned
-                              ? "bg-[#141724] hover:bg-[#1a1f33] border-indigo-500/40 hover:border-indigo-400 shadow-sm"
-                              : "bg-[#0d0f18] hover:bg-[#131624] border-dashed border-[#24293f] hover:border-slate-500"
-                          } ${isPopoverOpen ? "ring-2 ring-indigo-500 z-20" : "z-10"}`}
+                              ? "bg-[#16171d] hover:bg-[#1c1d25] border-[#24252d] hover:border-zinc-500 shadow-sm"
+                              : "bg-[#121318] hover:bg-[#16171d] border-dashed border-[#24252d] hover:border-zinc-500"
+                          } ${isPopoverOpen ? "ring-1 ring-zinc-400 border-zinc-400 z-20" : "z-10"}`}
                         >
                           {mediaThumb && (
                             <div
@@ -986,11 +951,11 @@ export function StagePanel({
                           )}
 
                           <div className="relative z-10 flex items-center justify-between w-full">
-                            <span className="text-[10px] font-mono font-semibold text-slate-300 group-hover:text-white truncate max-w-[70px]">
+                            <span className="text-[10px] font-mono font-semibold text-zinc-300 group-hover:text-white truncate max-w-[70px]">
                               {slot.label || `Slot ${sIdx + 1}`}
                             </span>
                             <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-bold ${
-                              isAssigned ? "bg-indigo-950 text-indigo-300 border border-indigo-500/40" : "bg-slate-800 text-slate-400"
+                              isAssigned ? "bg-[#24252d] text-zinc-200 border border-[#2e303b]" : "bg-[#1c1d25] text-zinc-400 border border-[#24252d]"
                             }`}>
                               {trackObj?.name || slot.trackId?.toUpperCase() || `S${sIdx + 1}`}
                             </span>
@@ -1002,12 +967,12 @@ export function StagePanel({
                                 <span className="text-[11px] font-medium text-white truncate block">
                                   {clipObj?.name || slot.mediaName || "Assigned"}
                                 </span>
-                                <span className="text-[9px] text-slate-400 font-mono">
+                                <span className="text-[9px] text-zinc-400 font-mono">
                                   {slot.cropMode === "cover" ? "Fill (Cover)" : "Fit (No crop)"}
                                 </span>
                               </div>
                             ) : (
-                              <div className="flex items-center gap-1.5 text-slate-400 group-hover:text-indigo-300 transition py-1">
+                              <div className="flex items-center gap-1.5 text-zinc-400 group-hover:text-zinc-200 transition py-1">
                                 <Plus className="w-3.5 h-3.5" />
                                 <span className="text-[10px] font-medium font-mono">Add media</span>
                               </div>
@@ -1020,16 +985,16 @@ export function StagePanel({
                       <PopoverContent
                         side="right"
                         align="start"
-                        className="w-72 bg-[#12141f] border border-[#22273a] text-slate-200 p-3 rounded-xl shadow-2xl flex flex-col gap-3 z-50"
+                        className="w-72 bg-[#14151a] border border-[#24252d] text-zinc-200 p-3 rounded-xl shadow-2xl flex flex-col gap-3 z-50"
                       >
-                        <div className="flex items-center justify-between border-b border-white/[0.08] pb-1.5">
+                        <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
                           <span className="text-xs font-semibold text-white">
                             Slot: {slot.label}
                           </span>
                           {isAssigned && (
                             <button
                               onClick={() => handleAssignTrackToSlot(slot.slotId, null)}
-                              className="text-[10px] text-red-400 hover:text-red-300 font-mono cursor-pointer"
+                              className="text-[10px] text-rose-400 hover:text-rose-300 font-mono cursor-pointer"
                             >
                               Clear
                             </button>
@@ -1037,13 +1002,13 @@ export function StagePanel({
                         </div>
 
                         {/* Fit vs Cover Mode */}
-                        <div className="flex items-center justify-between bg-[#161926] p-1.5 rounded-lg border border-[#202538]">
-                          <span className="text-[10px] font-medium text-slate-300">Display Fit</span>
+                        <div className="flex items-center justify-between bg-[#101116] p-1.5 rounded-lg border border-[#24252d]">
+                          <span className="text-[10px] font-medium text-zinc-300">Display Fit</span>
                           <div className="flex items-center gap-1">
                             <button
                               onClick={() => handleSetSlotCropMode(slot.slotId, "contain")}
                               className={`px-2 py-0.5 rounded text-[10px] font-mono cursor-pointer transition ${
-                                slot.cropMode !== "cover" ? "bg-indigo-600 text-white font-semibold" : "text-slate-400 hover:text-white"
+                                slot.cropMode !== "cover" ? "bg-[#24252d] text-white font-semibold border border-[#2e303b]" : "text-zinc-400 hover:text-zinc-200"
                               }`}
                             >
                               Fit (No Crop)
@@ -1051,7 +1016,7 @@ export function StagePanel({
                             <button
                               onClick={() => handleSetSlotCropMode(slot.slotId, "cover")}
                               className={`px-2 py-0.5 rounded text-[10px] font-mono cursor-pointer transition ${
-                                slot.cropMode === "cover" ? "bg-indigo-600 text-white font-semibold" : "text-slate-400 hover:text-white"
+                                slot.cropMode === "cover" ? "bg-[#24252d] text-white font-semibold border border-[#2e303b]" : "text-zinc-400 hover:text-zinc-200"
                               }`}
                             >
                               Fill (Cover)
@@ -1067,16 +1032,16 @@ export function StagePanel({
                             setUploadTargetSlotId(slot.slotId);
                             fileUploadInputRef.current?.click();
                           }}
-                          className="w-full justify-center gap-1.5 bg-[#171a28] hover:bg-[#202438] border-white/10 text-slate-200 text-xs font-medium cursor-pointer"
+                          className="w-full justify-center gap-1.5 bg-[#16171d] hover:bg-[#202129] border-[#24252d] text-zinc-200 text-xs font-medium cursor-pointer"
                         >
-                          <Upload className="w-3.5 h-3.5 text-indigo-400" />
+                          <Upload className="w-3.5 h-3.5 text-zinc-300" />
                           <span>Upload from computer</span>
                         </Button>
 
                         {/* From Library */}
                         {mediaList.length > 0 && (
                           <div className="space-y-1.5">
-                            <span className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
+                            <span className="text-[10px] uppercase font-mono tracking-wider text-zinc-400">
                               From Library
                             </span>
                             <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto no-scrollbar pr-0.5">
@@ -1086,8 +1051,8 @@ export function StagePanel({
                                   onClick={() => handleAssignMediaToSlot(slot.slotId, m)}
                                   className={`p-1.5 rounded-lg border text-left transition cursor-pointer flex items-center gap-1.5 ${
                                     slot.mediaId === m.id || slot.mediaUrl === m.url
-                                      ? "bg-indigo-950/60 border-indigo-500 text-white"
-                                      : "bg-[#181b29] hover:bg-[#202438] border-[#22273a] text-slate-300"
+                                      ? "bg-[#24252d] border-zinc-500 text-white"
+                                      : "bg-[#16171d] hover:bg-[#202129] border-[#24252d] text-zinc-300"
                                   }`}
                                 >
                                   {m.thumbnailUrl || m.url ? (
@@ -1097,8 +1062,8 @@ export function StagePanel({
                                       className="w-7 h-7 rounded object-cover shrink-0 bg-black/40"
                                     />
                                   ) : (
-                                    <div className="w-7 h-7 rounded bg-indigo-950/60 border border-indigo-500/30 flex items-center justify-center shrink-0">
-                                      <Film className="w-3.5 h-3.5 text-indigo-400" />
+                                    <div className="w-7 h-7 rounded bg-[#16171d] border border-[#24252d] flex items-center justify-center shrink-0">
+                                      <Film className="w-3.5 h-3.5 text-zinc-400" />
                                     </div>
                                   )}
                                   <span className="text-[10px] truncate leading-tight font-medium">
@@ -1112,7 +1077,7 @@ export function StagePanel({
 
                         {/* Use existing track */}
                         <div className="space-y-1.5">
-                          <span className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
+                          <span className="text-[10px] uppercase font-mono tracking-wider text-zinc-400">
                             Use Existing Track
                           </span>
                           <div className="space-y-1 max-h-40 overflow-y-auto no-scrollbar">
@@ -1120,12 +1085,12 @@ export function StagePanel({
                               onClick={() => handleAssignTrackToSlot(slot.slotId, null)}
                               className={`w-full px-2.5 py-1.5 rounded-lg border flex items-center justify-between text-xs transition cursor-pointer ${
                                 !slot.trackId
-                                  ? "bg-indigo-600/30 border-indigo-500 text-white font-medium"
-                                  : "bg-[#161926] hover:bg-[#1e2233] border-[#202538] text-slate-300"
+                                  ? "bg-[#24252d] border-zinc-500 text-white font-medium"
+                                  : "bg-[#16171d] hover:bg-[#202129] border-[#24252d] text-zinc-300"
                               }`}
                             >
                               <span>None</span>
-                              {!slot.trackId && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                              {!slot.trackId && <Check className="w-3.5 h-3.5 text-zinc-200" />}
                             </button>
 
                             {tracks
@@ -1140,16 +1105,16 @@ export function StagePanel({
                                     }
                                     className={`w-full px-2.5 py-1.5 rounded-lg border flex items-center justify-between text-xs transition cursor-pointer ${
                                       isCurrent
-                                        ? "bg-indigo-600/30 border-indigo-500 text-white font-medium"
-                                        : "bg-[#161926] hover:bg-[#1e2233] border-[#202538] text-slate-300"
+                                        ? "bg-[#24252d] border-zinc-500 text-white font-medium"
+                                        : "bg-[#16171d] hover:bg-[#202129] border-[#24252d] text-zinc-300"
                                     }`}
                                   >
                                     <div className="flex items-center gap-2">
-                                      <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                                      <Layers className="w-3.5 h-3.5 text-zinc-400" />
                                       <span>{track.name}</span>
                                     </div>
                                     {isCurrent && (
-                                      <Check className="w-3.5 h-3.5 text-indigo-400" />
+                                      <Check className="w-3.5 h-3.5 text-zinc-200" />
                                     )}
                                   </button>
                                 );
@@ -1172,18 +1137,18 @@ export function StagePanel({
         <div className="flex-1 flex flex-col h-full overflow-y-auto p-3 space-y-3">
           {/* Quiet Search Input (No duplicate header!) */}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search grid & camera presets..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#141724] border border-[#23273a] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500/80 transition"
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#14151a] border border-[#24252d] text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition"
             />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1193,37 +1158,37 @@ export function StagePanel({
           {/* ========================================== */}
           {/* SECTION 1: GRID PRESETS ACCORDION (With Scroller) */}
           {/* ========================================== */}
-          <div className="rounded-xl border border-[#1e2235] bg-[#11131e] overflow-hidden">
+          <div className="rounded-xl border border-[#24252d] bg-[#14151a] overflow-hidden">
             <button
               onClick={() => setIsPresetsOpen((p) => !p)}
               className="w-full px-3 py-2.5 flex items-center justify-between text-xs font-semibold text-white hover:bg-white/[0.04] transition cursor-pointer select-none"
             >
               <div className="flex items-center gap-2">
                 {isPresetsOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
                 ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
                 )}
                 <span>Grid presets</span>
               </div>
-              <span className="text-[10px] font-mono text-slate-500">
+              <span className="text-[10px] font-mono text-zinc-500">
                 {filteredPresets.length}
               </span>
             </button>
 
             {isPresetsOpen && (
-              <div className="p-2.5 border-t border-[#1e2235] max-h-[460px] overflow-y-auto pr-1 grid grid-cols-2 gap-2.5 scrollbar-thin">
+              <div className="p-2.5 border-t border-[#24252d] max-h-[460px] overflow-y-auto pr-1 grid grid-cols-2 gap-2.5 scrollbar-thin">
                 {filteredPresets.map((preset) => {
                   const theme = getPresetTheme(preset.id);
                   return (
                     <button
                       key={preset.id}
                       onClick={() => handleAddPresetToTimeline(preset)}
-                      className="group p-2 rounded-xl border border-[#202538] hover:border-indigo-500/80 bg-[#141724] hover:bg-[#1a1e32] transition cursor-pointer flex flex-col gap-1.5 items-start text-left shadow-xs"
+                      className="group p-2 rounded-xl border border-[#24252d] hover:border-zinc-500 bg-[#16171d] hover:bg-[#1e2029] transition cursor-pointer flex flex-col gap-1.5 items-start text-left shadow-xs"
                       title={`Click to add ${preset.name} (6.0s) to timeline`}
                     >
                       {/* Visual thumbnail */}
-                      <div className={`relative w-full aspect-[16/10] rounded-lg bg-gradient-to-br ${theme.gradient} border border-white/[0.08] overflow-hidden p-1 shadow-inner`}>
+                      <div className="relative w-full aspect-[16/10] rounded-lg bg-[#101116] border border-[#24252d] overflow-hidden p-1 shadow-inner">
                         <div className="relative w-full h-full rounded">
                           {preset.slots.map((s) => (
                             <div
@@ -1243,10 +1208,10 @@ export function StagePanel({
                       </div>
 
                       <div className="flex flex-col w-full min-w-0">
-                        <span className="text-[11px] font-medium text-slate-200 group-hover:text-white truncate leading-tight">
+                        <span className="text-[11px] font-medium text-zinc-200 group-hover:text-white truncate leading-tight">
                           {preset.name.replace(/\(.*\)/, "").trim()}
                         </span>
-                        <span className="text-[9px] font-mono text-slate-500 mt-0.5">
+                        <span className="text-[9px] font-mono text-zinc-500 mt-0.5">
                           {preset.slotCount} slots
                         </span>
                       </div>
@@ -1258,44 +1223,44 @@ export function StagePanel({
           </div>
 
           {/* ========================================== */}
-          {/* SECTION 2: CAMERA MOTION ACCORDION (Image 2) */}
+          {/* SECTION 2: CAMERA MOTION ACCORDION */}
           {/* ========================================== */}
-          <div className="rounded-xl border border-[#1e2235] bg-[#11131e] overflow-hidden">
+          <div className="rounded-xl border border-[#24252d] bg-[#14151a] overflow-hidden">
             <button
               onClick={() => setIsCameraMotionOpen((p) => !p)}
               className="w-full px-3 py-2.5 flex items-center justify-between text-xs font-semibold text-white hover:bg-white/[0.04] transition cursor-pointer select-none"
             >
               <div className="flex items-center gap-2">
                 {isCameraMotionOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
                 ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
                 )}
                 <span>Camera motion</span>
               </div>
-              <span className="text-[10px] font-mono text-slate-500">
+              <span className="text-[10px] font-mono text-zinc-500">
                 {CAMERA_MOTION_PRESETS.length}
               </span>
             </button>
 
             {isCameraMotionOpen && (
-              <div className="p-2.5 border-t border-[#1e2235] space-y-2.5">
-                {/* Hero Dynamic Zoom Card (matching Screenshot: media_1795536589868_39763afe / Image 2) */}
+              <div className="p-2.5 border-t border-[#24252d] space-y-2.5">
+                {/* Hero Dynamic Zoom Card */}
                 <button
                   onClick={() => handleAddCameraMotion(CAMERA_MOTION_PRESETS[0])}
-                  className="w-full p-2 rounded-xl border border-[#202538] hover:border-indigo-500/80 bg-[#141724] hover:bg-[#1a1e32] transition cursor-pointer flex flex-col gap-2 items-start text-left shadow-xs group"
+                  className="w-full p-2 rounded-xl border border-[#24252d] hover:border-zinc-500 bg-[#16171d] hover:bg-[#1e2029] transition cursor-pointer flex flex-col gap-2 items-start text-left shadow-xs group"
                 >
-                  <div className="w-full aspect-[16/9] rounded-lg bg-gradient-to-br from-orange-500 via-rose-500 to-purple-800 p-2 flex flex-col items-center justify-center relative shadow-md overflow-hidden">
-                    <div className="w-16 h-10 rounded border border-white/40 bg-white/10 flex items-center justify-center group-hover:scale-110 transition">
+                  <div className="w-full aspect-[16/9] rounded-lg bg-gradient-to-br from-[#1c1d25] via-[#24252d] to-[#14151a] border border-[#2e303b] p-2 flex flex-col items-center justify-center relative shadow-sm overflow-hidden">
+                    <div className="w-16 h-10 rounded border border-white/20 bg-white/5 flex items-center justify-center group-hover:scale-105 transition">
                       <ZoomIn className="w-5 h-5 text-white" />
                     </div>
-                    <div className="w-12 h-0.5 bg-white/40 rounded-full mt-2" />
+                    <div className="w-12 h-0.5 bg-white/20 rounded-full mt-2" />
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-white group-hover:text-indigo-300 transition">
+                    <div className="text-xs font-semibold text-white group-hover:text-zinc-200 transition">
                       {CAMERA_MOTION_PRESETS[0].name}
                     </div>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
+                    <p className="text-[10px] text-zinc-400 mt-0.5">
                       {CAMERA_MOTION_PRESETS[0].description}
                     </p>
                   </div>
@@ -1306,9 +1271,9 @@ export function StagePanel({
                   <button
                     key={motion.id}
                     onClick={() => handleAddCameraMotion(motion)}
-                    className="w-full p-2 rounded-xl border border-[#202538] hover:border-indigo-500/80 bg-[#141724] hover:bg-[#1a1e32] transition cursor-pointer flex items-center gap-3 text-left shadow-xs group"
+                    className="w-full p-2 rounded-xl border border-[#24252d] hover:border-zinc-500 bg-[#16171d] hover:bg-[#1e2029] transition cursor-pointer flex items-center gap-3 text-left shadow-xs group"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-indigo-950/60 border border-indigo-500/40 flex items-center justify-center text-indigo-400 group-hover:scale-105 transition shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-[#24252d] border border-[#2e303b] flex items-center justify-center text-zinc-300 group-hover:scale-105 transition shrink-0">
                       {motion.iconType === "pan-left" || motion.iconType === "pan-right" ? (
                         <MoveHorizontal className="w-3.5 h-3.5" />
                       ) : (
@@ -1317,15 +1282,15 @@ export function StagePanel({
                     </div>
 
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs font-semibold text-white group-hover:text-indigo-300 transition">
+                      <div className="text-xs font-semibold text-white group-hover:text-zinc-200 transition">
                         {motion.name}
                       </div>
-                      <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                      <p className="text-[10px] text-zinc-400 truncate mt-0.5">
                         {motion.description}
                       </p>
                     </div>
 
-                    <span className="text-[9px] font-mono text-indigo-400 px-1.5 py-0.5 rounded bg-indigo-950/60 border border-indigo-500/30 shrink-0">
+                    <span className="text-[9px] font-mono text-zinc-400 px-1.5 py-0.5 rounded bg-[#24252d] border border-[#2e303b] shrink-0">
                       {motion.shortLabel}
                     </span>
                   </button>
