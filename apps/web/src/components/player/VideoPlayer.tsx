@@ -195,6 +195,21 @@ function computeGrading(inputCg?: any, id: string = "default") {
   }
 
   // Fast memoization: avoid expensive regex/spline recalculation when grade has not changed
+  let curvesKey = "";
+  if (inputCg.curves) {
+    const c = inputCg.curves;
+    curvesKey = (c.rgb ? `rgb:${c.rgb.length}:${c.rgb[0]?.y}:${c.rgb[c.rgb.length - 1]?.y}:${c.rgb[1]?.x}:${c.rgb[1]?.y}` : "") +
+      (c.midtones ? `m:${c.midtones.length}:${c.midtones[1]?.x}:${c.midtones[1]?.y}` : "") +
+      (c.shadows ? `s:${c.shadows.length}:${c.shadows[1]?.x}:${c.shadows[1]?.y}` : "") +
+      (c.highlights ? `h:${c.highlights.length}:${c.highlights[1]?.x}:${c.highlights[1]?.y}` : "") +
+      (c.r ? `r:${c.r.length}:${c.r[1]?.x}:${c.r[1]?.y}` : "") +
+      (c.g ? `g:${c.g.length}:${c.g[1]?.x}:${c.g[1]?.y}` : "") +
+      (c.b ? `b:${c.b.length}:${c.b[1]?.x}:${c.b[1]?.y}` : "") +
+      (c.saturation ? `sat:${c.saturation.length}:${c.saturation[1]?.x}:${c.saturation[1]?.y}` : "") +
+      (c.hue ? `hue:${c.hue.length}:${c.hue[1]?.x}:${c.hue[1]?.y}` : "") +
+      (c.brightness ? `bri:${c.brightness.length}:${c.brightness[1]?.x}:${c.brightness[1]?.y}` : "");
+  }
+
   const cacheKey = id + ":" + (inputCg.lutName || "") + ":" + (inputCg.presetName || "") + ":" +
     (inputCg.filterCss || "") + ":" +
     (inputCg.lutIntensity ?? 100) + ":" + (inputCg.exposure ?? 0) + ":" + (inputCg.contrast ?? 0) + ":" +
@@ -206,7 +221,7 @@ function computeGrading(inputCg?: any, id: string = "default") {
     (inputCg.gammaWheel?.x ?? (typeof inputCg.gamma === "object" ? inputCg.gamma?.x ?? 0 : 0)) + "," +
     (inputCg.gammaWheel?.y ?? (typeof inputCg.gamma === "object" ? inputCg.gamma?.y ?? 0 : 0)) + "," +
     (inputCg.gammaWheel?.luma ?? (typeof inputCg.gamma === "object" ? inputCg.gamma?.luma ?? 0 : 0)) + ":" +
-    (inputCg.curves ? JSON.stringify(inputCg.curves) : "");
+    curvesKey;
 
   const cached = gradingMemoCache.get(cacheKey);
   if (cached) return cached;
@@ -1795,7 +1810,7 @@ export function VideoPlayer({
                 const visualStyle: React.CSSProperties = {
                   transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
                   opacity: effOpacity,
-                  filter: curveTables ? (imageFilterCss || filterCss) : filterCss,
+                  filter: isImg && curveTables ? (imageFilterCss || filterCss) : filterCss,
                   mixBlendMode: effBlendCss as any,
                   clipPath: clipPathCss,
                   borderRadius: effCornerRadius ? `${effCornerRadius}%` : undefined,
@@ -2149,7 +2164,7 @@ export function VideoPlayer({
                       style={{
                         transform: `translate(${transform.positionX}%, ${transform.positionY}%) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
-                        filter: fbCurveTables ? (fbImgFilterCss || fbFilterCss) : fbFilterCss,
+                        filter: fbFilterCss,
                       }}
                       className="w-full h-full object-contain pointer-events-none origin-center"
                     />

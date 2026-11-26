@@ -97,12 +97,28 @@ function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
 
     processWheelPointer(e.clientX, e.clientY);
 
+    let wheelRafId: number | null = null;
+    let pendingWheelCoords: { clientX: number; clientY: number } | null = null;
+
+    const flushWheelPointer = () => {
+      wheelRafId = null;
+      if (!pendingWheelCoords || !isDraggingWheelRef.current) return;
+      processWheelPointer(pendingWheelCoords.clientX, pendingWheelCoords.clientY);
+    };
+
     const handleWindowPointerMove = (ev: PointerEvent) => {
       if (!isDraggingWheelRef.current) return;
-      processWheelPointer(ev.clientX, ev.clientY);
+      pendingWheelCoords = { clientX: ev.clientX, clientY: ev.clientY };
+      if (wheelRafId === null) {
+        wheelRafId = requestAnimationFrame(flushWheelPointer);
+      }
     };
 
     const handleWindowPointerUp = (ev: PointerEvent) => {
+      if (wheelRafId !== null) {
+        cancelAnimationFrame(wheelRafId);
+        flushWheelPointer();
+      }
       if (isDraggingWheelRef.current) {
         isDraggingWheelRef.current = false;
         setIsDraggingWheel(false);
@@ -150,15 +166,31 @@ function SingleWheel({ label, value, onChange, onCommit }: SingleWheelProps) {
     lumaDragStartX.current = e.clientX;
     lumaDragStartVal.current = luma;
 
-    const handleWindowLumaMove = (ev: PointerEvent) => {
-      if (!isDraggingLumaRef.current) return;
-      const deltaX = ev.clientX - lumaDragStartX.current;
-      const sensitivity = ev.shiftKey ? 0.002 : 0.006;
+    let lumaRafId: number | null = null;
+    let pendingLumaEv: PointerEvent | null = null;
+
+    const flushLumaMove = () => {
+      lumaRafId = null;
+      if (!pendingLumaEv || !isDraggingLumaRef.current) return;
+      const deltaX = pendingLumaEv.clientX - lumaDragStartX.current;
+      const sensitivity = pendingLumaEv.shiftKey ? 0.002 : 0.006;
       const nextLuma = Math.max(-1, Math.min(1, lumaDragStartVal.current + deltaX * sensitivity));
       onChange({ x: xRef.current, y: yRef.current, luma: Number(nextLuma.toFixed(2)) });
     };
 
+    const handleWindowLumaMove = (ev: PointerEvent) => {
+      if (!isDraggingLumaRef.current) return;
+      pendingLumaEv = ev;
+      if (lumaRafId === null) {
+        lumaRafId = requestAnimationFrame(flushLumaMove);
+      }
+    };
+
     const handleWindowLumaUp = (ev: PointerEvent) => {
+      if (lumaRafId !== null) {
+        cancelAnimationFrame(lumaRafId);
+        flushLumaMove();
+      }
       if (isDraggingLumaRef.current) {
         isDraggingLumaRef.current = false;
         setIsDraggingLuma(false);

@@ -296,8 +296,13 @@ export function ColorCurves({
       onChangeCurve(activeChannel, updated);
     }
 
-    const handleWindowCurveMove = (ev: PointerEvent) => {
-      if (draggingPointIndexRef.current === null || !svgRef.current) return;
+    let curveRafId: number | null = null;
+    let pendingCurveEv: PointerEvent | null = null;
+
+    const flushCurveMove = () => {
+      curveRafId = null;
+      if (!pendingCurveEv || draggingPointIndexRef.current === null || !svgRef.current) return;
+      const ev = pendingCurveEv;
       const svgRect = svgRef.current.getBoundingClientRect();
       const curNx = Math.max(0, Math.min(1, (ev.clientX - svgRect.left) / svgRect.width));
       const curNy = Math.max(0, Math.min(1, 1 - (ev.clientY - svgRect.top) / svgRect.height));
@@ -324,7 +329,18 @@ export function ColorCurves({
       onChangeCurve(activeChannel, updated);
     };
 
+    const handleWindowCurveMove = (ev: PointerEvent) => {
+      pendingCurveEv = ev;
+      if (curveRafId === null) {
+        curveRafId = requestAnimationFrame(flushCurveMove);
+      }
+    };
+
     const handleWindowCurveUp = (ev: PointerEvent) => {
+      if (curveRafId !== null) {
+        cancelAnimationFrame(curveRafId);
+        flushCurveMove();
+      }
       draggingPointIndexRef.current = null;
       onCommit();
       try {

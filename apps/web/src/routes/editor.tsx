@@ -354,7 +354,6 @@ function StudioEditorPage() {
     if (recordUndo) {
       recordHistory("Color Grading");
     }
-    setGlobalPreviewGrade((prev: any) => ({ ...(prev || {}), ...grade }));
 
     // Apply color grading strictly to the specific targeted media clip, not the whole timeline
     const targetId =
@@ -363,7 +362,11 @@ function StudioEditorPage() {
       activeVisualClip?.id ||
       clips.find((c) => c.type === "video" || c.type === "image")?.id ||
       clips[0]?.id;
-    if (!targetId) return;
+
+    if (!targetId) {
+      setGlobalPreviewGrade((prev: any) => ({ ...(prev || {}), ...grade }));
+      return;
+    }
 
     setClips((prevClips) =>
       prevClips.map((c) => {

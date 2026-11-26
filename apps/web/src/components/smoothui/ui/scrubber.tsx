@@ -104,13 +104,33 @@ export function Scrubber({
     const next = getValueFromEvent(e.clientX);
     onChange(next);
 
+    let rafId: number | null = null;
+    let pendingClientX: number | null = null;
+    let lastVal = next;
+
+    const flushScrub = () => {
+      rafId = null;
+      if (pendingClientX === null || !isDraggingRef.current) return;
+      const val = getValueFromEvent(pendingClientX);
+      if (val !== lastVal) {
+        lastVal = val;
+        onChange(val);
+      }
+    };
+
     const handlePointerMoveCapture = (ev: PointerEvent) => {
       if (!isDraggingRef.current) return;
-      const val = getValueFromEvent(ev.clientX);
-      onChange(val);
+      pendingClientX = ev.clientX;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flushScrub);
+      }
     };
 
     const handlePointerUpCapture = (ev: PointerEvent) => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        flushScrub();
+      }
       if (isDraggingRef.current) {
         isDraggingRef.current = false;
         setIsDragging(false);
