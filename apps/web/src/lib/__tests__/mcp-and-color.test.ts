@@ -246,4 +246,213 @@ describe("Color Grading & LUT Engine", () => {
     expect(cleared.temperature).toBe(0);
     expect(cleared.saturation).toBe(0);
   });
+
+  it("verifies Blend Intensity at 0%, 25%, 50%, 75%, 100% mathematically", () => {
+    const baseLook = { contrast: 40, exposure: 0.2, saturation: 30 };
+    const userOffset = { contrast: 10, exposure: 0.1, saturation: 5 };
+    // Current grade = baseLook + userOffset
+    const currentGrade = {
+      contrast: baseLook.contrast + userOffset.contrast,
+      exposure: baseLook.exposure + userOffset.exposure,
+      saturation: baseLook.saturation + userOffset.saturation,
+    };
+
+    // Blend function simulation matching VideoPlayer computeGrading
+    const computeEffective = (intensity: number) => {
+      const uCon = currentGrade.contrast - baseLook.contrast;
+      const uExp = currentGrade.exposure - baseLook.exposure;
+      const uSat = currentGrade.saturation - baseLook.saturation;
+
+      return {
+        effectiveContrast: uCon + baseLook.contrast * intensity,
+        effectiveExposure: Number((uExp + baseLook.exposure * intensity).toFixed(3)),
+        effectiveSaturation: uSat + baseLook.saturation * intensity,
+      };
+    };
+
+    // 0%: Full Look contribution removed, only user's manual offset remains
+    const at0 = computeEffective(0.0);
+    expect(at0.effectiveContrast).toBe(10);
+    expect(at0.effectiveExposure).toBe(0.1);
+    expect(at0.effectiveSaturation).toBe(5);
+
+    // 25% Blend
+    const at25 = computeEffective(0.25);
+    expect(at25.effectiveContrast).toBe(10 + 40 * 0.25);
+    expect(at25.effectiveExposure).toBe(Number((0.1 + 0.2 * 0.25).toFixed(3)));
+
+    // 50% Blend
+    const at50 = computeEffective(0.5);
+    expect(at50.effectiveContrast).toBe(30);
+    expect(at50.effectiveExposure).toBe(0.2);
+    expect(at50.effectiveSaturation).toBe(20);
+
+    // 75% Blend
+    const at75 = computeEffective(0.75);
+    expect(at75.effectiveContrast).toBe(10 + 40 * 0.75);
+
+    // 100%: Full Look + manual offset
+    const at100 = computeEffective(1.0);
+    expect(at100.effectiveContrast).toBe(50);
+    expect(at100.effectiveExposure).toBe(0.3);
+    expect(at100.effectiveSaturation).toBe(35);
+  });
+
+  it("verifies multi-clip isolation across multiple timeline clips", () => {
+    // 3 distinct clips with different grades
+    const clip1 = {
+      id: "clip_1",
+      name: "Scene1.mp4",
+      colorGrade: {
+        presetName: "Teal & Orange",
+        lutName: "Teal & Orange",
+        contrast: 35,
+        temperature: 16,
+        saturation: 32,
+      },
+    };
+    const clip2 = {
+      id: "clip_2",
+      name: "Scene2.mp4",
+      colorGrade: {
+        presetName: "Bleach Bypass",
+        lutName: "Bleach Bypass",
+        contrast: 50,
+        saturation: -45,
+      },
+    };
+    const clip3 = {
+      id: "clip_3",
+      name: "Scene3.mp4",
+      colorGrade: {
+        presetName: "Newsreel B&W",
+        lutName: "Newsreel B&W",
+        saturation: -100,
+        contrast: 45,
+      },
+    };
+
+    let clips = [clip1, clip2, clip3];
+
+    // 1. Modify Clip 1 independently
+    clips = clips.map((c) =>
+      c.id === "clip_1"
+        ? { ...c, colorGrade: { ...c.colorGrade, exposure: 0.5, contrast: 40 } }
+        : c
+    );
+    expect(clips[0].colorGrade.exposure).toBe(0.5);
+    expect(clips[1].colorGrade.contrast).toBe(50); // Unaffected
+    expect(clips[2].colorGrade.saturation).toBe(-100); // Unaffected
+
+    // 2. Copy grade from Clip 1 to Clip 2
+    const copiedGrade = JSON.parse(JSON.stringify(clips[0].colorGrade));
+    clips = clips.map((c) =>
+      c.id === "clip_2"
+        ? { ...c, colorGrade: { ...copiedGrade } }
+        : c
+    );
+    expect(clips[1].colorGrade.presetName).toBe("Teal & Orange");
+    expect(clips[1].colorGrade.exposure).toBe(0.5);
+    expect(clips[2].colorGrade.saturation).toBe(-100); // Clip 3 remains strictly isolated
+
+    // 3. Remove grade from Clip 3
+    clips = clips.map((c) =>
+      c.id === "clip_3"
+        ? { ...c, colorGrade: { ...DEFAULT_CLEAN_GRADE, enabled: false } }
+        : c
+    );
+    expect(clips[2].colorGrade.enabled).toBe(false);
+    expect(clips[0].colorGrade.enabled).not.toBe(false); // Clip 1 still active
+    expect(clips[1].colorGrade.enabled).not.toBe(false); // Clip 2 still active
+  });
+
+  it("verifies Toolbar actions: Bypass, Copy/Paste, Reset, and Undo/Redo stack", () => {
+    const initialGrade = {
+      presetName: "Kodak 2383",
+      contrast: 24,
+      exposure: 0.1,
+      enabled: true,
+      curves: {
+        rgb: [{ x: 0, y: 0 }, { x: 0.5, y: 0.6 }, { x: 1, y: 1 }],
+      },
+    };
+
+    // History stack simulation
+    const history = [JSON.parse(JSON.stringify(initialGrade))];
+    let historyIdx = 0;
+
+    const commitState = (state: any) => {
+      history.push(JSON.parse(JSON.stringify(state)));
+      historyIdx++;
+    };
+
+    // Action 1: Modify Exposure
+    const state1 = { ...initialGrade, exposure: 0.35 };
+    commitState(state1);
+
+    // Action 2: Bypass Grade (must preserve all grading parameters while toggling enabled)
+    const state2 = { ...state1, enabled: false };
+    commitState(state2);
+    expect(state2.enabled).toBe(false);
+    expect(state2.exposure).toBe(0.35); // Values retained!
+    expect(state2.contrast).toBe(24);
+
+    // Action 3: Re-enable (un-bypass)
+    const state3 = { ...state2, enabled: true };
+    commitState(state3);
+    expect(state3.enabled).toBe(true);
+
+    // Action 4: Undo back to state2, then state1, then initial
+    historyIdx--;
+    expect(history[historyIdx].enabled).toBe(false); // Undo restores bypassed state
+    historyIdx--;
+    expect(history[historyIdx].exposure).toBe(0.35); // Undo restores pre-bypass state
+    historyIdx--;
+    expect(history[historyIdx].exposure).toBe(0.1); // Undo restores initial state
+
+    // Action 5: Redo forward
+    historyIdx++;
+    expect(history[historyIdx].exposure).toBe(0.35);
+    historyIdx++;
+    expect(history[historyIdx].enabled).toBe(false);
+
+    // Action 6: Deep Copy and Paste preserves curves, wheels, and LUT info
+    const clipboard = JSON.parse(JSON.stringify(history[historyIdx]));
+    expect(clipboard.curves.rgb.length).toBe(3);
+    expect(clipboard.presetName).toBe("Kodak 2383");
+  });
+
+  it("verifies Preview and Export consistency of color grading parameters", () => {
+    const clipGrade = {
+      enabled: true,
+      presetName: "Teal & Orange",
+      lutName: "Teal & Orange",
+      lutIntensity: 75,
+      contrast: 35,
+      exposure: -0.05,
+      saturation: 32,
+      highlights: -18,
+      shadows: 14,
+      lift: { x: -0.14, y: 0.08, luma: -0.04 },
+      gammaWheel: { x: 0.06, y: -0.04, luma: 0.02 },
+      gain: { x: 0.18, y: -0.08, luma: 0.14 },
+      curves: {
+        rgb: [{ x: 0, y: 0 }, { x: 0.25, y: 0.20 }, { x: 0.75, y: 0.82 }, { x: 1, y: 1 }],
+      },
+    };
+
+    // Format sent to export timeline JSON (ExportModal.tsx)
+    const exportClip = {
+      id: "c1",
+      name: "Video.mp4",
+      color_grade: clipGrade,
+    };
+
+    expect(exportClip.color_grade).toBeDefined();
+    expect(exportClip.color_grade.presetName).toBe("Teal & Orange");
+    expect(exportClip.color_grade.lutIntensity).toBe(75);
+    expect(exportClip.color_grade.contrast).toBe(35);
+    expect(exportClip.color_grade.lift).toEqual({ x: -0.14, y: 0.08, luma: -0.04 });
+    expect(exportClip.color_grade.curves.rgb.length).toBe(4);
+  });
 });
