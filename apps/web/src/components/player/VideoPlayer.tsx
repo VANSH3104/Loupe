@@ -2173,13 +2173,8 @@ export function VideoPlayer({
               );
             })()
           ) : (
-            /* Black studio monitor when playhead is outside clips */
-            <div className="w-full h-full flex flex-col items-center justify-center bg-[#07080d] text-slate-500 p-6 select-none">
-              <span className="text-xs font-mono text-slate-400">00:00:00:00 • NO CLIP AT PLAYHEAD</span>
-              <span className="text-[10px] text-slate-600 mt-1">
-                Playhead ({formatTimecode(effectiveTime)}) is outside visual clip bounds
-              </span>
-            </div>
+            /* Clean black monitor canvas when no clip is on the timeline or playhead is outside clips */
+            <div className="w-full h-full bg-[#000000]" />
           )}
 
           {/* Action Safe (93%) & Title Safe (90%) Guides */}
