@@ -15,7 +15,7 @@ import {
   downloadCubeFile,
   type LutItem,
 } from "@/lib/lut-generator";
-import { ColorSlider } from "./ColorSlider";
+import { Scrubber } from "#/components/smoothui/ui/scrubber";
 
 interface LUTBrowserProps {
   activeLutName?: string;
@@ -23,6 +23,7 @@ interface LUTBrowserProps {
   onApplyLut: (lut: LutItem) => void;
   onUpdateIntensity: (intensity: number) => void;
   onImportCubeFile: (file: File) => void;
+  previewMediaUrl?: string | null;
 }
 
 export function LUTBrowser({
@@ -31,6 +32,7 @@ export function LUTBrowser({
   onApplyLut,
   onUpdateIntensity,
   onImportCubeFile,
+  previewMediaUrl,
 }: LUTBrowserProps) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<string>("All");
@@ -86,23 +88,23 @@ export function LUTBrowser({
       {/* Search & Actions Bar */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search LUTs..."
-            className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-[#11131e] border border-[#1b1f2e] text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-[#2e3650] transition"
+            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#1a1b22] border border-[#292a34] text-[11px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition"
           />
         </div>
 
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#131624] hover:bg-[#1c2236] text-slate-300 hover:text-white border border-[#202538] text-[10px] font-medium transition cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a1b22] hover:bg-[#23242e] text-zinc-300 hover:text-white border border-[#292a34] text-[10px] font-medium transition cursor-pointer shrink-0"
           title="Import .cube 3D LUT"
         >
-          <Upload className="w-3 h-3 text-slate-400" />
+          <Upload className="w-3 h-3 text-zinc-400" />
           <span>Import</span>
         </button>
       </div>
@@ -114,10 +116,10 @@ export function LUTBrowser({
             key={cat}
             type="button"
             onClick={() => setCategory(cat)}
-            className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer shrink-0 ${
+            className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer shrink-0 ${
               category === cat
-                ? "bg-[#202538] text-slate-100 border border-white/[0.08]"
-                : "bg-[#11131e] hover:bg-[#181c2c] text-slate-400 hover:text-slate-200 border border-transparent"
+                ? "bg-[#24252c] text-white shadow-xs border border-zinc-600/50"
+                : "bg-[#16171d] hover:bg-[#202129] text-zinc-400 hover:text-white border border-[#24252d]"
             }`}
           >
             {cat}
@@ -127,22 +129,20 @@ export function LUTBrowser({
 
       {/* Active LUT Intensity Slider */}
       {activeLutName && activeLutName !== "None" && (
-        <div className="p-2.5 rounded-lg bg-[#0e1018] border border-[#181b29] flex flex-col gap-1.5">
+        <div className="p-2.5 rounded-xl bg-[#16171d] border border-[#24252d] flex flex-col gap-2">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-slate-300 font-medium">
-              Applied: <span className="text-slate-100 font-semibold">{activeLutName}</span>
-            </span>
-            <span className="font-mono text-[10px] text-indigo-300 font-semibold tabular-nums">
-              {lutIntensity}%
+            <span className="text-zinc-400 font-medium">
+              Applied: <span className="text-white font-semibold">{activeLutName}</span>
             </span>
           </div>
-          <ColorSlider
+          <Scrubber
             label="Blend Intensity"
             value={lutIntensity}
+            defaultValue={100}
             min={0}
             max={100}
             step={1}
-            format={(v) => `${Math.round(v)}%`}
+            unit="%"
             onChange={(v) => onUpdateIntensity(v)}
           />
         </div>
@@ -164,34 +164,41 @@ export function LUTBrowser({
                 <div
                   key={lut.id}
                   onClick={() => onApplyLut(lut)}
-                  className={`group relative rounded-lg border overflow-hidden transition cursor-pointer flex flex-col bg-[#0c0e17] ${
+                  className={`group relative rounded-lg border overflow-hidden transition cursor-pointer flex flex-col bg-[#16171d] ${
                     isApplied
-                      ? "border-indigo-400/90 ring-1 ring-indigo-400/30"
-                      : "border-[#191d2d] hover:border-[#2b314a]"
+                      ? "border-zinc-300 ring-1 ring-zinc-400/40"
+                      : "border-[#24252d] hover:border-zinc-500"
                   }`}
                 >
-                  {/* Thumbnail / Gradient Preview */}
+                  {/* Thumbnail Preview matching Screenshot 8 (media_1795599130845_123786aa.png) */}
                   <div className="aspect-video w-full relative bg-[#090b10] flex items-center justify-center overflow-hidden">
-                    {lut.previewGradient ? (
+                    {previewMediaUrl || lut.fallbackThumbnail ? (
+                      <img
+                        src={previewMediaUrl || lut.fallbackThumbnail}
+                        alt={lut.name}
+                        style={{ filter: lut.previewFilterCss || "none" }}
+                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                      />
+                    ) : lut.previewGradient ? (
                       <div
                         style={{ background: lut.previewGradient }}
                         className="w-full h-full opacity-90 transition-transform duration-300 group-hover:scale-105"
                       />
                     ) : (
-                      <div className="w-full h-full bg-[#121422] flex items-center justify-center text-slate-400">
+                      <div className="w-full h-full bg-[#1a1b22] flex items-center justify-center text-zinc-400">
                         <Sliders className="w-5 h-5 opacity-60" />
                       </div>
                     )}
 
                     {/* Applied Checkmark Badge */}
                     {isApplied && (
-                      <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                      <div className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-white text-zinc-900 flex items-center justify-center shadow-xs">
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </div>
                     )}
 
-                    {/* Format Badge */}
-                    <span className="absolute bottom-1 left-1 px-1 py-0.2 rounded text-[7px] font-mono font-bold bg-black/80 text-slate-300 border border-white/10 uppercase">
+                    {/* Category Badge matching Screenshot 8 */}
+                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold bg-black/85 text-zinc-300 border border-white/10 uppercase tracking-wider">
                       {lut.category}
                     </span>
 
@@ -201,7 +208,7 @@ export function LUTBrowser({
                         <button
                           type="button"
                           onClick={(e) => handleExportLut(e, lut)}
-                          className="p-1 rounded bg-[#1f2438] hover:bg-[#2c334e] text-white transition shadow-xs cursor-pointer"
+                          className="p-1 rounded bg-[#24252c] hover:bg-[#2e303a] text-white transition shadow-xs cursor-pointer"
                           title="Export .cube"
                         >
                           <Download className="w-3 h-3" />
@@ -220,13 +227,13 @@ export function LUTBrowser({
                     </div>
                   </div>
 
-                  {/* Name Footer */}
-                  <div className="p-1.5 bg-[#0f111a] flex flex-col">
-                    <span className="text-[10px] font-medium text-slate-200 truncate leading-tight" title={lut.name}>
+                  {/* Card Title & Description matching Screenshot 8 */}
+                  <div className="p-2.5 flex flex-col gap-0.5 bg-[#16171d]">
+                    <span className="text-xs font-semibold text-zinc-100 truncate group-hover:text-white transition">
                       {lut.name}
                     </span>
-                    <span className="text-[8px] font-mono text-slate-500 mt-0.5 truncate">
-                      {lut.description || "3D Cube Look"}
+                    <span className="text-[10px] text-zinc-400 line-clamp-1 leading-tight">
+                      {lut.description}
                     </span>
                   </div>
                 </div>

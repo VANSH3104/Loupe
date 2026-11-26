@@ -62,6 +62,7 @@ export function SaveLutDialog({
       description: description.trim() || `Saved from timeline grade (${gridSize}³)`,
       previewGradient: "linear-gradient(135deg, #8b5cf6 0%, #ec4899 50%, #f59e0b 100%)",
       cubeData,
+      grade: JSON.parse(JSON.stringify(currentGrade)),
     };
     saveProjectLut(newLut);
     setIsSaved(true);

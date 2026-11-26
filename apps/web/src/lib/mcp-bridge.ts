@@ -135,6 +135,87 @@ class McpBridgeClient {
           break;
         }
 
+        case "APPLY_LUT": {
+          if (typeof window !== "undefined" && typeof (window as any).__AI_APPLY_LUT__ === "function") {
+            (window as any).__AI_APPLY_LUT__(payload.lutName, payload.intensity, payload.cubeData, payload.clipId);
+          } else {
+            this.handlers.onApplyColorGrade({
+              lutName: payload.lutName,
+              lutIntensity: payload.intensity ?? payload.lutIntensity ?? 100,
+              lutCubeData: payload.cubeData,
+              enabled: true,
+            });
+          }
+          response.message = `Applied LUT ${payload.lutName}`;
+          break;
+        }
+
+        case "SET_LUT_INTENSITY": {
+          const val = payload.intensity ?? payload.lutIntensity ?? 100;
+          if (typeof window !== "undefined" && typeof (window as any).__AI_SET_LUT_INTENSITY__ === "function") {
+            (window as any).__AI_SET_LUT_INTENSITY__(val, payload.clipId);
+          } else {
+            this.handlers.onApplyColorGrade({ lutIntensity: val, enabled: true });
+          }
+          response.message = `Set LUT blend intensity to ${val}%`;
+          break;
+        }
+
+        case "RESET_COLOR_GRADE": {
+          if (typeof window !== "undefined" && typeof (window as any).__AI_RESET_COLOR_GRADE__ === "function") {
+            (window as any).__AI_RESET_COLOR_GRADE__(payload.clipId);
+          } else {
+            this.handlers.onApplyColorGrade({
+              presetName: "Natural Rec.709",
+              exposure: 0,
+              brightness: 0,
+              contrast: 0,
+              highlights: 0,
+              shadows: 0,
+              temperature: 0,
+              tint: 0,
+              saturation: 0,
+              vibrance: 0,
+              gamma: 1.0,
+              lutName: "None",
+              lutIntensity: 100,
+              lutGrade: undefined,
+              lutCubeData: undefined,
+              enabled: true,
+            });
+          }
+          response.message = "Reset color grade to clean original state";
+          break;
+        }
+
+        case "SET_COLOR_WHEELS": {
+          if (typeof window !== "undefined" && typeof (window as any).__AI_SET_COLOR_WHEELS__ === "function") {
+            (window as any).__AI_SET_COLOR_WHEELS__(payload, payload.clipId);
+          } else {
+            this.handlers.onApplyColorGrade({
+              lift: payload.lift,
+              gammaWheel: payload.gamma,
+              gain: payload.gain,
+              enabled: true,
+            });
+          }
+          response.message = "Updated color wheels";
+          break;
+        }
+
+        case "SET_COLOR_CURVES": {
+          if (typeof window !== "undefined" && typeof (window as any).__AI_SET_COLOR_CURVES__ === "function") {
+            (window as any).__AI_SET_COLOR_CURVES__(payload.curves || payload, payload.clipId);
+          } else {
+            this.handlers.onApplyColorGrade({
+              curves: payload.curves || payload,
+              enabled: true,
+            });
+          }
+          response.message = "Updated color curves";
+          break;
+        }
+
         case "SET_TRANSFORM": {
           this.handlers.onUpdateTransform(payload);
           response.message = "Updated clip transform parameters";

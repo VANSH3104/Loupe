@@ -30,6 +30,7 @@ import {
   Settings,
   Clock,
   Maximize2,
+  Minimize2,
   FastForward,
 } from "lucide-react";
 import { ColorWorkspace } from "@/components/color/ColorWorkspace";
@@ -51,6 +52,8 @@ export interface ClipInspectorPanelProps {
   onDeleteClip?: (clipId: string) => void;
   onDuplicateClip?: (clipId: string) => void;
   onClose?: () => void;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
 }
 
 /**
@@ -309,6 +312,8 @@ export function ClipInspectorPanel({
   onDeleteClip,
   onDuplicateClip,
   onClose,
+  isExpanded,
+  onToggleExpand,
 }: ClipInspectorPanelProps) {
   // Only two primary tabs as requested: "General" and "Color"
   const [activeMode, setActiveMode] = useState<"general" | "color">("general");
@@ -589,6 +594,24 @@ export function ClipInspectorPanel({
               </div>
             )}
           </div>
+
+          {onToggleExpand && (
+            <button
+              onClick={onToggleExpand}
+              className={`p-1 rounded-md transition cursor-pointer ${
+                isExpanded
+                  ? "text-indigo-400 bg-indigo-500/15 hover:bg-indigo-500/25"
+                  : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+              }`}
+              title={isExpanded ? "Restore standard drawer height" : "Extend drawer to full height"}
+            >
+              {isExpanded ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+          )}
 
           {onClose && (
             <button
@@ -1232,9 +1255,6 @@ export function ClipInspectorPanel({
             selectedClip={selectedClip}
             onUpdateColorGrade={(grade) => {
               onUpdateColorGrade?.(grade);
-              if (onUpdateClip) {
-                onUpdateClip(selectedClip.id, { colorGrade: grade });
-              }
             }}
           />
         </div>

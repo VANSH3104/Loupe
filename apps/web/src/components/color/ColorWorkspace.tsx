@@ -1,21 +1,7 @@
-import { useState, useCallback } from "react";
-import {
-  Sliders,
-  Box,
-  Sparkles,
-  Eye,
-  EyeOff,
-  MoreVertical,
-  ChevronDown,
-  CircleDot,
-  RotateCcw,
-  FolderDown,
-  Wand2,
-} from "lucide-react";
+import React, { useState, useCallback } from "react";
 import { GradePanel } from "./GradePanel";
-import { LUTBrowser } from "./LUTBrowser";
-import { LUTCreateWorkspace } from "./LUTCreateWorkspace";
 import { SaveLutDialog } from "./SaveLutDialog";
+import { DEFAULT_CLEAN_GRADE } from "#/lib/openrv-color";
 import type { TimelineClip, ClipColorGrade } from "@/types/editor";
 import type { LutItem } from "@/lib/lut-generator";
 
@@ -24,35 +10,15 @@ interface ColorWorkspaceProps {
   onUpdateColorGrade: (grade: ClipColorGrade) => void;
 }
 
-export type ColorTab = "grade" | "luts" | "create";
-
 export function ColorWorkspace({
   selectedClip,
   onUpdateColorGrade,
 }: ColorWorkspaceProps) {
-  const [activeTab, setActiveTab] = useState<ColorTab>("grade");
   const [targetScope, setTargetScope] = useState<"clip" | "timeline">("clip");
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  // Extract active color grade or default
-  const clipGrade: ClipColorGrade = selectedClip?.colorGrade || {
-    enabled: true,
-    presetName: "Natural Rec.709",
-    exposure: 0,
-    contrast: 0,
-    saturation: 0,
-    temperature: 0,
-    tint: 0,
-    highlights: 0,
-    shadows: 0,
-    vibrance: 0,
-    lift: { x: 0, y: 0, luma: 0 },
-    gamma: { x: 0, y: 0, luma: 0 },
-    gain: { x: 0, y: 0, luma: 0 },
-    lutName: "None",
-    lutIntensity: 100,
-  };
+  // Extract active color grade or fallback defaults
+  const clipGrade: ClipColorGrade = selectedClip?.colorGrade || { ...DEFAULT_CLEAN_GRADE };
 
   const isBypassed = clipGrade.enabled === false;
 
@@ -75,236 +41,133 @@ export function ColorWorkspace({
   );
 
   const handleCommit = useCallback(() => {
-    // Pushes state snapshot to undo/redo history
-    onUpdateColorGrade({ ...clipGrade });
-  }, [clipGrade, onUpdateColorGrade]);
+    // Updates are continuously emitted via handleChangeGrade.
+    // Do NOT push stale closure clipGrade back to avoid race conditions.
+  }, []);
 
-  const handleResetAll = () => {
-    onUpdateColorGrade({
-      enabled: true,
-      presetName: "Natural Rec.709",
-      exposure: 0,
-      contrast: 0,
-      saturation: 0,
-      temperature: 0,
-      tint: 0,
-      highlights: 0,
-      shadows: 0,
-      vibrance: 0,
-      lift: { x: 0, y: 0, luma: 0 },
-      gamma: { x: 0, y: 0, luma: 0 },
-      gain: { x: 0, y: 0, luma: 0 },
+  // Remove: Completely clears and removes the color grade from clip
+  const handleRemoveGrade = () => {
+    const cleared: ClipColorGrade = {
+      ...DEFAULT_CLEAN_GRADE,
+      lutGrade: undefined,
+      lutCubeData: undefined,
       lutName: "None",
-      lutIntensity: 100,
-    });
+      lutCategory: undefined,
+      presetName: "Natural Rec.709",
+      filterCss: undefined,
+      liftColor: undefined,
+      gammaColor: undefined,
+      gainColor: undefined,
+      liftLuma: 0,
+      gammaLuma: 0,
+      gainLuma: 0,
+      whites: 0,
+      blacks: 0,
+      target: undefined,
+      enabled: false,
+    };
+    onUpdateColorGrade(cleared);
+  };
+
+  // Restore: Resets adjustments back to clean original Rec.709 state while remaining enabled
+  const handleResetAll = () => {
+    const clean: ClipColorGrade = {
+      ...DEFAULT_CLEAN_GRADE,
+      lutGrade: undefined,
+      lutCubeData: undefined,
+      lutName: "None",
+      lutCategory: undefined,
+      presetName: "Natural Rec.709",
+      filterCss: undefined,
+      liftColor: undefined,
+      gammaColor: undefined,
+      gainColor: undefined,
+      liftLuma: 0,
+      gammaLuma: 0,
+      gainLuma: 0,
+      offsetLuma: 0,
+      lift: { x: 0, y: 0, luma: 0 },
+      gammaWheel: { x: 0, y: 0, luma: 0 },
+      gain: { x: 0, y: 0, luma: 0 },
+      offset: { x: 0, y: 0, luma: 0 },
+      curves: {
+        rgb: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        shadows: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        midtones: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        highlights: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        saturation: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+      },
+      whites: 0,
+      blacks: 0,
+      target: targetScope,
+      enabled: true,
+    };
+    onUpdateColorGrade(clean);
   };
 
   const handleApplyLut = (lut: LutItem) => {
+    const pGrade = (lut.grade || {}) as any;
     const nextGrade: ClipColorGrade = {
       ...clipGrade,
-      ...(lut.grade || {}),
       presetName: lut.name,
       lutName: lut.name,
       lutCategory: lut.category,
       lutCubeData: lut.cubeData,
-      lutIntensity: clipGrade.lutIntensity || 100,
+      lutIntensity: 100,
+      lutGrade: pGrade,
+      filterCss: lut.previewFilterCss,
       target: targetScope,
       enabled: true,
     };
+
+    if (pGrade.exposure !== undefined) nextGrade.exposure = pGrade.exposure;
+    if (pGrade.contrast !== undefined) nextGrade.contrast = pGrade.contrast;
+    if (pGrade.brightness !== undefined) nextGrade.brightness = pGrade.brightness;
+    if (pGrade.highlights !== undefined) nextGrade.highlights = pGrade.highlights;
+    if (pGrade.shadows !== undefined) nextGrade.shadows = pGrade.shadows;
+    if (pGrade.whites !== undefined) nextGrade.whites = pGrade.whites;
+    if (pGrade.blacks !== undefined) nextGrade.blacks = pGrade.blacks;
+    if (pGrade.temperature !== undefined) nextGrade.temperature = pGrade.temperature;
+    if (pGrade.tint !== undefined) nextGrade.tint = pGrade.tint;
+    if (pGrade.saturation !== undefined) nextGrade.saturation = pGrade.saturation > 100 ? pGrade.saturation - 100 : pGrade.saturation;
+    if (pGrade.vibrance !== undefined) nextGrade.vibrance = pGrade.vibrance;
+
+    if (pGrade.lift) nextGrade.lift = typeof pGrade.lift === "object" ? pGrade.lift : { x: 0, y: 0, luma: pGrade.liftLuma ? pGrade.liftLuma / 100 : 0 };
+    if (pGrade.gamma || pGrade.gammaWheel) {
+      const g = pGrade.gammaWheel || pGrade.gamma;
+      nextGrade.gammaWheel = typeof g === "object" ? g : { x: 0, y: 0, luma: pGrade.gammaLuma ? pGrade.gammaLuma / 100 : 0 };
+      nextGrade.gamma = nextGrade.gammaWheel;
+    }
+    if (pGrade.gain) nextGrade.gain = typeof pGrade.gain === "object" ? pGrade.gain : { x: 0, y: 0, luma: pGrade.gainLuma ? pGrade.gainLuma / 100 : 0 };
+    if (pGrade.offset) nextGrade.offset = typeof pGrade.offset === "object" ? pGrade.offset : { x: 0, y: 0, luma: 0 };
+    if (pGrade.curves) nextGrade.curves = JSON.parse(JSON.stringify(pGrade.curves));
+
     onUpdateColorGrade(nextGrade);
   };
 
-  const handleCreateLutFromGrade = () => {
-    setActiveTab("create");
-    setIsMenuOpen(false);
-  };
-
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#0a0b12] text-slate-200 overflow-hidden select-none">
-      {/* 1. TOP HEADER (Studio dark neutral chrome) */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-[#161926] bg-[#0b0d14] shrink-0">
-        {/* Left: Studio Icon & Title */}
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5 rounded-md bg-[#141724] border border-[#22273a] flex items-center justify-center text-slate-300 shadow-xs">
-            <CircleDot className="w-3 h-3 text-indigo-400" />
-          </div>
-          <span className="text-xs font-semibold text-slate-100 tracking-tight">Color Grading</span>
-        </div>
-
-        {/* Right: Target Selector, Bypass Eye, More Menu */}
-        <div className="flex items-center gap-1.5">
-          {/* Target Dropdown (Clip / Timeline) */}
-          <div className="relative">
-            <select
-              value={targetScope}
-              onChange={(e) => setTargetScope(e.target.value as any)}
-              className="appearance-none bg-[#121522] border border-[#1e2336] hover:border-[#2f3650] text-[10px] text-slate-300 font-medium pl-2 pr-4.5 py-1 rounded-md cursor-pointer focus:outline-none transition"
-            >
-              <option value="clip">Clip</option>
-              <option value="timeline">Timeline</option>
-            </select>
-            <ChevronDown className="w-2.5 h-2.5 text-slate-400 absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
-
-          {/* Bypass Grade Toggle (Eye Icon) */}
-          <button
-            type="button"
-            onClick={handleToggleBypass}
-            className={`p-1 rounded-md border transition cursor-pointer ${
-              isBypassed
-                ? "bg-amber-950/30 text-amber-400 border-amber-500/30 hover:bg-amber-950/50"
-                : "bg-[#121522] hover:bg-[#1a1e30] text-slate-400 hover:text-slate-200 border-[#1e2336]"
-            }`}
-            title={isBypassed ? "Grade Bypassed (Click to Enable)" : "Bypass Grade Preview"}
-          >
-            {isBypassed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-          </button>
-
-          {/* More Options Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setIsMenuOpen((p) => !p)}
-              className="p-1 rounded-md bg-[#121522] hover:bg-[#1a1e30] text-slate-400 hover:text-slate-200 border border-[#1e2336] transition cursor-pointer"
-              title="More Actions"
-            >
-              <MoreVertical className="w-3.5 h-3.5" />
-            </button>
-
-            {isMenuOpen && (
-              <div
-                className="absolute right-0 top-full mt-1 w-44 rounded-lg bg-[#10131e] border border-[#202538] shadow-2xl py-1 z-50 text-[11px]"
-                onMouseLeave={() => setIsMenuOpen(false)}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsSaveModalOpen(true);
-                    setIsMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-[#1b2033] hover:text-white transition flex items-center gap-2 cursor-pointer"
-                >
-                  <FolderDown className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Save Grade as LUT</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCreateLutFromGrade}
-                  className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-[#1b2033] hover:text-white transition flex items-center gap-2 cursor-pointer"
-                >
-                  <Wand2 className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Create LUT from Grade</span>
-                </button>
-                <div className="h-px bg-[#1a1e2e] my-1" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleResetAll();
-                    setIsMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/30 transition flex items-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset All Color Grades</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. SUB-TABS (Segmented quiet studio control) */}
-      <div className="px-2.5 pt-2 pb-1 shrink-0">
-        <div className="flex items-center p-0.5 rounded-lg bg-[#0e1018] border border-[#181b29] text-[11px] font-medium">
-          <button
-            type="button"
-            onClick={() => setActiveTab("grade")}
-            className={`flex-1 py-1 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer ${
-              activeTab === "grade"
-                ? "bg-[#1c2133] text-slate-100 shadow-xs border border-white/[0.08]"
-                : "text-slate-400 hover:text-slate-200 hover:bg-[#131622]"
-            }`}
-          >
-            <Sliders className="w-3 h-3 text-indigo-400" />
-            <span>Grade</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("luts")}
-            className={`flex-1 py-1 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer ${
-              activeTab === "luts"
-                ? "bg-[#1c2133] text-slate-100 shadow-xs border border-white/[0.08]"
-                : "text-slate-400 hover:text-slate-200 hover:bg-[#131622]"
-            }`}
-          >
-            <Box className="w-3 h-3 text-slate-400" />
-            <span>LUTs</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("create")}
-            className={`flex-1 py-1 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer ${
-              activeTab === "create"
-                ? "bg-[#1c2133] text-slate-100 shadow-xs border border-white/[0.08]"
-                : "text-slate-400 hover:text-slate-200 hover:bg-[#131622]"
-            }`}
-          >
-            <Sparkles className="w-3 h-3 text-indigo-400" />
-            <span>Create LUT</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3. ACTIVE TAB WORKSPACE CONTENT */}
-      {activeTab === "grade" && (
+    <div className="flex-1 flex flex-col h-full bg-[#101116] text-zinc-200 overflow-hidden select-none">
+      {/* 1. CONSOLIDATED GRADE PANEL (Header integrated into top toolbar) */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#101116]">
         <GradePanel
           grade={clipGrade}
           onChangeGrade={handleChangeGrade}
           onCommit={handleCommit}
-          onNavigateToLuts={() => setActiveTab("luts")}
+          onReset={handleResetAll}
+          onRemoveGrade={handleRemoveGrade}
+          onSaveLook={() => setIsSaveModalOpen(true)}
+          isBypassed={isBypassed}
+          onToggleBypass={handleToggleBypass}
           selectedClip={selectedClip}
         />
-      )}
+      </div>
 
-      {activeTab === "luts" && (
-        <LUTBrowser
-          activeLutName={clipGrade.lutName}
-          lutIntensity={clipGrade.lutIntensity ?? 100}
-          onApplyLut={handleApplyLut}
-          onUpdateIntensity={(val) => {
-            handleChangeGrade({ lutIntensity: val });
-            handleCommit();
-          }}
-          onImportCubeFile={(file) => {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-              const text = e.target?.result as string;
-              if (text) {
-                const name = file.name.replace(/\.cube$/i, "");
-                handleApplyLut({
-                  id: `lut_imported_${Date.now()}`,
-                  name,
-                  category: "custom",
-                  description: "Imported 3D Cube LUT",
-                  cubeData: text,
-                });
-              }
-            };
-            reader.readAsText(file);
-          }}
-        />
-      )}
-
-      {activeTab === "create" && (
-        <LUTCreateWorkspace
-          initialGrade={clipGrade}
-          onApplyCreatedLut={handleApplyLut}
-        />
-      )}
-
-      {/* 4. SAVE CURRENT GRADE AS LUT DIALOG */}
+      {/* 2. SAVE CURRENT GRADE AS LUT DIALOG */}
       <SaveLutDialog
         isOpen={isSaveModalOpen}
         onClose={() => setIsSaveModalOpen(false)}

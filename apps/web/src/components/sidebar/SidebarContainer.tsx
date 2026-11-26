@@ -114,7 +114,7 @@ export function SidebarContainer({
           </span>
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-mono text-slate-500">
-              {activeTab === "media" ? `${mediaList.length} clips` : "Ready"}
+              {activeTab === "media" ? `${mediaList.length} clips` : null}
             </span>
             {onToggleFullHeight && (
               <button
@@ -189,6 +189,8 @@ export function SidebarContainer({
             onDeleteClip={onDeleteClip}
             onDuplicateClip={onDuplicateClip}
             onClose={onCloseInspector}
+            isExpanded={isFullHeight}
+            onToggleExpand={onToggleFullHeight}
           />
         )}
         {activeTab === "templates" && (

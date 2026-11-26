@@ -26,6 +26,8 @@ import type { AspectRatio, TimelineClip } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { BUILTIN_LUTS } from "@/lib/lut-generator";
+import { LOOK_PRESETS } from "@/components/color/GradePanel";
+import { monotoneCubicInterpolation } from "#/lib/rgb-curve";
 
 interface VideoPlayerProps {
   videoUrl: string | null;
@@ -73,40 +75,68 @@ interface CurvePoint {
 function evaluateCurve(
   points?: CurvePoint[],
   samples: number = 64,
-  masterCurve?: CurvePoint[]
+  masterCurve?: CurvePoint[],
+  toneCurves?: {
+    shadows?: CurvePoint[];
+    midtones?: CurvePoint[];
+    highlights?: CurvePoint[];
+  }
 ): string | undefined {
   const hasPoints = points && points.length >= 2;
   const hasMaster = masterCurve && masterCurve.length >= 2;
-  if (!hasPoints && !hasMaster) return undefined;
+  const hasShadows = toneCurves?.shadows && toneCurves.shadows.length >= 2;
+  const hasMidtones = toneCurves?.midtones && toneCurves.midtones.length >= 2;
+  const hasHighlights = toneCurves?.highlights && toneCurves.highlights.length >= 2;
 
-  const isPtsIdentity = !hasPoints || points!.every((p) => Math.abs(p.x - p.y) < 0.015);
-  const isMasterIdentity = !hasMaster || masterCurve!.every((p) => Math.abs(p.x - p.y) < 0.015);
-  if (isPtsIdentity && isMasterIdentity) return undefined;
+  const isPtsId = !hasPoints || points!.every((p) => Math.abs(p.x - p.y) < 0.015);
+  const isMasterId = !hasMaster || masterCurve!.every((p) => Math.abs(p.x - p.y) < 0.015);
+  const isShadowsId = !hasShadows || toneCurves!.shadows!.every((p) => Math.abs(p.x - p.y) < 0.015);
+  const isMidtonesId = !hasMidtones || toneCurves!.midtones!.every((p) => Math.abs(p.x - p.y) < 0.015);
+  const isHighlightsId = !hasHighlights || toneCurves!.highlights!.every((p) => Math.abs(p.x - p.y) < 0.015);
 
-  const evalCurve = (pts: CurvePoint[], t: number) => {
-    const sorted = [...pts].sort((a, b) => a.x - b.x);
-    if (t <= sorted[0].x) return sorted[0].y;
-    if (t >= sorted[sorted.length - 1].x) return sorted[sorted.length - 1].y;
-    for (let j = 0; j < sorted.length - 1; j++) {
-      const p1 = sorted[j];
-      const p2 = sorted[j + 1];
-      if (t >= p1.x && t <= p2.x) {
-        const span = p2.x - p1.x;
-        const localT = span > 0 ? (t - p1.x) / span : 0;
-        return p1.y + localT * (p2.y - p1.y);
-      }
-    }
-    return t;
-  };
+  if (isPtsId && isMasterId && isShadowsId && isMidtonesId && isHighlightsId) return undefined;
+
+  // Convert 0.0-1.0 points to 0-255 for monotone cubic spline
+  const pts255 = hasPoints && !isPtsId ? points!.map((p) => ({ x: p.x * 255, y: p.y * 255 })) : null;
+  const master255 = hasMaster && !isMasterId ? masterCurve!.map((p) => ({ x: p.x * 255, y: p.y * 255 })) : null;
+  const shadows255 = hasShadows && !isShadowsId ? toneCurves!.shadows!.map((p) => ({ x: p.x * 255, y: p.y * 255 })) : null;
+  const midtones255 = hasMidtones && !isMidtonesId ? toneCurves!.midtones!.map((p) => ({ x: p.x * 255, y: p.y * 255 })) : null;
+  const highlights255 = hasHighlights && !isHighlightsId ? toneCurves!.highlights!.map((p) => ({ x: p.x * 255, y: p.y * 255 })) : null;
 
   const values: number[] = [];
   for (let i = 0; i < samples; i++) {
     const t = i / (samples - 1);
-    let val = hasMaster ? evalCurve(masterCurve!, t) : t;
-    if (hasPoints) {
-      val = evalCurve(points!, val);
+    let val255 = t * 255;
+
+    // Apply master RGB curve
+    if (master255) {
+      val255 = monotoneCubicInterpolation(master255, val255);
     }
-    values.push(Math.max(0, Math.min(1, Number(val.toFixed(4)))));
+
+    // Apply tonal range curves (Shadows, Midtones, Highlights)
+    if (shadows255 && t < 0.6) {
+      const w = Math.max(0, 1 - t / 0.5);
+      const delta = monotoneCubicInterpolation(shadows255, t * 255) - t * 255;
+      val255 += delta * w;
+    }
+    if (midtones255) {
+      const w = Math.max(0, 1 - Math.abs(t - 0.5) / 0.4);
+      const delta = monotoneCubicInterpolation(midtones255, t * 255) - t * 255;
+      val255 += delta * w;
+    }
+    if (highlights255 && t > 0.4) {
+      const w = Math.max(0, (t - 0.4) / 0.5);
+      const delta = monotoneCubicInterpolation(highlights255, t * 255) - t * 255;
+      val255 += delta * w;
+    }
+
+    // Apply individual channel curve (R, G, or B)
+    if (pts255) {
+      val255 = monotoneCubicInterpolation(pts255, val255);
+    }
+
+    const val = Math.max(0, Math.min(1, val255 / 255));
+    values.push(Number(val.toFixed(4)));
   }
 
   return values.join(" ");
@@ -118,7 +148,8 @@ function mergeColorGrades(baseCg?: any, adjCg?: any) {
 
   return {
     ...baseCg,
-    presetName: adjCg.presetName || baseCg.presetName,
+    ...adjCg,
+    presetName: adjCg.presetName !== undefined ? adjCg.presetName : baseCg.presetName,
     exposure: (baseCg.exposure || 0) + (adjCg.exposure || 0),
     brightness: (baseCg.brightness || 0) + (adjCg.brightness || 0),
     contrast: (baseCg.contrast || 0) + (adjCg.contrast || 0),
@@ -144,87 +175,494 @@ function mergeColorGrades(baseCg?: any, adjCg?: any) {
       y: (baseCg.gain?.y || 0) + (adjCg.gain?.y || 0),
       luma: (baseCg.gain?.luma || 0) + (adjCg.gain?.luma || 0),
     },
-    curves: adjCg.curves || baseCg.curves,
-    lutName: adjCg.lutName && adjCg.lutName !== "None" ? adjCg.lutName : baseCg.lutName,
+    offset: {
+      x: (baseCg.offset?.x || 0) + (adjCg.offset?.x || 0),
+      y: (baseCg.offset?.y || 0) + (adjCg.offset?.y || 0),
+      luma: (baseCg.offset?.luma || 0) + (adjCg.offset?.luma || 0),
+    },
+    curves: adjCg.curves !== undefined ? adjCg.curves : baseCg.curves,
+    lutName: adjCg.lutName !== undefined ? adjCg.lutName : baseCg.lutName,
     lutIntensity: adjCg.lutIntensity ?? baseCg.lutIntensity,
     enabled: true,
   };
 }
+
+const gradingMemoCache = new Map<string, { filterCss: string | undefined; matrixValues: string | undefined; filterId: string | undefined; curveTables: any }>();
 
 function computeGrading(inputCg?: any, id: string = "default") {
   if (!inputCg || inputCg.enabled === false) {
     return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
   }
 
+  // Fast memoization: avoid expensive regex/spline recalculation when grade has not changed
+  const cacheKey = id + ":" + (inputCg.lutName || "") + ":" + (inputCg.presetName || "") + ":" +
+    (inputCg.filterCss || "") + ":" +
+    (inputCg.lutIntensity ?? 100) + ":" + (inputCg.exposure ?? 0) + ":" + (inputCg.contrast ?? 0) + ":" +
+    (inputCg.brightness ?? 0) + ":" + (inputCg.temperature ?? 0) + ":" + (inputCg.tint ?? 0) + ":" +
+    (inputCg.saturation ?? 0) + ":" + (inputCg.vibrance ?? 0) + ":" + (inputCg.highlights ?? 0) + ":" +
+    (inputCg.shadows ?? 0) + ":" + (typeof inputCg.gamma === "number" ? inputCg.gamma : 1) + ":" +
+    (inputCg.lift?.x ?? 0) + "," + (inputCg.lift?.y ?? 0) + "," + (inputCg.lift?.luma ?? 0) + ":" +
+    (inputCg.gain?.x ?? 0) + "," + (inputCg.gain?.y ?? 0) + "," + (inputCg.gain?.luma ?? 0) + ":" +
+    (inputCg.gammaWheel?.x ?? (typeof inputCg.gamma === "object" ? inputCg.gamma?.x ?? 0 : 0)) + "," +
+    (inputCg.gammaWheel?.y ?? (typeof inputCg.gamma === "object" ? inputCg.gamma?.y ?? 0 : 0)) + "," +
+    (inputCg.gammaWheel?.luma ?? (typeof inputCg.gamma === "object" ? inputCg.gamma?.luma ?? 0 : 0)) + ":" +
+    (inputCg.curves ? JSON.stringify(inputCg.curves) : "");
+
+  const cached = gradingMemoCache.get(cacheKey);
+  if (cached) return cached;
+
   let cg = { ...inputCg };
 
-  // Check if a 3D LUT is active
-  if (cg.lutName && cg.lutName !== "None") {
+  // 1. 3D LUT Evaluation & Dynamic Blend Intensity (0% - 100%)
+  let lutContrast = 0;
+  let lutSaturation = 0;
+  let lutBrightness = 0;
+  let lutHueRotate = 0;
+  let lutSepia = 0;
+  let lutGrayscale = 0;
+  let lutTemp = 0;
+  let lutTint = 0;
+  let lutExposure = 0;
+  let lutLiftX = 0, lutLiftY = 0, lutLiftLuma = 0;
+  let lutGammaX = 0, lutGammaY = 0, lutGammaLuma = 0;
+  let lutGainX = 0, lutGainY = 0, lutGainLuma = 0;
+
+  const lutIntensity = typeof cg.lutIntensity === "number" ? Math.max(0, Math.min(100, cg.lutIntensity)) : 100;
+  const intensity = lutIntensity / 100;
+  const isLutActive = Boolean((cg.lutName && cg.lutName !== "None") || (cg.presetName && cg.presetName !== "Natural Rec.709") || cg.filterCss) && intensity > 0.005;
+
+  let isExplicitLook = false;
+  let lookContrast = 0;
+  let lookTemp = 0;
+  let lookTint = 0;
+  let lookExposure = 0;
+  let lookBrightness = 0;
+  let lookSat = 0;
+  let lookLiftX = 0;
+  let lookLiftY = 0;
+  let lookLiftLuma = 0;
+  let lookGammaX = 0;
+  let lookGammaY = 0;
+  let lookGammaLuma = 0;
+  let lookGainX = 0;
+  let lookGainY = 0;
+  let lookGainLuma = 0;
+
+  if (isLutActive && intensity > 0) {
     const norm = (s?: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const target = norm(cg.lutName);
-    const matched = BUILTIN_LUTS.find(
-      (l) => norm(l.name) === target || norm(l.id) === target || norm(l.grade?.lutName) === target
+    const targetLut = norm(cg.lutName);
+    const targetPreset = norm(cg.presetName);
+    const matchedLut = BUILTIN_LUTS.find(
+      (l) => (targetLut && (norm(l.name) === targetLut || norm(l.id) === targetLut || norm(l.grade?.lutName) === targetLut)) ||
+             (targetPreset && (norm(l.name) === targetPreset || norm(l.id) === targetPreset))
     );
-    if (matched?.grade) {
-      const intensity = (cg.lutIntensity ?? 100) / 100;
-      cg = {
-        ...matched.grade,
-        ...cg,
-        temperature: (matched.grade.temperature ?? 0) * intensity + (cg.temperature || 0),
-        tint: (matched.grade.tint ?? 0) * intensity + (cg.tint || 0),
-        contrast: (matched.grade.contrast ?? 0) * intensity + (cg.contrast || 0),
-        saturation: (matched.grade.saturation !== undefined && matched.grade.saturation !== 100)
-          ? 100 + (matched.grade.saturation - 100) * intensity + (cg.saturation || 0)
-          : (cg.saturation ?? 100),
-        exposure: (matched.grade.exposure ?? 0) * intensity + (cg.exposure || 0),
-        liftColor: cg.liftColor || matched.grade.liftColor,
-        gainColor: cg.gainColor || matched.grade.gainColor,
-        lift: cg.lift || (matched.grade as any).lift,
-        gamma: cg.gamma || (matched.grade as any).gamma,
-        gain: cg.gain || (matched.grade as any).gain,
-      };
+    const matchedLook = LOOK_PRESETS.find(
+      (l) => (targetLut && (norm(l.name) === targetLut || norm(l.id) === targetLut || norm(l.grade?.lutName) === targetLut)) ||
+             (targetPreset && (norm(l.name) === targetPreset || norm(l.id) === targetPreset || norm(l.grade?.presetName) === targetPreset))
+    );
+    const matchedPreview = cg.filterCss || (cg.lutGrade as any)?.filterCss || (cg.lutGrade as any)?.previewFilterCss || matchedLut?.previewFilterCss || matchedLook?.previewFilterCss;
+    const matchedGrade = (cg.lutGrade as any) || matchedLut?.grade || matchedLook?.grade;
+
+    isExplicitLook = Boolean(
+      matchedGrade && (
+        matchedGrade.contrast !== undefined ||
+        matchedGrade.temperature !== undefined ||
+        matchedGrade.exposure !== undefined ||
+        matchedGrade.saturation !== undefined ||
+        matchedGrade.lift !== undefined ||
+        matchedGrade.curves !== undefined
+      )
+    );
+
+    if (isExplicitLook && matchedGrade) {
+      lookContrast = matchedGrade.contrast ?? 0;
+      lookTemp = matchedGrade.temperature ?? 0;
+      lookTint = matchedGrade.tint ?? 0;
+      lookExposure = matchedGrade.exposure ?? 0;
+      lookBrightness = matchedGrade.brightness ?? 0;
+      lookSat = matchedGrade.saturation !== undefined
+        ? (matchedGrade.saturation > 100 ? matchedGrade.saturation - 100 : matchedGrade.saturation)
+        : 0;
+      if (matchedGrade.lift) {
+        lookLiftX = matchedGrade.lift.x ?? 0;
+        lookLiftY = matchedGrade.lift.y ?? 0;
+        lookLiftLuma = matchedGrade.lift.luma ?? (matchedGrade.liftLuma ? matchedGrade.liftLuma / 100 : 0);
+      }
+      if (matchedGrade.gamma) {
+        lookGammaX = typeof matchedGrade.gamma === "object" ? (matchedGrade.gamma.x ?? 0) : 0;
+        lookGammaY = typeof matchedGrade.gamma === "object" ? (matchedGrade.gamma.y ?? 0) : 0;
+        lookGammaLuma = typeof matchedGrade.gamma === "object" ? (matchedGrade.gamma.luma ?? 0) : (matchedGrade.gammaLuma ? matchedGrade.gammaLuma / 100 : 0);
+      }
+      if (matchedGrade.gain) {
+        lookGainX = matchedGrade.gain.x ?? 0;
+        lookGainY = matchedGrade.gain.y ?? 0;
+        lookGainLuma = matchedGrade.gain.luma ?? (matchedGrade.gainLuma ? matchedGrade.gainLuma / 100 : 0);
+      }
+    } else if (matchedPreview) {
+      // LUT-only file (e.g. raw .cube) where parameters are not decomposed into sliders
+      const conMatch = matchedPreview.match(/contrast\((\d+)%\)/);
+      if (conMatch?.[1]) lutContrast = (parseInt(conMatch[1], 10) - 100) * intensity;
+
+      const satMatch = matchedPreview.match(/saturate\((\d+)%\)/);
+      if (satMatch?.[1]) lutSaturation = (parseInt(satMatch[1], 10) - 100) * intensity;
+
+      const briMatch = matchedPreview.match(/brightness\((\d+)%\)/);
+      if (briMatch?.[1]) lutBrightness = (parseInt(briMatch[1], 10) - 100) * intensity;
+
+      const hueMatch = matchedPreview.match(/hue-rotate\((-?\d+)deg\)/);
+      if (hueMatch?.[1]) lutHueRotate = parseInt(hueMatch[1], 10) * intensity;
+
+      const sepMatch = matchedPreview.match(/sepia\((\d+)%\)/);
+      if (sepMatch?.[1]) lutSepia = parseInt(sepMatch[1], 10) * intensity;
+
+      const grayMatch = matchedPreview.match(/grayscale\((\d+)%\)/);
+      if (grayMatch?.[1]) lutGrayscale = parseInt(grayMatch[1], 10) * intensity;
     }
   }
 
-  const temp = cg.temperature || 0;
-  const tint = cg.tint || 0;
-  const exposure = cg.exposure || 0;
-  const contrast = (cg.contrast || 0) + 100;
+  // 2. Base Adjustments with Look Blend Intensity
+  let temp: number;
+  let tint: number;
+  let exposure: number;
+  let baseContrast: number;
+  let briAdjustment: number;
+  let satPercent: number;
+
+  if (isExplicitLook) {
+    const userTemp = (cg.temperature || 0) - lookTemp;
+    temp = userTemp + lookTemp * intensity;
+
+    const userTint = (cg.tint || 0) - lookTint;
+    tint = userTint + lookTint * intensity;
+
+    const userExp = (cg.exposure || 0) - lookExposure;
+    exposure = userExp + lookExposure * intensity;
+
+    const userCon = (cg.contrast || 0) - lookContrast;
+    baseContrast = userCon + lookContrast * intensity;
+
+    const userBri = (cg.brightness || 0) - lookBrightness;
+    briAdjustment = userBri + lookBrightness * intensity;
+
+    const rawSat = cg.saturation !== undefined ? (cg.saturation > 100 ? cg.saturation - 100 : cg.saturation) : 0;
+    const userSat = rawSat - lookSat;
+    satPercent = 100 + userSat + lookSat * intensity;
+  } else {
+    temp = (cg.temperature || 0) + lutTemp;
+    tint = (cg.tint || 0) + lutTint;
+    exposure = (cg.exposure || 0) + lutExposure;
+    baseContrast = (cg.contrast || 0);
+    briAdjustment = (cg.brightness || 0) + lutBrightness;
+    if (cg.saturation !== undefined) {
+      if (cg.saturation > 100) {
+        satPercent = cg.saturation;
+      } else if (cg.saturation >= -100 && cg.saturation <= 100 && cg.saturation !== 100) {
+        satPercent = 100 + cg.saturation;
+      } else {
+        satPercent = cg.saturation;
+      }
+    } else {
+      satPercent = 100;
+    }
+  }
+
   const vibrance = cg.vibrance || 0;
 
-  let satPercent = 100;
-  if (cg.saturation !== undefined) {
-    if (cg.saturation > 100) {
-      satPercent = cg.saturation;
-    } else if (cg.saturation >= -100 && cg.saturation <= 100 && cg.saturation !== 100) {
-      satPercent = 100 + cg.saturation;
-    } else {
-      satPercent = cg.saturation;
+  // 3. Color Wheels (Lift, Gamma, Gain, Offset) Evaluation
+  const gammaObj = (cg.gammaWheel && typeof cg.gammaWheel === "object")
+    ? cg.gammaWheel
+    : (cg.gamma && typeof cg.gamma === "object")
+    ? cg.gamma
+    : null;
+  const liftObj = cg.lift && typeof cg.lift === "object" ? cg.lift : null;
+  const gainObj = cg.gain && typeof cg.gain === "object" ? cg.gain : null;
+  const offsetObj = cg.offset && typeof cg.offset === "object" ? cg.offset : null;
+
+  let lx: number;
+  let ly: number;
+  let liftLuma: number;
+  let mx: number;
+  let my: number;
+  let gammaLuma: number;
+  let gx: number;
+  let gy: number;
+  let gainLuma: number;
+  const offsetLuma = (offsetObj?.luma ?? (cg.offsetLuma ? cg.offsetLuma / 100 : 0));
+  const ox = offsetObj?.x || 0;
+  const oy = offsetObj?.y || 0;
+
+  if (isExplicitLook) {
+    const rawLiftLuma = liftObj?.luma ?? (cg.liftLuma ? cg.liftLuma / 100 : 0);
+    const userLiftX = (liftObj?.x || 0) - lookLiftX;
+    const userLiftY = (liftObj?.y || 0) - lookLiftY;
+    const userLiftLuma = rawLiftLuma - lookLiftLuma;
+    lx = userLiftX + lookLiftX * intensity;
+    ly = userLiftY + lookLiftY * intensity;
+    liftLuma = userLiftLuma + lookLiftLuma * intensity;
+
+    const rawGammaLuma = gammaObj?.luma ?? (cg.gammaLuma ? cg.gammaLuma / 100 : 0);
+    const userGammaX = (gammaObj?.x || 0) - lookGammaX;
+    const userGammaY = (gammaObj?.y || 0) - lookGammaY;
+    const userGammaLuma = rawGammaLuma - lookGammaLuma;
+    mx = userGammaX + lookGammaX * intensity;
+    my = userGammaY + lookGammaY * intensity;
+    gammaLuma = userGammaLuma + lookGammaLuma * intensity;
+
+    const rawGainLuma = gainObj?.luma ?? (cg.gainLuma ? cg.gainLuma / 100 : 0);
+    const userGainX = (gainObj?.x || 0) - lookGainX;
+    const userGainY = (gainObj?.y || 0) - lookGainY;
+    const userGainLuma = rawGainLuma - lookGainLuma;
+    gx = userGainX + lookGainX * intensity;
+    gy = userGainY + lookGainY * intensity;
+    gainLuma = userGainLuma + lookGainLuma * intensity;
+  } else {
+    liftLuma = (liftObj?.luma ?? (cg.liftLuma ? cg.liftLuma / 100 : 0)) + lutLiftLuma;
+    gammaLuma = (gammaObj?.luma ?? (cg.gammaLuma ? cg.gammaLuma / 100 : 0)) + lutGammaLuma;
+    gainLuma = (gainObj?.luma ?? (cg.gainLuma ? cg.gainLuma / 100 : 0)) + lutGainLuma;
+    lx = (liftObj?.x || 0) + lutLiftX;
+    ly = (liftObj?.y || 0) + lutLiftY;
+    mx = (gammaObj?.x || 0) + lutGammaX;
+    my = (gammaObj?.y || 0) + lutGammaY;
+    gx = (gainObj?.x || 0) + lutGainX;
+    gy = (gainObj?.y || 0) + lutGainY;
+  }
+
+  // Wheel chromaticity influence on color temperature, tint, and hue
+  // Right (+X) = Red/Warm, Left (-X) = Cyan/Cool
+  const netWarmCool = lx * 0.35 + mx * 0.55 + gx * 0.45 + ox * 0.65;
+  // Down (+Y) = Magenta/Blue, Up (-Y) = Green/Yellow
+  const netTint = -ly * 0.35 - my * 0.55 - gy * 0.45 - oy * 0.65;
+
+  temp += netWarmCool * 60;
+  tint += netTint * 60;
+
+  const wheelHueShift = (Math.abs(netTint) > 0.02 || Math.abs(netWarmCool) > 0.02)
+    ? Math.atan2(netTint, netWarmCool) * (180 / Math.PI) * 0.4
+    : 0;
+
+  // 4. Tone Curves Evaluation (Master RGB, R, G, B)
+  const masterPoints = cg.curves?.rgb;
+  // Generate SVG table values for hardware accelerated SVG curves
+  const toneCurves = {
+    shadows: cg.curves?.shadows,
+    midtones: cg.curves?.midtones,
+    highlights: cg.curves?.highlights,
+  };
+  const rTable = evaluateCurve(cg.curves?.r, 64, masterPoints, toneCurves);
+  const gTable = evaluateCurve(cg.curves?.g, 64, masterPoints, toneCurves);
+  const bTable = evaluateCurve(cg.curves?.b, 64, masterPoints, toneCurves);
+  const filterId = `cg_filter_${id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+  const curveTables = (rTable || gTable || bTable)
+    ? { r: rTable || "0 1", g: gTable || "0 1", b: bTable || "0 1" }
+    : undefined;
+
+  let curveTemp = 0;
+  let curveTint = 0;
+  let curveContrast = 0;
+  let curveBrightness = 0;
+  let curveShadowsOffset = 0;
+  let curveMidtonesOffset = 0;
+  let curveHighlightsOffset = 0;
+
+  // Master RGB Curve
+  if (masterPoints && masterPoints.length >= 2) {
+    const isMasterId = masterPoints.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isMasterId) {
+      const pts255 = masterPoints.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let totalDelta = 0;
+      for (let i = 0; i <= 16; i++) {
+        const sx = (i / 16) * 255;
+        const sy = monotoneCubicInterpolation(pts255, sx);
+        totalDelta += (sy - sx) / 255;
+      }
+      const avgDelta = totalDelta / 17;
+      const y25 = monotoneCubicInterpolation(pts255, 64) / 255;
+      const y75 = monotoneCubicInterpolation(pts255, 192) / 255;
+
+      const slope = (y75 - y25) / 0.5;
+      curveContrast += (slope - 1.0) * 240;
+      curveBrightness += avgDelta * 260;
     }
   }
-  const saturation = Math.max(0, Math.min(300, satPercent + vibrance * 0.4));
 
-  // Curves (master RGB compounded with individual channel curves)
-  const masterPoints = cg.curves?.rgb;
-  const rTable = evaluateCurve(cg.curves?.r, 64, masterPoints);
-  const gTable = evaluateCurve(cg.curves?.g, 64, masterPoints);
-  const bTable = evaluateCurve(cg.curves?.b, 64, masterPoints);
-  const hasCurves = !!(rTable || gTable || bTable);
+  // Tonal Range Curves: Shadows, Midtones, Highlights
+  if (cg.curves?.shadows && cg.curves.shadows.length >= 2) {
+    const isId = cg.curves.shadows.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isId) {
+      const sPts = cg.curves.shadows.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let shadowDelta = 0;
+      let totalW = 0;
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 16;
+        const sx = t * 255;
+        const sy = monotoneCubicInterpolation(sPts, sx);
+        const weight = Math.max(0, 1 - t / 0.5);
+        shadowDelta += ((sy - sx) / 255) * weight;
+        totalW += weight;
+      }
+      const avgShadow = shadowDelta / (totalW || 1);
+      curveShadowsOffset = avgShadow * 220;
+      curveContrast -= avgShadow * 70;
+    }
+  }
 
-  const isLiftNeutral =
-    !cg.lift ||
-    (typeof cg.lift === "object" && (cg.lift.x || 0) === 0 && (cg.lift.y || 0) === 0 && (cg.lift.luma || 0) === 0 && !cg.liftColor);
-  const isGammaNeutral =
-    !cg.gamma ||
-    (typeof cg.gamma === "object" && (cg.gamma.x || 0) === 0 && (cg.gamma.y || 0) === 0 && (cg.gamma.luma || 0) === 0 && !cg.gammaColor);
-  const isGainNeutral =
-    !cg.gain ||
-    (typeof cg.gain === "object" && (cg.gain.x || 0) === 0 && (cg.gain.y || 0) === 0 && (cg.gain.luma || 0) === 0 && !cg.gainColor);
+  if (cg.curves?.midtones && cg.curves.midtones.length >= 2) {
+    const isId = cg.curves.midtones.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isId) {
+      const mPts = cg.curves.midtones.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let midDelta = 0;
+      let totalW = 0;
+      for (let i = 2; i <= 14; i++) {
+        const t = i / 16;
+        const sx = t * 255;
+        const sy = monotoneCubicInterpolation(mPts, sx);
+        const weight = Math.sin(t * Math.PI);
+        midDelta += ((sy - sx) / 255) * weight;
+        totalW += weight;
+      }
+      const avgMid = midDelta / (totalW || 1);
+      curveMidtonesOffset = avgMid * 260;
+      // Raising midtones gently expands tonal contrast
+      curveContrast += (avgMid > 0 ? avgMid * 50 : avgMid * 40);
+    }
+  }
+
+  if (cg.curves?.highlights && cg.curves.highlights.length >= 2) {
+    const isId = cg.curves.highlights.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isId) {
+      const hPts = cg.curves.highlights.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let highDelta = 0;
+      let totalW = 0;
+      for (let i = 8; i <= 16; i++) {
+        const t = i / 16;
+        const sx = t * 255;
+        const sy = monotoneCubicInterpolation(hPts, sx);
+        const weight = Math.max(0, (t - 0.5) / 0.5);
+        highDelta += ((sy - sx) / 255) * weight;
+        totalW += weight;
+      }
+      const avgHigh = highDelta / (totalW || 1);
+      curveHighlightsOffset = avgHigh * 220;
+      curveContrast += avgHigh * 70;
+    }
+  }
+
+  // Individual R, G, B curves
+  if (cg.curves?.r && cg.curves.r.length >= 2) {
+    const isId = cg.curves.r.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isId) {
+      const rPts = cg.curves.r.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let totalDelta = 0;
+      for (let i = 0; i <= 16; i++) {
+        const sx = (i / 16) * 255;
+        const sy = monotoneCubicInterpolation(rPts, sx);
+        totalDelta += (sy - sx) / 255;
+      }
+      curveTemp += (totalDelta / 17) * 260;
+    }
+  }
+  if (cg.curves?.b && cg.curves.b.length >= 2) {
+    const isId = cg.curves.b.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isId) {
+      const bPts = cg.curves.b.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let totalDelta = 0;
+      for (let i = 0; i <= 16; i++) {
+        const sx = (i / 16) * 255;
+        const sy = monotoneCubicInterpolation(bPts, sx);
+        totalDelta += (sy - sx) / 255;
+      }
+      curveTemp -= (totalDelta / 17) * 260;
+    }
+  }
+  if (cg.curves?.g && cg.curves.g.length >= 2) {
+    const isId = cg.curves.g.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isId) {
+      const gPts = cg.curves.g.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let totalDelta = 0;
+      for (let i = 0; i <= 16; i++) {
+        const sx = (i / 16) * 255;
+        const sy = monotoneCubicInterpolation(gPts, sx);
+        totalDelta += (sy - sx) / 255;
+      }
+      curveTint -= (totalDelta / 17) * 260;
+    }
+  }
+
+  // 5. By-Color Curves (Saturation, Hue, Brightness)
+  let satFactor = 1.0;
+  if (cg.curves?.saturation && cg.curves.saturation.length >= 2) {
+    const isIdentity = cg.curves.saturation.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isIdentity) {
+      const pts255 = cg.curves.saturation.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let totalDelta = 0;
+      for (let i = 0; i <= 16; i++) {
+        const sx = (i / 16) * 255;
+        const sy = monotoneCubicInterpolation(pts255, sx);
+        totalDelta += (sy - sx) / 255;
+      }
+      const avgDelta = totalDelta / 17;
+      satFactor = Math.max(0, 1.0 + avgDelta * 3.5);
+    }
+  }
+
+  let hueRotateDeg = 0;
+  if (cg.curves?.hue && cg.curves.hue.length >= 2) {
+    const isIdentity = cg.curves.hue.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isIdentity) {
+      const pts255 = cg.curves.hue.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let totalDelta = 0;
+      for (let i = 0; i <= 16; i++) {
+        const sx = (i / 16) * 255;
+        const sy = monotoneCubicInterpolation(pts255, sx);
+        totalDelta += (sy - sx) / 255;
+      }
+      let rawHue = (totalDelta / 17) * 360;
+      while (rawHue > 180) rawHue -= 360;
+      while (rawHue < -180) rawHue += 360;
+      hueRotateDeg = rawHue;
+    }
+  }
+
+  let curveBriOffset = 0;
+  if (cg.curves?.brightness && cg.curves.brightness.length >= 2) {
+    const isIdentity = cg.curves.brightness.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    if (!isIdentity) {
+      const pts255 = cg.curves.brightness.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
+      let totalDelta = 0;
+      for (let i = 0; i <= 16; i++) {
+        const sx = (i / 16) * 255;
+        const sy = monotoneCubicInterpolation(pts255, sx);
+        totalDelta += (sy - sx) / 255;
+      }
+      curveBriOffset = (totalDelta / 17) * 150;
+    }
+  }
+
+  temp += curveTemp;
+  tint += curveTint;
+
+  // 6. Identity Neutral Check
+  const isLiftNeutral = !liftObj || (lx === 0 && ly === 0 && liftLuma === 0 && !cg.liftColor);
+  const isGammaNeutral = !gammaObj || (mx === 0 && my === 0 && gammaLuma === 0 && !cg.gammaColor);
+  const isGainNeutral = !gainObj || (gx === 0 && gy === 0 && gainLuma === 0 && !cg.gainColor);
+  const isOffsetNeutral = !offsetObj || (ox === 0 && oy === 0 && offsetLuma === 0);
+  const hasColorCurves = Math.abs(satFactor - 1.0) > 0.01 || Math.abs(hueRotateDeg) > 0.5 || Math.abs(curveBriOffset) > 0.5;
+  const hasToneCurves =
+    Boolean(curveTables) ||
+    Math.abs(curveContrast) > 0.5 ||
+    Math.abs(curveBrightness) > 0.5 ||
+    Math.abs(curveTemp) > 0.5 ||
+    Math.abs(curveTint) > 0.5 ||
+    Math.abs(curveShadowsOffset) > 0.5 ||
+    Math.abs(curveMidtonesOffset) > 0.5 ||
+    Math.abs(curveHighlightsOffset) > 0.5;
 
   const isNeutral =
     temp === 0 &&
     tint === 0 &&
     exposure === 0 &&
+    baseContrast === 0 &&
     (cg.contrast || 0) === 0 &&
     (cg.saturation || 0) === 0 &&
     vibrance === 0 &&
@@ -235,140 +673,84 @@ function computeGrading(inputCg?: any, id: string = "default") {
     isLiftNeutral &&
     isGammaNeutral &&
     isGainNeutral &&
-    (!cg.lutName || cg.lutName === "None") &&
-    !hasCurves;
+    isOffsetNeutral &&
+    !isLutActive &&
+    !hasColorCurves &&
+    !hasToneCurves;
 
   if (isNeutral) {
-    return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
+    return { filterCss: undefined, imageFilterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
   }
 
-  // Lift (shadows chromaticity tint + luma offset)
-  let rOffset = 0;
-  let gOffset = 0;
-  let bOffset = 0;
+  // 7. Compose Comprehensive GPU-Accelerated Video Filter
+  const baseGamma = typeof cg.gamma === "number" && cg.gamma > 0 ? cg.gamma : 1.0;
+  const gammaSliderEffect = (baseGamma - 1.0) * 40;
 
-  if (cg.lift && typeof cg.lift === "object") {
-    const lx = cg.lift.x || 0;
-    const ly = cg.lift.y || 0;
-    const luma = (cg.lift.luma || 0) * 0.25;
-    rOffset += (lx * 0.20 + ly * 0.10) + luma;
-    gOffset += (-lx * 0.10 + ly * 0.20) + luma;
-    bOffset += (-lx * 0.10 - ly * 0.20) + luma;
-  } else if (cg.liftColor) {
-    const lift = hexToRgb(cg.liftColor);
-    rOffset += ((lift.r * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
-    gOffset += ((lift.g * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
-    bOffset += ((lift.b * 255) / 255) * 0.18 + (cg.liftLuma || 0) * 0.002;
-  }
+  const highlightsEffect = ((cg.highlights || 0) * (isExplicitLook ? intensity : 1)) * 0.15;
+  const shadowsEffect = ((cg.shadows || 0) * (isExplicitLook ? intensity : 1)) * 0.15;
+  const whitesEffect = ((cg.whites || 0) * (isExplicitLook ? intensity : 1)) * 0.15;
+  const blacksEffect = ((cg.blacks || 0) * (isExplicitLook ? intensity : 1)) * 0.15;
 
-  // Shadows and Blacks tone offsets
-  const shadowAdjust = ((cg.shadows || 0) / 100) * 0.15;
-  const blacksAdjust = ((cg.blacks || 0) / 100) * 0.12;
-  rOffset += shadowAdjust + blacksAdjust;
-  gOffset += shadowAdjust + blacksAdjust;
-  bOffset += shadowAdjust + blacksAdjust;
+  const finalContrast = Math.max(
+    10,
+    Math.min(
+      300,
+      100 + baseContrast + curveContrast + lutContrast - liftLuma * 25 + gammaLuma * 30 + (curveHighlightsOffset - curveShadowsOffset) * 0.5 + (whitesEffect - blacksEffect) * 0.4
+    )
+  );
+  const finalBrightness = Math.max(
+    10,
+    Math.min(
+      300,
+      100 + exposure * 25 + briAdjustment + curveBriOffset + curveBrightness + curveShadowsOffset * 0.8 + curveMidtonesOffset * 1.0 + curveHighlightsOffset * 0.7 + liftLuma * 35 + gammaLuma * 20 + gainLuma * 40 + offsetLuma * 40 + gammaSliderEffect + highlightsEffect + shadowsEffect + whitesEffect + blacksEffect
+    )
+  );
+  const finalSaturation = Math.max(0, Math.min(300, (satPercent * satFactor + vibrance * 0.4 + lutSaturation)));
+  const finalHueRotate = hueRotateDeg + (tint * 0.4) + wheelHueShift + lutHueRotate;
 
-  // Gain (highlights chromaticity tint + luma multiplier)
-  let rMult = 1.0;
-  let gMult = 1.0;
-  let bMult = 1.0;
-
-  if (cg.gain && typeof cg.gain === "object") {
-    const gx = cg.gain.x || 0;
-    const gy = cg.gain.y || 0;
-    const luma = (cg.gain.luma || 0) * 0.30;
-    rMult += (gx * 0.30 + gy * 0.15) + luma;
-    gMult += (-gx * 0.15 + gy * 0.30) + luma;
-    bMult += (-gx * 0.15 - gy * 0.30) + luma;
-  } else if (cg.gainColor) {
-    const gain = hexToRgb(cg.gainColor);
-    rMult += (gain.r - 0.5) * 0.5 + (cg.gainLuma || 0) * 0.002;
-    gMult += (gain.g - 0.5) * 0.5 + (cg.gainLuma || 0) * 0.002;
-    bMult += (gain.b - 0.5) * 0.5 + (cg.gainLuma || 0) * 0.002;
-  }
-
-  // Highlights and Whites tone multipliers
-  const highlightAdjust = ((cg.highlights || 0) / 100) * 0.20;
-  const whitesAdjust = ((cg.whites || 0) / 100) * 0.15;
-  rMult += highlightAdjust + whitesAdjust;
-  gMult += highlightAdjust + whitesAdjust;
-  bMult += highlightAdjust + whitesAdjust;
-
-  // Gamma (midtones tint/shift)
-  const gammaObj = (cg.gamma && typeof cg.gamma === "object") ? cg.gamma : (cg.gammaWheel && typeof cg.gammaWheel === "object") ? cg.gammaWheel : null;
-  if (gammaObj) {
-    const mx = gammaObj.x || 0;
-    const my = gammaObj.y || 0;
-    const luma = (gammaObj.luma || 0) * 0.20;
-    const rGamma = (mx * 0.20 + my * 0.10) + luma;
-    const gGamma = (-mx * 0.10 + my * 0.20) + luma;
-    const bGamma = (-mx * 0.10 - my * 0.20) + luma;
-    rMult += rGamma * 0.5;
-    gMult += gGamma * 0.5;
-    bMult += bGamma * 0.5;
-    rOffset += rGamma * 0.5;
-    gOffset += gGamma * 0.5;
-    bOffset += bGamma * 0.5;
-  } else if (typeof cg.gamma === "number" && cg.gamma > 0 && Math.abs(cg.gamma - 1.0) > 0.01) {
-    const gammaFactor = Math.pow(1 / cg.gamma, 0.7);
-    rMult *= gammaFactor;
-    gMult *= gammaFactor;
-    bMult *= gammaFactor;
-  }
-
-  // Temperature (Kelvin balance: warm orange vs cool blue)
+  // Temperature / Warmth mapping
+  let extraSepia = lutSepia;
+  let warmCoolHue = 0;
   if (temp > 0) {
-    rMult *= 1 + (temp / 100) * 0.25;
-    bMult *= Math.max(0.2, 1 - (temp / 100) * 0.25);
+    extraSepia += (temp / 100) * 20;
+    warmCoolHue -= (temp / 100) * 8;
   } else if (temp < 0) {
-    const absTemp = Math.abs(temp) / 100;
-    bMult *= 1 + absTemp * 0.30;
-    rMult *= Math.max(0.2, 1 - absTemp * 0.20);
+    warmCoolHue += (temp / 100) * 15;
   }
 
-  // Tint (Green vs Magenta)
-  if (tint > 0) {
-    rMult *= 1 + (tint / 100) * 0.15;
-    bMult *= 1 + (tint / 100) * 0.15;
-    gMult *= Math.max(0.2, 1 - (tint / 100) * 0.18);
-  } else if (tint < 0) {
-    const absTint = Math.abs(tint) / 100;
-    gMult *= 1 + absTint * 0.25;
-    rMult *= Math.max(0.2, 1 - absTint * 0.15);
+  const netHueDeg = finalHueRotate + warmCoolHue;
+
+  // Assemble clean native CSS filter string (100% compatible with <video> and <img> across Chrome, Safari, Firefox)
+  const filterParts: string[] = [];
+  if (Math.abs(finalContrast - 100) > 0.5) filterParts.push(`contrast(${finalContrast.toFixed(1)}%)`);
+  if (Math.abs(finalBrightness - 100) > 0.5) filterParts.push(`brightness(${finalBrightness.toFixed(1)}%)`);
+  if (Math.abs(finalSaturation - 100) > 0.5) filterParts.push(`saturate(${finalSaturation.toFixed(1)}%)`);
+  if (Math.abs(netHueDeg) > 0.5) filterParts.push(`hue-rotate(${netHueDeg.toFixed(1)}deg)`);
+  if (extraSepia > 0.5) filterParts.push(`sepia(${Math.min(100, extraSepia).toFixed(1)}%)`);
+  if (lutGrayscale > 0.5) filterParts.push(`grayscale(${Math.min(100, lutGrayscale).toFixed(1)}%)`);
+
+  const nativeFilterCss = filterParts.length > 0 ? filterParts.join(" ") : undefined;
+
+  // IMPORTANT: Do NOT prepend url(#...) into the primary filterCss, because WebKit/Safari strictly
+  // rejects url(#...) on HTML <video> elements, dropping the entire CSS filter!
+  // Instead, return nativeFilterCss as filterCss (for video and default), and provide imageFilterCss with url(#...) for <img>.
+  const imageFilterCss = curveTables
+    ? (nativeFilterCss ? `url(#${filterId}) ${nativeFilterCss}` : `url(#${filterId})`)
+    : nativeFilterCss;
+
+  const result = {
+    filterCss: nativeFilterCss,
+    imageFilterCss,
+    matrixValues: undefined,
+    filterId,
+    curveTables,
+  };
+  gradingMemoCache.set(cacheKey, result);
+  if (gradingMemoCache.size > 200) {
+    const firstKey = gradingMemoCache.keys().next().value;
+    if (firstKey) gradingMemoCache.delete(firstKey);
   }
-
-  const brightness = Math.max(0, 100 + exposure * 25 + (cg.brightness || 0));
-  const filterId = `cg_filter_${id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-
-  const hasMatrix =
-    Math.abs(rMult - 1.0) > 0.005 ||
-    Math.abs(gMult - 1.0) > 0.005 ||
-    Math.abs(bMult - 1.0) > 0.005 ||
-    Math.abs(rOffset) > 0.002 ||
-    Math.abs(gOffset) > 0.002 ||
-    Math.abs(bOffset) > 0.002;
-
-  const matrixValues = hasMatrix
-    ? `${rMult.toFixed(3)} 0 0 0 ${rOffset.toFixed(3)} 0 ${gMult.toFixed(3)} 0 0 ${gOffset.toFixed(3)} 0 0 ${bMult.toFixed(3)} 0 ${bOffset.toFixed(3)} 0 0 0 1 0`
-    : undefined;
-
-  const curveTables = hasCurves
-    ? {
-        r: rTable || "0 1",
-        g: gTable || "0 1",
-        b: bTable || "0 1",
-      }
-    : undefined;
-
-  const hasSvgFilter = !!(matrixValues || curveTables);
-
-  const filterCss = hasSvgFilter
-    ? `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%) url(#${filterId})`
-    : contrast !== 100 || saturation !== 100 || brightness !== 100
-    ? `contrast(${contrast}%) saturate(${saturation}%) brightness(${brightness}%)`
-    : undefined;
-
-  return { filterCss, matrixValues, filterId: hasSvgFilter ? filterId : undefined, curveTables };
+  return result;
 }
 
 export function VideoPlayer({
@@ -1148,7 +1530,8 @@ export function VideoPlayer({
                   const effScaleY = curScaleY * (effMirrorV ? -1 : 1);
                   const rot = isSelected && transform ? transform.rotation : (clipT.rotation ?? 0);
 
-                  const baseGrade = trackClip?.colorGrade || colorGrade;
+                  const isTrackSelected = trackClip ? selectedClipId === trackClip.id : false;
+                  const baseGrade = isTrackSelected ? (trackClip?.colorGrade || colorGrade) : trackClip?.colorGrade;
                   const effectiveGrade = activeAdjustmentClip?.colorGrade
                     ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
                     : baseGrade;
@@ -1200,13 +1583,13 @@ export function VideoPlayer({
                               src={mediaUrl}
                               alt={slot.label}
                               style={itemStyle}
-                              className="w-full h-full pointer-events-none transition-transform duration-75"
+                              className={`w-full h-full pointer-events-none ${isPlaying ? "" : "transition-transform duration-75"}`}
                             />
                           ) : (
                             <video
                               src={mediaUrl}
                               style={itemStyle}
-                              className="w-full h-full pointer-events-none transition-transform duration-75"
+                              className={`w-full h-full pointer-events-none ${isPlaying ? "" : "transition-transform duration-75"}`}
                               muted
                               playsInline
                               autoPlay={isPlaying}
@@ -1390,12 +1773,15 @@ export function VideoPlayer({
                   effScaleY = curY * (effMirrorV ? -1 : 1) * videoScale;
                 }
 
-                // Compute real-time Color Grading filter from clip.colorGrade composited with active adjustment layer
-                const baseGrade = clip.colorGrade || colorGrade;
+                // Compute real-time Color Grading filter strictly for this specific clip (never bleed to other timeline clips)
+                const activeVisualClip = activeVisualClips[activeVisualClips.length - 1];
+                const activeTargetClipId = selectedClipId || activeVisualClip?.id || clips.find((c) => c.type === "video" || c.type === "image")?.id || clips[0]?.id;
+                const isTargetedClip = isSelected || (clip.id === activeTargetClipId);
+                const baseGrade = isTargetedClip ? (clip.colorGrade || colorGrade) : clip.colorGrade;
                 const activeCg = activeAdjustmentClip?.colorGrade
                   ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
                   : baseGrade;
-                const { filterCss, matrixValues, filterId, curveTables } = computeGrading(activeCg, clip.id);
+                const { filterCss, imageFilterCss, matrixValues, filterId, curveTables } = computeGrading(activeCg, clip.id);
 
                 const effCrop = isSelected && transform?.crop ? transform.crop : clipT.crop;
                 let clipPathCss: string | undefined = undefined;
@@ -1409,7 +1795,7 @@ export function VideoPlayer({
                 const visualStyle: React.CSSProperties = {
                   transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
                   opacity: effOpacity,
-                  filter: filterCss,
+                  filter: curveTables ? (imageFilterCss || filterCss) : filterCss,
                   mixBlendMode: effBlendCss as any,
                   clipPath: clipPathCss,
                   borderRadius: effCornerRadius ? `${effCornerRadius}%` : undefined,
@@ -1502,7 +1888,7 @@ export function VideoPlayer({
                     <div key={clip.id} className="contents">
                       {filterId && (
                         <svg
-                          style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0, pointerEvents: "none" }}
+                          style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
                           aria-hidden="true"
                         >
                           <defs>
@@ -1552,7 +1938,7 @@ export function VideoPlayer({
                           ...visualStyle,
                           clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : visualStyle.clipPath,
                         }}
-                        className="absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center transition-transform duration-75"
+                        className={`absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center ${isPlaying ? "" : "transition-transform duration-75"}`}
                       />
                       {/* Split Comparison Center Divider */}
                       {isColorSplitCompare && isSelected && (
@@ -1583,7 +1969,7 @@ export function VideoPlayer({
                     <div key={clip.id} className="contents">
                       {filterId && (
                         <svg
-                          style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0, pointerEvents: "none" }}
+                          style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
                           aria-hidden="true"
                         >
                           <defs>
@@ -1646,7 +2032,7 @@ export function VideoPlayer({
                           ...visualStyle,
                           clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : visualStyle.clipPath,
                         }}
-                        className="absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center transition-transform duration-75"
+                        className={`absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center ${isPlaying ? "" : "transition-transform duration-75"}`}
                       />
                       {/* Split Comparison Center Divider */}
                       {isColorSplitCompare && isSelected && (
@@ -1714,12 +2100,12 @@ export function VideoPlayer({
           ) : videoUrl && clips.length === 0 ? (
             /* Fallback single media preview when timeline has 0 clips */
             (() => {
-              const { filterCss: fbFilterCss, matrixValues: fbMatrix, filterId: fbFilterId, curveTables: fbCurveTables } = computeGrading(colorGrade, "fallback");
+              const { filterCss: fbFilterCss, imageFilterCss: fbImgFilterCss, matrixValues: fbMatrix, filterId: fbFilterId, curveTables: fbCurveTables } = computeGrading(colorGrade, "fallback");
               return (
                 <>
                   {fbFilterId && (
                     <svg
-                      style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0, pointerEvents: "none" }}
+                      style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
                       aria-hidden="true"
                     >
                       <defs>
@@ -1750,7 +2136,7 @@ export function VideoPlayer({
                       style={{
                         transform: `translate(${transform.positionX}%, ${transform.positionY}%) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
-                        filter: fbFilterCss,
+                        filter: fbImgFilterCss || fbFilterCss,
                       }}
                       className="w-full h-full object-contain pointer-events-none origin-center"
                     />
@@ -1763,7 +2149,7 @@ export function VideoPlayer({
                       style={{
                         transform: `translate(${transform.positionX}%, ${transform.positionY}%) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
-                        filter: fbFilterCss,
+                        filter: fbCurveTables ? (fbImgFilterCss || fbFilterCss) : fbFilterCss,
                       }}
                       className="w-full h-full object-contain pointer-events-none origin-center"
                     />

@@ -80,6 +80,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         muted: c.muted || false,
         disabled: c.disabled || false,
         file_path: c.filePath || null,
+        color_grade: c.colorGrade || null,
       };
     }
 

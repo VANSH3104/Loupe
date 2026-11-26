@@ -152,12 +152,14 @@ export interface ClipColorGrade {
   lift?: ColorWheelValue;  // Shadows
   gamma?: ColorWheelValue; // Midtones
   gain?: ColorWheelValue;  // Highlights
+  offset?: ColorWheelValue; // Master / Global Offset
   liftColor?: string;      // Backwards-compat hex
   gammaColor?: string;
   gainColor?: string;
   liftLuma?: number;
   gammaLuma?: number;
   gainLuma?: number;
+  offsetLuma?: number;
   // Tone / Basics
   exposure?: number;       // -5.00 to +5.00
   contrast?: number;       // -100 to +100
@@ -175,6 +177,12 @@ export interface ClipColorGrade {
     r?: CurvePoint[];
     g?: CurvePoint[];
     b?: CurvePoint[];
+    shadows?: CurvePoint[];
+    midtones?: CurvePoint[];
+    highlights?: CurvePoint[];
+    saturation?: CurvePoint[];
+    hue?: CurvePoint[];
+    brightness?: CurvePoint[];
   };
   // HSL
   hsl?: {
@@ -195,6 +203,7 @@ export interface ClipColorGrade {
   lutCategory?: string;
   lutIntensity?: number;   // 0 to 100 (or 0 to 200)
   lutCubeData?: string;
+  lutGrade?: any;
   filterCss?: string;
 }
 

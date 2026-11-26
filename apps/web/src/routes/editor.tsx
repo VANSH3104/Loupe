@@ -350,20 +350,19 @@ function StudioEditorPage() {
 
   const [globalPreviewGrade, setGlobalPreviewGrade] = useState<any>(null);
 
-  const handleUpdateColorGrade = (grade: any, recordUndo: boolean = false) => {
+  const handleUpdateColorGrade = (grade: any, recordUndo: boolean = false, targetClipId?: string) => {
     if (recordUndo) {
       recordHistory("Color Grading");
     }
-    setGlobalPreviewGrade(grade);
+    setGlobalPreviewGrade((prev: any) => ({ ...(prev || {}), ...grade }));
 
-    if (grade.target === "timeline") {
-      setClips((prevClips) =>
-        prevClips.map((c) => (c.type !== "audio" ? { ...c, colorGrade: grade } : c))
-      );
-      return;
-    }
-
-    const targetId = selectedClipId || clips.find((c) => c.type === "video" || c.type === "image")?.id || clips[0]?.id;
+    // Apply color grading strictly to the specific targeted media clip, not the whole timeline
+    const targetId =
+      targetClipId ||
+      selectedClipId ||
+      activeVisualClip?.id ||
+      clips.find((c) => c.type === "video" || c.type === "image")?.id ||
+      clips[0]?.id;
     if (!targetId) return;
 
     setClips((prevClips) =>
@@ -371,7 +370,11 @@ function StudioEditorPage() {
         if (c.id !== targetId) return c;
         return {
           ...c,
-          colorGrade: grade,
+          colorGrade: {
+            ...(c.colorGrade || {}),
+            ...grade,
+            target: "clip",
+          },
         };
       })
     );
@@ -769,10 +772,6 @@ function StudioEditorPage() {
       if (video) {
         if (activeVideoClip) {
           const clipSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
-          if (video.playbackRate !== clipSpeed) {
-            video.playbackRate = clipSpeed;
-            video.defaultPlaybackRate = clipSpeed;
-          }
           const hasLinkedAudio = Boolean(
             activeAudioClip &&
             activeAudioClip.url &&
@@ -788,9 +787,28 @@ function StudioEditorPage() {
           if (lastVideoClipIdRef.current !== activeVideoClip.id) {
             lastVideoClipIdRef.current = activeVideoClip.id;
             video.currentTime = desired;
+            video.playbackRate = clipSpeed;
+            video.defaultPlaybackRate = clipSpeed;
             if (video.paused && isPlaying) video.play().catch(() => {});
-          } else if (Math.abs(video.currentTime - desired) > 0.12) {
-            video.currentTime = desired;
+          } else if (video.paused) {
+            // Scrubbing while paused: track playhead accurately
+            if (Math.abs(video.currentTime - desired) > 0.03) {
+              video.currentTime = desired;
+            }
+          } else if (!video.seeking) {
+            const vDrift = video.currentTime - desired;
+            if (Math.abs(vDrift) > 0.45) {
+              // Large drift (jump/cut): perform a clean seek
+              video.currentTime = desired;
+              video.playbackRate = clipSpeed;
+              video.defaultPlaybackRate = clipSpeed;
+            } else if (Math.abs(vDrift) > 0.04) {
+              // Micro drift: gently adjust playback rate without flushing decode buffers or freezing
+              video.playbackRate = vDrift > 0 ? clipSpeed * 0.96 : clipSpeed * 1.04;
+            } else if (Math.abs(video.playbackRate - clipSpeed) > 0.005) {
+              video.playbackRate = clipSpeed;
+              video.defaultPlaybackRate = clipSpeed;
+            }
           }
         } else {
           if (!video.paused) video.pause();
@@ -2088,8 +2106,113 @@ function StudioEditorPage() {
     (window as any).__AI_SET_CLIP_COLOR_GRADE__ = (grade: any, clipId?: string) => {
       const targetId = clipId || selectedClipId;
       if (!targetId) return { error: "No clip selected" };
-      handleUpdateColorGrade(grade);
+      handleUpdateColorGrade(grade, true, targetId);
       return { success: true, clipId: targetId, grade };
+    };
+
+    (window as any).__AI_APPLY_LUT__ = (lutName: string, intensity?: number, cubeData?: string, clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      const targetClip = clips.find((c) => c.id === targetId);
+      const current = targetClip?.colorGrade || selectedClip?.colorGrade || {};
+      const updated = {
+        ...current,
+        lutName,
+        lutIntensity: intensity ?? current.lutIntensity ?? 100,
+        lutCubeData: cubeData || current.lutCubeData,
+        enabled: true,
+      };
+      handleUpdateColorGrade(updated, true, targetId);
+      return { success: true, clipId: targetId, lutName, intensity: updated.lutIntensity };
+    };
+
+    (window as any).__AI_SET_LUT_INTENSITY__ = (intensity: number, clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      const targetClip = clips.find((c) => c.id === targetId);
+      const current = targetClip?.colorGrade || selectedClip?.colorGrade || {};
+      const updated = {
+        ...current,
+        lutIntensity: intensity,
+        enabled: true,
+      };
+      handleUpdateColorGrade(updated, true, targetId);
+      return { success: true, clipId: targetId, lutIntensity: intensity };
+    };
+
+    (window as any).__AI_RESET_COLOR_GRADE__ = (clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      const cleanGrade = {
+        presetName: "Natural Rec.709",
+        exposure: 0,
+        brightness: 0,
+        contrast: 0,
+        highlights: 0,
+        shadows: 0,
+        temperature: 0,
+        tint: 0,
+        saturation: 0,
+        vibrance: 0,
+        gamma: 1.0,
+        lift: { x: 0, y: 0, luma: 0 },
+        gammaWheel: { x: 0, y: 0, luma: 0 },
+        gain: { x: 0, y: 0, luma: 0 },
+        offset: { x: 0, y: 0, luma: 0 },
+        curves: {
+          rgb: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          shadows: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          midtones: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          highlights: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          saturation: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+          brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+        },
+        lutName: "None",
+        lutIntensity: 100,
+        lutCubeData: undefined,
+        lutGrade: undefined,
+        enabled: true,
+      };
+      handleUpdateColorGrade(cleanGrade, true, targetId);
+      return { success: true, clipId: targetId, reset: true };
+    };
+
+    (window as any).__AI_SET_COLOR_WHEELS__ = (wheels: { lift?: any; gamma?: any; gain?: any; offset?: any }, clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      const targetClip = clips.find((c) => c.id === targetId);
+      const current = targetClip?.colorGrade || selectedClip?.colorGrade || {};
+      const updated = {
+        ...current,
+        lift: wheels.lift !== undefined ? wheels.lift : current.lift,
+        gammaWheel: wheels.gamma !== undefined ? wheels.gamma : current.gammaWheel,
+        gain: wheels.gain !== undefined ? wheels.gain : current.gain,
+        offset: wheels.offset !== undefined ? wheels.offset : current.offset,
+        enabled: true,
+      };
+      handleUpdateColorGrade(updated, true, targetId);
+      return { success: true, clipId: targetId, wheels };
+    };
+
+    (window as any).__AI_SET_COLOR_CURVES__ = (curves: any, clipId?: string) => {
+      const targetId = clipId || selectedClipId;
+      if (!targetId) return { error: "No clip selected" };
+      const targetClip = clips.find((c) => c.id === targetId);
+      const current = targetClip?.colorGrade || selectedClip?.colorGrade || {};
+      const updated = {
+        ...current,
+        curves: {
+          ...(current.curves || {}),
+          ...curves,
+        },
+        enabled: true,
+      };
+      handleUpdateColorGrade(updated, true, targetId);
+      return { success: true, clipId: targetId, curves: updated.curves };
     };
 
     (window as any).__AI_SET_CLIP_TRANSFORM__ = (transformUpdates: any, clipId?: string) => {
@@ -2433,10 +2556,10 @@ function StudioEditorPage() {
     handleAddClipFromAi,
   ]);
 
-  // Sync state mutations to MCP clients
+  // Sync state mutations to MCP clients (throttled to structural/selection changes, never 60fps playhead ticks)
   useEffect(() => {
     mcpBridge.notifyStateChange();
-  }, [clips, currentTime, aspectRatio, isPlaying, selectedClipId]);
+  }, [clips, aspectRatio, isPlaying, selectedClipId]);
 
   const handleSendPrompt = async (text: string) => {
     if (!text.trim() || isAiThinking) return;
@@ -2634,7 +2757,7 @@ function StudioEditorPage() {
             onDropFiles={handleUploadFiles}
             onRelinkMedia={(f) => handleRelinkMedia(null, f)}
             onRelinkFolder={handleRelinkFolder}
-            colorGrade={selectedClip?.colorGrade || activeVisualClip?.colorGrade || globalPreviewGrade}
+            colorGrade={selectedClip?.colorGrade || activeVisualClip?.colorGrade || (clips.length === 0 ? globalPreviewGrade : undefined)}
             skimmerTime={skimmerTime}
             onSelectClip={setSelectedClipId}
           />

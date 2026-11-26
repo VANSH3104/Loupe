@@ -227,7 +227,7 @@ export function CopilotPanel({
               <div className="w-9 h-9 rounded-xl bg-[#12141e] border border-[#202538] flex items-center justify-center text-slate-400">
                 <Bot className="w-4 h-4" />
               </div>
-              <div className="text-xs font-medium text-slate-300">Timeline Copilot Ready</div>
+              <div className="text-xs font-medium text-slate-300">Timeline Copilot</div>
               <div className="text-[11px] text-slate-500 max-w-[220px] leading-relaxed">
                 Type instructions to cut silences, reframe video, apply color grade, add grid layouts, or edit clips.
               </div>

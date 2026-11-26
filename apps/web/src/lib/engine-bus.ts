@@ -87,12 +87,111 @@ export function executeEngineCommand(
 
   switch (cmd.type) {
     case "APPLY_COLOR_GRADE":
-    case "SET_COLOR_GRADE": {
+    case "SET_COLOR_GRADE":
+    case "APPLY_LUT":
+    case "SET_LUT_INTENSITY":
+    case "RESET_COLOR_GRADE":
+    case "SET_COLOR_WHEELS":
+    case "SET_COLOR_CURVES": {
       const targetId = resolveVisualTargetId(cmd.clipId || selectedClipId, clips, currentTime);
       if (!targetId) {
         return { success: false, message: "No visual clip targeted for color grade", updatedClips: clips, executedCommands: [] };
       }
-      const gradePatch = cmd.colorGrade || cmd.payload || {};
+
+      if (cmd.type === "RESET_COLOR_GRADE") {
+        const updatedClips = clips.map((c) => {
+          if (c.id === targetId) {
+            return {
+              ...c,
+              colorGrade: {
+                presetName: "Natural Rec.709",
+                exposure: 0,
+                brightness: 0,
+                contrast: 0,
+                highlights: 0,
+                shadows: 0,
+                temperature: 0,
+                tint: 0,
+                saturation: 0,
+                vibrance: 0,
+                gamma: 1.0,
+                lift: { x: 0, y: 0, luma: 0 },
+                gammaWheel: { x: 0, y: 0, luma: 0 },
+                gain: { x: 0, y: 0, luma: 0 },
+                curves: {
+                  rgb: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+                  r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+                  g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+                  b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+                  saturation: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+                  hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+                  brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+                },
+                lutName: "None",
+                lutIntensity: 100,
+                lutCubeData: undefined,
+                lutGrade: undefined,
+                enabled: true,
+              },
+            };
+          }
+          return c;
+        });
+        executedCommands.push(`reset_color_grade(clip="${targetId}")`);
+        return { success: true, message: `Reset color grade for ${targetId}`, updatedClips, executedCommands };
+      }
+
+      if (cmd.type === "SET_LUT_INTENSITY") {
+        const intensity = typeof (cmd as any).intensity === "number"
+          ? (cmd as any).intensity
+          : typeof (cmd as any).lutIntensity === "number"
+          ? (cmd as any).lutIntensity
+          : typeof (cmd as any).payload?.intensity === "number"
+          ? (cmd as any).payload.intensity
+          : typeof (cmd as any).payload?.lutIntensity === "number"
+          ? (cmd as any).payload.lutIntensity
+          : 100;
+        const updatedClips = clips.map((c) => {
+          if (c.id === targetId) {
+            return {
+              ...c,
+              colorGrade: {
+                ...(c.colorGrade || {}),
+                lutIntensity: intensity,
+                enabled: true,
+              },
+            };
+          }
+          return c;
+        });
+        executedCommands.push(`set_lut_intensity(clip="${targetId}", intensity=${intensity})`);
+        return { success: true, message: `Set LUT intensity to ${intensity}% on ${targetId}`, updatedClips, executedCommands };
+      }
+
+      if (cmd.type === "APPLY_LUT") {
+        const lutName = (cmd as any).lutName || (cmd as any).payload?.lutName || (cmd as any).presetName || "Custom LUT";
+        const lutCubeData = (cmd as any).lutCubeData || (cmd as any).payload?.lutCubeData;
+        const lutIntensity = (cmd as any).lutIntensity ?? (cmd as any).intensity ?? (cmd as any).payload?.lutIntensity ?? (cmd as any).payload?.intensity ?? 100;
+        const updatedClips = clips.map((c) => {
+          if (c.id === targetId) {
+            return {
+              ...c,
+              colorGrade: {
+                ...(c.colorGrade || {}),
+                lutName,
+                lutCubeData,
+                lutIntensity,
+                enabled: true,
+              },
+            };
+          }
+          return c;
+        });
+        executedCommands.push(`apply_lut(clip="${targetId}", lut="${lutName}")`);
+        return { success: true, message: `Applied LUT ${lutName} to ${targetId}`, updatedClips, executedCommands };
+      }
+
+      const gradePatch = cmd.colorGrade || (cmd as any).payload || {};
       const updatedClips = clips.map((c) => {
         if (c.id === targetId) {
           const currentCg = c.colorGrade || {};

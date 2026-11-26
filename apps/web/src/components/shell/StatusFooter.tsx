@@ -45,7 +45,7 @@ export function StatusFooter({
             {activeOperationsCount} tasks active
           </span>
         ) : (
-          <span className="text-slate-500">Ready</span>
+          <span className="text-slate-500">Idle</span>
         )}
 
         <span className="text-[#1f2230]">•</span>

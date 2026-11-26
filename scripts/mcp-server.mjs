@@ -251,6 +251,11 @@ const MCP_TOOLS = [
           description: "Gain wheel (Highlights): x (-1 to 1), y (-1 to 1), luma (-1 to 1)",
           properties: { x: { type: "number" }, y: { type: "number" }, luma: { type: "number" } },
         },
+        offset: {
+          type: "object",
+          description: "Offset wheel (Master Global): x (-1 to 1), y (-1 to 1), luma (-1 to 1)",
+          properties: { x: { type: "number" }, y: { type: "number" }, luma: { type: "number" } },
+        },
         curves: {
           type: "object",
           description: "Spline curve points [{x, y}] where x and y are between 0 and 1",
@@ -259,6 +264,9 @@ const MCP_TOOLS = [
             r: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } } },
             g: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } } },
             b: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } } },
+            shadows: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } } },
+            midtones: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } } },
+            highlights: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } } },
           },
         },
       },
