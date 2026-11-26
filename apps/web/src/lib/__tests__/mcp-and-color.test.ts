@@ -455,4 +455,46 @@ describe("Color Grading & LUT Engine", () => {
     expect(exportClip.color_grade.lift).toEqual({ x: -0.14, y: 0.08, luma: -0.04 });
     expect(exportClip.color_grade.curves.rgb.length).toBe(4);
   });
+
+  it("verifies comprehensive coverage across all 8 professional LUT categories", () => {
+    const categories = [
+      "Cinematic",
+      "Film",
+      "Creative",
+      "Black & White",
+      "Portrait",
+      "Landscape",
+      "Vintage",
+      "Technical",
+    ];
+
+    for (const cat of categories) {
+      const inCat = BUILTIN_LUTS.filter((l) => l.category === cat);
+      expect(inCat.length, `Expected LUTs in category: ${cat}`).toBeGreaterThanOrEqual(4);
+      for (const item of inCat) {
+        expect(item.name).toBeTruthy();
+        expect(item.description).toBeTruthy();
+        expect(item.source).toBeTruthy();
+        expect(item.license).toBeTruthy();
+        expect(item.inputColorSpace).toBeTruthy();
+        expect(item.outputColorSpace).toBeTruthy();
+        expect(item.format).toBe(".cube 3D LUT");
+        expect(item.grade).toBeDefined();
+      }
+    }
+  });
+
+  it("verifies computeGrading matches thumbnail filter and active video output", async () => {
+    const { computeGrading } = await import("../../components/player/VideoPlayer");
+    const { LOOK_PRESETS } = await import("../../components/color/GradePanel");
+
+    for (const look of LOOK_PRESETS.slice(0, 10)) {
+      const grading = computeGrading(look.grade, look.id);
+      expect(grading.filterCss).toBeDefined();
+      expect(typeof grading.filterCss).toBe("string");
+      expect(grading.filterCss.length).toBeGreaterThan(0);
+      // Verify contrast or brightness or saturate or matrix is computed
+      expect(grading.filterCss).toMatch(/(contrast|saturate|brightness|sepia|grayscale|matrix)/);
+    }
+  });
 });

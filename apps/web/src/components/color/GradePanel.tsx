@@ -12,6 +12,11 @@ import {
   FolderDown,
   Eye,
   EyeOff,
+  Star,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  X,
 } from "lucide-react";
 import { ColorWheels } from "./ColorWheels";
 import { ColorCurves } from "./ColorCurves";
@@ -23,8 +28,10 @@ import {
   BUILTIN_LUTS,
   getStoredProjectLuts,
   saveProjectLut,
+  STANDARD_REFERENCE_IMAGE,
   type LutItem,
 } from "@/lib/lut-generator";
+import { computeGrading } from "@/components/player/VideoPlayer";
 import type { ClipColorGrade, ColorWheelValue, TimelineClip } from "@/types/editor";
 
 export interface GradePanelProps {
@@ -42,458 +49,49 @@ export interface GradePanelProps {
 export interface LookPreset {
   id: string;
   name: string;
-  category: "Cinematic" | "Film" | "Creative" | "Vintage" | "Commercial";
+  category: "Cinematic" | "Film" | "Creative" | "Black & White" | "Portrait" | "Landscape" | "Vintage" | "Technical" | "Favorites" | "Commercial" | string;
+  description?: string;
+  source?: string;
+  author?: string;
+  license?: string;
+  inputColorSpace?: string;
+  outputColorSpace?: string;
+  format?: string;
+  tags?: string[];
   grade: Partial<ClipColorGrade>;
   previewFilterCss: string;
   fallbackThumbnail: string;
 }
 
-export const LOOK_PRESETS: LookPreset[] = [
-  {
-    id: "kodak_2383",
-    name: "Kodak 2383",
-    category: "Film",
+export const LOOK_PRESETS: LookPreset[] = BUILTIN_LUTS.map((l) => {
+  const isTealOrange = l.name === "Teal & Orange";
+  return {
+    id: l.id,
+    name: l.name,
+    category: l.category as any,
+    description: l.description,
+    source: l.source,
+    author: l.author,
+    license: l.license,
+    inputColorSpace: l.inputColorSpace,
+    outputColorSpace: l.outputColorSpace,
+    format: l.format,
+    tags: l.tags,
     grade: {
-      presetName: "Kodak 2383",
-      exposure: 0.05,
-      contrast: 28,
-      highlights: -14,
-      shadows: 12,
-      whites: -6,
-      blacks: 4,
-      temperature: 10,
-      tint: -4,
-      saturation: 18,
-      vibrance: 16,
-      lift: { x: -0.06, y: 0.05, luma: -0.04 },
-      gamma: { x: 0.03, y: -0.02, luma: 0.02 },
-      gain: { x: 0.12, y: -0.04, luma: 0.12 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.25, y: 0.18 }, { x: 0.75, y: 0.82 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 0.25, y: 0.20 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.52 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.8, y: 0.84 }, { x: 1, y: 0.98 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.56 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 0.5, y: 0.54 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.5, y: 0.46 }, { x: 1, y: 1 }],
-      },
-      lutName: "Kodak_2383.cube",
+      presetName: l.name,
+      lutName: l.grade?.lutName || `${l.name.replace(/\s+/g, "_")}.cube`,
+      lutCategory: l.category,
+      lutCubeData: l.cubeData,
+      lutIntensity: l.grade?.lutIntensity ?? 100,
+      lutGrade: l.grade as any,
+      ...l.grade,
+      ...(isTealOrange ? { contrast: 35, saturation: 32 } : {}),
     },
-    previewFilterCss: "contrast(128%) saturate(118%) sepia(12%) hue-rotate(-4deg)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "fuji_3513",
-    name: "Fuji 3513",
-    category: "Film",
-    grade: {
-      presetName: "Fuji 3513",
-      exposure: 0.02,
-      contrast: 22,
-      highlights: -18,
-      shadows: 16,
-      whites: -8,
-      blacks: 6,
-      temperature: -4,
-      tint: -2,
-      saturation: 14,
-      vibrance: 18,
-      lift: { x: -0.04, y: 0.02, luma: -0.02 },
-      gamma: { x: -0.02, y: 0.03, luma: 0.01 },
-      gain: { x: 0.08, y: -0.06, luma: 0.08 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.22, y: 0.16 }, { x: 0.78, y: 0.84 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 0.3, y: 0.24 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.5 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.75, y: 0.78 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.54 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 0.5, y: 0.53 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.5, y: 0.52 }, { x: 1, y: 1 }],
-      },
-      lutName: "Fuji_3513.cube",
-    },
-    previewFilterCss: "contrast(122%) saturate(114%) hue-rotate(4deg)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1518495973542-4542c06a5843?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "teal_orange",
-    name: "Teal & Orange",
-    category: "Cinematic",
-    grade: {
-      presetName: "Teal & Orange",
-      exposure: -0.05,
-      contrast: 35,
-      highlights: -18,
-      shadows: 14,
-      whites: 5,
-      blacks: -8,
-      temperature: 16,
-      tint: -4,
-      saturation: 32,
-      vibrance: 24,
-      lift: { x: -0.14, y: 0.08, luma: -0.05 },
-      gamma: { x: 0.04, y: -0.02, luma: 0.03 },
-      gain: { x: 0.18, y: -0.08, luma: 0.18 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.28, y: 0.22 }, { x: 0.72, y: 0.80 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 0.35, y: 0.28 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.52 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.7, y: 0.74 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.65 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 0.6, y: 0.65 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.3, y: 0.35 }, { x: 1, y: 0.95 }],
-      },
-      lutName: "Teal_Orange.cube",
-    },
-    previewFilterCss: "contrast(135%) saturate(132%) hue-rotate(-5deg)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "arri_commercial",
-    name: "ARRI Alexa",
-    category: "Commercial",
-    grade: {
-      presetName: "ARRI Alexa",
-      exposure: 0.0,
-      contrast: 18,
-      highlights: -12,
-      shadows: 8,
-      whites: -4,
-      blacks: 2,
-      temperature: 2,
-      tint: 1,
-      saturation: 12,
-      vibrance: 14,
-      lift: { x: 0, y: 0, luma: 0 },
-      gamma: { x: 0.02, y: 0, luma: 0.02 },
-      gain: { x: 0.06, y: -0.02, luma: 0.06 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.2, y: 0.18 }, { x: 0.8, y: 0.84 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.54 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.53 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-      },
-      lutName: "ARRI_Alexa_Clean.cube",
-    },
-    previewFilterCss: "contrast(118%) saturate(112%) brightness(102%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "bleach_bypass",
-    name: "Bleach Bypass",
-    category: "Cinematic",
-    grade: {
-      presetName: "Bleach Bypass",
-      exposure: -0.15,
-      contrast: 52,
-      highlights: 10,
-      shadows: -22,
-      whites: 15,
-      blacks: -15,
-      temperature: -6,
-      tint: 2,
-      saturation: -55,
-      vibrance: -40,
-      lift: { x: 0, y: 0, luma: -0.12 },
-      gamma: { x: 0, y: 0, luma: -0.04 },
-      gain: { x: 0.04, y: -0.02, luma: 0.16 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.32, y: 0.18 }, { x: 0.68, y: 0.84 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 0.3, y: 0.18 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.48 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.7, y: 0.78 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.22 }, { x: 1, y: 0.5 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-      },
-      lutName: "Bleach_Bypass.cube",
-    },
-    previewFilterCss: "contrast(152%) saturate(50%) brightness(95%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "kodachrome",
-    name: "Kodachrome",
-    category: "Vintage",
-    grade: {
-      presetName: "Kodachrome",
-      exposure: 0.06,
-      contrast: 24,
-      highlights: -8,
-      shadows: 14,
-      whites: 6,
-      blacks: -4,
-      temperature: 20,
-      tint: 6,
-      saturation: 28,
-      vibrance: 22,
-      lift: { x: 0.06, y: -0.02, luma: 0.02 },
-      gamma: { x: 0.06, y: -0.03, luma: 0.04 },
-      gain: { x: 0.16, y: -0.05, luma: 0.12 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.25, y: 0.19 }, { x: 0.75, y: 0.83 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.55 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.75, y: 0.79 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.62 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 0.5, y: 0.56 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.25, y: 0.28 }, { x: 1, y: 0.95 }],
-      },
-      lutName: "Kodachrome_64.cube",
-    },
-    previewFilterCss: "contrast(124%) saturate(128%) sepia(22%) brightness(106%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1488161628813-04466f872be2?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "golden_hour",
-    name: "Golden Hour",
-    category: "Creative",
-    grade: {
-      presetName: "Golden Hour",
-      exposure: 0.08,
-      contrast: 22,
-      highlights: -10,
-      shadows: 18,
-      whites: 8,
-      blacks: 2,
-      temperature: 28,
-      tint: 4,
-      saturation: 32,
-      vibrance: 25,
-      lift: { x: 0.04, y: -0.02, luma: 0.02 },
-      gamma: { x: 0.08, y: -0.04, luma: 0.05 },
-      gain: { x: 0.18, y: -0.06, luma: 0.14 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.22, y: 0.20 }, { x: 0.78, y: 0.86 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.60 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.8, y: 0.86 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.64 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 0.5, y: 0.56 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 0.5, y: 0.58 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.5, y: 0.44 }, { x: 1, y: 1 }],
-      },
-      lutName: "Golden_Hour.cube",
-    },
-    previewFilterCss: "contrast(122%) saturate(132%) sepia(26%) brightness(108%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "nordic_cold",
-    name: "Nordic Cold",
-    category: "Cinematic",
-    grade: {
-      presetName: "Nordic Cold",
-      exposure: -0.1,
-      contrast: 26,
-      highlights: -15,
-      shadows: 10,
-      whites: -6,
-      blacks: -4,
-      temperature: -24,
-      tint: -4,
-      saturation: -18,
-      vibrance: 5,
-      lift: { x: -0.08, y: 0.08, luma: -0.03 },
-      gamma: { x: -0.04, y: 0.04, luma: -0.01 },
-      gain: { x: -0.06, y: 0.06, luma: 0.06 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.28, y: 0.24 }, { x: 0.75, y: 0.80 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 0.3, y: 0.26 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.48 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.42 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 0.5, y: 0.44 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.5, y: 0.58 }, { x: 1, y: 1 }],
-      },
-      lutName: "Nordic_Cold.cube",
-    },
-    previewFilterCss: "contrast(126%) saturate(85%) hue-rotate(190deg) brightness(96%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "cyberpunk",
-    name: "Cyberpunk",
-    category: "Creative",
-    grade: {
-      presetName: "Cyberpunk",
-      exposure: -0.12,
-      contrast: 40,
-      highlights: 8,
-      shadows: -16,
-      whites: 12,
-      blacks: -10,
-      temperature: -18,
-      tint: 18,
-      saturation: 52,
-      vibrance: 38,
-      lift: { x: -0.14, y: 0.12, luma: -0.08 },
-      gamma: { x: 0.06, y: 0.08, luma: 0.04 },
-      gain: { x: -0.08, y: 0.16, luma: 0.14 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.30, y: 0.18 }, { x: 0.70, y: 0.84 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 0.3, y: 0.20 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.54 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.75, y: 0.82 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.72 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 0.5, y: 0.62 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 0.5, y: 0.58 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.5, y: 0.62 }, { x: 1, y: 1 }],
-      },
-      lutName: "Cyberpunk_Neon.cube",
-    },
-    previewFilterCss: "contrast(140%) saturate(152%) hue-rotate(295deg) brightness(98%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "technicolor",
-    name: "Technicolor",
-    category: "Vintage",
-    grade: {
-      presetName: "Technicolor",
-      exposure: 0.0,
-      contrast: 32,
-      highlights: 5,
-      shadows: -8,
-      whites: 8,
-      blacks: -5,
-      temperature: -2,
-      tint: 6,
-      saturation: 45,
-      vibrance: 30,
-      lift: { x: -0.06, y: 0.04, luma: -0.04 },
-      gamma: { x: 0.04, y: -0.02, luma: 0.03 },
-      gain: { x: 0.14, y: -0.06, luma: 0.16 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.24, y: 0.18 }, { x: 0.76, y: 0.84 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.54 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.68 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 0.5, y: 0.56 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 0.5, y: 0.54 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 0.5, y: 0.46 }, { x: 1, y: 1 }],
-      },
-      lutName: "Technicolor_3Strip.cube",
-    },
-    previewFilterCss: "contrast(132%) saturate(145%) brightness(102%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "faded_film",
-    name: "Faded Film",
-    category: "Film",
-    grade: {
-      presetName: "Faded Film",
-      exposure: 0.05,
-      contrast: -8,
-      highlights: -20,
-      shadows: 25,
-      whites: -15,
-      blacks: 18,
-      temperature: 8,
-      tint: 4,
-      saturation: -12,
-      vibrance: 5,
-      lift: { x: 0.04, y: 0.02, luma: 0.06 },
-      gamma: { x: 0.02, y: 0.02, luma: 0.02 },
-      gain: { x: 0.06, y: -0.02, luma: 0.04 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0.08 }, { x: 0.3, y: 0.30 }, { x: 0.8, y: 0.82 }, { x: 1, y: 0.94 }],
-        shadows: [{ x: 0, y: 0.1 }, { x: 0.4, y: 0.45 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.52 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.75, y: 0.74 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 0.5, y: 0.45 }, { x: 1, y: 1 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-      },
-      lutName: "Faded_Film.cube",
-    },
-    previewFilterCss: "contrast(90%) brightness(105%) saturate(88%) sepia(18%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1518495973542-4542c06a5843?auto=format&fit=crop&w=260&q=80",
-  },
-  {
-    id: "newsreel",
-    name: "Newsreel B&W",
-    category: "Film",
-    grade: {
-      presetName: "Newsreel B&W",
-      exposure: 0.1,
-      contrast: 42,
-      highlights: 12,
-      shadows: -14,
-      whites: 15,
-      blacks: -12,
-      temperature: 0,
-      tint: 0,
-      saturation: -100,
-      vibrance: -100,
-      lift: { x: 0, y: 0, luma: -0.06 },
-      gamma: { x: 0, y: 0, luma: 0 },
-      gain: { x: 0, y: 0, luma: 0.12 },
-      offset: { x: 0, y: 0, luma: 0 },
-      curves: {
-        rgb: [{ x: 0, y: 0 }, { x: 0.32, y: 0.18 }, { x: 0.68, y: 0.86 }, { x: 1, y: 1 }],
-        shadows: [{ x: 0, y: 0 }, { x: 0.3, y: 0.2 }, { x: 1, y: 1 }],
-        midtones: [{ x: 0, y: 0 }, { x: 0.5, y: 0.5 }, { x: 1, y: 1 }],
-        highlights: [{ x: 0, y: 0 }, { x: 0.7, y: 0.78 }, { x: 1, y: 1 }],
-        saturation: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
-        hue: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        brightness: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-        b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
-      },
-      lutName: "Newsreel_BW.cube",
-    },
-    previewFilterCss: "grayscale(100%) contrast(142%) brightness(106%)",
-    fallbackThumbnail: "https://images.unsplash.com/photo-1488161628813-04466f872be2?auto=format&fit=crop&w=260&q=80",
-  },
-];
+    previewFilterCss: l.previewFilterCss || "contrast(120%) saturate(110%)",
+    fallbackThumbnail: l.fallbackThumbnail || STANDARD_REFERENCE_IMAGE,
+  };
+});
+
 
 export function GradePanel({
   grade,
@@ -586,31 +184,61 @@ export function GradePanel({
     e.target.value = "";
   };
 
-  // Convert built-in LUT library items into LookPreset format so all LUTs are directly available in the carousel
-  const builtinLutLooks = useMemo<LookPreset[]>(() => {
-    return BUILTIN_LUTS.map((l) => ({
-      id: l.id,
-      name: l.name,
-      category: (l.category === "film" ? "Film" : l.category === "creative" ? "Cinematic" : "Commercial") as any,
-      grade: {
-        presetName: l.name,
-        lutName: l.grade?.lutName || l.name,
-        lutCategory: l.category,
-        lutCubeData: l.cubeData,
-        lutIntensity: l.grade?.lutIntensity ?? 100,
-        lutGrade: l.grade as any,
-        ...l.grade,
-      },
-      previewFilterCss: l.previewFilterCss || "contrast(118%) saturate(112%)",
-      fallbackThumbnail: l.fallbackThumbnail || "https://images.unsplash.com/photo-1518495973542-4542c06a5843?auto=format&fit=crop&w=260&q=80",
-    }));
-  }, []);
+  // Categories and Filters for Looks & LUTs
+  const CATEGORIES = [
+    "All",
+    "Cinematic",
+    "Film",
+    "Creative",
+    "Black & White",
+    "Portrait",
+    "Landscape",
+    "Vintage",
+    "Technical",
+    "Favorites",
+  ] as const;
 
-  // All looks & LUTs: custom imported LUTs first, followed by Hollywood looks, then built-in LUTs
+  const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showSearch, setShowSearch] = useState<boolean>(false);
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const saved = localStorage.getItem("filmcraft_favorite_luts");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const toggleFavorite = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setFavorites((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      try {
+        localStorage.setItem("filmcraft_favorite_luts", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleScrollCarousel = (direction: "left" | "right") => {
+    if (!carouselRef.current) return;
+    const amount = direction === "left" ? -300 : 300;
+    carouselRef.current.scrollBy({ left: amount, behavior: "smooth" });
+  };
+
+  // Determine media preview URL: use clip thumbnail or actual clip URL
+  const previewMediaUrl = selectedClip?.thumbnail || selectedClip?.url;
+
+  // All looks & LUTs: custom imported LUTs first, followed by built-in look library
   const allLooks = useMemo(() => {
     const seen = new Set<string>();
     const combined: LookPreset[] = [];
-    for (const item of [...customLooks, ...LOOK_PRESETS, ...builtinLutLooks]) {
+    for (const item of [...customLooks, ...LOOK_PRESETS]) {
       const key = item.name.toLowerCase();
       if (!seen.has(key)) {
         seen.add(key);
@@ -618,7 +246,35 @@ export function GradePanel({
       }
     }
     return combined;
-  }, [customLooks, builtinLutLooks]);
+  }, [customLooks]);
+
+  const filteredLooks = useMemo(() => {
+    let list = allLooks;
+    if (selectedCategory === "Favorites") {
+      list = list.filter((l) => favorites.includes(l.id));
+    } else if (selectedCategory !== "All") {
+      list = list.filter((l) => {
+        const cat = (l.category || "").toLowerCase();
+        const target = selectedCategory.toLowerCase();
+        if (target === "film") return cat.includes("film");
+        if (target === "black & white") return cat.includes("black") || cat.includes("white") || cat.includes("monochrome") || cat === "b&w";
+        return cat === target;
+      });
+    }
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter(
+        (l) =>
+          l.name.toLowerCase().includes(q) ||
+          (l.description && l.description.toLowerCase().includes(q)) ||
+          (l.category && l.category.toLowerCase().includes(q)) ||
+          (l.tags && l.tags.some((t) => t.toLowerCase().includes(q)))
+      );
+    }
+
+    return list;
+  }, [allLooks, selectedCategory, favorites, searchQuery]);
 
   // Safe wheel defaults
   const lift: ColorWheelValue = (typeof grade.lift === "object" && grade.lift !== null)
@@ -914,9 +570,6 @@ export function GradePanel({
     e.target.value = "";
   };
 
-  // Determine media preview URL: use clip thumbnail or actual clip URL
-  const previewMediaUrl = selectedClip?.thumbnail || selectedClip?.url;
-
   const toggleSplitCompare = () => {
     setIsSplitCompare((prev) => {
       const next = !prev;
@@ -1119,73 +772,226 @@ export function GradePanel({
 
         {/* 2. LOOKS & LUTS FILMSTRIP CAROUSEL */}
         <div className="flex flex-col gap-2 shrink-0">
+          {/* Header Row: Title, Search toggle, Category counter, Carousel navigation */}
           <div className="flex items-center justify-between px-0.5">
-            <span className="text-xs font-semibold text-zinc-300 tracking-tight">Looks & LUTs</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-zinc-200 tracking-tight">Looks & LUTs</span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#1b1c24] text-zinc-400 border border-[#262835]">
+                {filteredLooks.length}
+              </span>
+              {grade.presetName && grade.presetName !== "Natural Rec.709" && (
+                <span className="text-[10px] text-zinc-300 bg-white/10 px-1.5 py-0.2 rounded border border-white/15 truncate max-w-[120px]">
+                  {grade.presetName}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowSearch((prev) => !prev)}
+                className={`p-1 rounded hover:bg-[#1f2029] text-zinc-400 hover:text-zinc-200 transition ${
+                  showSearch || searchQuery ? "text-white bg-[#1f2029]" : ""
+                }`}
+                title="Search Looks & LUTs"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleScrollCarousel("left")}
+                className="p-1 rounded hover:bg-[#1f2029] text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
+                title="Scroll left"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleScrollCarousel("right")}
+                className="p-1 rounded hover:bg-[#1f2029] text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
+                title="Scroll right"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
+          {/* Optional Search Input */}
+          {showSearch && (
+            <div className="relative px-0.5 animate-in fade-in duration-150">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search looks, film stocks, cameras..."
+                className="w-full bg-[#14151b] border border-[#272834] rounded-md pl-7 pr-7 py-1 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition"
+                autoFocus
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Categories Pill Bar directly on top of the carousel as requested */}
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5 px-0.5">
+            {CATEGORIES.map((cat) => {
+              const isActive = selectedCategory === cat;
+              const isFavCat = cat === "Favorites";
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-full whitespace-nowrap transition cursor-pointer shrink-0 ${
+                    isActive
+                      ? "bg-zinc-100 text-zinc-950 font-semibold shadow-xs"
+                      : "bg-[#16171e] hover:bg-[#1e2029] text-zinc-400 hover:text-zinc-200 border border-[#262835]"
+                  }`}
+                >
+                  {isFavCat && (
+                    <Star
+                      className={`w-2.5 h-2.5 ${isActive ? "fill-zinc-950 text-zinc-950" : "fill-amber-400/80 text-amber-400"}`}
+                    />
+                  )}
+                  <span>{cat}</span>
+                  {isFavCat && favorites.length > 0 && (
+                    <span
+                      className={`text-[9px] px-1 rounded-full ${
+                        isActive ? "bg-zinc-300 text-zinc-950" : "bg-[#252733] text-zinc-400"
+                      }`}
+                    >
+                      {favorites.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Filmstrip Carousel with High Fidelity Framing */}
           <div
             ref={carouselRef}
-            className="flex items-center gap-2.5 overflow-x-auto scrollbar-none py-1 scroll-smooth"
+            className="flex items-center gap-2.5 overflow-x-auto scrollbar-none py-1.5 scroll-smooth"
           >
-            {/* All Looks & Builtin LUTs directly clickable */}
-            {allLooks.map((look) => {
+            {filteredLooks.map((look) => {
               const isSelected =
                 grade.presetName === look.name ||
                 grade.lutName === look.name ||
                 (look.grade?.lutName && grade.lutName === look.grade.lutName);
-              return (
-                <button
-                  key={look.id}
-                  type="button"
-                  onClick={() => handleApplyLook(look)}
-                  className={`flex flex-col items-center shrink-0 cursor-pointer group transition ${
-                    isSelected ? "scale-102" : "opacity-80 hover:opacity-100"
-                  }`}
-                >
-                  {/* 16:9 Thumbnail showing user clip with look applied */}
-                  <div
-                    className={`w-22 h-13 rounded-lg overflow-hidden border relative bg-[#090a0f] transition ${
-                      isSelected
-                        ? "border-zinc-300 ring-2 ring-zinc-500/50 shadow-md"
-                        : "border-[#24252d] group-hover:border-zinc-500"
-                    }`}
-                  >
-                    <img
-                      src={previewMediaUrl || look.fallbackThumbnail}
-                      alt={look.name}
-                      style={{ filter: look.previewFilterCss }}
-                      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    />
-                    {isSelected && (
-                      <div className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-white text-zinc-900 flex items-center justify-center shadow-xs">
-                        <Check className="w-2.5 h-2.5 stroke-[3]" />
-                      </div>
-                    )}
-                  </div>
+              const isFav = favorites.includes(look.id);
+              const gradingResult = computeGrading(look.grade, look.id);
+              const thumbnailFilter = gradingResult.filterCss || look.previewFilterCss;
 
-                  <span
-                    className={`text-[10px] mt-1.5 truncate max-w-[88px] text-center transition ${
-                      isSelected ? "text-white font-semibold" : "text-zinc-400 group-hover:text-zinc-200"
-                    }`}
-                  >
-                    {look.name}
-                  </span>
-                </button>
+              return (
+                <Tooltip key={look.id}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyLook(look)}
+                      className={`flex flex-col items-center shrink-0 cursor-pointer group transition duration-150 ${
+                        isSelected ? "scale-[1.02]" : "opacity-85 hover:opacity-100"
+                      }`}
+                    >
+                      {/* 16:9 Widescreen Framing with Rounded Corners and Crisp Border */}
+                      <div
+                        className={`w-26 h-15 rounded-lg overflow-hidden border relative bg-[#090a0f] transition-all duration-200 ${
+                          isSelected
+                            ? "border-white ring-2 ring-white/60 shadow-lg shadow-black/60"
+                            : "border-[#24252d] group-hover:border-zinc-400 group-hover:shadow-md"
+                        }`}
+                      >
+                        <img
+                          src={previewMediaUrl || STANDARD_REFERENCE_IMAGE}
+                          alt={look.name}
+                          style={{ filter: thumbnailFilter }}
+                          className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+
+                        {/* Top-left Favorite Star Toggle Button */}
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => toggleFavorite(look.id, e)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              toggleFavorite(look.id, e as any);
+                            }
+                          }}
+                          className={`absolute top-1 left-1 w-4 h-4 rounded-full flex items-center justify-center transition cursor-pointer ${
+                            isFav
+                              ? "bg-black/70 text-amber-400 opacity-100"
+                              : "bg-black/50 text-zinc-400 hover:text-amber-300 opacity-0 group-hover:opacity-100"
+                          }`}
+                          title={isFav ? "Favorited" : "Favorite"}
+                        >
+                          <Star className={`w-2.5 h-2.5 ${isFav ? "fill-amber-400 text-amber-400" : ""}`} />
+                        </div>
+
+                        {/* Top-right Selected Active Badge */}
+                        {isSelected && (
+                          <div className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-md animate-in zoom-in-50 duration-150">
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                          </div>
+                        )}
+
+                        {/* Bottom-left Category Indicator Tag on Hover */}
+                        <div className="absolute bottom-1 left-1.5 text-[8px] font-medium tracking-tight px-1 py-0.2 rounded bg-black/70 text-zinc-300 opacity-0 group-hover:opacity-100 transition backdrop-blur-xs">
+                          {look.category}
+                        </div>
+                      </div>
+
+                      {/* Clean Typography Below Framing */}
+                      <span
+                        className={`text-[10px] mt-1.5 truncate max-w-[104px] text-center transition ${
+                          isSelected ? "text-white font-semibold" : "text-zinc-400 group-hover:text-zinc-200"
+                        }`}
+                      >
+                        {look.name}
+                      </span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="max-w-[220px] bg-[#14151b] border border-[#2b2d3a] p-2">
+                    <div className="text-[11px] font-semibold text-zinc-100">{look.name}</div>
+                    <div className="text-[9px] text-indigo-400 font-medium mb-1">
+                      {look.category} {look.outputColorSpace ? `• ${look.outputColorSpace}` : ""}
+                    </div>
+                    {look.description && (
+                      <div className="text-[10px] text-zinc-400 leading-tight">{look.description}</div>
+                    )}
+                  </TooltipContent>
+                </Tooltip>
               );
             })}
 
-            {/* Import LUTs button at the very end of Looks & LUTs */}
+            {/* Empty state when no looks match filter/search */}
+            {filteredLooks.length === 0 && (
+              <div className="flex items-center justify-center py-4 px-6 text-zinc-500 text-xs italic">
+                {selectedCategory === "Favorites"
+                  ? "No favorites yet. Star any look to see it here!"
+                  : "No looks match your search."}
+              </div>
+            )}
+
+            {/* Import LUTs button with matching frame */}
             <button
               type="button"
               onClick={() => importFileRef.current?.click()}
               className="flex flex-col items-center shrink-0 cursor-pointer group transition opacity-80 hover:opacity-100"
               title="Import .cube 3D LUT"
             >
-              <div className="w-22 h-13 rounded-lg border border-dashed border-[#292a34] hover:border-zinc-400 bg-[#14151a] hover:bg-[#1a1b22] flex flex-col items-center justify-center gap-1 transition">
+              <div className="w-26 h-15 rounded-lg border border-dashed border-[#292a34] hover:border-zinc-300 bg-[#14151a] hover:bg-[#1a1b22] flex flex-col items-center justify-center gap-1 transition">
                 <Plus className="w-4 h-4 text-zinc-400 group-hover:text-white transition" />
                 <span className="text-[9px] font-semibold text-zinc-400 group-hover:text-zinc-200">Import</span>
               </div>
-              <span className="text-[10px] mt-1.5 truncate max-w-[88px] text-center text-zinc-500 group-hover:text-zinc-300">
+              <span className="text-[10px] mt-1.5 truncate max-w-[104px] text-center text-zinc-500 group-hover:text-zinc-300">
                 Import LUT
               </span>
             </button>

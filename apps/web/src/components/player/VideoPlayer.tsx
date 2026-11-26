@@ -189,7 +189,7 @@ function mergeColorGrades(baseCg?: any, adjCg?: any) {
 
 const gradingMemoCache = new Map<string, { filterCss: string | undefined; matrixValues: string | undefined; filterId: string | undefined; curveTables: any }>();
 
-function computeGrading(inputCg?: any, id: string = "default") {
+export function computeGrading(inputCg?: any, id: string = "default") {
   if (!inputCg || inputCg.enabled === false) {
     return { filterCss: undefined, matrixValues: undefined, filterId: undefined, curveTables: undefined };
   }
