@@ -1832,7 +1832,8 @@ function StudioEditorPage() {
     return [...gridTracks, ...vTracks, ...aTracks];
   }, [clips]);
 
-  // Active Stage Compositor Clip
+  // Active Stage Compositor Clip & Selected Composition Object IDs
+  const [selectedSlotIds, setSelectedSlotIds] = useState<string[]>([]);
   const activeStageClip = useMemo(() => {
     const selected = clips.find(
       (c) => c.id === selectedClipId && (c.type === "stage" || c.stageSlots)
@@ -1944,9 +1945,12 @@ function StudioEditorPage() {
     [currentTime, recordHistory, setSelectedClipId]
   );
 
-  // Update Stage Slots in Inspector
+  // Update Stage Slots in Inspector or Interactive Canvas (with optional Undo snapshot)
   const handleUpdateStageSlots = useCallback(
-    (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string) => {
+    (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string, recordUndo: boolean = false) => {
+      if (recordUndo) {
+        recordHistory(presetName ? `Update Grid: ${presetName}` : "Transform Grid Object");
+      }
       setClips((prev) =>
         prev.map((c) => {
           if (c.id !== clipId) return c;
@@ -1960,7 +1964,7 @@ function StudioEditorPage() {
         })
       );
     },
-    []
+    [recordHistory]
   );
 
   // Assign media to an independent timeline track linked to a stage slot
@@ -2735,6 +2739,8 @@ function StudioEditorPage() {
             onUpdateStageSlots={handleUpdateStageSlots}
             onAssignMediaToSlotTrack={handleAssignMediaToSlotTrack}
             activeStageClip={activeStageClip}
+            selectedSlotIds={selectedSlotIds}
+            onSelectSlotIds={setSelectedSlotIds}
           />
         }
         centerCanvas={
@@ -2763,6 +2769,9 @@ function StudioEditorPage() {
             colorGrade={selectedClip?.colorGrade || activeVisualClip?.colorGrade || (clips.length === 0 ? globalPreviewGrade : undefined)}
             skimmerTime={skimmerTime}
             onSelectClip={setSelectedClipId}
+            onUpdateStageSlots={handleUpdateStageSlots}
+            selectedSlotIds={selectedSlotIds}
+            onSelectSlotIds={setSelectedSlotIds}
           />
         }
         rightPanel={

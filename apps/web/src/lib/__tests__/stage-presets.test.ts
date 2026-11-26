@@ -8,6 +8,11 @@ import {
   deleteCustomStagePreset,
   suggestStagePreset,
   autoAssignSlots,
+  resolveStageComposition,
+  alignStageSlots,
+  reorderStageSlot,
+  duplicateStageSlot,
+  createNewStageSlot,
 } from "../stage-presets";
 import type { UploadedMedia, TimelineClip, TimelineTrack, StagePreset } from "@/types/editor";
 
@@ -133,5 +138,71 @@ describe("Stage Presets & Compositor System", () => {
     expect(zoom?.shortLabel).toBe("Z...");
     expect(zoom?.transform.startScale).toBe(1.0);
     expect(zoom?.transform.endScale).toBeGreaterThan(1.0);
+  });
+
+  it("supports full interactive composition workflow: 70/30 resize, out-of-bounds clipping, overlap, z-order, and 9:16 aspect ratio", () => {
+    // 1. Initialize Side by Side
+    const sideBySide = DEFAULT_STAGE_PRESETS.find((p) => p.id === "basic-2col")!;
+    let slots = sideBySide.slots.map((s) => ({ ...s, rect: { ...s.rect } }));
+
+    // 2. Resize independently to 70/30 proportions
+    slots[0].rect.width = 70;
+    slots[1].rect.x = 70;
+    slots[1].rect.width = 30;
+
+    // 3. Move left object partially outside the canvas (x: -20%, width: 70%)
+    slots[0].rect.x = -20;
+
+    const clips: TimelineClip[] = [
+      { id: "c1", name: "Cam A", start: 0, duration: 10, trackId: "v1", color: "#3b82f6", url: "/a.mp4" },
+      { id: "c2", name: "Cam B", start: 0, duration: 10, trackId: "v2", color: "#3b82f6", url: "/b.mp4" },
+    ];
+    slots[0].trackId = "v1";
+    slots[1].trackId = "v2";
+
+    // 4. Resolve at 1920x1080 (16:9) and verify strict output boundary clipping
+    const resolved16x9 = resolveStageComposition(slots, clips, 1920, 1080, 2);
+    expect(resolved16x9[0].isPartiallyOutside).toBe(true);
+    expect(resolved16x9[0].isCompletelyOutside).toBe(false);
+    // Raw pixel X is -20% of 1920 = -384, width is 70% = 1344, so clipped starts at 0 with width 960
+    expect(resolved16x9[0].pixelRect.x).toBe(-384);
+    expect(resolved16x9[0].clippedPixelRect.x).toBe(0);
+    expect(resolved16x9[0].clippedPixelRect.width).toBe(960);
+
+    // 5. Move completely outside and verify it is preserved in state but clipped to 0px in output
+    slots[0].rect.x = 120;
+    const resolvedOutside = resolveStageComposition(slots, clips, 1920, 1080, 2);
+    expect(resolvedOutside[0].isCompletelyOutside).toBe(true);
+    expect(resolvedOutside[0].clippedPixelRect.width).toBe(0);
+
+    // Move back inside
+    slots[0].rect.x = 0;
+
+    // 6. Add another video object, overlap, and change layer ordering
+    const added = createNewStageSlot(slots, "v3");
+    slots = added.slots;
+    expect(slots.length).toBe(3);
+
+    // Bring original slot 0 to front
+    slots = reorderStageSlot(slots, slots[0].slotId, "front");
+    const resolvedOrdered = resolveStageComposition(slots, clips, 1920, 1080, 2);
+    expect(resolvedOrdered[resolvedOrdered.length - 1].slotId).toBe(slots[2].slotId);
+
+    // 7. Resize canvas to 9:16 (1080x1920) and verify proportional resolution
+    const resolved9x16 = resolveStageComposition(slots, clips, 1080, 1920, 2);
+    const camB = resolved9x16.find((o) => o.trackId === "v2")!;
+    expect(camB.pixelRect.x).toBeCloseTo(1080 * 0.7, 1);
+    expect(camB.pixelRect.width).toBeCloseTo(1080 * 0.3, 1);
+    expect(camB.pixelRect.height).toBe(1920);
+
+    // 8. Duplicate object & verify independent identity
+    const dup = duplicateStageSlot(slots, slots[0].slotId);
+    expect(dup.slots.length).toBe(4);
+    expect(dup.newSlotId).not.toBe(slots[0].slotId);
+
+    // 9. Align objects
+    const aligned = alignStageSlots(dup.slots, [dup.newSlotId], "center-h");
+    const centered = aligned.find((s) => s.slotId === dup.newSlotId)!;
+    expect(centered.rect.x).toBeCloseTo((100 - centered.rect.width) / 2, 1);
   });
 });

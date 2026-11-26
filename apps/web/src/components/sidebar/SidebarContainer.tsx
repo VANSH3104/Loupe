@@ -44,9 +44,11 @@ interface SidebarContainerProps {
   onApplyStageNode?: (preset: StagePreset, slots: StageSlot[], duration?: number) => void;
   onApplyCameraMotion?: (motion: any) => void;
   onCloseInspector?: () => void;
-  onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string) => void;
+  onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string, recordUndo?: boolean) => void;
   onAssignMediaToSlotTrack?: (stageClipId: string, slotId: string, media: { name: string; url: string; type?: "video" | "image"; id?: string }) => void;
   activeStageClip?: TimelineClip | null;
+  selectedSlotIds?: string[];
+  onSelectSlotIds?: (ids: string[]) => void;
   transform?: ClipTransform;
   onUpdateTransform?: (updates: Partial<ClipTransform>) => void;
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
@@ -83,6 +85,8 @@ export function SidebarContainer({
   onUpdateStageSlots,
   onAssignMediaToSlotTrack,
   activeStageClip,
+  selectedSlotIds,
+  onSelectSlotIds,
   transform,
   onUpdateTransform,
   onUpdateClip,
@@ -174,6 +178,8 @@ export function SidebarContainer({
             onAssignMediaToSlotTrack={onAssignMediaToSlotTrack}
             onUploadMedia={onUploadFiles}
             activeStageClip={activeStageClip}
+            selectedSlotIds={selectedSlotIds}
+            onSelectSlotIds={onSelectSlotIds}
           />
         )}
         {activeTab === "inspector" && (

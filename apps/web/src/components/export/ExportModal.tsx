@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { X, Film, CheckCircle2, AlertCircle, Loader2, Sparkles } from "lucide-react";
 import { exportTimelineNative, type ExportSettings } from "@/lib/media-engine";
+import { resolveStageComposition } from "@/lib/stage-presets";
 import { isDesktopApp } from "@/lib/platform";
 import type { TimelineClip, TimelineTrack } from "@/types/editor";
 
@@ -81,6 +82,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         disabled: c.disabled || false,
         file_path: c.filePath || null,
         color_grade: c.colorGrade || null,
+        stage_slots: c.stageSlots || null,
+        resolved_composition:
+          c.stageSlots && c.stageSlots.length > 0
+            ? resolveStageComposition(c.stageSlots, clips, width, height, c.start)
+            : null,
       };
     }
 

@@ -18,6 +18,21 @@ import {
   ArrowLeftRight,
   Crop,
   Sparkles,
+  Eye,
+  EyeOff,
+  Lock,
+  Unlock,
+  Copy,
+  ArrowUp,
+  ArrowDown,
+  AlignLeft,
+  AlignCenterHorizontal,
+  AlignRight,
+  AlignStartVertical,
+  AlignCenterVertical,
+  AlignEndVertical,
+  Columns,
+  Rows,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -28,6 +43,11 @@ import {
   saveCustomStagePreset,
   deleteCustomStagePreset,
   autoAssignSlots,
+  alignStageSlots,
+  reorderStageSlot,
+  duplicateStageSlot,
+  createNewStageSlot,
+  type StageAlignmentType,
 } from "@/lib/stage-presets";
 import type {
   StagePreset,
@@ -49,12 +69,14 @@ interface StagePanelProps {
   onUploadMedia?: (files: FileList | null) => void;
   activeStageClip?: TimelineClip | null;
   onCloseInspector?: () => void;
-  onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string) => void;
+  onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string, recordUndo?: boolean) => void;
   onAssignMediaToSlotTrack?: (
     stageClipId: string,
     slotId: string,
     media: { name: string; url: string; type?: "video" | "image"; id?: string }
   ) => void;
+  selectedSlotIds?: string[];
+  onSelectSlotIds?: (ids: string[]) => void;
 }
 
 export function StagePanel({
@@ -69,6 +91,8 @@ export function StagePanel({
   onCloseInspector,
   onUpdateStageSlots,
   onAssignMediaToSlotTrack,
+  selectedSlotIds = [],
+  onSelectSlotIds,
 }: StagePanelProps) {
   // Custom presets stored in localStorage
   const [customPresets, setCustomPresets] = useState<StagePreset[]>(() =>
@@ -454,6 +478,381 @@ export function StagePanel({
               <span>{currentSlots[0]?.cropMode === "contain" ? "Fit" : "Cover"}</span>
             </button>
           </div>
+
+          {/* COMPOSITION OBJECTS & LAYER MANAGER */}
+          <div className="space-y-2 pt-2 border-t border-[#1c1f2e]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-sky-400" />
+                <span>Layers ({currentSlots.length})</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const { slots: nextSlots, newSlotId } = createNewStageSlot(currentSlots);
+                  onUpdateStageSlots?.(activeStageClip.id, nextSlots, undefined, undefined, true);
+                  onSelectSlotIds?.([newSlotId]);
+                }}
+                className="flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-[10px] font-medium cursor-pointer transition"
+                title="Add new video object to composition"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add Object</span>
+              </button>
+            </div>
+
+            {/* Layer List (top z-index first) */}
+            <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+              {[...currentSlots]
+                .map((s, i) => ({ s, i }))
+                .sort((a, b) => (b.s.zIndex ?? b.i) - (a.s.zIndex ?? a.i))
+                .map(({ s: slot }) => {
+                  const isSel = selectedSlotIds.includes(slot.slotId);
+                  const isHidden = slot.visible === false;
+                  return (
+                    <div
+                      key={slot.slotId}
+                      onClick={(e) => {
+                        if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                          const exists = selectedSlotIds.includes(slot.slotId);
+                          onSelectSlotIds?.(
+                            exists
+                              ? selectedSlotIds.filter((id) => id !== slot.slotId)
+                              : [...selectedSlotIds, slot.slotId]
+                          );
+                        } else {
+                          onSelectSlotIds?.([slot.slotId]);
+                        }
+                      }}
+                      className={`flex items-center justify-between px-2 py-1.5 rounded-lg border text-[11px] cursor-pointer transition ${
+                        isSel
+                          ? "bg-sky-500/15 border-sky-400/60 text-white"
+                          : "bg-[#131624] hover:bg-[#191d2e] border-[#202538] text-slate-300"
+                      } ${isHidden ? "opacity-50" : ""}`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[9px] font-mono px-1 rounded bg-white/10 text-slate-300 shrink-0">
+                          {slot.trackId?.toUpperCase() || "OBJ"}
+                        </span>
+                        <span className="truncate font-medium">{slot.label}</span>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = reorderStageSlot(currentSlots, slot.slotId, "forward");
+                            onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                          }}
+                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          title="Bring Forward"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = reorderStageSlot(currentSlots, slot.slotId, "backward");
+                            onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                          }}
+                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          title="Send Backward"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = currentSlots.map((item) =>
+                              item.slotId === slot.slotId
+                                ? { ...item, visible: item.visible === false }
+                                : item
+                            );
+                            onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                          }}
+                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          title={isHidden ? "Show Layer" : "Hide Layer"}
+                        >
+                          {isHidden ? <EyeOff className="w-3 h-3 text-rose-400" /> : <Eye className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = currentSlots.map((item) =>
+                              item.slotId === slot.slotId ? { ...item, locked: !item.locked } : item
+                            );
+                            onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                          }}
+                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          title={slot.locked ? "Unlock Object" : "Lock Object"}
+                        >
+                          {slot.locked ? <Lock className="w-3 h-3 text-amber-400" /> : <Unlock className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const { slots: next, newSlotId } = duplicateStageSlot(currentSlots, slot.slotId);
+                            onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                            onSelectSlotIds?.([newSlotId]);
+                          }}
+                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                          title="Duplicate Object"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                        {currentSlots.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = currentSlots.filter((item) => item.slotId !== slot.slotId);
+                              onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                              onSelectSlotIds?.(selectedSlotIds.filter((id) => id !== slot.slotId));
+                            }}
+                            className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer"
+                            title="Delete Object"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            {/* Align & Distribute Bar (when 1+ objects selected) */}
+            {selectedSlotIds.length > 0 && (
+              <div className="flex items-center justify-between gap-1 p-1 rounded-lg bg-[#131624] border border-[#202538]">
+                {(
+                  [
+                    { id: "left", icon: AlignLeft, label: "Align Left" },
+                    { id: "center-h", icon: AlignCenterHorizontal, label: "Center Horizontal" },
+                    { id: "right", icon: AlignRight, label: "Align Right" },
+                    { id: "top", icon: AlignStartVertical, label: "Align Top" },
+                    { id: "center-v", icon: AlignCenterVertical, label: "Center Vertical" },
+                    { id: "bottom", icon: AlignEndVertical, label: "Align Bottom" },
+                    { id: "distribute-h", icon: Columns, label: "Distribute Horizontally (3+)" },
+                    { id: "distribute-v", icon: Rows, label: "Distribute Vertically (3+)" },
+                  ] as { id: StageAlignmentType; icon: any; label: string }[]
+                ).map(({ id, icon: Icon, label }) => {
+                  const disabled = (id === "distribute-h" || id === "distribute-v") && selectedSlotIds.length < 3;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        const next = alignStageSlots(currentSlots, selectedSlotIds, id);
+                        onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                      }}
+                      className={`p-1 rounded transition ${
+                        disabled
+                          ? "opacity-30 cursor-not-allowed text-slate-500"
+                          : "hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+                      }`}
+                      title={label}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* CONTEXTUAL OBJECT TRANSFORM INSPECTOR */}
+          {selectedSlotIds.length === 1 && (() => {
+            const selSlot = currentSlots.find((s) => s.slotId === selectedSlotIds[0]);
+            if (!selSlot) return null;
+
+            const updateSelectedSlot = (patch: Partial<StageSlot>, recordUndo = false) => {
+              const next = currentSlots.map((s) =>
+                s.slotId === selSlot.slotId ? { ...s, ...patch } : s
+              );
+              onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, recordUndo);
+            };
+
+            const updateRect = (rectPatch: Partial<StageSlot["rect"]>, recordUndo = false) => {
+              updateSelectedSlot({ rect: { ...selSlot.rect, ...rectPatch } }, recordUndo);
+            };
+
+            return (
+              <div className="space-y-2.5 p-2.5 rounded-xl bg-[#111420] border border-[#22273a]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-sky-300 truncate">
+                    Object: {selSlot.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateSelectedSlot({ aspectLocked: !selSlot.aspectLocked }, true)}
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer transition ${
+                      selSlot.aspectLocked
+                        ? "bg-sky-500/20 border-sky-400/50 text-sky-200"
+                        : "bg-[#171a29] border-[#262b40] text-slate-400 hover:text-white"
+                    }`}
+                    title="Lock Aspect Ratio during resize"
+                  >
+                    {selSlot.aspectLocked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                    <span>Ratio</span>
+                  </button>
+                </div>
+
+                {/* Position & Size Numeric Grid */}
+                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
+                    <span className="text-slate-400 font-mono">X%</span>
+                    <input
+                      type="number"
+                      step="1"
+                      value={Math.round(selSlot.rect.x * 10) / 10}
+                      onChange={(e) => updateRect({ x: parseFloat(e.target.value) || 0 })}
+                      className="w-14 bg-transparent text-right text-white font-mono focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
+                    <span className="text-slate-400 font-mono">Y%</span>
+                    <input
+                      type="number"
+                      step="1"
+                      value={Math.round(selSlot.rect.y * 10) / 10}
+                      onChange={(e) => updateRect({ y: parseFloat(e.target.value) || 0 })}
+                      className="w-14 bg-transparent text-right text-white font-mono focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
+                    <span className="text-slate-400 font-mono">W%</span>
+                    <input
+                      type="number"
+                      min="2"
+                      step="1"
+                      value={Math.round(selSlot.rect.width * 10) / 10}
+                      onChange={(e) => updateRect({ width: Math.max(2, parseFloat(e.target.value) || 2) })}
+                      className="w-14 bg-transparent text-right text-white font-mono focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between bg-[#161926] px-2 py-1 rounded border border-[#23283c]">
+                    <span className="text-slate-400 font-mono">H%</span>
+                    <input
+                      type="number"
+                      min="2"
+                      step="1"
+                      value={Math.round(selSlot.rect.height * 10) / 10}
+                      onChange={(e) => updateRect({ height: Math.max(2, parseFloat(e.target.value) || 2) })}
+                      className="w-14 bg-transparent text-right text-white font-mono focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                {/* Rotation, Scale, Corner Radius */}
+                <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                  <label className="flex items-center justify-between bg-[#161926] px-1.5 py-1 rounded border border-[#23283c]">
+                    <span className="text-slate-400 font-mono">Rot</span>
+                    <input
+                      type="number"
+                      step="1"
+                      value={Math.round(selSlot.rotation ?? 0)}
+                      onChange={(e) => updateSelectedSlot({ rotation: parseFloat(e.target.value) || 0 })}
+                      className="w-10 bg-transparent text-right text-white font-mono focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between bg-[#161926] px-1.5 py-1 rounded border border-[#23283c]">
+                    <span className="text-slate-400 font-mono">Scale</span>
+                    <input
+                      type="number"
+                      min="0.1"
+                      max="5"
+                      step="0.05"
+                      value={Number((selSlot.scaleX ?? 1).toFixed(2))}
+                      onChange={(e) => {
+                        const val = Math.max(0.1, parseFloat(e.target.value) || 1);
+                        updateSelectedSlot({ scaleX: val, scaleY: val });
+                      }}
+                      className="w-10 bg-transparent text-right text-white font-mono focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between bg-[#161926] px-1.5 py-1 rounded border border-[#23283c]">
+                    <span className="text-slate-400 font-mono">Rad</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="2"
+                      value={selSlot.cornerRadius ?? 0}
+                      onChange={(e) => updateSelectedSlot({ cornerRadius: Math.max(0, parseFloat(e.target.value) || 0) })}
+                      className="w-9 bg-transparent text-right text-white font-mono focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                {/* Opacity Slider */}
+                <div className="flex items-center gap-2 text-[10px]">
+                  <span className="text-slate-400 font-mono w-12">Opacity</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round((selSlot.opacity ?? 1) * 100)}
+                    onChange={(e) => updateSelectedSlot({ opacity: Number(e.target.value) / 100 })}
+                    className="flex-1 accent-sky-400 h-1 bg-[#22273a] rounded cursor-pointer"
+                  />
+                  <span className="text-white font-mono w-8 text-right">
+                    {Math.round((selSlot.opacity ?? 1) * 100)}%
+                  </span>
+                </div>
+
+                {/* Crop & Fit */}
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <span className="text-slate-400 font-mono">Fit</span>
+                  <div className="flex items-center gap-1">
+                    {(["contain", "cover", "stretch"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => updateSelectedSlot({ cropMode: mode }, true)}
+                        className={`px-2 py-0.5 rounded capitalize cursor-pointer transition ${
+                          (selSlot.cropMode || "contain") === mode
+                            ? "bg-sky-600 text-white font-semibold"
+                            : "bg-[#161926] text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick Proportional Split Helper for 2-column compositions (70/30, 60/40, 50/50) */}
+                {currentSlots.length === 2 && (
+                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-white/5 text-[9px]">
+                    <span className="text-slate-400 font-mono">Split</span>
+                    <div className="flex items-center gap-1">
+                      {[
+                        { label: "50/50", left: 50 },
+                        { label: "60/40", left: 60 },
+                        { label: "70/30", left: 70 },
+                        { label: "30/70", left: 30 },
+                      ].map((ratio) => (
+                        <button
+                          key={ratio.label}
+                          type="button"
+                          onClick={() => {
+                            const next = [
+                              { ...currentSlots[0], rect: { x: 0, y: 0, width: ratio.left, height: 100 } },
+                              { ...currentSlots[1], rect: { x: ratio.left, y: 0, width: 100 - ratio.left, height: 100 } },
+                            ];
+                            onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-[#161926] hover:bg-sky-500/20 text-slate-300 hover:text-sky-200 font-mono cursor-pointer transition"
+                        >
+                          {ratio.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Quick Preset Switcher Grid (3 Columns) */}
           <div className="space-y-1.5">

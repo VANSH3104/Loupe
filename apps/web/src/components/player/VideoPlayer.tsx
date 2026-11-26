@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
+import Moveable from "react-moveable";
 import {
   Play,
   Pause,
@@ -21,8 +22,12 @@ import {
   Crop,
   ChevronDown,
   FastForward,
+  Magnet,
+  Lock,
+  Eye,
+  EyeOff,
 } from "lucide-react";
-import type { AspectRatio, TimelineClip } from "@/types/editor";
+import type { AspectRatio, StageSlot, TimelineClip } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { BUILTIN_LUTS } from "@/lib/lut-generator";
@@ -54,6 +59,9 @@ interface VideoPlayerProps {
   colorGrade?: any;
   skimmerTime?: number | null;
   onSelectClip?: (id: string | null) => void;
+  onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string, recordUndo?: boolean) => void;
+  selectedSlotIds?: string[];
+  onSelectSlotIds?: (ids: string[]) => void;
 }
 
 function hexToRgb(hex: string) {
@@ -791,12 +799,36 @@ export function VideoPlayer({
   colorGrade,
   skimmerTime,
   onSelectClip,
+  onUpdateStageSlots,
+  selectedSlotIds = [],
+  onSelectSlotIds,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
   const [showSafeAreas, setShowSafeAreas] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [clipToOutput, setClipToOutput] = useState(false);
+  const [stageSize, setStageSize] = useState({ width: 800, height: 450 });
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const slotRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const moveableRef = useRef<Moveable | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const obs = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        if (width > 0 && height > 0) {
+          setStageSize({ width, height });
+        }
+      }
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
   const [isColorSplitCompare, setIsColorSplitCompare] = useState<boolean>(
     () => typeof window !== "undefined" && Boolean((window as any).__COLOR_SPLIT_COMPARE__)
   );
@@ -1505,205 +1537,470 @@ export function VideoPlayer({
             className="hidden"
           />
 
-          {/* STAGE COMPOSITOR: Render multi-slot canvas when stage node is active */}
+          {/* STAGE COMPOSITOR: Interactive Visual Composition Canvas with Moveable */}
           {activeStageClip && activeStageClip.stageSlots && activeStageClip.stageSlots.length > 0 ? (
-            <div className="absolute inset-0 z-20 p-0 flex items-center justify-center">
-              <div className="relative w-full h-full">
-                {activeStageClip.stageSlots.map((slot, slotIdx) => {
-                  const trackClip = slot.trackId
-                    ? clips.find(
-                        (c) =>
-                          c.trackId === slot.trackId &&
-                          c.type !== "stage" &&
-                          effectiveTime >= c.start - 0.005 &&
-                          effectiveTime < c.start + c.duration
-                      )
-                    : null;
+            (() => {
+              const allSlots = activeStageClip.stageSlots || [];
+              const sortedSlots = [...allSlots]
+                .map((slot, idx) => ({ slot, originalIndex: idx }))
+                .filter(({ slot }) => slot.visible !== false)
+                .sort((a, b) => (a.slot.zIndex ?? a.originalIndex) - (b.slot.zIndex ?? b.originalIndex));
 
-                  const isSelected = Boolean(selectedClipId && trackClip && selectedClipId === trackClip.id);
-                  // Source of truth: active timeline clip if track is assigned, else fallback static media
-                  const mediaUrl = slot.trackId ? (trackClip ? trackClip.url : null) : (slot.mediaUrl || null);
-                  const isImg =
-                    trackClip?.type === "image" ||
-                    Boolean(
-                      mediaUrl &&
-                        (mediaUrl.endsWith(".jpg") ||
-                          mediaUrl.endsWith(".png") ||
-                          mediaUrl.endsWith(".jpeg") ||
-                          mediaUrl.endsWith(".webp") ||
-                          mediaUrl.includes("data:image"))
-                    );
+              const effectiveSelectedIds =
+                selectedSlotIds.length > 0
+                  ? selectedSlotIds
+                  : selectedClipId && selectedClipId !== activeStageClip.id
+                    ? sortedSlots
+                        .filter(({ slot }) => {
+                          const tc = slot.trackId
+                            ? clips.find(
+                                (c) =>
+                                  c.trackId === slot.trackId &&
+                                  c.type !== "stage" &&
+                                  effectiveTime >= c.start - 0.005 &&
+                                  effectiveTime < c.start + c.duration
+                              )
+                            : null;
+                          return tc?.id === selectedClipId;
+                        })
+                        .map(({ slot }) => slot.slotId)
+                    : [];
 
-                  const clipT = (trackClip?.transform || defaultClipTransform()) as any;
-                  const posX = isSelected && transform ? transform.positionX : (clipT.positionX ?? (typeof clipT.position === "object" ? clipT.position?.x : 0) ?? 0);
-                  const posY = isSelected && transform ? transform.positionY : (clipT.positionY ?? (typeof clipT.position === "object" ? clipT.position?.y : 0) ?? 0);
-                  const curScaleX = isSelected && transform ? (transform.scaleX ?? transform.scale ?? 1.0) : (clipT.scaleX ?? (typeof clipT.scale === "object" ? clipT.scale?.x : clipT.scale) ?? 1.0);
-                  const curScaleY = isSelected && transform ? (transform.scaleY ?? transform.scale ?? 1.0) : (clipT.scaleY ?? (typeof clipT.scale === "object" ? clipT.scale?.y : clipT.scale) ?? 1.0);
-                  const effMirrorH = isSelected && transform?.mirror ? transform.mirror.horizontal : Boolean(clipT.mirror?.horizontal);
-                  const effMirrorV = isSelected && transform?.mirror ? transform.mirror.vertical : Boolean(clipT.mirror?.vertical);
-                  const effScaleX = curScaleX * (effMirrorH ? -1 : 1);
-                  const effScaleY = curScaleY * (effMirrorV ? -1 : 1);
-                  const rot = isSelected && transform ? transform.rotation : (clipT.rotation ?? 0);
+              const selectedTargets = effectiveSelectedIds
+                .filter((id) => {
+                  const s = allSlots.find((item) => item.slotId === id);
+                  return s && !s.locked && s.visible !== false;
+                })
+                .map((id) => slotRefs.current[id])
+                .filter(Boolean) as HTMLElement[];
 
-                  const isTrackSelected = trackClip ? selectedClipId === trackClip.id : false;
-                  const baseGrade = isTrackSelected ? (trackClip?.colorGrade || colorGrade) : trackClip?.colorGrade;
-                  const effectiveGrade = activeAdjustmentClip?.colorGrade
-                    ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
-                    : baseGrade;
-                  const slotGrading = computeGrading(effectiveGrade, slot.slotId);
-                  const itemStyle: React.CSSProperties = {
-                    transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${rot}deg)`,
-                    objectFit: slot.cropMode === "cover" ? "cover" : "contain",
-                    filter: slotGrading.filterCss,
+              const otherGuidelines = sortedSlots
+                .filter(({ slot }) => !effectiveSelectedIds.includes(slot.slotId))
+                .map(({ slot }) => slotRefs.current[slot.slotId])
+                .filter(Boolean) as HTMLElement[];
+
+              const singleSelectedSlot =
+                effectiveSelectedIds.length === 1
+                  ? allSlots.find((s) => s.slotId === effectiveSelectedIds[0])
+                  : null;
+
+              const commitSlotRectFromDom = (targetEl: HTMLElement, slotId: string, newRot?: number) => {
+                if (!onUpdateStageSlots || !stageSize.width || !stageSize.height) return;
+                const leftPx = parseFloat(targetEl.style.left || "0");
+                const topPx = parseFloat(targetEl.style.top || "0");
+                const wPx = parseFloat(targetEl.style.width || `${targetEl.offsetWidth}`);
+                const hPx = parseFloat(targetEl.style.height || `${targetEl.offsetHeight}`);
+
+                // Support both px (during moveable drag) and % styles
+                const xPct = targetEl.style.left.endsWith("%")
+                  ? leftPx
+                  : (leftPx / stageSize.width) * 100;
+                const yPct = targetEl.style.top.endsWith("%")
+                  ? topPx
+                  : (topPx / stageSize.height) * 100;
+                const wPct = targetEl.style.width.endsWith("%")
+                  ? wPx
+                  : (wPx / stageSize.width) * 100;
+                const hPct = targetEl.style.height.endsWith("%")
+                  ? hPx
+                  : (hPx / stageSize.height) * 100;
+
+                const updated = allSlots.map((s) => {
+                  if (s.slotId !== slotId) return s;
+                  return {
+                    ...s,
+                    rect: {
+                      x: Number(xPct.toFixed(2)),
+                      y: Number(yPct.toFixed(2)),
+                      width: Number(Math.max(2, wPct).toFixed(2)),
+                      height: Number(Math.max(2, hPct).toFixed(2)),
+                    },
+                    ...(newRot !== undefined ? { rotation: Number((newRot % 360).toFixed(1)) } : {}),
                   };
+                });
+                onUpdateStageSlots(activeStageClip.id, updated, undefined, undefined, true);
+              };
 
-                  const isInspectingStage = selectedClipId === activeStageClip.id;
-
-                  return (
+              return (
+                <div
+                  className="absolute inset-0 z-20 flex items-center justify-center"
+                  onMouseDown={(e) => {
+                    if (e.target === e.currentTarget || e.target === stageContainerRef.current) {
+                      onSelectSlotIds?.([]);
+                      onSelectClip?.(activeStageClip.id);
+                    }
+                  }}
+                >
+                  {/* Floating Composition Canvas Toolbar */}
+                  {!isPlaying && (
                     <div
-                      key={slot.slotId}
-                      onMouseDown={(e) => {
-                        e.stopPropagation();
-                        if (trackClip) {
-                          onSelectClip?.(trackClip.id);
-                        } else {
-                          onSelectClip?.(activeStageClip.id);
-                        }
-                      }}
-                      style={{
-                        left: `${slot.rect.x}%`,
-                        top: `${slot.rect.y}%`,
-                        width: `${slot.rect.width}%`,
-                        height: `${slot.rect.height}%`,
-                        zIndex: isSelected ? 40 : 10 + slotIdx * 5,
-                      }}
-                      className={`absolute p-0 overflow-hidden cursor-pointer select-none transition-all ${
-                        isSelected
-                          ? "border-2 border-[#38bdf8] shadow-[0_0_15px_rgba(56,189,248,0.4)] z-40"
-                          : "border border-transparent hover:border-[#38bdf8]/40"
-                      }`}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className="absolute top-2 right-2 z-50 flex items-center gap-1 px-2 py-1 rounded-lg bg-black/80 backdrop-blur-md border border-white/10 shadow-lg text-[10px]"
                     >
-                      <div
-                        className="relative w-full h-full flex items-center justify-center overflow-hidden cursor-move"
-                        onMouseDown={(e) => {
-                          if (trackClip) {
-                            onSelectClip?.(trackClip.id);
-                            startCanvasDrag(e, "move");
+                      <button
+                        type="button"
+                        onClick={() => setSnapEnabled((p) => !p)}
+                        className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                          snapEnabled
+                            ? "bg-sky-500/20 text-sky-300 border border-sky-400/40"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                        title="Toggle Smart Snapping & Guides"
+                      >
+                        <Magnet className="w-3 h-3" />
+                        <span>Snap</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClipToOutput((p) => !p)}
+                        className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                          clipToOutput
+                            ? "bg-indigo-500/20 text-indigo-300 border border-indigo-400/40"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                        title={clipToOutput ? "Clipping to Output Frame" : "Showing Overflow Outside Boundary"}
+                      >
+                        <Crop className="w-3 h-3" />
+                        <span>{clipToOutput ? "Clipped" : "Overflow"}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Output Boundary Frame */}
+                  <div
+                    ref={stageContainerRef}
+                    className={`relative w-full h-full ${
+                      clipToOutput || isPlaying
+                        ? "overflow-hidden"
+                        : "overflow-visible ring-1 ring-white/25"
+                    }`}
+                  >
+                    {sortedSlots.map(({ slot, originalIndex }) => {
+                      const trackClip = slot.trackId
+                        ? clips.find(
+                            (c) =>
+                              c.trackId === slot.trackId &&
+                              c.type !== "stage" &&
+                              effectiveTime >= c.start - 0.005 &&
+                              effectiveTime < c.start + c.duration
+                          )
+                        : null;
+
+                      const isSlotSelected = effectiveSelectedIds.includes(slot.slotId);
+                      const mediaUrl = slot.trackId ? (trackClip ? trackClip.url : null) : (slot.mediaUrl || null);
+                      const isImg =
+                        trackClip?.type === "image" ||
+                        Boolean(
+                          mediaUrl &&
+                            (mediaUrl.endsWith(".jpg") ||
+                              mediaUrl.endsWith(".png") ||
+                              mediaUrl.endsWith(".jpeg") ||
+                              mediaUrl.endsWith(".webp") ||
+                              mediaUrl.includes("data:image"))
+                        );
+
+                      const clipT = (trackClip?.transform || defaultClipTransform()) as any;
+                      const posX = clipT.positionX ?? (typeof clipT.position === "object" ? clipT.position?.x : 0) ?? 0;
+                      const posY = clipT.positionY ?? (typeof clipT.position === "object" ? clipT.position?.y : 0) ?? 0;
+                      const curScaleX = (slot.scaleX ?? 1) * (clipT.scaleX ?? (typeof clipT.scale === "object" ? clipT.scale?.x : clipT.scale) ?? 1.0);
+                      const curScaleY = (slot.scaleY ?? 1) * (clipT.scaleY ?? (typeof clipT.scale === "object" ? clipT.scale?.y : clipT.scale) ?? 1.0);
+                      const effMirrorH = Boolean(clipT.mirror?.horizontal);
+                      const effMirrorV = Boolean(clipT.mirror?.vertical);
+                      const effScaleX = curScaleX * (effMirrorH ? -1 : 1);
+                      const effScaleY = curScaleY * (effMirrorV ? -1 : 1);
+                      const innerRot = clipT.rotation ?? 0;
+
+                      const baseGrade = slot.colorGradeOverride || trackClip?.colorGrade || (isSlotSelected ? colorGrade : undefined);
+                      const effectiveGrade = activeAdjustmentClip?.colorGrade
+                        ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
+                        : baseGrade;
+                      const slotGrading = computeGrading(effectiveGrade, slot.slotId);
+
+                      const inset = slot.cropInsets;
+                      const clipPathCss =
+                        inset && (inset.top || inset.right || inset.bottom || inset.left)
+                          ? `inset(${inset.top}% ${inset.right}% ${inset.bottom}% ${inset.left}%)`
+                          : undefined;
+
+                      const itemStyle: React.CSSProperties = {
+                        transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${innerRot}deg)`,
+                        objectFit:
+                          slot.cropMode === "cover"
+                            ? "cover"
+                            : slot.cropMode === "stretch"
+                              ? "fill"
+                              : "contain",
+                        filter: slotGrading.filterCss,
+                        clipPath: clipPathCss,
+                      };
+
+                      return (
+                        <div
+                          key={slot.slotId}
+                          data-slot-id={slot.slotId}
+                          ref={(el) => {
+                            slotRefs.current[slot.slotId] = el;
+                          }}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                              const exists = effectiveSelectedIds.includes(slot.slotId);
+                              const next = exists
+                                ? effectiveSelectedIds.filter((id) => id !== slot.slotId)
+                                : [...effectiveSelectedIds, slot.slotId];
+                              onSelectSlotIds?.(next);
+                            } else {
+                              onSelectSlotIds?.([slot.slotId]);
+                            }
+                            onSelectClip?.(activeStageClip.id);
+                          }}
+                          style={{
+                            left: `${slot.rect.x}%`,
+                            top: `${slot.rect.y}%`,
+                            width: `${slot.rect.width}%`,
+                            height: `${slot.rect.height}%`,
+                            transform: `rotate(${slot.rotation ?? 0}deg)`,
+                            transformOrigin: `${slot.anchorX ?? 50}% ${slot.anchorY ?? 50}%`,
+                            opacity: slot.opacity ?? 1,
+                            borderRadius: slot.cornerRadius ? `${slot.cornerRadius}px` : undefined,
+                            zIndex: (slot.zIndex ?? originalIndex) + (isSlotSelected ? 50 : 10),
+                          }}
+                          className={`absolute p-0 overflow-hidden select-none ${
+                            slot.locked ? "cursor-not-allowed" : "cursor-move"
+                          } ${
+                            isSlotSelected && !isPlaying
+                              ? "ring-1 ring-sky-400"
+                              : !isPlaying
+                                ? "hover:ring-1 hover:ring-sky-400/50"
+                                : ""
+                          }`}
+                        >
+                          <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-[#0c0e16]">
+                            {mediaUrl ? (
+                              isImg ? (
+                                <img
+                                  src={mediaUrl}
+                                  alt={slot.label}
+                                  style={itemStyle}
+                                  className="w-full h-full pointer-events-none"
+                                />
+                              ) : (
+                                <video
+                                  src={mediaUrl}
+                                  style={itemStyle}
+                                  className="w-full h-full pointer-events-none"
+                                  muted
+                                  playsInline
+                                  autoPlay={isPlaying}
+                                  ref={(el) => {
+                                    if (el) {
+                                      const offset = trackClip?.offset || 0;
+                                      const targetTime = trackClip
+                                        ? Math.max(0, effectiveTime - trackClip.start + offset)
+                                        : effectiveTime;
+                                      if (Math.abs(el.currentTime - targetTime) > 0.15) {
+                                        el.currentTime = targetTime;
+                                      }
+                                      if (isPlaying && el.paused) {
+                                        el.play().catch(() => {});
+                                      } else if (!isPlaying && !el.paused) {
+                                        el.pause();
+                                      }
+                                    }
+                                  }}
+                                />
+                              )
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center border border-dashed border-white/15 text-zinc-500 text-[10px] font-mono pointer-events-none">
+                                <span className="font-semibold text-zinc-300">{slot.shortLabel || slot.label}</span>
+                                <span className="text-[9px] text-zinc-500 mt-0.5">
+                                  {slot.trackId ? slot.trackId.toUpperCase() : "Unassigned"}
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Lock Badge */}
+                            {slot.locked && !isPlaying && (
+                              <div className="absolute top-1.5 right-1.5 p-1 rounded bg-black/75 text-amber-400 pointer-events-none">
+                                <Lock className="w-3 h-3" />
+                              </div>
+                            )}
+
+                            {/* Compact Live Dimension Readout when selected */}
+                            {isSlotSelected && !isPlaying && (
+                              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-sky-400/30 text-[9px] font-mono text-sky-200 pointer-events-none">
+                                {slot.label} • {Math.round(slot.rect.width)}%×{Math.round(slot.rect.height)}%
+                                {(slot.rotation ?? 0) !== 0 ? ` • ${Math.round(slot.rotation ?? 0)}°` : ""}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Moveable Interactive Handles (Drag, Resize, Rotate, Multi-Select, Snap) */}
+                    {!isPlaying && selectedTargets.length > 0 && (
+                      <Moveable
+                        ref={moveableRef}
+                        target={selectedTargets.length === 1 ? selectedTargets[0] : selectedTargets}
+                        container={stageContainerRef.current}
+                        draggable={true}
+                        resizable={true}
+                        rotatable={true}
+                        keepRatio={singleSelectedSlot?.aspectLocked ?? false}
+                        throttleDrag={0}
+                        throttleResize={0}
+                        throttleRotate={0}
+                        snappable={snapEnabled}
+                        snapDirections={{
+                          top: true,
+                          left: true,
+                          bottom: true,
+                          right: true,
+                          center: true,
+                          middle: true,
+                        }}
+                        elementSnapDirections={{
+                          top: true,
+                          left: true,
+                          bottom: true,
+                          right: true,
+                          center: true,
+                          middle: true,
+                        }}
+                        isDisplaySnapDigit={true}
+                        isDisplayInnerSnapDigit={true}
+                        verticalGuidelines={[
+                          0,
+                          stageSize.width / 3,
+                          stageSize.width / 2,
+                          (2 * stageSize.width) / 3,
+                          stageSize.width,
+                        ]}
+                        horizontalGuidelines={[
+                          0,
+                          stageSize.height / 3,
+                          stageSize.height / 2,
+                          (2 * stageSize.height) / 3,
+                          stageSize.height,
+                        ]}
+                        elementGuidelines={otherGuidelines}
+                        onDrag={(e) => {
+                          e.target.style.left = `${e.left}px`;
+                          e.target.style.top = `${e.top}px`;
+                        }}
+                        onDragEnd={(e) => {
+                          const slotId = e.target.getAttribute("data-slot-id");
+                          if (slotId && e.lastEvent) {
+                            commitSlotRectFromDom(e.target as HTMLElement, slotId);
                           }
                         }}
-                      >
-                        {mediaUrl ? (
-                          isImg ? (
-                            <img
-                              src={mediaUrl}
-                              alt={slot.label}
-                              style={itemStyle}
-                              className={`w-full h-full pointer-events-none ${isPlaying ? "" : "transition-transform duration-75"}`}
-                            />
-                          ) : (
-                            <video
-                              src={mediaUrl}
-                              style={itemStyle}
-                              className={`w-full h-full pointer-events-none ${isPlaying ? "" : "transition-transform duration-75"}`}
-                              muted
-                              playsInline
-                              autoPlay={isPlaying}
-                              ref={(el) => {
-                                if (el) {
-                                  const offset = trackClip?.offset || 0;
-                                  const targetTime = trackClip
-                                    ? Math.max(0, effectiveTime - trackClip.start + offset)
-                                    : effectiveTime;
-                                  if (Math.abs(el.currentTime - targetTime) > 0.15) {
-                                    el.currentTime = targetTime;
-                                  }
-                                  if (isPlaying && el.paused) {
-                                    el.play().catch(() => {});
-                                  } else if (!isPlaying && !el.paused) {
-                                    el.pause();
-                                  }
-                                }
-                              }}
-                            />
-                          )
-                        ) : null}
-
-                        {/* Interactive Selection Bounding Box with transform resize handles (when frame is selected) */}
-                        {isSelected && (
-                          <div className="absolute inset-0 pointer-events-auto z-40">
-                            {/* Position & Zoom readout badge */}
-                            <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/85 backdrop-blur-xs border border-sky-400/40 text-[9px] font-mono text-sky-200 pointer-events-none shadow-md flex items-center gap-1.5 z-50">
-                              <span>X: {Math.round(posX)}% Y: {Math.round(posY)}%</span>
-                              {curScaleX !== 1 && <span>• {curScaleX.toFixed(2)}x</span>}
-                              {rot !== 0 && <span>• {Math.round(rot)}°</span>}
-                            </div>
-
-                            {/* Center Move Handle */}
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "move")}
-                              onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                onUpdateTransform?.({ positionX: 0, positionY: 0 });
-                              }}
-                              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-sky-500 hover:bg-sky-400 border-2 border-white text-white flex items-center justify-center cursor-move shadow-xl transition active:scale-95 z-50"
-                              title="Drag to Pan / Place Media (Double-click to Center)"
-                            >
-                              <Move className="w-4 h-4" />
-                            </div>
-
-                            {/* Top rotation handle */}
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "rotate")}
-                              className="absolute -top-3 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black/90 hover:bg-sky-500 border border-sky-400 text-[9px] font-mono text-white flex items-center gap-1 cursor-ew-resize shadow-md transition z-50"
-                              title="Drag to Rotate"
-                            >
-                              <RotateCw className="w-2.5 h-2.5" />
-                              <span>{Math.round(rot)}°</span>
-                            </div>
-
-                            {/* Corner scale handles */}
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                              className="absolute -top-1.5 -left-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nwse-resize hover:scale-125 transition z-50"
-                            />
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                              className="absolute -top-1.5 -right-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nesw-resize hover:scale-125 transition z-50"
-                            />
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                              className="absolute -bottom-1.5 -left-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nesw-resize hover:scale-125 transition z-50"
-                            />
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
-                              className="absolute -bottom-1.5 -right-1.5 w-3 h-3 bg-white rounded-full border-2 border-[#38bdf8] shadow-xs cursor-nwse-resize hover:scale-125 transition z-50"
-                            />
-
-                            {/* Mid-edge width & height handles */}
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
-                              className="absolute -top-1 left-1/2 -translate-x-1/2 w-4 h-1.5 bg-white rounded-full border border-[#38bdf8] cursor-ns-resize hover:scale-125 transition z-50"
-                            />
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scaleY")}
-                              className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-4 h-1.5 bg-white rounded-full border border-[#38bdf8] cursor-ns-resize hover:scale-125 transition z-50"
-                            />
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
-                              className="absolute top-1/2 -left-1 -translate-y-1/2 w-1.5 h-4 bg-white rounded-full border border-[#38bdf8] cursor-ew-resize hover:scale-125 transition z-50"
-                            />
-                            <div
-                              onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
-                              className="absolute top-1/2 -right-1 -translate-y-1/2 w-1.5 h-4 bg-white rounded-full border border-[#38bdf8] cursor-ew-resize hover:scale-125 transition z-50"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+                        onDragGroup={(e) => {
+                          e.events.forEach((ev) => {
+                            ev.target.style.left = `${ev.left}px`;
+                            ev.target.style.top = `${ev.top}px`;
+                          });
+                        }}
+                        onDragGroupEnd={(e) => {
+                          if (!onUpdateStageSlots || !stageSize.width || !stageSize.height) return;
+                          const updates = new Map<string, { x: number; y: number }>();
+                          e.events.forEach((ev) => {
+                            const id = ev.target.getAttribute("data-slot-id");
+                            if (id && ev.lastEvent) {
+                              updates.set(id, {
+                                x: Number(((parseFloat(ev.target.style.left || "0") / stageSize.width) * 100).toFixed(2)),
+                                y: Number(((parseFloat(ev.target.style.top || "0") / stageSize.height) * 100).toFixed(2)),
+                              });
+                            }
+                          });
+                          if (updates.size > 0) {
+                            const nextSlots = allSlots.map((s) =>
+                              updates.has(s.slotId)
+                                ? { ...s, rect: { ...s.rect, ...updates.get(s.slotId)! } }
+                                : s
+                            );
+                            onUpdateStageSlots(activeStageClip.id, nextSlots, undefined, undefined, true);
+                          }
+                        }}
+                        onResize={(e) => {
+                          e.target.style.width = `${e.width}px`;
+                          e.target.style.height = `${e.height}px`;
+                          e.target.style.left = `${e.drag.left}px`;
+                          e.target.style.top = `${e.drag.top}px`;
+                        }}
+                        onResizeEnd={(e) => {
+                          const slotId = e.target.getAttribute("data-slot-id");
+                          if (slotId && e.lastEvent) {
+                            commitSlotRectFromDom(e.target as HTMLElement, slotId);
+                          }
+                        }}
+                        onResizeGroup={(e) => {
+                          e.events.forEach((ev) => {
+                            ev.target.style.width = `${ev.width}px`;
+                            ev.target.style.height = `${ev.height}px`;
+                            ev.target.style.left = `${ev.drag.left}px`;
+                            ev.target.style.top = `${ev.drag.top}px`;
+                          });
+                        }}
+                        onResizeGroupEnd={(e) => {
+                          if (!onUpdateStageSlots || !stageSize.width || !stageSize.height) return;
+                          const updates = new Map<string, { x: number; y: number; width: number; height: number }>();
+                          e.events.forEach((ev) => {
+                            const id = ev.target.getAttribute("data-slot-id");
+                            if (id && ev.lastEvent) {
+                              updates.set(id, {
+                                x: Number(((parseFloat(ev.target.style.left || "0") / stageSize.width) * 100).toFixed(2)),
+                                y: Number(((parseFloat(ev.target.style.top || "0") / stageSize.height) * 100).toFixed(2)),
+                                width: Number(((parseFloat(ev.target.style.width || "0") / stageSize.width) * 100).toFixed(2)),
+                                height: Number(((parseFloat(ev.target.style.height || "0") / stageSize.height) * 100).toFixed(2)),
+                              });
+                            }
+                          });
+                          if (updates.size > 0) {
+                            const nextSlots = allSlots.map((s) =>
+                              updates.has(s.slotId)
+                                ? { ...s, rect: updates.get(s.slotId)! }
+                                : s
+                            );
+                            onUpdateStageSlots(activeStageClip.id, nextSlots, undefined, undefined, true);
+                          }
+                        }}
+                        onRotate={(e) => {
+                          e.target.style.transform = `rotate(${e.rotation}deg)`;
+                        }}
+                        onRotateEnd={(e) => {
+                          const slotId = e.target.getAttribute("data-slot-id");
+                          if (slotId && e.lastEvent) {
+                            commitSlotRectFromDom(e.target as HTMLElement, slotId, e.lastEvent.rotation);
+                          }
+                        }}
+                        onRotateGroup={(e) => {
+                          e.events.forEach((ev) => {
+                            ev.target.style.transform = `rotate(${ev.rotation}deg)`;
+                          });
+                        }}
+                        onRotateGroupEnd={(e) => {
+                          if (!onUpdateStageSlots) return;
+                          const updates = new Map<string, number>();
+                          e.events.forEach((ev) => {
+                            const id = ev.target.getAttribute("data-slot-id");
+                            if (id && ev.lastEvent) {
+                              updates.set(id, Number((ev.lastEvent.rotation % 360).toFixed(1)));
+                            }
+                          });
+                          if (updates.size > 0) {
+                            const nextSlots = allSlots.map((s) =>
+                              updates.has(s.slotId) ? { ...s, rotation: updates.get(s.slotId)! } : s
+                            );
+                            onUpdateStageSlots(activeStageClip.id, nextSlots, undefined, undefined, true);
+                          }
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })()
           ) : activeVisualClips.length > 0 ? (
             (() => {
               const topVideoClip = [...activeVisualClips].reverse().find((c) => c.url && c.type === "video");

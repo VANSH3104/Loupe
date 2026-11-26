@@ -720,3 +720,288 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
     },
   },
 ];
+
+// ==========================================
+// VISUAL COMPOSITION ENGINE & HELPERS
+// ==========================================
+
+export interface ResolvedCompositionObject {
+  slotId: string;
+  label: string;
+  zIndex: number;
+  visible: boolean;
+  locked: boolean;
+  trackId?: string;
+  mediaUrl?: string | null;
+  sourceClipId?: string;
+  // Unclipped percentage coordinates (relative to output canvas)
+  rect: { x: number; y: number; width: number; height: number };
+  // Pixel coordinates in output frame
+  pixelRect: { x: number; y: number; width: number; height: number };
+  // Clipped pixel coordinates intersected with [0..outputWidth, 0..outputHeight]
+  clippedPixelRect: { x: number; y: number; width: number; height: number };
+  isPartiallyOutside: boolean;
+  isCompletelyOutside: boolean;
+  rotation: number;
+  scaleX: number;
+  scaleY: number;
+  anchorX: number;
+  anchorY: number;
+  opacity: number;
+  cropMode: "cover" | "contain" | "stretch";
+  cropInsets: { top: number; right: number; bottom: number; left: number };
+  cornerRadius: number;
+  colorGrade: any;
+}
+
+/**
+ * Shared Composition Resolver used by both Preview and Export.
+ * Resolves visible objects, layer ordering, source bindings, transforms,
+ * and strict output boundary clipping for any aspect ratio and resolution.
+ */
+export function resolveStageComposition(
+  slots: StageSlot[],
+  clips: TimelineClip[],
+  outputWidth: number,
+  outputHeight: number,
+  time?: number
+): ResolvedCompositionObject[] {
+  const sorted = slots
+    .map((slot, index) => ({ slot, originalIndex: index }))
+    .filter(({ slot }) => slot.visible !== false)
+    .sort((a, b) => {
+      const za = a.slot.zIndex ?? a.originalIndex;
+      const zb = b.slot.zIndex ?? b.originalIndex;
+      return za - zb;
+    });
+
+  return sorted.map(({ slot, originalIndex }) => {
+    const zIndex = slot.zIndex ?? originalIndex;
+    const trackClip = slot.trackId
+      ? clips.find((c) => {
+          if (c.trackId !== slot.trackId || c.type === "stage") return false;
+          if (typeof time === "number") {
+            return time >= c.start - 0.005 && time < c.start + c.duration;
+          }
+          return true;
+        })
+      : undefined;
+
+    const px = (slot.rect.x / 100) * outputWidth;
+    const py = (slot.rect.y / 100) * outputHeight;
+    const pw = (slot.rect.width / 100) * outputWidth;
+    const ph = (slot.rect.height / 100) * outputHeight;
+
+    const clipLeft = Math.max(0, px);
+    const clipTop = Math.max(0, py);
+    const clipRight = Math.min(outputWidth, px + pw);
+    const clipBottom = Math.min(outputHeight, py + ph);
+    const clipW = Math.max(0, clipRight - clipLeft);
+    const clipH = Math.max(0, clipBottom - clipTop);
+
+    const isPartiallyOutside =
+      px < 0 || py < 0 || px + pw > outputWidth || py + ph > outputHeight;
+    const isCompletelyOutside = clipW <= 0 || clipH <= 0;
+
+    return {
+      slotId: slot.slotId,
+      label: slot.label,
+      zIndex,
+      visible: slot.visible !== false,
+      locked: Boolean(slot.locked),
+      trackId: slot.trackId,
+      mediaUrl: slot.trackId ? (trackClip?.url ?? null) : (slot.mediaUrl ?? null),
+      sourceClipId: trackClip?.id,
+      rect: { ...slot.rect },
+      pixelRect: { x: px, y: py, width: pw, height: ph },
+      clippedPixelRect: { x: clipLeft, y: clipTop, width: clipW, height: clipH },
+      isPartiallyOutside,
+      isCompletelyOutside,
+      rotation: slot.rotation ?? 0,
+      scaleX: slot.scaleX ?? 1,
+      scaleY: slot.scaleY ?? 1,
+      anchorX: slot.anchorX ?? 50,
+      anchorY: slot.anchorY ?? 50,
+      opacity: slot.opacity ?? 1,
+      cropMode: slot.cropMode || "contain",
+      cropInsets: slot.cropInsets || { top: 0, right: 0, bottom: 0, left: 0 },
+      cornerRadius: slot.cornerRadius ?? 0,
+      colorGrade: slot.colorGradeOverride || trackClip?.colorGrade || null,
+    };
+  });
+}
+
+export type StageAlignmentType =
+  | "left"
+  | "center-h"
+  | "right"
+  | "top"
+  | "center-v"
+  | "bottom"
+  | "distribute-h"
+  | "distribute-v";
+
+/**
+ * Align or distribute selected objects (to canvas when 1 is selected, or to selection bounds when 2+ are selected).
+ */
+export function alignStageSlots(
+  slots: StageSlot[],
+  selectedSlotIds: string[],
+  alignment: StageAlignmentType
+): StageSlot[] {
+  const targets = slots.filter((s) => selectedSlotIds.includes(s.slotId) && !s.locked);
+  if (targets.length === 0) return slots;
+
+  // If distributing 3+ items
+  if ((alignment === "distribute-h" || alignment === "distribute-v") && targets.length >= 3) {
+    const sorted = [...targets].sort((a, b) =>
+      alignment === "distribute-h" ? a.rect.x - b.rect.x : a.rect.y - b.rect.y
+    );
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+
+    if (alignment === "distribute-h") {
+      const totalSpan = last.rect.x + last.rect.width - first.rect.x;
+      const sumWidths = sorted.reduce((acc, s) => acc + s.rect.width, 0);
+      const gap = (totalSpan - sumWidths) / (sorted.length - 1);
+      let cursor = first.rect.x;
+      const nextPositions = new Map<string, number>();
+      for (const s of sorted) {
+        nextPositions.set(s.slotId, Number(cursor.toFixed(2)));
+        cursor += s.rect.width + gap;
+      }
+      return slots.map((s) =>
+        nextPositions.has(s.slotId)
+          ? { ...s, rect: { ...s.rect, x: nextPositions.get(s.slotId)! } }
+          : s
+      );
+    } else {
+      const totalSpan = last.rect.y + last.rect.height - first.rect.y;
+      const sumHeights = sorted.reduce((acc, s) => acc + s.rect.height, 0);
+      const gap = (totalSpan - sumHeights) / (sorted.length - 1);
+      let cursor = first.rect.y;
+      const nextPositions = new Map<string, number>();
+      for (const s of sorted) {
+        nextPositions.set(s.slotId, Number(cursor.toFixed(2)));
+        cursor += s.rect.height + gap;
+      }
+      return slots.map((s) =>
+        nextPositions.has(s.slotId)
+          ? { ...s, rect: { ...s.rect, y: nextPositions.get(s.slotId)! } }
+          : s
+      );
+    }
+  }
+
+  // Reference bounding box: canvas [0..100] when 1 selected, or selection bounding box when 2+ selected
+  const refMinX = targets.length === 1 ? 0 : Math.min(...targets.map((t) => t.rect.x));
+  const refMaxX = targets.length === 1 ? 100 : Math.max(...targets.map((t) => t.rect.x + t.rect.width));
+  const refMinY = targets.length === 1 ? 0 : Math.min(...targets.map((t) => t.rect.y));
+  const refMaxY = targets.length === 1 ? 100 : Math.max(...targets.map((t) => t.rect.y + t.rect.height));
+  const refCenterX = (refMinX + refMaxX) / 2;
+  const refCenterY = (refMinY + refMaxY) / 2;
+
+  return slots.map((s) => {
+    if (!selectedSlotIds.includes(s.slotId) || s.locked) return s;
+    const r = { ...s.rect };
+    switch (alignment) {
+      case "left":
+        r.x = Number(refMinX.toFixed(2));
+        break;
+      case "center-h":
+        r.x = Number((refCenterX - r.width / 2).toFixed(2));
+        break;
+      case "right":
+        r.x = Number((refMaxX - r.width).toFixed(2));
+        break;
+      case "top":
+        r.y = Number(refMinY.toFixed(2));
+        break;
+      case "center-v":
+        r.y = Number((refCenterY - r.height / 2).toFixed(2));
+        break;
+      case "bottom":
+        r.y = Number((refMaxY - r.height).toFixed(2));
+        break;
+    }
+    return { ...s, rect: r };
+  });
+}
+
+/**
+ * Reorder object z-index layer order cleanly.
+ */
+export function reorderStageSlot(
+  slots: StageSlot[],
+  slotId: string,
+  action: "forward" | "backward" | "front" | "back"
+): StageSlot[] {
+  const ordered = [...slots]
+    .map((s, idx) => ({ ...s, zIndex: s.zIndex ?? idx }))
+    .sort((a, b) => a.zIndex - b.zIndex);
+
+  const idx = ordered.findIndex((s) => s.slotId === slotId);
+  if (idx === -1) return slots;
+
+  const [item] = ordered.splice(idx, 1);
+  if (action === "forward") {
+    ordered.splice(Math.min(ordered.length, idx + 1), 0, item);
+  } else if (action === "backward") {
+    ordered.splice(Math.max(0, idx - 1), 0, item);
+  } else if (action === "front") {
+    ordered.push(item);
+  } else if (action === "back") {
+    ordered.unshift(item);
+  }
+
+  return ordered.map((s, i) => ({ ...s, zIndex: i }));
+}
+
+export function duplicateStageSlot(slots: StageSlot[], slotId: string): { slots: StageSlot[]; newSlotId: string } {
+  const source = slots.find((s) => s.slotId === slotId);
+  if (!source) return { slots, newSlotId: "" };
+  const newId = `slot_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const maxZ = slots.reduce((max, s, i) => Math.max(max, s.zIndex ?? i), 0);
+  const copy: StageSlot = {
+    ...JSON.parse(JSON.stringify(source)),
+    slotId: newId,
+    label: `${source.label} Copy`,
+    rect: {
+      ...source.rect,
+      x: Number((source.rect.x + 4).toFixed(2)),
+      y: Number((source.rect.y + 4).toFixed(2)),
+    },
+    zIndex: maxZ + 1,
+    locked: false,
+  };
+  return { slots: [...slots, copy], newSlotId: newId };
+}
+
+export function createNewStageSlot(slots: StageSlot[], trackId?: string): { slots: StageSlot[]; newSlotId: string } {
+  const newId = `slot_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const maxZ = slots.reduce((max, s, i) => Math.max(max, s.zIndex ?? i), 0);
+  const index = slots.length + 1;
+  const newSlot: StageSlot = {
+    slotId: newId,
+    label: `Video Layer ${index}`,
+    shortLabel: `L${index}`,
+    rect: {
+      x: Number((15 + ((index * 5) % 30)).toFixed(2)),
+      y: Number((15 + ((index * 5) % 30)).toFixed(2)),
+      width: 40,
+      height: 40,
+    },
+    trackId: trackId || `v${index}`,
+    cropMode: "contain",
+    zIndex: maxZ + 1,
+    opacity: 1,
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 1,
+    anchorX: 50,
+    anchorY: 50,
+    visible: true,
+    locked: false,
+  };
+  return { slots: [...slots, newSlot], newSlotId: newId };
+}

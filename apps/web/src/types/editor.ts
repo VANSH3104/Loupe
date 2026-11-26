@@ -16,16 +16,38 @@ export interface StageSlot {
   label: string;
   shortLabel?: string;
   rect: {
-    x: number;      // 0 to 100 (% of canvas width)
-    y: number;      // 0 to 100 (% of canvas height)
-    width: number;  // 0 to 100 (% of canvas width)
-    height: number; // 0 to 100 (% of canvas height)
+    x: number;      // % of canvas width (may be < 0 or > 100 when positioned outside output bounds)
+    y: number;      // % of canvas height (may be < 0 or > 100 when positioned outside output bounds)
+    width: number;  // % of canvas width
+    height: number; // % of canvas height
   };
-  trackId?: string;     // e.g. "v1", "v2", "v3"
-  mediaId?: string;     // media library id
-  mediaUrl?: string;    // explicit url or thumbnail
-  mediaName?: string;   // friendly display name
+  // Interactive Composition Object Transform Properties
+  rotation?: number;        // degrees (-360..360, default 0)
+  scaleX?: number;          // content scale X inside object frame (default 1)
+  scaleY?: number;          // content scale Y inside object frame (default 1)
+  anchorX?: number;         // transform origin X % (0..100, default 50)
+  anchorY?: number;         // transform origin Y % (0..100, default 50)
+  opacity?: number;         // 0..1 (default 1)
+  aspectLocked?: boolean;   // lock aspect ratio during resize (default false)
+  // Layer & Visibility Management
+  zIndex?: number;          // explicit layer order (default array index)
+  locked?: boolean;         // prevent accidental drag/resize/rotation
+  visible?: boolean;        // show/hide object in preview & export (default true)
+  // Source & Framing
+  trackId?: string;         // e.g. "v1", "v2", "v3"
+  mediaId?: string;         // media library id
+  mediaUrl?: string;        // explicit url or thumbnail
+  mediaName?: string;       // friendly display name
   cropMode?: "cover" | "contain" | "stretch";
+  cropInsets?: {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+  };
+  cornerRadius?: number;    // border radius in px (default 0)
+  // Instance-level optional Color Grade override (does not overwrite source clip grade)
+  colorGradeOverride?: ClipColorGrade;
 }
 
 export interface StagePreset {
