@@ -22,7 +22,7 @@ import { ColorWheels } from "./ColorWheels";
 import { ColorCurves } from "./ColorCurves";
 import { Scrubber } from "#/components/smoothui/ui/scrubber";
 import { ScrollArea } from "#/components/ui/scroll-area";
-import { Tooltip, TooltipTrigger, TooltipContent } from "#/components/ui/tooltip";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "#/components/ui/tooltip";
 import { DEFAULT_CLEAN_GRADE } from "#/lib/openrv-color";
 import {
   BUILTIN_LUTS,
@@ -779,11 +779,6 @@ export function GradePanel({
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#1b1c24] text-zinc-400 border border-[#262835]">
                 {filteredLooks.length}
               </span>
-              {grade.presetName && grade.presetName !== "Natural Rec.709" && (
-                <span className="text-[10px] text-zinc-300 bg-white/10 px-1.5 py-0.2 rounded border border-white/15 truncate max-w-[120px]">
-                  {grade.presetName}
-                </span>
-              )}
             </div>
 
             <div className="flex items-center gap-1">
@@ -877,125 +872,127 @@ export function GradePanel({
           </div>
 
           {/* Filmstrip Carousel with High Fidelity Framing */}
-          <div
-            ref={carouselRef}
-            className="flex items-center gap-2.5 overflow-x-auto scrollbar-none py-1.5 scroll-smooth"
-          >
-            {filteredLooks.map((look) => {
-              const isSelected =
-                grade.presetName === look.name ||
-                grade.lutName === look.name ||
-                (look.grade?.lutName && grade.lutName === look.grade.lutName);
-              const isFav = favorites.includes(look.id);
-              const gradingResult = computeGrading(look.grade, look.id);
-              const thumbnailFilter = gradingResult.filterCss || look.previewFilterCss;
-
-              return (
-                <Tooltip key={look.id}>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      onClick={() => handleApplyLook(look)}
-                      className={`flex flex-col items-center shrink-0 cursor-pointer group transition duration-150 ${
-                        isSelected ? "scale-[1.02]" : "opacity-85 hover:opacity-100"
-                      }`}
-                    >
-                      {/* 16:9 Widescreen Framing with Rounded Corners and Crisp Border */}
-                      <div
-                        className={`w-26 h-15 rounded-lg overflow-hidden border relative bg-[#090a0f] transition-all duration-200 ${
-                          isSelected
-                            ? "border-white ring-2 ring-white/60 shadow-lg shadow-black/60"
-                            : "border-[#24252d] group-hover:border-zinc-400 group-hover:shadow-md"
-                        }`}
-                      >
-                        <img
-                          src={previewMediaUrl || STANDARD_REFERENCE_IMAGE}
-                          alt={look.name}
-                          style={{ filter: thumbnailFilter }}
-                          className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
-                        />
-
-                        {/* Top-left Favorite Star Toggle Button */}
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) => toggleFavorite(look.id, e)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              toggleFavorite(look.id, e as any);
-                            }
-                          }}
-                          className={`absolute top-1 left-1 w-4 h-4 rounded-full flex items-center justify-center transition cursor-pointer ${
-                            isFav
-                              ? "bg-black/70 text-amber-400 opacity-100"
-                              : "bg-black/50 text-zinc-400 hover:text-amber-300 opacity-0 group-hover:opacity-100"
-                          }`}
-                          title={isFav ? "Favorited" : "Favorite"}
-                        >
-                          <Star className={`w-2.5 h-2.5 ${isFav ? "fill-amber-400 text-amber-400" : ""}`} />
-                        </div>
-
-                        {/* Top-right Selected Active Badge */}
-                        {isSelected && (
-                          <div className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-md animate-in zoom-in-50 duration-150">
-                            <Check className="w-2.5 h-2.5 stroke-[3]" />
-                          </div>
-                        )}
-
-                        {/* Bottom-left Category Indicator Tag on Hover */}
-                        <div className="absolute bottom-1 left-1.5 text-[8px] font-medium tracking-tight px-1 py-0.2 rounded bg-black/70 text-zinc-300 opacity-0 group-hover:opacity-100 transition backdrop-blur-xs">
-                          {look.category}
-                        </div>
-                      </div>
-
-                      {/* Clean Typography Below Framing */}
-                      <span
-                        className={`text-[10px] mt-1.5 truncate max-w-[104px] text-center transition ${
-                          isSelected ? "text-white font-semibold" : "text-zinc-400 group-hover:text-zinc-200"
-                        }`}
-                      >
-                        {look.name}
-                      </span>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[220px] bg-[#14151b] border border-[#2b2d3a] p-2">
-                    <div className="text-[11px] font-semibold text-zinc-100">{look.name}</div>
-                    <div className="text-[9px] text-indigo-400 font-medium mb-1">
-                      {look.category} {look.outputColorSpace ? `• ${look.outputColorSpace}` : ""}
-                    </div>
-                    {look.description && (
-                      <div className="text-[10px] text-zinc-400 leading-tight">{look.description}</div>
-                    )}
-                  </TooltipContent>
-                </Tooltip>
-              );
-            })}
-
-            {/* Empty state when no looks match filter/search */}
-            {filteredLooks.length === 0 && (
-              <div className="flex items-center justify-center py-4 px-6 text-zinc-500 text-xs italic">
-                {selectedCategory === "Favorites"
-                  ? "No favorites yet. Star any look to see it here!"
-                  : "No looks match your search."}
-              </div>
-            )}
-
-            {/* Import LUTs button with matching frame */}
-            <button
-              type="button"
-              onClick={() => importFileRef.current?.click()}
-              className="flex flex-col items-center shrink-0 cursor-pointer group transition opacity-80 hover:opacity-100"
-              title="Import .cube 3D LUT"
+          <TooltipProvider delay={900}>
+            <div
+              ref={carouselRef}
+              className="flex items-center gap-2.5 overflow-x-auto scrollbar-none py-1.5 scroll-smooth"
             >
-              <div className="w-26 h-15 rounded-lg border border-dashed border-[#292a34] hover:border-zinc-300 bg-[#14151a] hover:bg-[#1a1b22] flex flex-col items-center justify-center gap-1 transition">
-                <Plus className="w-4 h-4 text-zinc-400 group-hover:text-white transition" />
-                <span className="text-[9px] font-semibold text-zinc-400 group-hover:text-zinc-200">Import</span>
-              </div>
-              <span className="text-[10px] mt-1.5 truncate max-w-[104px] text-center text-zinc-500 group-hover:text-zinc-300">
-                Import LUT
-              </span>
-            </button>
-          </div>
+              {filteredLooks.map((look) => {
+                const isSelected =
+                  grade.presetName === look.name ||
+                  grade.lutName === look.name ||
+                  (look.grade?.lutName && grade.lutName === look.grade.lutName);
+                const isFav = favorites.includes(look.id);
+                const gradingResult = computeGrading(look.grade, look.id);
+                const thumbnailFilter = gradingResult.filterCss || look.previewFilterCss;
+
+                return (
+                  <Tooltip key={look.id}>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyLook(look)}
+                        className={`flex flex-col items-center shrink-0 cursor-pointer group transition duration-150 ${
+                          isSelected ? "scale-[1.02]" : "opacity-85 hover:opacity-100"
+                        }`}
+                      >
+                        {/* 16:9 Widescreen Framing with Rounded Corners and Crisp Border */}
+                        <div
+                          className={`w-26 h-15 rounded-lg overflow-hidden border relative bg-[#090a0f] transition-all duration-200 ${
+                            isSelected
+                              ? "border-white ring-2 ring-white/60 shadow-lg shadow-black/60"
+                              : "border-[#24252d] group-hover:border-zinc-400 group-hover:shadow-md"
+                          }`}
+                        >
+                          <img
+                            src={previewMediaUrl || STANDARD_REFERENCE_IMAGE}
+                            alt={look.name}
+                            style={{ filter: thumbnailFilter }}
+                            className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                          />
+
+                          {/* Top-left Favorite Star Toggle Button */}
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => toggleFavorite(look.id, e)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                toggleFavorite(look.id, e as any);
+                              }
+                            }}
+                            className={`absolute top-1 left-1 w-4 h-4 rounded-full flex items-center justify-center transition cursor-pointer ${
+                              isFav
+                                ? "bg-black/70 text-amber-400 opacity-100"
+                                : "bg-black/50 text-zinc-400 hover:text-amber-300 opacity-0 group-hover:opacity-100"
+                            }`}
+                            title={isFav ? "Favorited" : "Favorite"}
+                          >
+                            <Star className={`w-2.5 h-2.5 ${isFav ? "fill-amber-400 text-amber-400" : ""}`} />
+                          </div>
+
+                          {/* Top-right Selected Active Badge */}
+                          {isSelected && (
+                            <div className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-md animate-in zoom-in-50 duration-150">
+                              <Check className="w-2.5 h-2.5 stroke-[3]" />
+                            </div>
+                          )}
+
+                          {/* Bottom-left Category Indicator Tag on Hover */}
+                          <div className="absolute bottom-1 left-1.5 text-[8px] font-medium tracking-tight px-1 py-0.2 rounded bg-black/70 text-zinc-300 opacity-0 group-hover:opacity-100 transition backdrop-blur-xs">
+                            {look.category}
+                          </div>
+                        </div>
+
+                        {/* Clean Typography Below Framing */}
+                        <span
+                          className={`text-[10px] mt-1.5 truncate max-w-[104px] text-center transition ${
+                            isSelected ? "text-white font-semibold" : "text-zinc-400 group-hover:text-zinc-200"
+                          }`}
+                        >
+                          {look.name}
+                        </span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="flex-col items-start gap-0.5 max-w-[220px] bg-[#14151b] border border-[#2b2d3a] p-2.5">
+                      <div className="text-[11px] font-semibold text-zinc-100">{look.name}</div>
+                      <div className="text-[9px] text-indigo-400 font-medium">
+                        {look.category} {look.outputColorSpace ? `• ${look.outputColorSpace}` : ""}
+                      </div>
+                      {look.description && (
+                        <div className="text-[10px] text-zinc-400 leading-snug mt-0.5">{look.description}</div>
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })}
+
+              {/* Empty state when no looks match filter/search */}
+              {filteredLooks.length === 0 && (
+                <div className="flex items-center justify-center py-4 px-6 text-zinc-500 text-xs italic">
+                  {selectedCategory === "Favorites"
+                    ? "No favorites yet. Star any look to see it here!"
+                    : "No looks match your search."}
+                </div>
+              )}
+
+              {/* Import LUTs button with matching frame */}
+              <button
+                type="button"
+                onClick={() => importFileRef.current?.click()}
+                className="flex flex-col items-center shrink-0 cursor-pointer group transition opacity-80 hover:opacity-100"
+                title="Import .cube 3D LUT"
+              >
+                <div className="w-26 h-15 rounded-lg border border-dashed border-[#292a34] hover:border-zinc-300 bg-[#14151a] hover:bg-[#1a1b22] flex flex-col items-center justify-center gap-1 transition">
+                  <Plus className="w-4 h-4 text-zinc-400 group-hover:text-white transition" />
+                  <span className="text-[9px] font-semibold text-zinc-400 group-hover:text-zinc-200">Import</span>
+                </div>
+                <span className="text-[10px] mt-1.5 truncate max-w-[104px] text-center text-zinc-500 group-hover:text-zinc-300">
+                  Import LUT
+                </span>
+              </button>
+            </div>
+          </TooltipProvider>
         </div>
 
         {/* 3. Active Look / LUT Blend Intensity Scrubber directly under carousel */}
