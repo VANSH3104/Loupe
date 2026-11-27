@@ -81,7 +81,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         muted: c.muted || false,
         disabled: c.disabled || false,
         file_path: c.filePath || null,
+        transform: c.transform || null,
         color_grade: c.colorGrade || null,
+        text_overlay: c.textOverlay || null,
         stage_slots: c.stageSlots || null,
         resolved_composition:
           c.stageSlots && c.stageSlots.length > 0
