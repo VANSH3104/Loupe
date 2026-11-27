@@ -175,6 +175,29 @@ fn cancel_timeline_export() -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn start_export_job(
+    job_id: Option<String>,
+    timeline_data: Value,
+    settings: ExportSettings,
+) -> Result<String, String> {
+    let timeline: NleTimeline = serde_json::from_value(timeline_data)
+        .map_err(|e| format!("Invalid timeline format: {}", e))?;
+    let id = job_id.unwrap_or_else(ai_editor_media::generate_export_job_id);
+    ai_editor_media::render_timeline_job(&id, &timeline, &settings)
+}
+
+#[tauri::command]
+fn cancel_export_job(job_id: String) -> Result<bool, String> {
+    Ok(ai_editor_media::cancel_export_job(&job_id))
+}
+
+#[tauri::command]
+fn get_export_job_status(job_id: String) -> Result<Value, String> {
+    let status = ai_editor_media::get_export_job_status(&job_id);
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn validate_exported_video(
     output_path: String,
     expected_duration: f64,
@@ -503,6 +526,9 @@ pub fn run() {
         generate_filmstrip_thumbnails,
         generate_proxy_media,
         render_and_export_timeline,
+        start_export_job,
+        cancel_export_job,
+        get_export_job_status,
         get_ffmpeg_runtime_info,
         cancel_timeline_export,
         validate_exported_video,
