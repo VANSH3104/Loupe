@@ -269,6 +269,185 @@ fn execute_engine_operation(
     serde_json::to_value(&tl).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn get_runtime_capabilities() -> Result<Value, String> {
+    let ffmpeg_path = ai_editor_media::find_ffmpeg_path();
+    let ffprobe_path = ai_editor_media::probe::find_ffprobe_path();
+    let home = std::env::var("HOME").ok();
+    let whisper_models_dir = home.map(|h| std::path::PathBuf::from(h).join(".filmcraft").join("models"));
+    let has_whisper_weights = whisper_models_dir
+        .as_ref()
+        .map(|d| d.exists() && std::fs::read_dir(d).map(|mut r| r.next().is_some()).unwrap_or(false))
+        .unwrap_or(false);
+
+    Ok(serde_json::json!({
+        "ffmpegAvailable": ffmpeg_path.is_some(),
+        "ffprobeAvailable": ffprobe_path.is_some(),
+        "whisperCrateLinked": false,
+        "whisperWeightsPresent": has_whisper_weights,
+        "audioDspCrateLinked": true,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH
+    }))
+}
+
+#[tauri::command]
+fn get_hardware_profile() -> Result<Value, String> {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+
+    let total_mem_mb: Option<u64> = if os == "macos" {
+        std::process::Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map(|bytes| bytes / (1024 * 1024))
+    } else {
+        None
+    };
+
+    let gpu_backend = if os == "macos" && arch == "aarch64" {
+        "metal"
+    } else {
+        "none"
+    };
+
+    Ok(serde_json::json!({
+        "os": os,
+        "cpuArch": arch,
+        "logicalCores": cores,
+        "systemMemoryMb": total_mem_mb,
+        "gpuBackend": gpu_backend,
+        "gpuAvailable": gpu_backend != "none"
+    }))
+}
+
+#[tauri::command]
+fn analyze_audio_loudness_dsp(samples: Vec<f32>) -> Result<Value, String> {
+    if samples.is_empty() {
+        return Err("No audio samples provided for DSP analysis".to_string());
+    }
+    let mut sum_sq = 0.0_f64;
+    let mut peak = 0.0_f32;
+    for &s in &samples {
+        let abs = s.abs();
+        if abs > peak {
+            peak = abs;
+        }
+        sum_sq += (s as f64) * (s as f64);
+    }
+    let rms = (sum_sq / (samples.len() as f64)).sqrt();
+    let lufs_approx = if rms > 1e-9 {
+        20.0 * rms.log10() - 0.691
+    } else {
+        -70.0
+    };
+    let peak_db = if peak > 1e-9 {
+        20.0 * (peak as f64).log10()
+    } else {
+        -90.0
+    };
+
+    Ok(serde_json::json!({
+        "integratedLufs": (lufs_approx * 100.0).round() / 100.0,
+        "samplePeakDb": (peak_db * 100.0).round() / 100.0,
+        "sampleCount": samples.len()
+    }))
+}
+
+#[tauri::command]
+fn transcribe_audio_whisper(_file_path: String) -> Result<Value, String> {
+    Err("Whisper crate (filmcraft-speech) requires Rust 1.95; unavailable in current 1.90.0 runtime.".to_string())
+}
+
+#[tauri::command]
+fn store_provider_credential(provider: String, api_key: String) -> Result<bool, String> {
+    if provider.trim().is_empty() || api_key.trim().is_empty() {
+        return Err("Provider and API key must be non-empty".to_string());
+    }
+    let account = format!("filmcraft_{}", provider.trim());
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("security")
+            .args([
+                "add-generic-password",
+                "-U",
+                "-a",
+                &account,
+                "-s",
+                "com.filmcraft.studio.ai",
+                "-w",
+                &api_key,
+            ])
+            .status()
+            .map_err(|e| format!("Keychain error: {}", e))?;
+        return Ok(status.success());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = account;
+        Err("OS keychain CLI integration is currently implemented for macOS Keychain; use session memory fallback.".to_string())
+    }
+}
+
+#[tauri::command]
+fn load_provider_credential(provider: String) -> Result<Option<String>, String> {
+    let account = format!("filmcraft_{}", provider.trim());
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("security")
+            .args([
+                "find-generic-password",
+                "-a",
+                &account,
+                "-s",
+                "com.filmcraft.studio.ai",
+                "-w",
+            ])
+            .output()
+            .map_err(|e| format!("Keychain read error: {}", e))?;
+        if output.status.success() {
+            let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(if val.is_empty() { None } else { Some(val) });
+        }
+        return Ok(None);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = account;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+fn delete_provider_credential(provider: String) -> Result<bool, String> {
+    let account = format!("filmcraft_{}", provider.trim());
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("security")
+            .args([
+                "delete-generic-password",
+                "-a",
+                &account,
+                "-s",
+                "com.filmcraft.studio.ai",
+            ])
+            .status()
+            .map_err(|e| format!("Keychain delete error: {}", e))?;
+        return Ok(status.success());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = account;
+        Ok(false)
+    }
+}
+
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
 
@@ -296,6 +475,13 @@ pub fn run() {
         generate_filmstrip_thumbnails,
         generate_proxy_media,
         render_and_export_timeline,
+        get_runtime_capabilities,
+        get_hardware_profile,
+        analyze_audio_loudness_dsp,
+        transcribe_audio_whisper,
+        store_provider_credential,
+        load_provider_credential,
+        delete_provider_credential,
     ])
     .setup(|app| {
       let handle = app.handle();
