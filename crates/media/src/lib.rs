@@ -2,6 +2,7 @@ pub mod asset;
 pub mod cache;
 pub mod decode;
 pub mod export;
+pub mod filtergraph;
 pub mod probe;
 pub mod timeline;
 pub mod transcode;
@@ -14,7 +15,11 @@ pub use decode::{
     extract_audio_to_mp3, extract_audio_waveform, extract_video_frame_jpeg, find_ffmpeg_path,
     generate_filmstrip_thumbnails, generate_poster_thumbnail,
 };
-pub use export::{render_timeline, ExportSettings};
+pub use export::{
+    get_ffmpeg_runtime_status, render_timeline, request_export_cancel, validate_exported_output,
+    ExportOutputValidation, ExportSettings, FfmpegRuntimeStatus,
+};
+pub use filtergraph::{build_filtergraph, escape_ffmpeg_text, BuiltFiltergraph};
 pub use probe::{probe_file, AudioStreamInfo, MediaMetadata, SubtitleStreamInfo, VideoStreamInfo};
 pub use timeline::{NleTimeline, TimeRange, TimelineClip, Track, TrackType};
 pub use transcode::{generate_proxy_media, ProxyOptions};
@@ -98,6 +103,10 @@ mod tests {
             disabled: false,
             file_path: Some("/tmp/interview.mp4".to_string()),
             transform: None,
+            color_grade: None,
+            text_overlay: None,
+            fade_in: None,
+            fade_out: None,
         };
 
         // Add linked 10s audio clip on A1
@@ -117,6 +126,10 @@ mod tests {
             disabled: false,
             file_path: Some("/tmp/interview.mp4".to_string()),
             transform: None,
+            color_grade: None,
+            text_overlay: None,
+            fade_in: None,
+            fade_out: None,
         };
 
         tl.add_clip(vid_clip);

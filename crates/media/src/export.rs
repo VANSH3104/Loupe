@@ -1,8 +1,118 @@
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use crate::decode::find_ffmpeg_path;
+use crate::filtergraph::build_filtergraph;
+use crate::probe::{find_ffprobe_path, probe_file};
 use crate::timeline::{NleTimeline, TrackType};
+
+static EXPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+pub fn request_export_cancel() {
+    EXPORT_CANCELLED.store(true, Ordering::SeqCst);
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FfmpegRuntimeStatus {
+    pub available: bool,
+    pub ffmpeg_path: Option<String>,
+    pub version: Option<String>,
+    pub ffprobe_available: bool,
+}
+
+pub fn get_ffmpeg_runtime_status() -> FfmpegRuntimeStatus {
+    let ffmpeg = find_ffmpeg_path();
+    let ffprobe = find_ffprobe_path();
+    let version = ffmpeg.as_ref().and_then(|p| {
+        Command::new(p)
+            .arg("-version")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+    });
+
+    FfmpegRuntimeStatus {
+        available: ffmpeg.is_some(),
+        ffmpeg_path: ffmpeg.map(|p| p.to_string_lossy().to_string()),
+        version,
+        ffprobe_available: ffprobe.is_some(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportOutputValidation {
+    pub valid: bool,
+    pub file_exists: bool,
+    pub file_size_bytes: u64,
+    pub has_video: bool,
+    pub has_audio: bool,
+    pub duration_sec: Option<f64>,
+    pub errors: Vec<String>,
+}
+
+pub fn validate_exported_output(
+    output_path: &str,
+    expected_duration: f64,
+    expect_video: bool,
+    expect_audio: bool,
+) -> ExportOutputValidation {
+    let p = Path::new(output_path);
+    let mut errors = Vec::new();
+    let file_exists = p.exists();
+    let file_size_bytes = if file_exists {
+        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+    } else {
+        0
+    };
+
+    if !file_exists {
+        errors.push("Exported output file does not exist".to_string());
+    } else if file_size_bytes == 0 {
+        errors.push("Exported output file is 0 bytes".to_string());
+    }
+
+    let mut has_video = false;
+    let mut has_audio = false;
+    let mut duration_sec = None;
+
+    if file_exists && file_size_bytes > 0 {
+        match probe_file(p) {
+            Ok(meta) => {
+                has_video = meta.has_video;
+                has_audio = meta.has_audio;
+                duration_sec = Some(meta.duration);
+
+                if expect_video && !has_video {
+                    errors.push("Expected video stream in output, but none found".to_string());
+                }
+                if expect_audio && !has_audio {
+                    errors.push("Expected audio stream in output, but none found".to_string());
+                }
+                if (meta.duration - expected_duration).abs() > 1.5 {
+                    errors.push(format!(
+                        "Exported duration ({:.2}s) differs from expected ({:.2}s)",
+                        meta.duration, expected_duration
+                    ));
+                }
+            }
+            Err(e) => {
+                errors.push(format!("FFprobe output verification failed: {}", e));
+            }
+        }
+    }
+
+    ExportOutputValidation {
+        valid: errors.is_empty(),
+        file_exists,
+        file_size_bytes,
+        has_video,
+        has_audio,
+        duration_sec,
+        errors,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportSettings {
@@ -70,110 +180,22 @@ pub fn render_timeline(
     cmd.arg("-y");
 
     // Feed inputs
-    let mut input_index = 0usize;
-    let mut video_input_indices = Vec::new();
-    let mut audio_input_indices = Vec::new();
-
     for vc in &video_clips {
         cmd.arg("-i").arg(vc.file_path.as_ref().unwrap());
-        video_input_indices.push(input_index);
-        input_index += 1;
     }
-
     for ac in &audio_clips {
         cmd.arg("-i").arg(ac.file_path.as_ref().unwrap());
-        audio_input_indices.push(input_index);
-        input_index += 1;
     }
 
-    let mut filtergraph_parts = Vec::new();
     let total_duration = timeline.total_duration().max(0.1);
+    let fg = build_filtergraph(&video_clips, &audio_clips, settings, total_duration)?;
 
-    // 1. Process Video Clips
-    let mut final_video_label = "vout".to_string();
-    if !video_clips.is_empty() {
-        // Base black background canvas
-        let base_canvas = format!(
-            "color=c=black:s={}x{}:r={}:d={}[base_v]",
-            settings.width, settings.height, settings.fps, total_duration
-        );
-        filtergraph_parts.push(base_canvas);
+    cmd.arg("-filter_complex").arg(&fg.filter_complex);
+    cmd.arg("-map").arg(&fg.video_map);
 
-        let mut current_bg = "base_v".to_string();
-
-        for (idx, clip) in video_clips.iter().enumerate() {
-            let in_idx = video_input_indices[idx];
-            let v_label = format!("v{}", idx);
-            let next_bg = format!("bg{}", idx);
-
-            let src_in = clip.source_range.start;
-            let duration = clip.source_range.duration;
-            let tl_in = clip.timeline_range.start;
-
-            // Trim, reset pts, scale to fit within canvas with black bars
-            let trim_filter = format!(
-                "[{}:v]trim=start={:.3}:duration={:.3},setpts=PTS-STARTPTS,scale={}:{}:force_original_aspect_ratio=decrease,fps={}[{}]",
-                in_idx, src_in, duration, settings.width, settings.height, settings.fps, v_label
-            );
-            filtergraph_parts.push(trim_filter);
-
-            // Overlay onto background at timeline start time
-            let overlay_filter = format!(
-                "[{}][{}]overlay=x=(W-w)/2:y=(H-h)/2:enable='between(t,{:.3},{:.3})'[{}]",
-                current_bg, v_label, tl_in, tl_in + duration, next_bg
-            );
-            filtergraph_parts.push(overlay_filter);
-            current_bg = next_bg;
-        }
-
-        final_video_label = current_bg;
-    } else {
-        // Only audio: generate black video
-        let base_canvas = format!(
-            "color=c=black:s={}x{}:r={}:d={}[vout]",
-            settings.width, settings.height, settings.fps, total_duration
-        );
-        filtergraph_parts.push(base_canvas);
-    }
-
-    // 2. Process Audio Clips
-    let mut has_audio_stream = false;
-    let final_audio_label = "aout".to_string();
-
-    if !audio_clips.is_empty() {
-        let mut mixed_labels = Vec::new();
-
-        for (idx, clip) in audio_clips.iter().enumerate() {
-            let in_idx = audio_input_indices[idx];
-            let a_label = format!("a{}", idx);
-            let src_in = clip.source_range.start;
-            let duration = clip.source_range.duration;
-            let delay_ms = (clip.timeline_range.start * 1000.0).round() as u64;
-            let vol = clip.volume;
-
-            let filter = format!(
-                "[{}:a]atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS,volume={:.2},adelay={}|{}[{}]",
-                in_idx, src_in, duration, vol, delay_ms, delay_ms, a_label
-            );
-            filtergraph_parts.push(filter);
-            mixed_labels.push(format!("[{}]", a_label));
-        }
-
-        let amix_filter = format!(
-            "{}amix=inputs={}:dropout_transition=0:normalize=0[aout]",
-            mixed_labels.join(""),
-            audio_clips.len()
-        );
-        filtergraph_parts.push(amix_filter);
-        has_audio_stream = true;
-    }
-
-    let filtergraph = filtergraph_parts.join(";");
-    cmd.arg("-filter_complex").arg(filtergraph);
-    cmd.arg("-map").arg(format!("[{}]", final_video_label));
-
-    if has_audio_stream {
-        cmd.arg("-map").arg(format!("[{}]", final_audio_label));
+    let has_audio_stream = fg.audio_map.is_some();
+    if let Some(ref a_map) = fg.audio_map {
+        cmd.arg("-map").arg(a_map);
     }
 
     // Set codecs and output flags
@@ -208,17 +230,50 @@ pub fn render_timeline(
         cmd.arg("-c:a").arg("aac").arg("-b:a").arg("192k");
     }
 
+    EXPORT_CANCELLED.store(false, Ordering::SeqCst);
+
+    let out_path = Path::new(&settings.output_path);
+    let temp_path: PathBuf = {
+        let parent = out_path.parent().unwrap_or_else(|| Path::new("/tmp"));
+        let fname = out_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("export.mp4");
+        parent.join(format!(".filmcraft_tmp_{}", fname))
+    };
+
     cmd.arg("-t").arg(format!("{:.3}", total_duration));
-    cmd.arg(&settings.output_path);
+    cmd.arg(&temp_path);
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Failed to run FFmpeg timeline export: {}", e))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn FFmpeg timeline export: {}", e))?;
 
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("FFmpeg export render failed: {}", err));
+    loop {
+        if EXPORT_CANCELLED.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&temp_path);
+            return Err("Export cancelled by user".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let _ = std::fs::remove_file(&temp_path);
+                    return Err(format!("FFmpeg export render failed with exit status: {}", status));
+                }
+                break;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(format!("Error waiting for FFmpeg export: {}", e));
+            }
+        }
     }
+
+    std::fs::rename(&temp_path, out_path)
+        .map_err(|e| format!("Failed to finalize export file: {}", e))?;
 
     Ok(settings.output_path.clone())
 }
