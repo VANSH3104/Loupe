@@ -7,3 +7,5 @@ target/
 !.env.example
 docs/
 .DS_Store
+filmcraft/
+NextPhase-EditorV1.zip
