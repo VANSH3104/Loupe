@@ -1,6 +1,12 @@
-import type { EngineCommand, TimelineClip } from "@/types/editor";
+import type { AspectRatio, EngineCommand, TimelineClip, TimelineTrack } from "@/types/editor";
 import type { UserSettings } from "@/types/models";
 import { parseUserPromptToCommands } from "./ai-intent";
+import { defaultResourceRegistry, type ResourceRegistry } from "./intelligence/resource-registry";
+import { classifyTask, type TaskRoute } from "./intelligence/task-classifier";
+import { validateCommands, type ValidationIssue } from "./intelligence/command-validator";
+import { buildProjectContext } from "./intelligence/project-context";
+import { defaultContextBuilder, type ContextBuilder } from "./intelligence/context-builder";
+import { resolveModelCapabilities } from "./intelligence/model-capabilities";
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -124,6 +130,10 @@ export interface AiEditorResponse {
   providerUsed: string;
   modelUsed: string;
   isFallback?: boolean;
+  route?: TaskRoute;
+  requiresClarification?: boolean;
+  validationIssues?: ValidationIssue[];
+  timelineVersion?: number;
 }
 
 export function getStoredUserSettings(): UserSettings {
@@ -150,89 +160,6 @@ export function getStoredUserSettings(): UserSettings {
     defaultAspectRatio: "16:9",
     theme: "obsidian_dark",
   };
-}
-
-/**
- * Builds the compact structured prompt for real LLM reasoning.
- */
-function buildEditorSystemPrompt(): string {
-  return `You are a precision video editing AI engine integrated into a professional desktop NLE (like DaVinci Resolve / Premiere Pro).
-Your job is to translate user instructions (in English, Hindi, or Hinglish) into structured timeline commands.
-
-You MUST respond ONLY with a valid JSON object matching this schema:
-{
-  "explanation": "Concise 1-sentence description of the edit performed",
-  "aspectRatio": "16:9" | "9:16" | "1:1" | null,
-  "commands": [
-    {
-      "type": "CLIP_TRANSFORM" | "CLIP_MIRROR" | "CLIP_SPLIT" | "RIPPLE_DELETE" | "APPLY_PIP" | "APPLY_KEN_BURNS" | "CLIP_SPEED" | "SET_ASPECT_RATIO" | "APPLY_TEMPLATE" | "APPLY_COLOR_GRADE" | "DYNAMIC_OPERATION",
-      "clipId": "clip_id_string (optional, defaults to selected or first relevant clip)",
-      "colorGrade": {
-        "presetName": "Cinematic" | "Teal & Orange" | "Moody" | "Film Stock" | "Golden Hour" | "Vintage",
-        "exposure": -0.2,
-        "contrast": 30,
-        "highlights": -15,
-        "shadows": 15,
-        "temperature": 10,
-        "tint": 0,
-        "saturation": 25,
-        "vibrance": 20,
-        "lutName": "Teal & Orange",
-        "lutIntensity": 100
-      },
-      "transform": { "scale": { "x": 1.25, "y": 1.25 }, "position": { "x": 0, "y": 0 } },
-      "splitTime": 4.5,
-      "ranges": [{ "start": 1.2, "end": 3.4 }],
-      "horizontal": true,
-      "vertical": false,
-      "corner": "top-right" | "bottom-right" | "top-left" | "bottom-left",
-      "scale": 0.28,
-      "speed": 1.5,
-      "aspectRatio": "9:16",
-      "templateId": "alex_hormozi_viral" | "cinematic_documentary" | "clean_podcast"
-    }
-  ]
-}
-
-Available Operations:
-1. "APPLY_COLOR_GRADE": Adjusts clip color grading, wheels, LUTs, and spline curves (e.g. presetName, exposure, contrast, temperature, tint, saturation, vibrance, highlights, shadows, lutName, lutIntensity, curves: { rgb?: [{x, y}], r?: [{x, y}], g?: [{x, y}], b?: [{x, y}] }).
-2. "APPLY_TEMPLATE": Applies full styling/pacing template: "alex_hormozi_viral" (fast cuts, bold center pop captions, 1.35x zoom), "cinematic_documentary" (16:9 teal/orange, slow drift), "clean_podcast" (clarity, silence cut, ducking).
-3. "CLIP_TRANSFORM": Scales, zooms, or repositions visual clips. E.g. Zoom in: scale {x: 1.35, y: 1.35}. Zoom out: scale {x: 0.8, y: 0.8}.
-4. "CLIP_MIRROR": Flips clip horizontally or vertically.
-5. "CLIP_SPLIT": Cuts clip at splitTime (in seconds).
-6. "RIPPLE_DELETE": Deletes specified time ranges across the timeline and shifts subsequent clips left. E.g. silence or pause cutting.
-7. "APPLY_PIP": Shrinks clip and docks it into a corner (e.g. "top-right", scale: 0.28).
-8. "APPLY_KEN_BURNS": Applies slow cinematic zoom/pan across clip duration.
-9. "CLIP_SPEED": Changes playback speed (e.g. 0.5 for slow-mo, 1.5 or 2.0 for fast).
-10. "SET_ASPECT_RATIO": Sets frame aspect ratio ("9:16" for Reels/Shorts/TikTok, "16:9" for YouTube/Cinema, "1:1" for Square).
-
-Guidelines:
-- Match the user's intent precisely.
-- If the user asks for color adjustments or curves (e.g. "make it moody", "teal and orange look", "more contrast", "warmer highlights", "apply Kodak Portra LUT", "give me an S-curve", "matte curve", "lift blacks curve"), emit APPLY_COLOR_GRADE.
-- If the user specifies or asks to cut pauses/silences or delete ranges, emit RIPPLE_DELETE with start & end.
-- If the user asks for vertical video, Reels, Shorts, set aspectRatio to "9:16".
-- If the user refers to "selected clip" or "this clip", use the selectedClipId provided in context.
-- Keep the explanation professional and concise.`;
-}
-
-function buildTimelineContext(
-  clips: TimelineClip[],
-  currentTime: number,
-  selectedClipId?: string | null
-): string {
-  const selectedClip = clips.find((c) => c.id === selectedClipId);
-  const clipsSummary = clips.map((c) => {
-    const cg = c.colorGrade;
-    const cgSummary = cg ? ` [Color: ${cg.presetName || "Custom"}, Exp: ${cg.exposure || 0}, Temp: ${cg.temperature || 0}, Contrast: ${cg.contrast || 0}]` : "";
-    return `- [${c.id}] Track: ${c.trackId.toUpperCase()}, Name: "${c.name}", Type: ${c.type || "video"}, In: ${c.start.toFixed(2)}s, Dur: ${c.duration.toFixed(2)}s${cgSummary}${c.id === selectedClipId ? " (SELECTED)" : ""}`;
-  }).join("\n");
-
-  return `Current Timeline State:
-- Playhead Time: ${currentTime.toFixed(2)}s
-- Selected Clip ID: ${selectedClipId || "None"} ${selectedClip ? `("${selectedClip.name}")` : ""}
-- Selected Clip Color Grade: ${selectedClip?.colorGrade ? JSON.stringify(selectedClip.colorGrade) : "Default Rec.709 (No grade applied)"}
-- Clips on Timeline (${clips.length} total):
-${clipsSummary || "No clips currently on timeline"}`;
 }
 
 function extractJsonFromText(rawText: string): any {
@@ -433,20 +360,119 @@ export async function executeAiEditorPrompt({
   clips,
   currentTime,
   selectedClipId,
+  timelineVersion = 1,
+  aspectRatio = "16:9",
+  totalDuration,
+  tracks,
+  projectId,
+  projectName,
+  registry,
+  contextBuilder,
 }: {
   prompt: string;
   clips: TimelineClip[];
   currentTime: number;
   selectedClipId?: string | null;
+  timelineVersion?: number;
+  aspectRatio?: AspectRatio;
+  totalDuration?: number;
+  tracks?: TimelineTrack[];
+  projectId?: string;
+  projectName?: string;
+  registry?: ResourceRegistry;
+  contextBuilder?: ContextBuilder;
 }): Promise<AiEditorResponse> {
+  const activeRegistry = registry ?? defaultResourceRegistry;
+  const activeContextBuilder = contextBuilder ?? defaultContextBuilder;
+
+  // 0. Deterministic-First Task Classification (zero LLM tokens / network calls when resolved locally)
+  const classification = classifyTask(
+    prompt,
+    clips,
+    currentTime,
+    selectedClipId,
+    activeRegistry
+  );
+
+  if (classification.route === "deterministic" && classification.commands) {
+    return {
+      explanation: classification.summary || `Executed deterministic command for: "${prompt}"`,
+      aspectRatio: null,
+      commands: classification.commands,
+      providerUsed: "deterministic-engine",
+      modelUsed: "built-in",
+      isFallback: false,
+      route: "deterministic",
+      timelineVersion,
+    };
+  }
+
+  if (classification.route === "clarification_required") {
+    const details = classification.missingInformation?.length
+      ? ` ${classification.missingInformation.join(" ")}`
+      : "";
+    return {
+      explanation: `${classification.reason || "Clarification required."}${details}`,
+      aspectRatio: null,
+      commands: [],
+      providerUsed: "deterministic-engine",
+      modelUsed: "none",
+      isFallback: false,
+      route: "clarification_required",
+      requiresClarification: true,
+      validationIssues: classification.validationIssues,
+      timelineVersion,
+    };
+  }
+
+  if (classification.route === "unsupported") {
+    return {
+      explanation: classification.reason || "Requested operation is not supported in this build.",
+      aspectRatio: null,
+      commands: [],
+      providerUsed: "deterministic-engine",
+      modelUsed: "none",
+      isFallback: false,
+      route: "unsupported",
+      timelineVersion,
+    };
+  }
+
+  // Model-required route: proceed to configured provider with scoped ProjectContext
   const settings = getStoredUserSettings();
+  activeRegistry.refreshModelResource(settings);
+  const modelCaps = resolveModelCapabilities(settings);
   const provider = settings.aiProvider || "openai";
   const apiKey = settings.apiKey?.trim() || "";
   const model = settings.modelName || "gpt-4o";
 
-  const systemPrompt = buildEditorSystemPrompt();
-  const timelineContext = buildTimelineContext(clips, currentTime, selectedClipId);
-  const userMessage = `${timelineContext}\n\nUser Request: "${prompt}"`;
+  const computedDuration =
+    totalDuration ?? clips.reduce((max, c) => Math.max(max, c.start + c.duration), 0);
+  const projectCtx = buildProjectContext({
+    projectId,
+    projectName,
+    timelineVersion,
+    aspectRatio,
+    totalDuration: computedDuration,
+    currentTime,
+    selectedClipId,
+    tracks,
+    clips,
+    registry: activeRegistry,
+    timeWindow:
+      clips.length > 15
+        ? { start: Math.max(0, currentTime - 15), end: currentTime + 15 }
+        : undefined,
+  });
+
+  const builtContext = activeContextBuilder.build({
+    prompt,
+    projectContext: projectCtx,
+    modelCapabilities: modelCaps,
+  });
+
+  const systemPrompt = builtContext.systemPrompt;
+  const userMessage = builtContext.userMessage;
 
   // 1. Try real AI provider if credentials / endpoint are set
   try {
@@ -464,36 +490,77 @@ export async function executeAiEditorPrompt({
     }
 
     if (resultJson && typeof resultJson === "object") {
-      const commands: EngineCommand[] = Array.isArray(resultJson.commands) ? resultJson.commands : [];
+      const rawCommands: EngineCommand[] = Array.isArray(resultJson.commands) ? resultJson.commands : [];
+      if (rawCommands.length > 0) {
+        const validation = validateCommands(
+          rawCommands,
+          clips,
+          currentTime,
+          selectedClipId,
+          activeRegistry
+        );
+        if (!validation.valid) {
+          return {
+            explanation: `AI generated invalid operation(s): ${validation.issues.map((i) => i.message).join("; ")}`,
+            aspectRatio: null,
+            commands: [],
+            providerUsed: provider,
+            modelUsed: model,
+            isFallback: false,
+            route: "model_required",
+            validationIssues: validation.issues,
+            timelineVersion,
+          };
+        }
+      }
+
       return {
         explanation: resultJson.explanation || `Executed prompt: "${prompt}"`,
         aspectRatio: resultJson.aspectRatio || null,
-        commands,
+        commands: rawCommands,
         providerUsed: provider,
         modelUsed: model,
         isFallback: false,
+        route: "model_required",
+        timelineVersion,
       };
     }
   } catch (err: any) {
     console.warn("Real AI execution failed, falling back to local intent parser:", err);
-    // Don't swallow error silently; pass it along in explanation so user knows why
     const localResult = parseUserPromptToCommands(prompt, clips, currentTime, selectedClipId);
+    const validation =
+      localResult.commands.length > 0
+        ? validateCommands(localResult.commands, clips, currentTime, selectedClipId, activeRegistry)
+        : { valid: false, issues: [] };
     return {
       explanation: `${localResult.summary} (Note: Cloud AI ping failed: ${err.message || "check API key/network"}; executed via local engine)`,
-      commands: localResult.commands,
+      commands: validation.valid ? localResult.commands : [],
       providerUsed: "local-engine",
       modelUsed: "built-in",
       isFallback: true,
+      route: "model_required",
+      validationIssues: validation.valid ? undefined : validation.issues,
+      timelineVersion,
     };
   }
 
   // 2. Graceful fallback when no cloud API key is configured
   const localResult = parseUserPromptToCommands(prompt, clips, currentTime, selectedClipId);
+  const validation =
+    localResult.commands.length > 0
+      ? validateCommands(localResult.commands, clips, currentTime, selectedClipId, activeRegistry)
+      : { valid: false, issues: [] };
   return {
-    explanation: localResult.summary,
-    commands: localResult.commands,
+    explanation:
+      localResult.commands.length > 0
+        ? localResult.summary
+        : `No AI provider is configured for this creative request ("${prompt}"). Add an API key or Ollama endpoint in Settings.`,
+    commands: validation.valid ? localResult.commands : [],
     providerUsed: "local-engine",
     modelUsed: "built-in",
     isFallback: true,
+    route: "model_required",
+    validationIssues: validation.valid ? undefined : validation.issues,
+    timelineVersion,
   };
 }
