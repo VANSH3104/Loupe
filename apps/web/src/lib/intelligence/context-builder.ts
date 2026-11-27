@@ -1,0 +1,123 @@
+import type { EngineCommand } from "@/types/editor";
+import type { ProjectContext } from "./project-context";
+import type { ModelCapabilities } from "./model-capabilities";
+
+export interface ContextBuildRequest {
+  prompt: string;
+  projectContext: ProjectContext;
+  requiredOperations?: EngineCommand["type"][];
+  modelCapabilities?: ModelCapabilities;
+}
+
+export interface BuiltModelContext {
+  systemPrompt: string;
+  userMessage: string;
+  timelineVersion: number;
+  cacheKey: string;
+  cacheHit: boolean;
+  estimatedChars: number;
+}
+
+const OPERATION_DOCS: Record<string, string> = {
+  APPLY_COLOR_GRADE:
+    '"APPLY_COLOR_GRADE": { clipId, colorGrade: { presetName, exposure(-5..5), contrast(-100..100), temperature(-100..100), tint, saturation(-100..200), vibrance, highlights, shadows, lutName, lutIntensity(0..100) } }',
+  APPLY_TEMPLATE:
+    '"APPLY_TEMPLATE": { templateId: "alex_hormozi_viral" | "cinematic_documentary" | "clean_podcast" }',
+  CLIP_TRANSFORM:
+    '"CLIP_TRANSFORM": { clipId, transform: { scale: {x,y}, position: {x,y}, rotation, opacity } }',
+  CLIP_MIRROR: '"CLIP_MIRROR": { clipId, horizontal: boolean, vertical: boolean }',
+  CLIP_SPLIT: '"CLIP_SPLIT": { clipId, splitTime: number }',
+  RIPPLE_DELETE: '"RIPPLE_DELETE": { ranges: [{ start: number, end: number }] }',
+  APPLY_PIP:
+    '"APPLY_PIP": { clipId, corner: "top-right"|"bottom-right"|"top-left"|"bottom-left", scale: 0.28 }',
+  APPLY_KEN_BURNS:
+    '"APPLY_KEN_BURNS": { clipId, startScale: number, endScale: number, duration: number }',
+  CLIP_FUSE: '"CLIP_FUSE": { topClipId, blendMode, opacity }',
+};
+
+export interface ContextBuilder {
+  build(req: ContextBuildRequest): BuiltModelContext;
+  clearCache(): void;
+}
+
+export function createContextBuilder(): ContextBuilder {
+  const summaryCache = new Map<string, string>();
+
+  return {
+    clearCache() {
+      summaryCache.clear();
+    },
+
+    build(req: ContextBuildRequest): BuiltModelContext {
+      const { projectContext: pc, prompt, requiredOperations, modelCapabilities } = req;
+
+      const opsList =
+        requiredOperations && requiredOperations.length > 0
+          ? requiredOperations.filter((op) => op in OPERATION_DOCS)
+          : Object.keys(OPERATION_DOCS);
+
+      const opsSchemaBlock = opsList.map((op) => `- ${OPERATION_DOCS[op]}`).join("\n");
+
+      const systemPrompt = `You are a precision video editing AI inside Filmcraft.
+Respond ONLY with valid JSON:
+{ "explanation": "1-sentence summary", "aspectRatio": "16:9"|"9:16"|"1:1"|null, "commands": [...] }
+
+Allowed Operations:
+${opsSchemaBlock}`;
+
+      const selectedKey = pc.selectedClipIds.join(",") || "none";
+      const cacheKey = `${pc.projectId}:v${pc.timelineVersion}:sel=${selectedKey}:n=${pc.clips.length}`;
+
+      let projectSummary = summaryCache.get(cacheKey);
+      const cacheHit = projectSummary !== undefined;
+
+      if (!projectSummary) {
+        // Respect model context window dynamically if available (approximate 4 chars/token, reserve 40% for system/output)
+        const maxSummaryChars = modelCapabilities?.contextWindow
+          ? Math.max(800, Math.floor(modelCapabilities.contextWindow * 4 * 0.45))
+          : 6000;
+
+        const clipLines = pc.clips.map((c) => {
+          const sel = c.isSelected ? " [SELECTED]" : "";
+          const fx = c.effects.hasColorGrade
+            ? ` [Color:${c.effects.colorPreset || "Custom"}]`
+            : "";
+          return `- ${c.id} (${c.trackId}, ${c.mediaType}): "${c.name}" ${c.start}s..${c.end}s (${c.duration}s)${fx}${sel}`;
+        });
+
+        let joinedClips = clipLines.join("\n") || "No clips in active window";
+        if (joinedClips.length > maxSummaryChars) {
+          joinedClips =
+            joinedClips.slice(0, maxSummaryChars) +
+            `\n...(${pc.clips.length} clips in window, ${pc.totalClipCount} total)`;
+        }
+
+        projectSummary = [
+          `Project: "${pc.projectName}" | v${pc.timelineVersion} | ${pc.aspectRatio} (${pc.resolution ? `${pc.resolution.width}x${pc.resolution.height}` : "unknown"}) | Playhead: ${pc.currentTime}s | Duration: ${pc.totalDuration}s`,
+          `Selected: ${selectedKey}`,
+          `Clips (${pc.clips.length}/${pc.totalClipCount}):`,
+          joinedClips,
+        ].join("\n");
+
+        // Keep cache bounded and automatically invalidate older versions
+        if (summaryCache.size > 16) {
+          summaryCache.clear();
+        }
+        summaryCache.set(cacheKey, projectSummary);
+      }
+
+      const userMessage = `${projectSummary}\n\nUser Request: "${prompt}"`;
+
+      return {
+        systemPrompt,
+        userMessage,
+        timelineVersion: pc.timelineVersion,
+        cacheKey,
+        cacheHit,
+        estimatedChars: systemPrompt.length + userMessage.length,
+      };
+    },
+  };
+}
+
+export const defaultContextBuilder = createContextBuilder();
