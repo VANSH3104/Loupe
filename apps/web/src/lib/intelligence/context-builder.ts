@@ -1,12 +1,16 @@
 import type { EngineCommand } from "@/types/editor";
 import type { ProjectContext } from "./project-context";
 import type { ModelCapabilities } from "./model-capabilities";
+import type { SkillDefinition } from "./skills/skill-types";
+import type { ResourcePlan } from "./resource-planner";
 
 export interface ContextBuildRequest {
   prompt: string;
   projectContext: ProjectContext;
   requiredOperations?: EngineCommand["type"][];
   modelCapabilities?: ModelCapabilities;
+  selectedSkill?: SkillDefinition;
+  resourcePlan?: ResourcePlan;
 }
 
 export interface BuiltModelContext {
@@ -49,24 +53,37 @@ export function createContextBuilder(): ContextBuilder {
     },
 
     build(req: ContextBuildRequest): BuiltModelContext {
-      const { projectContext: pc, prompt, requiredOperations, modelCapabilities } = req;
+      const {
+        projectContext: pc,
+        prompt,
+        requiredOperations,
+        modelCapabilities,
+        selectedSkill,
+        resourcePlan,
+      } = req;
 
-      const opsList =
-        requiredOperations && requiredOperations.length > 0
-          ? requiredOperations.filter((op) => op in OPERATION_DOCS)
-          : Object.keys(OPERATION_DOCS);
+      const opsList = selectedSkill
+        ? selectedSkill.allowedOperations.filter((op) => op in OPERATION_DOCS)
+        : requiredOperations && requiredOperations.length > 0
+        ? requiredOperations.filter((op) => op in OPERATION_DOCS)
+        : Object.keys(OPERATION_DOCS);
 
       const opsSchemaBlock = opsList.map((op) => `- ${OPERATION_DOCS[op]}`).join("\n");
+
+      const skillBlock = selectedSkill
+        ? `\nActive Skill: ${selectedSkill.name} (${selectedSkill.id}@${selectedSkill.version})\n${selectedSkill.instructions}`
+        : "";
 
       const systemPrompt = `You are a precision video editing AI inside Filmcraft.
 Respond ONLY with valid JSON:
 { "explanation": "1-sentence summary", "aspectRatio": "16:9"|"9:16"|"1:1"|null, "commands": [...] }
 
 Allowed Operations:
-${opsSchemaBlock}`;
+${opsSchemaBlock}${skillBlock}`;
 
       const selectedKey = pc.selectedClipIds.join(",") || "none";
-      const cacheKey = `${pc.projectId}:v${pc.timelineVersion}:sel=${selectedKey}:n=${pc.clips.length}`;
+      const skillKey = selectedSkill ? `${selectedSkill.id}@${selectedSkill.version}` : "general";
+      const cacheKey = `${pc.projectId}:v${pc.timelineVersion}:sel=${selectedKey}:n=${pc.clips.length}:${skillKey}`;
 
       let projectSummary = summaryCache.get(cacheKey);
       const cacheHit = projectSummary !== undefined;
@@ -106,7 +123,14 @@ ${opsSchemaBlock}`;
         summaryCache.set(cacheKey, projectSummary);
       }
 
-      const userMessage = `${projectSummary}\n\nUser Request: "${prompt}"`;
+      const analysisBlock =
+        resourcePlan && resourcePlan.readOnlyAnalyses.length > 0
+          ? `\nResource Analysis:\n${resourcePlan.readOnlyAnalyses
+              .map((a) => `- [${a.status}] ${a.summary}`)
+              .join("\n")}`
+          : "";
+
+      const userMessage = `${projectSummary}${analysisBlock}\n\nUser Request: "${prompt}"`;
 
       return {
         systemPrompt,
