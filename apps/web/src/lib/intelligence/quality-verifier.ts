@@ -9,7 +9,9 @@ export interface QualityIssue {
     | "TRACK_OVERLAP"
     | "AV_SYNC_DRIFT"
     | "TARGET_DURATION_MISMATCH"
-    | "EMPTY_TIMELINE";
+    | "EMPTY_TIMELINE"
+    | "UNSUPPORTED_EXPORT_EFFECT"
+    | "EXPORT_UNAVAILABLE";
   message: string;
   clipId?: string;
 }
@@ -19,11 +21,27 @@ export interface QualityVerificationResult {
   issues: QualityIssue[];
   totalDuration: number;
   summary: string;
+  structural: {
+    passed: boolean;
+    issues: QualityIssue[];
+  };
+  playback: {
+    passed: boolean;
+    issues: QualityIssue[];
+  };
+  exportCompatibility: {
+    passed: boolean;
+    unsupportedFeatures: string[];
+    issues: QualityIssue[];
+  };
+  aestheticNote: string;
 }
 
 /**
  * Deterministic timeline quality verification.
- * Checks structural and temporal invariants without claiming aesthetic quality.
+ * Separates structural correctness, live playback correctness, and native
+ * FFmpeg export compatibility (crates/media/src/export.rs).
+ * Never claims aesthetic quality is objectively verified.
  */
 export function verifyTimelineQuality(args: {
   clips: TimelineClip[];
@@ -31,46 +49,70 @@ export function verifyTimelineQuality(args: {
   targetDuration?: number;
   durationToleranceSec?: number;
   mediaAnalyses?: MediaAnalysis[];
+  ffmpegAvailable?: boolean;
 }): QualityVerificationResult {
   const { clips, targetDuration, durationToleranceSec = 5.0 } = args;
-  const issues: QualityIssue[] = [];
+  const structuralIssues: QualityIssue[] = [];
+  const playbackIssues: QualityIssue[] = [];
+  const exportIssues: QualityIssue[] = [];
+  const unsupportedFeatures = new Set<string>();
 
   if (clips.length === 0) {
-    issues.push({
+    const emptyIssue: QualityIssue = {
       code: "EMPTY_TIMELINE",
       message: "Timeline has no clips after editing.",
-    });
+    };
+    structuralIssues.push(emptyIssue);
     return {
       passed: false,
-      issues,
+      issues: [emptyIssue],
       totalDuration: 0,
       summary: "Verification failed: empty timeline.",
+      structural: { passed: false, issues: [emptyIssue] },
+      playback: { passed: false, issues: [emptyIssue] },
+      exportCompatibility: { passed: false, unsupportedFeatures: [], issues: [emptyIssue] },
+      aestheticNote: "Deterministic checks do not evaluate aesthetic quality.",
     };
   }
 
-  // Group clips by trackId to check same-track overlaps
   const byTrack = new Map<string, TimelineClip[]>();
 
   for (const clip of clips) {
-    if (clip.offline || (clip.type !== "text" && clip.type !== "adjustment" && clip.type !== "stage" && !clip.url && !clip.filePath)) {
-      issues.push({
+    if (
+      clip.offline ||
+      (clip.type !== "text" &&
+        clip.type !== "adjustment" &&
+        clip.type !== "stage" &&
+        !clip.url &&
+        !clip.filePath)
+    ) {
+      const issue: QualityIssue = {
         code: "MISSING_MEDIA",
         message: `Clip "${clip.name}" (${clip.id}) has missing or offline media source.`,
         clipId: clip.id,
-      });
+      };
+      structuralIssues.push(issue);
+      playbackIssues.push(issue);
+      exportIssues.push(issue);
     }
 
-    if (!Number.isFinite(clip.duration) || clip.duration <= 0 || !Number.isFinite(clip.start) || clip.start < 0) {
-      issues.push({
+    if (
+      !Number.isFinite(clip.duration) ||
+      clip.duration <= 0 ||
+      !Number.isFinite(clip.start) ||
+      clip.start < 0
+    ) {
+      const issue: QualityIssue = {
         code: "NEGATIVE_OR_ZERO_DURATION",
         message: `Clip "${clip.name}" (${clip.id}) has invalid start (${clip.start}) or duration (${clip.duration}).`,
         clipId: clip.id,
-      });
+      };
+      structuralIssues.push(issue);
     }
 
     const offset = clip.sourceIn ?? clip.offset ?? 0;
     if (!Number.isFinite(offset) || offset < 0) {
-      issues.push({
+      structuralIssues.push({
         code: "INVALID_TRIM_OFFSET",
         message: `Clip "${clip.name}" (${clip.id}) has negative trim offset (${offset}).`,
         clipId: clip.id,
@@ -80,12 +122,41 @@ export function verifyTimelineQuality(args: {
     if (clip.linkedClipId) {
       const linked = clips.find((c) => c.id === clip.linkedClipId);
       if (linked && Math.abs(linked.start - clip.start) > 0.05) {
-        issues.push({
+        const issue: QualityIssue = {
           code: "AV_SYNC_DRIFT",
           message: `Linked clip "${clip.id}" and "${linked.id}" drifted by ${Math.abs(linked.start - clip.start).toFixed(3)}s.`,
           clipId: clip.id,
-        });
+        };
+        structuralIssues.push(issue);
+        playbackIssues.push(issue);
       }
+    }
+
+    // Export compatibility against crates/media/src/export.rs
+    // (export.rs currently handles trim/overlay/volume/adelay, NOT colorGrade/transforms/text/stage)
+    if (clip.colorGrade && clip.colorGrade.enabled !== false) {
+      unsupportedFeatures.add("colorGrade");
+      exportIssues.push({
+        code: "UNSUPPORTED_EXPORT_EFFECT",
+        message: `Clip "${clip.name}" has colorGrade, which renders in live preview but is not yet mapped into native FFmpeg export.rs.`,
+        clipId: clip.id,
+      });
+    }
+    if (clip.transform) {
+      unsupportedFeatures.add("transform");
+      exportIssues.push({
+        code: "UNSUPPORTED_EXPORT_EFFECT",
+        message: `Clip "${clip.name}" has transform/PiP/mirror, which renders in live preview but is not yet mapped into native FFmpeg export.rs.`,
+        clipId: clip.id,
+      });
+    }
+    if (clip.type === "text" || clip.textOverlay?.text) {
+      unsupportedFeatures.add("textOverlay");
+      exportIssues.push({
+        code: "UNSUPPORTED_EXPORT_EFFECT",
+        message: `Clip "${clip.name}" has textOverlay, which is not yet rendered by native FFmpeg export.rs.`,
+        clipId: clip.id,
+      });
     }
 
     const arr = byTrack.get(clip.trackId) || [];
@@ -100,7 +171,7 @@ export function verifyTimelineQuality(args: {
       const curr = sorted[i];
       const prevEnd = prev.start + prev.duration;
       if (prevEnd - curr.start > 0.02) {
-        issues.push({
+        structuralIssues.push({
           code: "TRACK_OVERLAP",
           message: `Clips "${prev.id}" and "${curr.id}" overlap on track "${trackId}" (${prevEnd.toFixed(2)}s > ${curr.start.toFixed(2)}s).`,
           clipId: curr.id,
@@ -114,19 +185,43 @@ export function verifyTimelineQuality(args: {
   );
 
   if (targetDuration !== undefined && Math.abs(totalDuration - targetDuration) > durationToleranceSec) {
-    issues.push({
+    structuralIssues.push({
       code: "TARGET_DURATION_MISMATCH",
       message: `Timeline duration (${totalDuration}s) differs from target (${targetDuration}s) by more than ${durationToleranceSec}s.`,
     });
   }
 
+  if (args.ffmpegAvailable === false) {
+    exportIssues.push({
+      code: "EXPORT_UNAVAILABLE",
+      message: "FFmpeg binary is unavailable in current runtime; native export cannot run.",
+    });
+  }
+
+  // Overall `passed` reflects structural & playback correctness (preserving M4/M5 semantics)
+  const coreIssues = [...structuralIssues];
+  const passed = coreIssues.length === 0;
+
   return {
-    passed: issues.length === 0,
-    issues,
+    passed,
+    issues: coreIssues,
     totalDuration,
-    summary:
-      issues.length === 0
-        ? `Verified ${clips.length} clip(s), total duration ${totalDuration}s.`
-        : `Verification found ${issues.length} issue(s).`,
+    summary: passed
+      ? `Verified ${clips.length} clip(s), total duration ${totalDuration}s.`
+      : `Verification found ${coreIssues.length} structural issue(s).`,
+    structural: {
+      passed: structuralIssues.length === 0,
+      issues: structuralIssues,
+    },
+    playback: {
+      passed: playbackIssues.length === 0,
+      issues: playbackIssues,
+    },
+    exportCompatibility: {
+      passed: exportIssues.length === 0,
+      unsupportedFeatures: Array.from(unsupportedFeatures),
+      issues: exportIssues,
+    },
+    aestheticNote: "Deterministic verification checks structure, playback, and export parity only; aesthetic quality requires human or separate model review.",
   };
 }
