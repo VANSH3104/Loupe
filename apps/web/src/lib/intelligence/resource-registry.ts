@@ -4,6 +4,10 @@ import type { UserSettings } from "@/types/models";
 export type ResourceStatus =
   | "available"
   | "unavailable"
+  | "disabled"
+  | "failed"
+  | "requires-download"
+  | "requires-permission"
   | "degraded"
   | "unknown";
 
@@ -14,15 +18,29 @@ export type ResourceCategory =
   | "model"
   | "external";
 
+export type ResourceSource = "browser" | "tauri" | "remote";
+
 export interface ResourceDefinition {
   id: string;
   name: string;
   category: ResourceCategory;
   status: ResourceStatus;
+  source?: ResourceSource;
+  version?: string;
   description?: string;
   reason?: string;
   capabilities: string[];
   checkedAt?: number;
+}
+
+export interface RuntimeCapabilitySnapshot {
+  ffmpegAvailable: boolean;
+  ffprobeAvailable: boolean;
+  whisperCrateLinked: boolean;
+  whisperWeightsPresent: boolean;
+  audioDspCrateLinked: boolean;
+  os?: string;
+  arch?: string;
 }
 
 export interface ResourceRegistry {
@@ -31,6 +49,7 @@ export interface ResourceRegistry {
   isAvailable(id: string): boolean;
   hasCapability(capability: string): boolean;
   refreshModelResource(settings?: Partial<UserSettings>): ResourceDefinition;
+  probeRuntimeCapabilities(overrideProbe?: () => Promise<RuntimeCapabilitySnapshot>): Promise<void>;
 }
 
 function safeCheck(probe: () => { status: ResourceStatus; reason?: string }): {
@@ -256,6 +275,92 @@ export function createResourceRegistry(
     },
     refreshModelResource(settings?: Partial<UserSettings>) {
       return evaluateProvider(settings);
+    },
+    async probeRuntimeCapabilities(overrideProbe?: () => Promise<RuntimeCapabilitySnapshot>) {
+      if (!overrideProbe && !checkDesktop()) {
+        register({
+          id: "media.ffmpeg",
+          name: "Native FFmpeg",
+          category: "media",
+          source: "browser",
+          status: "unavailable",
+          reason: "FFmpeg CLI is unavailable in browser runtime",
+          capabilities: [],
+        });
+        return;
+      }
+
+      try {
+        const snap: RuntimeCapabilitySnapshot = overrideProbe
+          ? await overrideProbe()
+          : await (async () => {
+              const { invoke } = await import("@tauri-apps/api/core");
+              return invoke<RuntimeCapabilitySnapshot>("get_runtime_capabilities");
+            })();
+
+        register({
+          id: "media.ffmpeg",
+          name: "Native FFmpeg",
+          category: "media",
+          source: "tauri",
+          status: snap.ffmpegAvailable ? "available" : "unavailable",
+          reason: snap.ffmpegAvailable ? undefined : "ffmpeg binary not found in PATH or FFMPEG_PATH",
+          capabilities: snap.ffmpegAvailable ? ["media.scene_detect", "media.export", "media.waveform"] : [],
+        });
+
+        register({
+          id: "media.waveform_extractor",
+          name: "Native Waveform Extractor",
+          category: "media",
+          source: "tauri",
+          status: snap.ffmpegAvailable ? "available" : "unavailable",
+          reason: snap.ffmpegAvailable ? undefined : "Requires ffmpeg binary",
+          capabilities: snap.ffmpegAvailable ? ["media.waveform"] : [],
+        });
+
+        register({
+          id: "native.whisper_subtitles",
+          name: "Local Whisper Transcription",
+          category: "native",
+          source: "tauri",
+          status: snap.whisperCrateLinked
+            ? snap.whisperWeightsPresent
+              ? "available"
+              : "requires-download"
+            : "unavailable",
+          reason: !snap.whisperCrateLinked
+            ? "filmcraft-speech crate requires Rust 1.95 (current toolchain 1.90) and is not linked"
+            : snap.whisperWeightsPresent
+            ? undefined
+            : "Whisper model weights not downloaded (explicit user consent required)",
+          capabilities:
+            snap.whisperCrateLinked && snap.whisperWeightsPresent
+              ? ["speech.transcribe"]
+              : [],
+        });
+
+        register({
+          id: "native.audio_dsp",
+          name: "Native Audio DSP",
+          category: "native",
+          source: "tauri",
+          status: snap.audioDspCrateLinked ? "available" : "unavailable",
+          reason: snap.audioDspCrateLinked
+            ? undefined
+            : "filmcraft-audio-dsp crate is not linked in src-tauri",
+          capabilities: snap.audioDspCrateLinked ? ["audio.loudness", "audio.beat_sync"] : [],
+        });
+      } catch (err: unknown) {
+        register({
+          id: "media.ffmpeg",
+          name: "Native FFmpeg",
+          category: "media",
+          source: "tauri",
+          status: "failed",
+          reason: err instanceof Error ? err.message : "Runtime probe failed",
+          capabilities: [],
+        });
+      }
     },
   };
 }
