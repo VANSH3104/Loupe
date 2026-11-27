@@ -260,23 +260,43 @@ describe("M6: End-to-End Acceptance Scenarios", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("Scenario E (Export Compatibility): verifies trims pass export.rs while unmapped CSS/transform effects flag honestly", () => {
-    const trimmedOnly = [makeClip({ id: "c1", start: 0, duration: 10 })];
-    const okExport = verifyTimelineQuality({ clips: trimmedOnly, ffmpegAvailable: true });
-    expect(okExport.exportCompatibility.passed).toBe(true);
-
-    const gradedClip = [
+  it("Scenario E (Export Compatibility): verifies filtergraph-supported color/transform pass while unmapped curves/rotation flag honestly", () => {
+    const supportedTimeline = [
       makeClip({
         id: "c1",
-        colorGrade: { presetName: "Moody", enabled: true } as any,
-        transform: { scale: { x: 1.2, y: 1.2 }, position: { x: 0, y: 0 }, rotation: 0, opacity: 1, mirror: { horizontal: false, vertical: false } },
+        start: 0,
+        duration: 10,
+        colorGrade: { presetName: "Moody", contrast: 20, enabled: true } as any,
+        transform: {
+          scale: { x: 0.3, y: 0.3 },
+          position: { x: 20, y: 20 },
+          rotation: 0,
+          opacity: 1,
+          mirror: { horizontal: true, vertical: false },
+        },
       }),
     ];
-    const partialExport = verifyTimelineQuality({ clips: gradedClip, ffmpegAvailable: true });
+    const okExport = verifyTimelineQuality({ clips: supportedTimeline, ffmpegAvailable: true });
+    expect(okExport.exportCompatibility.passed).toBe(true);
+
+    const unsupportedEffects = [
+      makeClip({
+        id: "c1",
+        colorGrade: { presetName: "Curves", curves: { rgb: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }, enabled: true } as any,
+        transform: {
+          scale: { x: 1, y: 1 },
+          position: { x: 0, y: 0 },
+          rotation: 45,
+          opacity: 1,
+          mirror: { horizontal: false, vertical: false },
+        },
+      }),
+    ];
+    const partialExport = verifyTimelineQuality({ clips: unsupportedEffects, ffmpegAvailable: true });
     expect(partialExport.playback.passed).toBe(true);
     expect(partialExport.exportCompatibility.passed).toBe(false);
-    expect(partialExport.exportCompatibility.unsupportedFeatures).toContain("colorGrade");
-    expect(partialExport.exportCompatibility.unsupportedFeatures).toContain("transform");
+    expect(partialExport.exportCompatibility.unsupportedFeatures).toContain("curves");
+    expect(partialExport.exportCompatibility.unsupportedFeatures).toContain("rotation");
   });
 
   it("Ollama inspection: reads /api/tags and /api/show capabilities without guessing from model name", async () => {
