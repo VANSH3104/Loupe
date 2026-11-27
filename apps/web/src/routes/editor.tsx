@@ -25,6 +25,8 @@ import { inspectMediaFile } from "@/lib/media-inspector";
 import { getActiveProject, createNewProject, saveProject, type StudioProject } from "@/lib/project-store";
 import { executeEngineCommand } from "@/lib/engine-bus";
 import { executeAiEditorPrompt } from "@/lib/ai-service";
+import { defaultResourceRegistry } from "@/lib/intelligence/resource-registry";
+import { executeValidatedBatch } from "@/lib/intelligence/timeline-transaction";
 import { defaultClipTransform } from "@/types/editor";
 import { mcpBridge } from "@/lib/mcp-bridge";
 import { DEFAULT_STAGE_PRESETS, suggestStagePreset, autoAssignSlots, createNewStageSlot } from "@/lib/stage-presets";
@@ -70,6 +72,15 @@ function StudioEditorPage() {
   const [activeVideoUrl, setActiveVideoUrl] = useState<string | null>(null);
   const [activeMediaItem, setActiveMediaItem] = useState<UploadedMedia | null>(null);
   const [clips, setClips] = useState<TimelineClip[]>([]);
+  const timelineVersionRef = useRef<number>(1);
+  const isInitialTimelineMountRef = useRef<boolean>(true);
+  useEffect(() => {
+    if (isInitialTimelineMountRef.current) {
+      isInitialTimelineMountRef.current = false;
+      return;
+    }
+    timelineVersionRef.current += 1;
+  }, [clips, aspectRatio]);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const selectedClipId = selectedClipIds[selectedClipIds.length - 1] || null;
   const setSelectedClipId = useCallback((id: string | null) => {
@@ -2646,6 +2657,7 @@ function StudioEditorPage() {
         isPlaying,
         selectedClipId,
         clips,
+        timelineVersion: timelineVersionRef.current,
         activeColorGrade: selectedClip?.colorGrade || globalPreviewGrade,
         activeTransform,
       }),
@@ -2708,7 +2720,6 @@ function StudioEditorPage() {
 
   const handleSendPrompt = async (text: string) => {
     if (!text.trim() || isAiThinking) return;
-    recordHistory("Copilot: " + text);
 
     // If a Region is selected, automatically scope the prompt to its exact time range!
     const isRegion = selectedClip && (selectedClip.name.toLowerCase().includes("region") || (selectedClip.trackId === "v2" && !selectedClip.url));
@@ -2731,34 +2742,78 @@ function StudioEditorPage() {
     setIsAiThinking(true);
 
     try {
+      const capturedVersion = timelineVersionRef.current;
       const response = await executeAiEditorPrompt({
         prompt: queryPrompt,
         clips,
         currentTime,
         selectedClipId,
+        timelineVersion: capturedVersion,
+        aspectRatio,
+        totalDuration,
+        tracks,
+        projectId: activeProject?.id,
+        projectName,
       });
 
-      // 1. Aspect ratio handling
-      if (response.aspectRatio) {
-        setAspectRatio(response.aspectRatio as AspectRatio);
+      // Reject stale AI plans if timeline changed during async inference
+      const planVersion = response.timelineVersion ?? capturedVersion;
+      if (planVersion !== timelineVersionRef.current) {
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now()}`,
+            role: "assistant",
+            text: `Ignored stale AI plan (generated for timeline v${planVersion}, current timeline is v${timelineVersionRef.current}). Please retry.`,
+            timestamp: "Now",
+          },
+        ]);
+        return;
       }
 
-      // 2. Execute commands atomically
       const executedCmdStrings: string[] = [];
-      let workingClips = [...clips];
+      let assistantText = response.explanation;
 
       if (response.commands && response.commands.length > 0) {
-        for (const cmd of response.commands) {
-          const res = executeEngineCommand(cmd, workingClips, currentTime, selectedClipId);
-          if (res.success) {
-            workingClips = res.updatedClips;
-            executedCmdStrings.push(...res.executedCommands);
-          }
+        const batchResult = executeValidatedBatch(
+          {
+            batchId: `batch_${Date.now()}`,
+            timelineVersion: planVersion,
+            commands: response.commands,
+            explanation: response.explanation,
+            reversibility: "reversible_timeline",
+          },
+          clips,
+          currentTime,
+          selectedClipId,
+          timelineVersionRef.current,
+          defaultResourceRegistry
+        );
+
+        if (!batchResult.committed) {
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: `a_${Date.now()}`,
+              role: "assistant",
+              text: `Rejected invalid operation batch: ${batchResult.error || "Validation failed"}`,
+              timestamp: "Now",
+            },
+          ]);
+          return;
         }
-        setClips(workingClips);
+
+        recordHistory("Copilot: " + text);
+        if (response.aspectRatio) {
+          setAspectRatio(response.aspectRatio as AspectRatio);
+        }
+        setClips(batchResult.updatedClips);
+        executedCmdStrings.push(...batchResult.executedCommands);
 
         // Sync activeTransform if visual clip was modified by AI command
-        const activeTarget = workingClips.find((c) => c.id === selectedClipId) || workingClips.find((c) => c.type !== "audio");
+        const activeTarget =
+          batchResult.updatedClips.find((c) => c.id === selectedClipId) ||
+          batchResult.updatedClips.find((c) => c.type !== "audio");
         if (activeTarget?.transform) {
           const t = activeTarget.transform;
           setActiveTransform({
@@ -2771,6 +2826,9 @@ function StudioEditorPage() {
             opacity: t.opacity ?? 1.0,
           });
         }
+      } else if (response.aspectRatio) {
+        recordHistory("Copilot: " + text);
+        setAspectRatio(response.aspectRatio as AspectRatio);
       }
 
       setChatMessages((prev) => [
@@ -2778,7 +2836,7 @@ function StudioEditorPage() {
         {
           id: `a_${Date.now()}`,
           role: "assistant",
-          text: response.explanation,
+          text: assistantText,
           commands: executedCmdStrings.length > 0 ? executedCmdStrings : undefined,
           timestamp: "Now",
         },
