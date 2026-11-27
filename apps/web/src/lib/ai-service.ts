@@ -12,8 +12,9 @@ import { planResources } from "./intelligence/resource-planner";
 import { selectBestModel, executeWithBoundedRepair } from "./intelligence/model-router";
 import { orchestrateSkills } from "./intelligence/skill-orchestrator";
 import { analyzeMediaAssets, summarizeMediaIntelligence } from "./intelligence/media/media-analyzer";
-import { buildEditingPlan } from "./intelligence/editing-planner";
+import { buildEditingPlan, type EditingPlan } from "./intelligence/editing-planner";
 import { verifyTimelineQuality, type QualityVerificationResult } from "./intelligence/quality-verifier";
+import type { VisualObservation } from "./intelligence/visual-analyzer";
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -142,6 +143,7 @@ export interface AiEditorResponse {
   validationIssues?: ValidationIssue[];
   timelineVersion?: number;
   matchedSkillIds?: string[];
+  editingPlan?: EditingPlan;
   qualityVerification?: QualityVerificationResult;
 }
 
@@ -378,6 +380,10 @@ export async function executeAiEditorPrompt({
   registry,
   contextBuilder,
   skillRegistry,
+  visualObservations,
+  signal,
+  timeoutMs = 20000,
+  onProgress,
 }: {
   prompt: string;
   clips: TimelineClip[];
@@ -392,10 +398,16 @@ export async function executeAiEditorPrompt({
   registry?: ResourceRegistry;
   contextBuilder?: ContextBuilder;
   skillRegistry?: SkillRegistry;
+  visualObservations?: VisualObservation[];
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  onProgress?: (stage: string, detail: string) => void;
 }): Promise<AiEditorResponse> {
   const activeRegistry = registry ?? defaultResourceRegistry;
   const activeContextBuilder = contextBuilder ?? defaultContextBuilder;
   const activeSkillRegistry = skillRegistry ?? defaultSkillRegistry;
+
+  onProgress?.("classifying", "Analyzing editing intent...");
 
   // 0. Deterministic-First Task Classification (zero LLM tokens / network calls when resolved locally)
   const classification = classifyTask(
@@ -458,10 +470,12 @@ export async function executeAiEditorPrompt({
   const apiKey = settings.apiKey?.trim() || "";
   const model = settings.modelName || "gpt-4o";
 
+  onProgress?.("analyzing_media", "Inspecting media intelligence...");
   const matchedSkills = activeSkillRegistry.matchSkills(prompt);
   const primarySkill = matchedSkills[0];
   const mediaAnalyses = await analyzeMediaAssets(clips, activeRegistry, {
     sampleFrames: false,
+    signal,
   });
   const mediaSummary = summarizeMediaIntelligence(mediaAnalyses, activeRegistry);
 
@@ -508,12 +522,15 @@ export async function executeAiEditorPrompt({
         : undefined,
   });
 
+  onProgress?.("planning", "Building structured editing plan...");
   const editingPlan = buildEditingPlan({
     prompt,
     projectContext: projectCtx,
     mediaAnalyses,
+    visualObservations,
     skills: matchedSkills,
     resourcePlan,
+    clips,
   });
 
   const builtContext = activeContextBuilder.build({
@@ -556,23 +573,47 @@ export async function executeAiEditorPrompt({
 
   const invokeProvider = async (msg: string, overrideSystem?: string): Promise<any> => {
     const sys = overrideSystem ?? systemPrompt;
-    if (provider === "gemini" && apiKey) {
-      return callGemini(apiKey, model, sys, msg);
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), timeoutMs);
+    if (signal) {
+      if (signal.aborted) timeoutController.abort();
+      else signal.addEventListener("abort", () => timeoutController.abort(), { once: true });
     }
-    if (provider === "ollama") {
-      return callOllama(settings.ollamaEndpoint || "http://localhost:11434", model, sys, msg);
+    try {
+      const raceTimeout = <T>(p: Promise<T>): Promise<T> =>
+        Promise.race([
+          p,
+          new Promise<never>((_, reject) => {
+            timeoutController.signal.addEventListener(
+              "abort",
+              () => reject(new Error("AI provider request timed out or was cancelled")),
+              { once: true }
+            );
+          }),
+        ]);
+
+      if (provider === "gemini" && apiKey) {
+        return await raceTimeout(callGemini(apiKey, model, sys, msg));
+      }
+      if (provider === "ollama") {
+        return await raceTimeout(
+          callOllama(settings.ollamaEndpoint || "http://localhost:11434", model, sys, msg)
+        );
+      }
+      if ((provider === "openai" || provider === "custom") && (apiKey || provider === "custom")) {
+        const endpoint =
+          provider === "custom"
+            ? settings.customEndpoint || "https://api.openai.com/v1"
+            : "https://api.openai.com/v1";
+        return await raceTimeout(callOpenAiCompatible(endpoint, apiKey, model, sys, msg));
+      }
+      if (provider === "anthropic" && apiKey) {
+        return await raceTimeout(callAnthropic(apiKey, model, sys, msg));
+      }
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
-    if ((provider === "openai" || provider === "custom") && (apiKey || provider === "custom")) {
-      const endpoint =
-        provider === "custom"
-          ? settings.customEndpoint || "https://api.openai.com/v1"
-          : "https://api.openai.com/v1";
-      return callOpenAiCompatible(endpoint, apiKey, model, sys, msg);
-    }
-    if (provider === "anthropic" && apiKey) {
-      return callAnthropic(apiKey, model, sys, msg);
-    }
-    return null;
   };
 
   // Multi-skill orchestration path for compound prompts (2+ matched skills)
@@ -618,6 +659,7 @@ export async function executeAiEditorPrompt({
           aspectRatio: editingPlan.targetAspectRatio || aspectRatio,
           targetDuration: editingPlan.targetDuration,
           mediaAnalyses,
+          ffmpegAvailable: activeRegistry.isAvailable("media.ffmpeg"),
         });
         return {
           explanation: orch.explanation,
@@ -629,6 +671,7 @@ export async function executeAiEditorPrompt({
           route: "model_required",
           timelineVersion,
           matchedSkillIds: matchedSkills.map((s) => s.id),
+          editingPlan,
           qualityVerification,
         };
       }
