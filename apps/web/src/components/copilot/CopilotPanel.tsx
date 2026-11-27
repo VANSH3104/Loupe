@@ -91,13 +91,17 @@ export function CopilotPanel({
       const s = getStoredUserSettings();
       const apiKey = s.apiKey;
       const provider = s.aiProvider || "openai";
-      if (!apiKey) {
+      if (!apiKey && provider !== "ollama" && provider !== "custom") {
         onOpenSettings?.();
         return;
       }
-      const fetched = await fetchAvailableModels(provider, apiKey);
-      if (fetched.length > 0) {
-        setAvailableModels(fetched);
+      const res = await fetchAvailableModels(
+        provider,
+        apiKey,
+        provider === "ollama" ? s.ollamaEndpoint : s.customEndpoint
+      );
+      if (res.models.length > 0) {
+        setAvailableModels(res.models);
       }
     } finally {
       setIsRefreshingModels(false);
@@ -106,7 +110,7 @@ export function CopilotPanel({
 
   const handleModelSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const nextModel = e.target.value;
-    updateActiveModel(modelBadge.provider, nextModel);
+    updateActiveModel(nextModel);
     setModelBadge((prev) => ({ ...prev, model: nextModel }));
   };
 
