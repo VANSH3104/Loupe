@@ -136,6 +136,35 @@ impl Default for ClipTransform {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ExportColorGrade {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub exposure: Option<f64>,
+    #[serde(default)]
+    pub contrast: Option<f64>,
+    #[serde(default)]
+    pub saturation: Option<f64>,
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    #[serde(default)]
+    pub tint: Option<f64>,
+    #[serde(default)]
+    pub lut_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ExportTextOverlay {
+    pub text: String,
+    #[serde(default)]
+    pub font_size: Option<f64>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub position: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineClip {
     pub id: String,
@@ -160,6 +189,14 @@ pub struct TimelineClip {
     /// Reactive 2D spatial transform, scale, mirroring, opacity, and keyframes
     #[serde(default)]
     pub transform: Option<ClipTransform>,
+    #[serde(default)]
+    pub color_grade: Option<ExportColorGrade>,
+    #[serde(default)]
+    pub text_overlay: Option<ExportTextOverlay>,
+    #[serde(default)]
+    pub fade_in: Option<f64>,
+    #[serde(default)]
+    pub fade_out: Option<f64>,
 }
 
 impl TimelineClip {
@@ -305,6 +342,10 @@ impl NleTimeline {
             disabled: clip.disabled,
             file_path: clip.file_path.clone(),
             transform: clip.transform.clone(),
+            color_grade: clip.color_grade.clone(),
+            text_overlay: clip.text_overlay.clone(),
+            fade_in: clip.fade_in,
+            fade_out: clip.fade_out,
         };
 
         let part1_id = part1.id.clone();
@@ -421,6 +462,10 @@ impl NleTimeline {
             disabled: original.disabled,
             file_path: original.file_path,
             transform: original.transform,
+            color_grade: original.color_grade,
+            text_overlay: original.text_overlay,
+            fade_in: original.fade_in,
+            fade_out: original.fade_out,
         };
 
         self.clips.insert(new_id.clone(), copy);
