@@ -132,29 +132,41 @@ export function verifyTimelineQuality(args: {
       }
     }
 
-    // Export compatibility against crates/media/src/export.rs
-    // (export.rs currently handles trim/overlay/volume/adelay, NOT colorGrade/transforms/text/stage)
+    // Export compatibility against crates/media/src/filtergraph.rs
+    // Supported: trim, scale, position, crop, mirror, opacity, eq colorGrade, temperature, text_overlay, audio fades/mix.
+    // Unsupported in FFmpeg filtergraph: arbitrary .cube LUT files, spline RGB curves, arbitrary rotation, multi-slot stage grids.
     if (clip.colorGrade && clip.colorGrade.enabled !== false) {
-      unsupportedFeatures.add("colorGrade");
+      const cg = clip.colorGrade as unknown as Record<string, unknown>;
+      if (cg.lutCubeData) {
+        unsupportedFeatures.add("lutCubeData");
+        exportIssues.push({
+          code: "UNSUPPORTED_EXPORT_EFFECT",
+          message: `Clip "${clip.name}" uses custom 3D .cube LUT data, which renders in preview but is not yet mapped to FFmpeg lut3d.`,
+          clipId: clip.id,
+        });
+      }
+      if (cg.curves) {
+        unsupportedFeatures.add("curves");
+        exportIssues.push({
+          code: "UNSUPPORTED_EXPORT_EFFECT",
+          message: `Clip "${clip.name}" uses spline RGB curves, which render in preview but are not yet mapped to FFmpeg curves.`,
+          clipId: clip.id,
+        });
+      }
+    }
+    if (clip.transform && Math.abs(clip.transform.rotation || 0) > 0.1) {
+      unsupportedFeatures.add("rotation");
       exportIssues.push({
         code: "UNSUPPORTED_EXPORT_EFFECT",
-        message: `Clip "${clip.name}" has colorGrade, which renders in live preview but is not yet mapped into native FFmpeg export.rs.`,
+        message: `Clip "${clip.name}" has rotation (${clip.transform.rotation}°), which renders in preview but is omitted in FFmpeg export.`,
         clipId: clip.id,
       });
     }
-    if (clip.transform) {
-      unsupportedFeatures.add("transform");
+    if (clip.type === "stage" || (clip.stageSlots && clip.stageSlots.length > 0)) {
+      unsupportedFeatures.add("stage_composition");
       exportIssues.push({
         code: "UNSUPPORTED_EXPORT_EFFECT",
-        message: `Clip "${clip.name}" has transform/PiP/mirror, which renders in live preview but is not yet mapped into native FFmpeg export.rs.`,
-        clipId: clip.id,
-      });
-    }
-    if (clip.type === "text" || clip.textOverlay?.text) {
-      unsupportedFeatures.add("textOverlay");
-      exportIssues.push({
-        code: "UNSUPPORTED_EXPORT_EFFECT",
-        message: `Clip "${clip.name}" has textOverlay, which is not yet rendered by native FFmpeg export.rs.`,
+        message: `Clip "${clip.name}" is a multi-slot stage composition, which requires flattening before FFmpeg export.`,
         clipId: clip.id,
       });
     }
