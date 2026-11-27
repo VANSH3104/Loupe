@@ -133,7 +133,12 @@ class McpBridgeClient {
   private handlers: McpBridgeHandlers | null = null;
   private reconnectTimer: any = null;
   private isConnected = false;
+  private authToken: string | null = null;
   private listeners: Set<(connected: boolean) => void> = new Set();
+
+  public setAuthToken(token: string | null) {
+    this.authToken = token;
+  }
 
   public init(handlers: McpBridgeHandlers) {
     this.handlers = handlers;
@@ -176,6 +181,9 @@ class McpBridgeClient {
       this.ws = new WebSocket("ws://127.0.0.1:9876");
 
       this.ws.onopen = () => {
+        if (this.authToken && this.ws) {
+          this.ws.send(JSON.stringify({ type: "AUTH", token: this.authToken }));
+        }
         this.isConnected = true;
         this.listeners.forEach((cb) => cb(true));
         this.notifyStateChange();
