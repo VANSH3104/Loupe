@@ -1,5 +1,6 @@
 import type { AspectRatio, TimelineClip, TimelineTrack } from "@/types/editor";
 import type { ResourceRegistry } from "./resource-registry";
+import type { MediaAnalysisSummary } from "./media/media-types";
 
 export interface ClipSummary {
   id: string;
@@ -47,6 +48,7 @@ export interface ProjectContext {
   readonly totalClipCount: number;
   readonly availableCapabilities: readonly string[];
   readonly unavailableCapabilities: readonly string[];
+  readonly mediaIntelligence?: MediaAnalysisSummary;
 }
 
 export interface BuildProjectContextInput {
@@ -63,6 +65,7 @@ export interface BuildProjectContextInput {
   registry: ResourceRegistry;
   /** Optional time window [start, end] to include only relevant clips */
   timeWindow?: { start: number; end: number };
+  mediaIntelligence?: MediaAnalysisSummary;
 }
 
 function resolveResolution(aspectRatio: AspectRatio): { width: number; height: number } {
@@ -149,5 +152,6 @@ export function buildProjectContext(input: BuildProjectContextInput): ProjectCon
     totalClipCount: input.clips.length,
     availableCapabilities,
     unavailableCapabilities,
+    mediaIntelligence: input.mediaIntelligence,
   };
 }

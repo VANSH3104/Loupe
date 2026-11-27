@@ -123,6 +123,15 @@ ${opsSchemaBlock}${skillBlock}`;
         summaryCache.set(cacheKey, projectSummary);
       }
 
+      const mediaBlock = pc.mediaIntelligence
+        ? `\nMedia Intelligence (${pc.mediaIntelligence.analyzedAssetCount} assets):\n- Scenes: ${pc.mediaIntelligence.totalScenes}, Silence Ranges: ${pc.mediaIntelligence.totalSilenceRanges}, Music Beats: ${pc.mediaIntelligence.totalBeats}, Transcription Available: ${pc.mediaIntelligence.transcriptionAvailable}\n${pc.mediaIntelligence.assets
+            .map(
+              (a) =>
+                `  * ${a.assetId} (${a.duration}s): ${a.sceneCount} scene(s), ${a.silenceRanges.length} silence(s), ${a.beatCount} beat(s), audio=${a.audioStatus}`
+            )
+            .join("\n")}`
+        : "";
+
       const analysisBlock =
         resourcePlan && resourcePlan.readOnlyAnalyses.length > 0
           ? `\nResource Analysis:\n${resourcePlan.readOnlyAnalyses
@@ -130,7 +139,7 @@ ${opsSchemaBlock}${skillBlock}`;
               .join("\n")}`
           : "";
 
-      const userMessage = `${projectSummary}${analysisBlock}\n\nUser Request: "${prompt}"`;
+      const userMessage = `${projectSummary}${mediaBlock}${analysisBlock}\n\nUser Request: "${prompt}"`;
 
       return {
         systemPrompt,

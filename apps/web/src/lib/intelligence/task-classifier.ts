@@ -141,6 +141,23 @@ export function classifyTask(
     }
   }
 
+  // 4.5 Compound multi-domain prompts (e.g. color + music sync + reel pacing) must go to multi-skill orchestration,
+  // not be hijacked by a single-intent deterministic rule in ai-intent.ts
+  const domainHits = [
+    /\b(color|grade|moody|teal|orange|lut|exposure|contrast)\b/i.test(trimmed),
+    /\b(music|beat|sync|rhythm)\b/i.test(trimmed),
+    SILENCE_KEYWORDS.test(trimmed),
+    /\b(reel|instagram|shorts|tiktok|montage|highlight)\b/i.test(trimmed),
+  ].filter(Boolean).length;
+
+  if (domainHits >= 2 && !/\b(template|hormozi)\b/i.test(trimmed)) {
+    return {
+      route: "model_required",
+      confidence: 0.85,
+      reason: "Compound multi-skill prompt requires coordinated multi-skill orchestration.",
+    };
+  }
+
   // 5. Try existing deterministic intent parser
   const parsed = parseUserPromptToCommands(trimmed, clips, currentTime, selectedClipId);
 

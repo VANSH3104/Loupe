@@ -12,6 +12,7 @@ import { executeWithBoundedRepair } from "./model-router";
 export interface OrchestratorPhaseResult {
   skillId: string;
   status: "completed" | "failed" | "blocked" | "cancelled";
+  commands?: EngineCommand[];
   executedCommands: string[];
   explanation: string;
   issues?: ValidationIssue[];
@@ -278,6 +279,7 @@ export async function orchestrateSkills(
     phases.push({
       skillId: skill.id,
       status: "completed",
+      commands: repairResult.commands,
       executedCommands: tx.executedCommands,
       explanation: repairResult.explanation,
     });

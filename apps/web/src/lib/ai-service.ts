@@ -10,6 +10,10 @@ import { resolveModelCapabilities } from "./intelligence/model-capabilities";
 import { defaultSkillRegistry, type SkillRegistry } from "./intelligence/skills/skill-registry";
 import { planResources } from "./intelligence/resource-planner";
 import { selectBestModel, executeWithBoundedRepair } from "./intelligence/model-router";
+import { orchestrateSkills } from "./intelligence/skill-orchestrator";
+import { analyzeMediaAssets, summarizeMediaIntelligence } from "./intelligence/media/media-analyzer";
+import { buildEditingPlan } from "./intelligence/editing-planner";
+import { verifyTimelineQuality, type QualityVerificationResult } from "./intelligence/quality-verifier";
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -128,7 +132,7 @@ export async function fetchAvailableModels(
 
 export interface AiEditorResponse {
   explanation: string;
-  aspectRatio?: "16:9" | "9:16" | "1:1" | null;
+  aspectRatio?: AspectRatio | null;
   commands: EngineCommand[];
   providerUsed: string;
   modelUsed: string;
@@ -137,6 +141,8 @@ export interface AiEditorResponse {
   requiresClarification?: boolean;
   validationIssues?: ValidationIssue[];
   timelineVersion?: number;
+  matchedSkillIds?: string[];
+  qualityVerification?: QualityVerificationResult;
 }
 
 export function getStoredUserSettings(): UserSettings {
@@ -454,6 +460,11 @@ export async function executeAiEditorPrompt({
 
   const matchedSkills = activeSkillRegistry.matchSkills(prompt);
   const primarySkill = matchedSkills[0];
+  const mediaAnalyses = await analyzeMediaAssets(clips, activeRegistry, {
+    sampleFrames: false,
+  });
+  const mediaSummary = summarizeMediaIntelligence(mediaAnalyses, activeRegistry);
+
   const resourcePlan = await planResources({
     prompt,
     classification,
@@ -473,6 +484,7 @@ export async function executeAiEditorPrompt({
       route: "clarification_required",
       requiresClarification: true,
       timelineVersion,
+      matchedSkillIds: matchedSkills.map((s) => s.id),
     };
   }
 
@@ -489,10 +501,19 @@ export async function executeAiEditorPrompt({
     tracks,
     clips,
     registry: activeRegistry,
+    mediaIntelligence: mediaSummary,
     timeWindow:
       clips.length > 15
         ? { start: Math.max(0, currentTime - 15), end: currentTime + 15 }
         : undefined,
+  });
+
+  const editingPlan = buildEditingPlan({
+    prompt,
+    projectContext: projectCtx,
+    mediaAnalyses,
+    skills: matchedSkills,
+    resourcePlan,
   });
 
   const builtContext = activeContextBuilder.build({
@@ -526,31 +547,95 @@ export async function executeAiEditorPrompt({
       isFallback: false,
       route: "model_required",
       timelineVersion,
+      matchedSkillIds: matchedSkills.map((s) => s.id),
     };
   }
 
   const systemPrompt = builtContext.systemPrompt;
   const userMessage = builtContext.userMessage;
 
-  const invokeProvider = async (msg: string): Promise<any> => {
+  const invokeProvider = async (msg: string, overrideSystem?: string): Promise<any> => {
+    const sys = overrideSystem ?? systemPrompt;
     if (provider === "gemini" && apiKey) {
-      return callGemini(apiKey, model, systemPrompt, msg);
+      return callGemini(apiKey, model, sys, msg);
     }
     if (provider === "ollama") {
-      return callOllama(settings.ollamaEndpoint || "http://localhost:11434", model, systemPrompt, msg);
+      return callOllama(settings.ollamaEndpoint || "http://localhost:11434", model, sys, msg);
     }
     if ((provider === "openai" || provider === "custom") && (apiKey || provider === "custom")) {
       const endpoint =
         provider === "custom"
           ? settings.customEndpoint || "https://api.openai.com/v1"
           : "https://api.openai.com/v1";
-      return callOpenAiCompatible(endpoint, apiKey, model, systemPrompt, msg);
+      return callOpenAiCompatible(endpoint, apiKey, model, sys, msg);
     }
     if (provider === "anthropic" && apiKey) {
-      return callAnthropic(apiKey, model, systemPrompt, msg);
+      return callAnthropic(apiKey, model, sys, msg);
     }
     return null;
   };
+
+  // Multi-skill orchestration path for compound prompts (2+ matched skills)
+  if (matchedSkills.length > 1 && modelCaps.available) {
+    try {
+      let providerResponded = false;
+      const orch = await orchestrateSkills({
+        prompt,
+        skillIds: matchedSkills.map((s) => s.id),
+        clips,
+        currentTime,
+        selectedClipId,
+        timelineVersion,
+        aspectRatio,
+        tracks,
+        projectId,
+        projectName,
+        registry: activeRegistry,
+        skillRegistry: activeSkillRegistry,
+        contextBuilder: activeContextBuilder,
+        modelRunner: async ({ skill, context, repairIssues }) => {
+          const msg = repairIssues?.length
+            ? `${context.userMessage}\n\nPrevious output failed validation:\n${repairIssues
+                .map((i) => `- [${i.code}] ${i.message}`)
+                .join("\n")}\nReturn corrected JSON only.`
+            : context.userMessage;
+          const res = await invokeProvider(msg, context.systemPrompt);
+          if (!res || typeof res !== "object") {
+            return { commands: [], explanation: `Skipped ${skill.name}` };
+          }
+          providerResponded = true;
+          return {
+            commands: Array.isArray(res.commands) ? res.commands : [],
+            explanation: res.explanation || `Executed ${skill.name}`,
+          };
+        },
+      });
+
+      if (providerResponded) {
+        const allCommands = orch.phases.flatMap((p) => p.commands || []);
+        const qualityVerification = verifyTimelineQuality({
+          clips: orch.updatedClips,
+          aspectRatio: editingPlan.targetAspectRatio || aspectRatio,
+          targetDuration: editingPlan.targetDuration,
+          mediaAnalyses,
+        });
+        return {
+          explanation: orch.explanation,
+          aspectRatio: editingPlan.targetAspectRatio || null,
+          commands: allCommands,
+          providerUsed: provider,
+          modelUsed: model,
+          isFallback: false,
+          route: "model_required",
+          timelineVersion,
+          matchedSkillIds: matchedSkills.map((s) => s.id),
+          qualityVerification,
+        };
+      }
+    } catch (err: any) {
+      console.warn("Multi-skill orchestration failed, falling back:", err);
+    }
+  }
 
   // 1. Try real AI provider with max 1 bounded repair attempt
   try {
