@@ -9,11 +9,43 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import readline from "node:readline";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const BRIDGE_PORT = 9876;
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_NAME = "filmcraft-video-editor";
 const SERVER_VERSION = "1.0.0";
+
+const MCP_BRIDGE_TOKEN =
+  process.env.FILMCRAFT_MCP_TOKEN || crypto.randomBytes(32).toString("hex");
+
+try {
+  const tokenDir = path.join(os.homedir(), ".filmcraft");
+  fs.mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(tokenDir, "mcp-bridge.token"), MCP_BRIDGE_TOKEN, {
+    mode: 0o600,
+  });
+} catch {
+  // Non-fatal in read-only sandboxes
+}
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  return (
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+    /^tauri:\/\/localhost$/i.test(origin)
+  );
+}
+
+function timingSafeTokenMatch(candidate) {
+  if (typeof candidate !== "string") return false;
+  const a = Buffer.from(candidate, "utf-8");
+  const b = Buffer.from(MCP_BRIDGE_TOKEN, "utf-8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 // Maintain active browser/editor client connection
 let activeEditorSocket = null;
@@ -65,6 +97,13 @@ const server = http.createServer((req, res) => {
 });
 
 server.on("upgrade", (req, socket) => {
+  const origin = req.headers["origin"];
+  if (!isAllowedOrigin(origin)) {
+    socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+
   const key = req.headers["sec-websocket-key"];
   if (!key) {
     socket.destroy();
@@ -83,8 +122,12 @@ server.on("upgrade", (req, socket) => {
       `Sec-WebSocket-Accept: ${hash}\r\n\r\n`
   );
 
-  activeEditorSocket = socket;
-  logErr(`[MCP Bridge] Video editor connected via WebSocket.`);
+  // Require explicit AUTH handshake unless FILMCRAFT_MCP_ALLOW_LEGACY_LOCALHOST=1
+  let isAuthenticated = process.env.FILMCRAFT_MCP_ALLOW_LEGACY_LOCALHOST === "1";
+  if (isAuthenticated) {
+    activeEditorSocket = socket;
+    logErr(`[MCP Bridge] Video editor connected via WebSocket (legacy localhost mode).`);
+  }
 
   let buffer = Buffer.alloc(0);
 
@@ -129,6 +172,20 @@ server.on("upgrade", (req, socket) => {
       } else if (opcode === 1) {
         try {
           const msg = JSON.parse(payload.toString("utf-8"));
+          if (!isAuthenticated) {
+            if (msg.type === "AUTH" && timingSafeTokenMatch(msg.token)) {
+              isAuthenticated = true;
+              activeEditorSocket = socket;
+              sendWsFrame(socket, JSON.stringify({ type: "AUTH_OK" }));
+              logErr(`[MCP Bridge] Authenticated editor connected via WebSocket.`);
+            } else {
+              sendWsFrame(socket, JSON.stringify({ type: "AUTH_ERROR", error: "Unauthorized" }));
+              socket.end();
+              socket.destroy();
+              return;
+            }
+            continue;
+          }
           if (msg.type === "STATE_UPDATE") {
             latestEditorState = {
               ...latestEditorState,
