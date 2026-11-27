@@ -3,12 +3,59 @@ use std::process::Command;
 use crate::cache::{calculate_file_hash, get_cache_dir, load_waveform_cache, save_waveform_cache};
 use crate::probe::probe_file;
 
+pub fn verify_binary_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.permissions().mode() & 0o111 == 0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn find_sidecar_binary(base_name: &str) -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "x86_64-apple-darwin"
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "x86_64-pc-windows-msvc"
+    } else {
+        ""
+    };
+    let ext = if cfg!(target_os = "windows") { ".exe" } else { "" };
+
+    let mut names = vec![format!("{}{}", base_name, ext)];
+    if !triple.is_empty() {
+        names.push(format!("{}-{}{}", base_name, triple, ext));
+    }
+
+    for name in names {
+        let candidate = exe_dir.join(name);
+        if verify_binary_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 pub fn find_ffmpeg_path() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("FFMPEG_PATH") {
         let p = PathBuf::from(path);
-        if p.exists() {
+        if verify_binary_executable(&p) {
             return Some(p);
         }
+    }
+
+    if let Some(sidecar) = find_sidecar_binary("ffmpeg") {
+        return Some(sidecar);
     }
 
     let candidates = [
@@ -21,7 +68,7 @@ pub fn find_ffmpeg_path() -> Option<PathBuf> {
 
     for candidate in candidates {
         let p = PathBuf::from(candidate);
-        if p.exists() {
+        if verify_binary_executable(&p) {
             return Some(p);
         }
     }
@@ -33,7 +80,7 @@ pub fn find_ffmpeg_path() -> Option<PathBuf> {
             let first_line = s.lines().next().unwrap_or("").trim();
             if !first_line.is_empty() {
                 let p = PathBuf::from(first_line);
-                if p.exists() {
+                if verify_binary_executable(&p) {
                     return Some(p);
                 }
             }
