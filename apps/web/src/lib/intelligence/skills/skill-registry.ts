@@ -3,6 +3,7 @@ import type { SkillDefinition } from "./skill-types";
 import cinematicEditorMd from "./cinematic-editor/SKILL.md?raw";
 import professionalColoristMd from "./professional-colorist/SKILL.md?raw";
 import speechCleanupMd from "./speech-cleanup/SKILL.md?raw";
+import musicSyncMd from "./music-sync/SKILL.md?raw";
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -149,8 +150,9 @@ export function createSkillRegistry(options: { loadBuiltins?: boolean } = {}): S
 
   if (options.loadBuiltins !== false) {
     register(cinematicEditorMd);
-    register(professionalColoristMd);
     register(speechCleanupMd);
+    register(musicSyncMd);
+    register(professionalColoristMd);
   }
 
   return {
