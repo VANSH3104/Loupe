@@ -162,6 +162,34 @@ fn render_and_export_timeline(
     render_timeline(&timeline, &settings)
 }
 
+#[tauri::command]
+fn get_ffmpeg_runtime_info() -> Result<Value, String> {
+    let status = ai_editor_media::get_ffmpeg_runtime_status();
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel_timeline_export() -> Result<bool, String> {
+    ai_editor_media::request_export_cancel();
+    Ok(true)
+}
+
+#[tauri::command]
+fn validate_exported_video(
+    output_path: String,
+    expected_duration: f64,
+    expect_video: bool,
+    expect_audio: bool,
+) -> Result<Value, String> {
+    let res = ai_editor_media::validate_exported_output(
+        &output_path,
+        expected_duration,
+        expect_video,
+        expect_audio,
+    );
+    serde_json::to_value(res).map_err(|e| e.to_string())
+}
+
 fn get_app_storage_dir() -> PathBuf {
     let mut dir = ai_editor_media::get_app_data_dir();
     dir.push("projects");
@@ -475,6 +503,9 @@ pub fn run() {
         generate_filmstrip_thumbnails,
         generate_proxy_media,
         render_and_export_timeline,
+        get_ffmpeg_runtime_info,
+        cancel_timeline_export,
+        validate_exported_video,
         get_runtime_capabilities,
         get_hardware_profile,
         analyze_audio_loudness_dsp,
