@@ -1,16 +1,118 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use crate::decode::find_ffmpeg_path;
 use crate::filtergraph::build_filtergraph;
 use crate::probe::{find_ffprobe_path, probe_file};
 use crate::timeline::{NleTimeline, TrackType};
 
-static EXPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
+static JOB_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportJobState {
+    Running,
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportJobStatus {
+    pub job_id: String,
+    pub state: ExportJobState,
+    pub progress: f64,
+    pub output_path: Option<String>,
+    pub error: Option<String>,
+}
+
+struct ExportJobEntry {
+    cancel_flag: Arc<AtomicBool>,
+    status: ExportJobStatus,
+}
+
+fn job_registry() -> &'static Mutex<HashMap<String, ExportJobEntry>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, ExportJobEntry>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn generate_export_job_id() -> String {
+    let seq = JOB_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    format!("export_{}_{}", ts, seq)
+}
+
+pub fn register_export_job(job_id: &str) -> Arc<AtomicBool> {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let entry = ExportJobEntry {
+        cancel_flag: Arc::clone(&cancel_flag),
+        status: ExportJobStatus {
+            job_id: job_id.to_string(),
+            state: ExportJobState::Running,
+            progress: 0.0,
+            output_path: None,
+            error: None,
+        },
+    };
+    if let Ok(mut map) = job_registry().lock() {
+        map.insert(job_id.to_string(), entry);
+    }
+    cancel_flag
+}
+
+fn update_export_job(job_id: &str, state: ExportJobState, progress: f64, output_path: Option<String>, error: Option<String>) {
+    if let Ok(mut map) = job_registry().lock() {
+        if let Some(entry) = map.get_mut(job_id) {
+            entry.status.state = state;
+            entry.status.progress = progress;
+            entry.status.output_path = output_path;
+            entry.status.error = error;
+        }
+    }
+}
+
+pub fn cancel_export_job(job_id: &str) -> bool {
+    if let Ok(mut map) = job_registry().lock() {
+        if let Some(entry) = map.get_mut(job_id) {
+            entry.cancel_flag.store(true, Ordering::SeqCst);
+            return true;
+        }
+    }
+    false
+}
+
+pub fn get_export_job_status(job_id: &str) -> Option<ExportJobStatus> {
+    job_registry()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(job_id).map(|e| e.status.clone()))
+}
 
 pub fn request_export_cancel() {
-    EXPORT_CANCELLED.store(true, Ordering::SeqCst);
+    if let Ok(map) = job_registry().lock() {
+        for entry in map.values() {
+            entry.cancel_flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+pub fn build_temp_export_path(output_path: &Path, job_id: &str) -> PathBuf {
+    let parent = output_path.parent().unwrap_or_else(|| Path::new("/tmp"));
+    let fname = output_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export.mp4");
+    let safe_job: String = job_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    parent.join(format!(".filmcraft_tmp_{}_{}", safe_job, fname))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,8 +242,24 @@ pub fn render_timeline(
     timeline: &NleTimeline,
     settings: &ExportSettings,
 ) -> Result<String, String> {
-    let ffmpeg = find_ffmpeg_path()
-        .ok_or_else(|| "FFmpeg binary not found. Please install ffmpeg or set FFMPEG_PATH.".to_string())?;
+    let job_id = generate_export_job_id();
+    render_timeline_job(&job_id, timeline, settings)
+}
+
+pub fn render_timeline_job(
+    job_id: &str,
+    timeline: &NleTimeline,
+    settings: &ExportSettings,
+) -> Result<String, String> {
+    let cancel_flag = register_export_job(job_id);
+    let ffmpeg = match find_ffmpeg_path() {
+        Some(p) => p,
+        None => {
+            let msg = "FFmpeg binary not found. Install ffmpeg or set FFMPEG_PATH.".to_string();
+            update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+            return Err(msg);
+        }
+    };
 
     // Collect all clips with valid file paths
     let mut video_clips = Vec::new();
@@ -230,50 +348,63 @@ pub fn render_timeline(
         cmd.arg("-c:a").arg("aac").arg("-b:a").arg("192k");
     }
 
-    EXPORT_CANCELLED.store(false, Ordering::SeqCst);
-
     let out_path = Path::new(&settings.output_path);
-    let temp_path: PathBuf = {
-        let parent = out_path.parent().unwrap_or_else(|| Path::new("/tmp"));
-        let fname = out_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("export.mp4");
-        parent.join(format!(".filmcraft_tmp_{}", fname))
-    };
+    let temp_path = build_temp_export_path(out_path, job_id);
 
     cmd.arg("-t").arg(format!("{:.3}", total_duration));
     cmd.arg(&temp_path);
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn FFmpeg timeline export: {}", e))?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("Failed to spawn FFmpeg timeline export: {}", e);
+            update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+            return Err(msg);
+        }
+    };
 
     loop {
-        if EXPORT_CANCELLED.load(Ordering::SeqCst) {
+        if cancel_flag.load(Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
             let _ = std::fs::remove_file(&temp_path);
-            return Err("Export cancelled by user".to_string());
+            let msg = format!("Export job '{}' cancelled by user", job_id);
+            update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
+            return Err(msg);
         }
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
                     let _ = std::fs::remove_file(&temp_path);
-                    return Err(format!("FFmpeg export render failed with exit status: {}", status));
+                    let msg = format!("FFmpeg export render failed with exit status: {}", status);
+                    update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+                    return Err(msg);
                 }
                 break;
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
             Err(e) => {
                 let _ = std::fs::remove_file(&temp_path);
-                return Err(format!("Error waiting for FFmpeg export: {}", e));
+                let msg = format!("Error waiting for FFmpeg export: {}", e);
+                update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+                return Err(msg);
             }
         }
     }
 
-    std::fs::rename(&temp_path, out_path)
-        .map_err(|e| format!("Failed to finalize export file: {}", e))?;
+    if let Err(e) = std::fs::rename(&temp_path, out_path) {
+        let _ = std::fs::remove_file(&temp_path);
+        let msg = format!("Failed to finalize export file: {}", e);
+        update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+        return Err(msg);
+    }
 
+    update_export_job(
+        job_id,
+        ExportJobState::Completed,
+        1.0,
+        Some(settings.output_path.clone()),
+        None,
+    );
     Ok(settings.output_path.clone())
 }

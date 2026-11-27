@@ -16,7 +16,9 @@ pub use decode::{
     generate_filmstrip_thumbnails, generate_poster_thumbnail,
 };
 pub use export::{
-    get_ffmpeg_runtime_status, render_timeline, request_export_cancel, validate_exported_output,
+    build_temp_export_path, cancel_export_job, generate_export_job_id, get_export_job_status,
+    get_ffmpeg_runtime_status, register_export_job, render_timeline, render_timeline_job,
+    request_export_cancel, validate_exported_output, ExportJobState, ExportJobStatus,
     ExportOutputValidation, ExportSettings, FfmpegRuntimeStatus,
 };
 pub use filtergraph::{build_filtergraph, escape_ffmpeg_text, BuiltFiltergraph};
