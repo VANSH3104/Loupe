@@ -22,6 +22,8 @@ keywords:
   - highlight
   - ken burns
   - pip
+  - trim
+  - split
 resources:
   - deterministic.engine_bus
 optionalResources:

@@ -144,9 +144,10 @@ export function classifyTask(
   // 4.5 Compound multi-domain prompts (e.g. color + music sync + reel pacing) must go to multi-skill orchestration,
   // not be hijacked by a single-intent deterministic rule in ai-intent.ts
   const domainHits = [
-    /\b(color|grade|moody|teal|orange|lut|exposure|contrast)\b/i.test(trimmed),
+    /\b(color|colors|grade|moody|teal|orange|lut|exposure|contrast)\b/i.test(trimmed),
     /\b(music|beat|sync|rhythm)\b/i.test(trimmed),
     SILENCE_KEYWORDS.test(trimmed),
+    /\b(trim|split|cut|shorten)\b/i.test(trimmed),
     /\b(reel|instagram|shorts|tiktok|montage|highlight)\b/i.test(trimmed),
   ].filter(Boolean).length;
 
