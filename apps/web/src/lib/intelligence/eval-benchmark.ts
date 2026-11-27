@@ -3,7 +3,7 @@ import type { ResourceRegistry } from "./resource-registry";
 import { validateCommands } from "./command-validator";
 import type { HardwareProfile } from "./hardware-profile";
 
-export const BENCHMARK_DATASET_VERSION = "filmcraft-bench-v1.0";
+export const BENCHMARK_DATASET_VERSION = "loupe-bench-v1.0";
 
 export interface BenchmarkScenario {
   id: string;

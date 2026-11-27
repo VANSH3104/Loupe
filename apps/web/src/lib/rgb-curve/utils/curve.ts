@@ -221,11 +221,11 @@ export function generateLUT(
  */
 export function generateCubeLUTFromCurves(
   channelPoints: ChannelPoints,
-  title: string = 'Filmcraft_Curves_LUT',
+  title: string = 'Loupe_Curves_LUT',
   size: number = 33
 ): string {
   const lut = generateLUT(channelPoints);
-  let cube = `# Filmcraft RGB Curves 3D LUT\nTITLE "${title}"\nLUT_3D_SIZE ${size}\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n\n`;
+  let cube = `# Loupe RGB Curves 3D LUT\nTITLE "${title}"\nLUT_3D_SIZE ${size}\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n\n`;
 
   for (let b = 0; b < size; b++) {
     for (let g = 0; g < size; g++) {

@@ -325,10 +325,14 @@ fn get_runtime_capabilities() -> Result<Value, String> {
     let ffmpeg_path = ai_editor_media::find_ffmpeg_path();
     let ffprobe_path = ai_editor_media::probe::find_ffprobe_path();
     let home = std::env::var("HOME").ok();
-    let whisper_models_dir = home.map(|h| std::path::PathBuf::from(h).join(".filmcraft").join("models"));
-    let has_whisper_weights = whisper_models_dir
-        .as_ref()
-        .map(|d| d.exists() && std::fs::read_dir(d).map(|mut r| r.next().is_some()).unwrap_or(false))
+    let has_whisper_weights = home
+        .map(|h| {
+            let loupe_dir = std::path::PathBuf::from(&h).join(".loupe").join("models");
+            let legacy_dir = std::path::PathBuf::from(h).join(".filmcraft").join("models");
+            [loupe_dir, legacy_dir].into_iter().any(|d| {
+                d.exists() && std::fs::read_dir(d).map(|mut r| r.next().is_some()).unwrap_or(false)
+            })
+        })
         .unwrap_or(false);
 
     Ok(serde_json::json!({
@@ -421,7 +425,7 @@ fn store_provider_credential(provider: String, api_key: String) -> Result<bool, 
     if provider.trim().is_empty() || api_key.trim().is_empty() {
         return Err("Provider and API key must be non-empty".to_string());
     }
-    let account = format!("filmcraft_{}", provider.trim());
+    let account = format!("loupe_{}", provider.trim());
     #[cfg(target_os = "macos")]
     {
         let status = std::process::Command::new("security")
@@ -431,7 +435,7 @@ fn store_provider_credential(provider: String, api_key: String) -> Result<bool, 
                 "-a",
                 &account,
                 "-s",
-                "com.filmcraft.studio.ai",
+                "com.loupe.studio.ai",
                 "-w",
                 &api_key,
             ])
@@ -448,53 +452,59 @@ fn store_provider_credential(provider: String, api_key: String) -> Result<bool, 
 
 #[tauri::command]
 fn load_provider_credential(provider: String) -> Result<Option<String>, String> {
-    let account = format!("filmcraft_{}", provider.trim());
+    let trimmed = provider.trim();
     #[cfg(target_os = "macos")]
     {
-        let output = std::process::Command::new("security")
-            .args([
-                "find-generic-password",
-                "-a",
-                &account,
-                "-s",
-                "com.filmcraft.studio.ai",
-                "-w",
-            ])
-            .output()
-            .map_err(|e| format!("Keychain read error: {}", e))?;
-        if output.status.success() {
-            let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Ok(if val.is_empty() { None } else { Some(val) });
+        let candidates = [
+            (format!("loupe_{}", trimmed), "com.loupe.studio.ai"),
+            (format!("filmcraft_{}", trimmed), "com.filmcraft.studio.ai"),
+        ];
+        for (account, service) in candidates {
+            let output = std::process::Command::new("security")
+                .args(["find-generic-password", "-a", &account, "-s", service, "-w"])
+                .output()
+                .map_err(|e| format!("Keychain read error: {}", e))?;
+            if output.status.success() {
+                let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !val.is_empty() {
+                    return Ok(Some(val));
+                }
+            }
         }
         return Ok(None);
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = account;
+        let _ = trimmed;
         Ok(None)
     }
 }
 
 #[tauri::command]
 fn delete_provider_credential(provider: String) -> Result<bool, String> {
-    let account = format!("filmcraft_{}", provider.trim());
+    let trimmed = provider.trim();
     #[cfg(target_os = "macos")]
     {
-        let status = std::process::Command::new("security")
-            .args([
-                "delete-generic-password",
-                "-a",
-                &account,
-                "-s",
-                "com.filmcraft.studio.ai",
-            ])
-            .status()
-            .map_err(|e| format!("Keychain delete error: {}", e))?;
-        return Ok(status.success());
+        let mut deleted = false;
+        let candidates = [
+            (format!("loupe_{}", trimmed), "com.loupe.studio.ai"),
+            (format!("filmcraft_{}", trimmed), "com.filmcraft.studio.ai"),
+        ];
+        for (account, service) in candidates {
+            if let Ok(status) = std::process::Command::new("security")
+                .args(["delete-generic-password", "-a", &account, "-s", service])
+                .status()
+            {
+                if status.success() {
+                    deleted = true;
+                }
+            }
+        }
+        return Ok(deleted);
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = account;
+        let _ = trimmed;
         Ok(false)
     }
 }
@@ -645,7 +655,7 @@ pub fn run() {
 
       // Window Submenu
       let minimize = PredefinedMenuItem::minimize(handle, Some("Minimize"))?;
-      let hide = PredefinedMenuItem::hide(handle, Some("Hide VK Video Studio"))?;
+      let hide = PredefinedMenuItem::hide(handle, Some("Hide Loupe Studio"))?;
       let window_menu = Submenu::with_items(
           handle,
           "Window",

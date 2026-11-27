@@ -1,20 +1,23 @@
-# AI Video Editor
+# Loupe
 
-An open-source, AI-powered video editor built with **Rust** and **TypeScript**.
+**One space. Infinite ways to create.**
 
-## Architecture
+Loupe is an AI-powered, all-in-one creative platform for video editing, visual design, motion graphics, animation, and creative composition—built with **Rust**, **Tauri**, **React**, and **TypeScript**.
 
-- **Core & Desktop Engine (`apps/desktop` & `crates/`):** High-performance Rust engine.
-- **Web & Editor UI (`apps/web`):** React 19, TypeScript, Tailwind CSS, TanStack Router.
-- **AI Agent Integration:** Prompt-driven video editing (transcription, auto-cuts, scene detection, declarative timeline manipulation).
+- **Desktop App:** Loupe Studio (`apps/web/src-tauri`)
+- **Web & Editor UI:** React 19, TypeScript, Tailwind CSS, TanStack Router (`apps/web`)
+- **Native Media & Filtergraph Engine:** Rust + FFmpeg (`crates/media`)
+- **AI & MCP Integration:** Resource-first orchestration, provider-independent `SKILL.md` workflows, and Model Context Protocol (`scripts/mcp-server.mjs`)
 
 ## Project Structure
 
-```
+```text
 ├── apps/
-│   ├── desktop/      # Rust Desktop application
-│   └── web/          # TypeScript / React web interface & timeline UI
-├── crates/           # Core Rust media & audio processing crates
-├── Cargo.toml        # Rust workspace
-└── moon.yml          # Workspace task runner
+│   └── web/              # Loupe web editor & Loupe Studio Tauri desktop app
+├── crates/
+│   ├── engine/           # Rust timeline evaluation prototypes
+│   └── media/            # Native FFmpeg media probe, filtergraph & export crate
+├── docs/                 # Packaging & licensing documentation
+├── scripts/              # Loupe MCP bridge server (stdio <-> authenticated WS)
+└── Cargo.toml            # Rust workspace
 ```

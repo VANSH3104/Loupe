@@ -80,7 +80,7 @@
   }
 }
 
-/* Filmcraft Composition Canvas Selection Overlay (react-moveable) */
+/* Loupe Composition Canvas Selection Overlay (react-moveable) */
 .moveable-control-box {
   --moveable-color: rgba(255, 255, 255, 0.85);
 }

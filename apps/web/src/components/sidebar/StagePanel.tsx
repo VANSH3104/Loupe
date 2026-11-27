@@ -361,7 +361,7 @@ export function StagePanel({
     );
   }, [allPresets, searchQuery]);
 
-  // Helper for preset visual theme colors (matching Filmcraft's native dark neutral theme)
+  // Helper for preset visual theme colors (matching Loupe's native dark neutral theme)
   const getPresetTheme = (_id: string) => {
     return {
       gradient: "bg-[#101116]",
@@ -382,7 +382,7 @@ export function StagePanel({
       />
 
       {/* ========================================================================= */}
-      {/* CASE 1: INSPECTOR VIEW (Native Filmcraft Color Grading UI Tokens)         */}
+      {/* CASE 1: INSPECTOR VIEW (Native Loupe Color Grading UI Tokens)            */}
       {/* ========================================================================= */}
       {isInspectorMode && activeStageClip ? (
         <div className="flex-1 flex flex-col h-full overflow-y-auto p-3 space-y-3">

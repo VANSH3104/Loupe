@@ -362,7 +362,7 @@ mod tests {
             lut_name: None,
         });
         vc.text_overlay = Some(ExportTextOverlay {
-            text: "Hello: 100% 'Filmcraft'".to_string(),
+            text: "Hello: 100% 'Loupe'".to_string(),
             font_size: Some(42.0),
             color: Some("white".to_string()),
             position: Some("bottom".to_string()),
@@ -386,7 +386,7 @@ mod tests {
         assert!(fg.filter_complex.contains("hflip"));
         assert!(fg.filter_complex.contains("eq=brightness="));
         assert!(fg.filter_complex.contains("colorbalance=rm="));
-        assert!(fg.filter_complex.contains("drawtext=text='Hello\\: 100\\% \\'Filmcraft\\''"));
+        assert!(fg.filter_complex.contains("drawtext=text='Hello\\: 100\\% \\'Loupe\\''"));
         assert!(fg.filter_complex.contains("aresample=48000"));
         assert!(fg.filter_complex.contains("afade=t=out"));
         assert!(fg.supported_operations.contains(&"color_grade_eq".to_string()));

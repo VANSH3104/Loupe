@@ -74,7 +74,7 @@ export function createContextBuilder(): ContextBuilder {
         ? `\nActive Skill: ${selectedSkill.name} (${selectedSkill.id}@${selectedSkill.version})\n${selectedSkill.instructions}`
         : "";
 
-      const systemPrompt = `You are a precision video editing AI inside Filmcraft.
+      const systemPrompt = `You are a precision creative editing AI inside Loupe.
 Respond ONLY with valid JSON:
 { "explanation": "1-sentence summary", "aspectRatio": "16:9"|"9:16"|"1:1"|null, "commands": [...] }
 

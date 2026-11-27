@@ -56,7 +56,7 @@ failureConditions:
 
 ## Objective
 
-Perform accurate color correction and creative grading using Filmcraft's native CDL and LUT presets.
+Perform accurate color correction and creative grading using Loupe's native CDL and LUT presets.
 
 ## Workflow
 

@@ -204,7 +204,9 @@ export function GradePanel({
   const [favorites, setFavorites] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
     try {
-      const saved = localStorage.getItem("filmcraft_favorite_luts");
+      const saved =
+        localStorage.getItem("loupe_favorite_luts") ||
+        localStorage.getItem("filmcraft_favorite_luts");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -217,7 +219,7 @@ export function GradePanel({
     setFavorites((prev) => {
       const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
       try {
-        localStorage.setItem("filmcraft_favorite_luts", JSON.stringify(next));
+        localStorage.setItem("loupe_favorite_luts", JSON.stringify(next));
       } catch {
         // ignore
       }

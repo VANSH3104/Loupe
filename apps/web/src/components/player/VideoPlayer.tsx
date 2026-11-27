@@ -1963,7 +1963,7 @@ export function VideoPlayer({
                     }
                   }}
                 >
-                  {/* Contextual Top Toolbar (Native Filmcraft Color Grading UI Tokens) */}
+                  {/* Contextual Top Toolbar (Native Loupe Color Grading UI Tokens) */}
                   {!isPlaying && !isFullscreen && (
                     <div
                       onMouseDown={(e) => e.stopPropagation()}

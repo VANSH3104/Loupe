@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 /**
- * Filmcraft Video Editor MCP Server
+ * Loupe Studio Video Editor MCP Server
  * Standard Model Context Protocol (MCP) server over stdio for Claude Code, Cursor, Antigravity, and other AI agents.
- * Connects to the running web/desktop video editor via local WebSocket bridge on port 9876.
+ * Connects to the running web/desktop creative editor via local WebSocket bridge on port 9876.
  */
 
 import http from "node:http";
@@ -15,14 +15,16 @@ import path from "node:path";
 
 const BRIDGE_PORT = 9876;
 const PROTOCOL_VERSION = "2024-11-05";
-const SERVER_NAME = "filmcraft-video-editor";
+const SERVER_NAME = "loupe-studio";
 const SERVER_VERSION = "1.0.0";
 
 const MCP_BRIDGE_TOKEN =
-  process.env.FILMCRAFT_MCP_TOKEN || crypto.randomBytes(32).toString("hex");
+  process.env.LOUPE_MCP_TOKEN ||
+  process.env.FILMCRAFT_MCP_TOKEN ||
+  crypto.randomBytes(32).toString("hex");
 
 try {
-  const tokenDir = path.join(os.homedir(), ".filmcraft");
+  const tokenDir = path.join(os.homedir(), ".loupe");
   fs.mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(tokenDir, "mcp-bridge.token"), MCP_BRIDGE_TOKEN, {
     mode: 0o600,
@@ -122,8 +124,10 @@ server.on("upgrade", (req, socket) => {
       `Sec-WebSocket-Accept: ${hash}\r\n\r\n`
   );
 
-  // Require explicit AUTH handshake unless FILMCRAFT_MCP_ALLOW_LEGACY_LOCALHOST=1
-  let isAuthenticated = process.env.FILMCRAFT_MCP_ALLOW_LEGACY_LOCALHOST === "1";
+  // Require explicit AUTH handshake unless legacy localhost mode is opted in
+  let isAuthenticated =
+    process.env.LOUPE_MCP_ALLOW_LEGACY_LOCALHOST === "1" ||
+    process.env.FILMCRAFT_MCP_ALLOW_LEGACY_LOCALHOST === "1";
   if (isAuthenticated) {
     activeEditorSocket = socket;
     logErr(`[MCP Bridge] Video editor connected via WebSocket (legacy localhost mode).`);

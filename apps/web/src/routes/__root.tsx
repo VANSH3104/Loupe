@@ -17,7 +17,11 @@ export const Route = createRootRoute({
         content: 'width=device-width, initial-scale=1',
       },
       {
-        title: 'AI Video Editor',
+        title: 'Loupe — One space. Infinite ways to create.',
+      },
+      {
+        name: 'description',
+        content: 'Loupe is an AI-powered, all-in-one creative platform for video editing, visual design, motion graphics, animation, and creative composition.',
       },
     ],
     links: [

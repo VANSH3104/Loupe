@@ -66,7 +66,7 @@ export function classifyTask(
         return {
           route: "unsupported",
           confidence: 0.95,
-          reason: `${rule.label} is not available in the current Filmcraft runtime.`,
+          reason: `${rule.label} is not available in the current Loupe runtime.`,
         };
       }
     }

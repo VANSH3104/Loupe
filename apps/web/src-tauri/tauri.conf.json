@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "ai-video-editor",
+  "productName": "Loupe Studio",
   "version": "0.1.0",
-  "identifier": "com.tauri.dev",
+  "identifier": "app.loupe.studio",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "VK Video Studio",
+        "title": "Loupe Studio",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,

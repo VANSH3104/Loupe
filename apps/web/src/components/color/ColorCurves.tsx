@@ -156,11 +156,11 @@ export function ColorCurves({
     return d;
   }, [histogramBins, canvasWidth, canvasHeight]);
 
-  // Expose Copilot API via window.__FILMCRAFT_CURVES_COPILOT__
+  // Expose Copilot API via window.__LOUPE_CURVES_COPILOT__ (with legacy alias)
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    (window as any).__FILMCRAFT_CURVES_COPILOT__ = {
+    const api = {
       getPoints: (channel?: CurveChannel) => {
         if (channel) return curves?.[channel] || DEFAULT_CURVE_POINTS;
         return {
@@ -218,7 +218,7 @@ export function ColorCurves({
           brightness: to255(curves?.brightness),
         });
       },
-      exportCubeLUT: (title = "Filmcraft_Grade_Curves") => {
+      exportCubeLUT: (title = "Loupe_Grade_Curves") => {
         const to255 = (pts?: CurvePoint[]) =>
           (pts || DEFAULT_CURVE_POINTS).map((p) => ({
             x: Math.round(p.x * 255),
@@ -239,8 +239,11 @@ export function ColorCurves({
         );
       },
     };
+    (window as any).__LOUPE_CURVES_COPILOT__ = api;
+    (window as any).__FILMCRAFT_CURVES_COPILOT__ = api;
 
     return () => {
+      delete (window as any).__LOUPE_CURVES_COPILOT__;
       delete (window as any).__FILMCRAFT_CURVES_COPILOT__;
     };
   }, [curves, onChangeCurve, onCommit]);

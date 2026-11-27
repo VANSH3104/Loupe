@@ -112,7 +112,7 @@ pub fn build_temp_export_path(output_path: &Path, job_id: &str) -> PathBuf {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
         .collect();
-    parent.join(format!(".filmcraft_tmp_{}_{}", safe_job, fname))
+    parent.join(format!(".loupe_tmp_{}_{}", safe_job, fname))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

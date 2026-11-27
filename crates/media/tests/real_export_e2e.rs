@@ -44,7 +44,7 @@ fn test_real_media_export_and_ffprobe_validation() {
 
     let ffmpeg = runtime.ffmpeg_path.expect("ffmpeg path");
     let work_dir = std::env::temp_dir().join(format!(
-        "filmcraft_real_export_test_{}",
+        "loupe_real_export_test_{}",
         std::process::id()
     ));
     let _ = std::fs::create_dir_all(&work_dir);
@@ -120,7 +120,7 @@ fn test_real_media_export_and_ffprobe_validation() {
             lut_name: None,
         }),
         text_overlay: Some(ExportTextOverlay {
-            text: "Filmcraft M7".to_string(),
+            text: "Loupe M7".to_string(),
             font_size: Some(24.0),
             color: Some("white".to_string()),
             position: Some("bottom".to_string()),
@@ -207,7 +207,7 @@ fn test_real_media_export_and_ffprobe_validation() {
     let leftovers: Vec<_> = std::fs::read_dir(&work_dir)
         .unwrap()
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().starts_with(".filmcraft_tmp_"))
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".loupe_tmp_"))
         .collect();
     assert!(leftovers.is_empty(), "Temp files were not cleaned up");
 

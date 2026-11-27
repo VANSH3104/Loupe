@@ -22,12 +22,12 @@ export function AppHeader() {
     >
       {/* Left: App Identity */}
       <div className="flex items-center gap-3 titlebar-no-drag">
-        <Link to="/" className="flex items-center gap-2 group">
-          <div className="w-5 h-5 rounded bg-gradient-to-tr from-[#06b6d4] via-[#3b82f6] to-[#10b981] flex items-center justify-center text-black font-extrabold text-[9px] tracking-tight shadow-sm font-sans group-hover:scale-105 transition-transform">
-            VK
+        <Link to="/" className="flex items-center gap-2 group" title="Loupe Studio — One space. Infinite ways to create.">
+          <div className="w-5 h-5 rounded bg-white flex items-center justify-center text-[#090a0f] font-extrabold text-[10px] tracking-tighter shadow-sm font-sans group-hover:scale-105 transition-transform">
+            L
           </div>
           <span className="font-semibold text-white text-xs tracking-wide">
-            VK Video Studio
+            Loupe Studio
           </span>
         </Link>
       </div>

@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "filmcraft-editor": {
+    "loupe": {
       "command": "node",
       "args": ["scripts/mcp-server.mjs"]
     }

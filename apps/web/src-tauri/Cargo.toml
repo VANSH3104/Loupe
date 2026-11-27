@@ -1,7 +1,7 @@
 [package]
-name = "app"
+name = "loupe-studio"
 version = "0.1.0"
-description = "A Tauri App"
+description = "Loupe Studio — One space. Infinite ways to create."
 authors = ["you"]
 license = ""
 repository = ""

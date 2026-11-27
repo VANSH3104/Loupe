@@ -32,7 +32,7 @@ export interface PlanResourcesInput {
 }
 
 /**
- * Selects the minimum sufficient set of Filmcraft resources for a task and runs
+ * Selects the minimum sufficient set of Loupe resources for a task and runs
  * safe, independent read-only analyses (such as waveform silence detection)
  * before deciding whether an LLM is needed.
  */

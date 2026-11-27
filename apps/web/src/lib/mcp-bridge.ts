@@ -1,5 +1,5 @@
 /**
- * Filmcraft Web Client MCP Bridge
+ * Loupe Web Client MCP Bridge
  * Connects the live browser editor to the local MCP Server WebSocket on port 9876.
  * Allows external AI agents (Claude Code, Cursor, Antigravity) to inspect and edit the timeline in real time.
  */
@@ -187,7 +187,7 @@ class McpBridgeClient {
         this.isConnected = true;
         this.listeners.forEach((cb) => cb(true));
         this.notifyStateChange();
-        console.log("[MCP Bridge] Connected to Filmcraft MCP Server on port 9876");
+        console.log("[MCP Bridge] Connected to Loupe MCP Server on port 9876");
       };
 
       this.ws.onmessage = async (event) => {

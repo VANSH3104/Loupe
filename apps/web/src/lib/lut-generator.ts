@@ -1506,11 +1506,14 @@ export const BUILTIN_LUTS: LutItem[] = [
   },
 ];
 
-const CUSTOM_LUTS_KEY = "filmcraft_custom_project_luts_v1";
+const CUSTOM_LUTS_KEY = "loupe_custom_project_luts_v1";
+const LEGACY_CUSTOM_LUTS_KEY = "filmcraft_custom_project_luts_v1";
 
 export function getStoredProjectLuts(): LutItem[] {
   try {
-    const raw = localStorage.getItem(CUSTOM_LUTS_KEY);
+    const raw =
+      localStorage.getItem(CUSTOM_LUTS_KEY) ||
+      localStorage.getItem(LEGACY_CUSTOM_LUTS_KEY);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
@@ -1551,17 +1554,17 @@ export function deleteProjectLut(id: string): LutItem[] {
 }
 
 /**
- * Generate standard Adobe / DaVinci Resolve / Filmcraft Cube LUT Specification 1.0 (.cube)
+ * Generate standard Adobe / DaVinci Resolve / Loupe Cube LUT Specification 1.0 (.cube)
  */
 export function generateCubeLut(
   title: string,
   grade: ColorGradeState,
   size: number = 33
 ): string {
-  const cleanTitle = title.trim().replace(/["\n\r]/g, "") || "Filmcraft_Grade";
+  const cleanTitle = title.trim().replace(/["\n\r]/g, "") || "Loupe_Grade";
   const lines: string[] = [
     `TITLE "${cleanTitle}"`,
-    `# Created with Filmcraft Engine (Cube LUT Specification 1.0)`,
+    `# Created with Loupe Engine (Cube LUT Specification 1.0)`,
     `LUT_3D_SIZE ${size}`,
     `DOMAIN_MIN 0.0 0.0 0.0`,
     `DOMAIN_MAX 1.0 1.0 1.0`,
