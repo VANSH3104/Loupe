@@ -4,20 +4,25 @@
  * Allows external AI agents (Claude Code, Cursor, Antigravity) to inspect and edit the timeline in real time.
  */
 
-import type { TimelineClip, ClipColorGrade, AspectRatio } from "@/types/editor";
+import type { TimelineClip, ClipColorGrade, AspectRatio, EngineCommand } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
+import { defaultResourceRegistry, type ResourceRegistry } from "./intelligence/resource-registry";
+import { validateCommands } from "./intelligence/command-validator";
+
+export interface McpBridgeState {
+  currentTime: number;
+  totalDuration: number;
+  aspectRatio: AspectRatio;
+  isPlaying: boolean;
+  selectedClipId: string | null;
+  clips: TimelineClip[];
+  timelineVersion?: number;
+  activeColorGrade?: ClipColorGrade | null;
+  activeTransform?: ClipTransform | null;
+}
 
 export interface McpBridgeHandlers {
-  getState: () => {
-    currentTime: number;
-    totalDuration: number;
-    aspectRatio: AspectRatio;
-    isPlaying: boolean;
-    selectedClipId: string | null;
-    clips: TimelineClip[];
-    activeColorGrade?: ClipColorGrade | null;
-    activeTransform?: ClipTransform | null;
-  };
+  getState: () => McpBridgeState;
   onApplyColorGrade: (grade: any) => void;
   onUpdateTransform: (transform: Partial<ClipTransform>) => void;
   onSplitClip: (time?: number) => void;
@@ -29,6 +34,98 @@ export interface McpBridgeHandlers {
   onCreateTrack?: (type: "video" | "audio") => string;
   onDeleteTrack?: (trackId: string) => boolean | void;
   onAddClip?: (clip: Partial<TimelineClip>) => void;
+}
+
+export function validateMcpAction(
+  action: string,
+  payload: any,
+  state: McpBridgeState,
+  registry: ResourceRegistry = defaultResourceRegistry
+): { valid: boolean; error?: string } {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    typeof payload.timelineVersion === "number" &&
+    typeof state.timelineVersion === "number" &&
+    payload.timelineVersion !== state.timelineVersion
+  ) {
+    return {
+      valid: false,
+      error: `Stale MCP operation: plan version ${payload.timelineVersion} does not match current timeline version ${state.timelineVersion}`,
+    };
+  }
+
+  let cmd: EngineCommand | null = null;
+
+  switch (action) {
+    case "APPLY_COLOR_GRADE":
+      cmd = { type: "APPLY_COLOR_GRADE", clipId: payload?.clipId, colorGrade: payload || {} };
+      break;
+    case "APPLY_LUT":
+      cmd = {
+        type: "APPLY_LUT",
+        clipId: payload?.clipId,
+        lutName: payload?.lutName,
+        intensity: payload?.intensity ?? payload?.lutIntensity,
+      };
+      break;
+    case "SET_LUT_INTENSITY":
+      cmd = {
+        type: "SET_LUT_INTENSITY",
+        clipId: payload?.clipId,
+        intensity: payload?.intensity ?? payload?.lutIntensity,
+      };
+      break;
+    case "RESET_COLOR_GRADE":
+      cmd = { type: "RESET_COLOR_GRADE", clipId: payload?.clipId };
+      break;
+    case "SET_COLOR_WHEELS":
+      cmd = { type: "SET_COLOR_WHEELS", clipId: payload?.clipId, payload: payload || {} };
+      break;
+    case "SET_COLOR_CURVES":
+      cmd = { type: "SET_COLOR_CURVES", clipId: payload?.clipId, payload: payload || {} };
+      break;
+    case "SET_TRANSFORM":
+      cmd = { type: "CLIP_TRANSFORM", clipId: payload?.clipId, transform: payload || {} };
+      break;
+    case "SPLIT_CLIP":
+      cmd = { type: "CLIP_SPLIT", clipId: payload?.clipId, splitTime: payload?.splitTime };
+      break;
+    case "RIPPLE_DELETE":
+      cmd = {
+        type: "RIPPLE_DELETE",
+        ranges: [{ start: payload?.startTime, end: payload?.endTime }],
+      };
+      break;
+    case "SET_ASPECT_RATIO":
+      if (!["16:9", "9:16", "1:1", "4:5"].includes(payload?.aspectRatio)) {
+        return { valid: false, error: `Invalid aspectRatio: ${String(payload?.aspectRatio)}` };
+      }
+      return { valid: true };
+    case "DELETE_TRACK":
+      if (typeof payload?.trackId !== "string" || payload.trackId.trim().length === 0) {
+        return { valid: false, error: "DELETE_TRACK requires a non-empty trackId" };
+      }
+      return { valid: true };
+    default:
+      return { valid: true };
+  }
+
+  const res = validateCommands(
+    [cmd],
+    state.clips,
+    state.currentTime,
+    state.selectedClipId,
+    registry
+  );
+
+  if (!res.valid) {
+    return {
+      valid: false,
+      error: res.issues.map((i) => i.message).join("; "),
+    };
+  }
+  return { valid: true };
 }
 
 class McpBridgeClient {
@@ -123,7 +220,15 @@ class McpBridgeClient {
     let response: any = { success: true };
 
     try {
-      switch (action) {
+      const currentState = this.handlers.getState();
+      const validation = validateMcpAction(action, payload, currentState);
+      if (!validation.valid) {
+        response = {
+          success: false,
+          error: validation.error || "MCP action validation failed",
+        };
+      } else {
+        switch (action) {
         case "GET_STATE": {
           response.data = this.handlers.getState();
           break;
@@ -371,6 +476,7 @@ class McpBridgeClient {
           response.success = false;
           response.error = `Unknown action: ${action}`;
         }
+      }
       }
     } catch (err: any) {
       response.success = false;
