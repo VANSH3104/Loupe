@@ -7,6 +7,9 @@ import { validateCommands, type ValidationIssue } from "./intelligence/command-v
 import { buildProjectContext } from "./intelligence/project-context";
 import { defaultContextBuilder, type ContextBuilder } from "./intelligence/context-builder";
 import { resolveModelCapabilities } from "./intelligence/model-capabilities";
+import { defaultSkillRegistry, type SkillRegistry } from "./intelligence/skills/skill-registry";
+import { planResources } from "./intelligence/resource-planner";
+import { selectBestModel, executeWithBoundedRepair } from "./intelligence/model-router";
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -368,6 +371,7 @@ export async function executeAiEditorPrompt({
   projectName,
   registry,
   contextBuilder,
+  skillRegistry,
 }: {
   prompt: string;
   clips: TimelineClip[];
@@ -381,9 +385,11 @@ export async function executeAiEditorPrompt({
   projectName?: string;
   registry?: ResourceRegistry;
   contextBuilder?: ContextBuilder;
+  skillRegistry?: SkillRegistry;
 }): Promise<AiEditorResponse> {
   const activeRegistry = registry ?? defaultResourceRegistry;
   const activeContextBuilder = contextBuilder ?? defaultContextBuilder;
+  const activeSkillRegistry = skillRegistry ?? defaultSkillRegistry;
 
   // 0. Deterministic-First Task Classification (zero LLM tokens / network calls when resolved locally)
   const classification = classifyTask(
@@ -438,13 +444,37 @@ export async function executeAiEditorPrompt({
     };
   }
 
-  // Model-required route: proceed to configured provider with scoped ProjectContext
+  // Model-required route: match skills, plan resources, route model, and run bounded repair
   const settings = getStoredUserSettings();
   activeRegistry.refreshModelResource(settings);
   const modelCaps = resolveModelCapabilities(settings);
   const provider = settings.aiProvider || "openai";
   const apiKey = settings.apiKey?.trim() || "";
   const model = settings.modelName || "gpt-4o";
+
+  const matchedSkills = activeSkillRegistry.matchSkills(prompt);
+  const primarySkill = matchedSkills[0];
+  const resourcePlan = await planResources({
+    prompt,
+    classification,
+    skills: matchedSkills,
+    clips,
+    registry: activeRegistry,
+  });
+
+  if (resourcePlan.blockedReason) {
+    return {
+      explanation: resourcePlan.blockedReason,
+      aspectRatio: null,
+      commands: [],
+      providerUsed: "deterministic-engine",
+      modelUsed: "none",
+      isFallback: false,
+      route: "clarification_required",
+      requiresClarification: true,
+      timelineVersion,
+    };
+  }
 
   const computedDuration =
     totalDuration ?? clips.reduce((max, c) => Math.max(max, c.start + c.duration), 0);
@@ -469,59 +499,122 @@ export async function executeAiEditorPrompt({
     prompt,
     projectContext: projectCtx,
     modelCapabilities: modelCaps,
+    selectedSkill: primarySkill,
+    resourcePlan,
   });
+
+  const routeDecision = selectBestModel({
+    candidates: [
+      {
+        capabilities: modelCaps,
+        tier: modelCaps.isLocal ? "small" : "medium",
+      },
+    ],
+    needsVision: matchedSkills.some((s) => s.requirements.needsVision),
+    needsStructuredJson: true,
+    minContextChars: builtContext.estimatedChars,
+    localOnly: Boolean((settings as unknown as { localOnly?: boolean }).localOnly),
+  });
+
+  if (routeDecision.blockedByPolicy) {
+    return {
+      explanation: routeDecision.reason,
+      aspectRatio: null,
+      commands: [],
+      providerUsed: "deterministic-engine",
+      modelUsed: "none",
+      isFallback: false,
+      route: "model_required",
+      timelineVersion,
+    };
+  }
 
   const systemPrompt = builtContext.systemPrompt;
   const userMessage = builtContext.userMessage;
 
-  // 1. Try real AI provider if credentials / endpoint are set
-  try {
-    let resultJson: any = null;
-
+  const invokeProvider = async (msg: string): Promise<any> => {
     if (provider === "gemini" && apiKey) {
-      resultJson = await callGemini(apiKey, model, systemPrompt, userMessage);
-    } else if (provider === "ollama") {
-      resultJson = await callOllama(settings.ollamaEndpoint || "http://localhost:11434", model, systemPrompt, userMessage);
-    } else if ((provider === "openai" || provider === "custom") && (apiKey || provider === "custom")) {
-      const endpoint = provider === "custom" ? (settings.customEndpoint || "https://api.openai.com/v1") : "https://api.openai.com/v1";
-      resultJson = await callOpenAiCompatible(endpoint, apiKey, model, systemPrompt, userMessage);
-    } else if (provider === "anthropic" && apiKey) {
-      resultJson = await callAnthropic(apiKey, model, systemPrompt, userMessage);
+      return callGemini(apiKey, model, systemPrompt, msg);
     }
+    if (provider === "ollama") {
+      return callOllama(settings.ollamaEndpoint || "http://localhost:11434", model, systemPrompt, msg);
+    }
+    if ((provider === "openai" || provider === "custom") && (apiKey || provider === "custom")) {
+      const endpoint =
+        provider === "custom"
+          ? settings.customEndpoint || "https://api.openai.com/v1"
+          : "https://api.openai.com/v1";
+      return callOpenAiCompatible(endpoint, apiKey, model, systemPrompt, msg);
+    }
+    if (provider === "anthropic" && apiKey) {
+      return callAnthropic(apiKey, model, systemPrompt, msg);
+    }
+    return null;
+  };
 
-    if (resultJson && typeof resultJson === "object") {
-      const rawCommands: EngineCommand[] = Array.isArray(resultJson.commands) ? resultJson.commands : [];
-      if (rawCommands.length > 0) {
-        const validation = validateCommands(
-          rawCommands,
-          clips,
-          currentTime,
-          selectedClipId,
-          activeRegistry
-        );
-        if (!validation.valid) {
-          return {
-            explanation: `AI generated invalid operation(s): ${validation.issues.map((i) => i.message).join("; ")}`,
-            aspectRatio: null,
-            commands: [],
-            providerUsed: provider,
-            modelUsed: model,
-            isFallback: false,
-            route: "model_required",
-            validationIssues: validation.issues,
-            timelineVersion,
-          };
+  // 1. Try real AI provider with max 1 bounded repair attempt
+  try {
+    let lastAspectRatio: AiEditorResponse["aspectRatio"] = null;
+    let providerResponded = false;
+
+    const repairResult = await executeWithBoundedRepair({
+      maxRepairs: 1,
+      generate: async (repairIssues) => {
+        const msg = repairIssues?.length
+          ? `${userMessage}\n\nPrevious output failed validation:\n${repairIssues
+              .map((i) => `- [${i.code}] ${i.message}`)
+              .join("\n")}\nReturn corrected JSON only.`
+          : userMessage;
+
+        const resultJson = await invokeProvider(msg);
+        if (!resultJson || typeof resultJson !== "object") {
+          return { commands: [], explanation: "" };
         }
-      }
+        providerResponded = true;
+        if (resultJson.aspectRatio) {
+          lastAspectRatio = resultJson.aspectRatio;
+        }
+        const rawCommands: EngineCommand[] = Array.isArray(resultJson.commands)
+          ? resultJson.commands
+          : [];
+        return {
+          commands: rawCommands,
+          explanation: resultJson.explanation || `Executed prompt: "${prompt}"`,
+        };
+      },
+      validate: (commands) => {
+        if (commands.length === 0) return { valid: true, issues: [] };
+        if (primarySkill) {
+          const unauthorized = commands.filter(
+            (c) => !primarySkill.allowedOperations.includes(c.type)
+          );
+          if (unauthorized.length > 0) {
+            return {
+              valid: false,
+              issues: unauthorized.map((c) => ({
+                code: "UNAUTHORIZED_SKILL_OPERATION",
+                message: `Operation "${c.type}" is not allowed by skill "${primarySkill.id}"`,
+                field: "type",
+              })),
+            };
+          }
+        }
+        return validateCommands(commands, clips, currentTime, selectedClipId, activeRegistry);
+      },
+    });
 
+    if (providerResponded) {
       return {
-        explanation: resultJson.explanation || `Executed prompt: "${prompt}"`,
-        aspectRatio: resultJson.aspectRatio || null,
-        commands: rawCommands,
+        explanation: repairResult.success
+          ? repairResult.explanation
+          : `AI generated invalid operation(s): ${repairResult.issues.map((i) => i.message).join("; ")}`,
+        aspectRatio: repairResult.success ? lastAspectRatio : null,
+        commands: repairResult.success ? repairResult.commands : [],
         providerUsed: provider,
         modelUsed: model,
         isFallback: false,
         route: "model_required",
+        validationIssues: repairResult.success ? undefined : repairResult.issues,
         timelineVersion,
       };
     }
