@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect, memo } from "react";
+import { createPortal } from "react-dom";
 import {
   Play,
   Pause,
@@ -23,8 +24,11 @@ import {
   Grid2x2,
   Palette,
   FastForward,
+  MessageSquare,
+  Paperclip,
+  X,
 } from "lucide-react";
-import type { TimelineClip } from "@/types/editor";
+import type { TimelineClip, TimelineComment, TimelineRangeSelection } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
 import { getGlobalDraggedMedia, clearGlobalDraggedMedia } from "@/lib/drag-store";
 import { useVideoThumbnail } from "@/lib/video-thumbnails";
@@ -34,6 +38,14 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip";
+import {
+  Command,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/components/ui/command";
+import { Kbd } from "@/components/ui/kbd";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
@@ -66,9 +78,11 @@ export interface TimelineProps {
   onAddBlock?: (trackType: "visual" | "audio", trackId?: string) => void;
   onAddAIRegion?: () => void;
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
+  onUpdateClips?: (updates: Array<{ id: string; updates: Partial<TimelineClip> }>) => void;
   onAddMediaClipAt?: (media: any, trackId: string, time: number) => void;
   onDropFiles?: (files: FileList | null) => void;
   selectedClipIds?: string[];
+  onSelectClips?: (ids: string[]) => void;
   onToggleSelectClip?: (id: string, isMulti: boolean) => void;
   onUndo?: () => void;
   onRedo?: () => void;
@@ -78,6 +92,11 @@ export interface TimelineProps {
   isTimelineCollapsed?: boolean;
   onHoverSeek?: (time: number | null) => void;
   onDeleteTrack?: (trackId: string) => void;
+  selectedRange?: TimelineRangeSelection | null;
+  onSelectRange?: (range: TimelineRangeSelection | null) => void;
+  onAddToChat?: (payload: { range: TimelineRangeSelection | null; clips: TimelineClip[] }) => void;
+  onAddComment?: (comment: { time: number; endTime?: number; text: string }) => void;
+  timelineComments?: TimelineComment[];
 }
 
 // Accessible, dark-themed hover action tooltip powered by shadcn Tooltip
@@ -148,6 +167,7 @@ export function Timeline({
   selectedClipId,
   selectedClipIds = [],
   onSelectClip,
+  onSelectClips,
   onToggleSelectClip,
   currentTime,
   onSeek,
@@ -161,6 +181,7 @@ export function Timeline({
   setIsPlaying,
   onAddBlock: _onAddBlock,
   onUpdateClip,
+  onUpdateClips,
   onAddMediaClipAt,
   onDropFiles,
   onUndo,
@@ -169,11 +190,24 @@ export function Timeline({
   canRedo = false,
   onHoverSeek,
   onDeleteTrack,
+  selectedRange = null,
+  onSelectRange,
+  onAddToChat,
+  onAddComment,
+  timelineComments = [],
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 45px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(45);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [activeDragClipId, setActiveDragClipId] = useState<string | null>(null);
+  const [marqueeRect, setMarqueeRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [isCommentInputOpen, setIsCommentInputOpen] = useState(false);
+  const [commentDraft, setCommentDraft] = useState("");
   const [hoverDropTrackId, setHoverDropTrackId] = useState<string | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
@@ -356,10 +390,18 @@ export function Timeline({
     }
   };
 
-  // Playhead scrub handler with snapping
+  const formatCompactRangeTime = (sec: number) => {
+    const safeSec = Math.max(0, sec);
+    const mins = Math.floor(safeSec / 60);
+    const secs = Math.floor(safeSec % 60);
+    const tenths = Math.floor((safeSec - Math.floor(safeSec)) * 10);
+    return `${mins}:${secs.toString().padStart(2, "0")}.${tenths}`;
+  };
+
+  // Ruler handler: Click seeks playhead; Drag selects a timeline time range directly
   const handleRulerPointerDown = (e: React.PointerEvent) => {
+    e.stopPropagation();
     e.preventDefault();
-    setIsScrubbing(true);
 
     const getSnappedSeekTime = (clientX: number) => {
       const rawTime = getTimeFromPointer(clientX);
@@ -372,14 +414,37 @@ export function Timeline({
       return rawTime;
     };
 
-    onSeek(getSnappedSeekTime(e.clientX));
+    const startClientX = e.clientX;
+    const anchor = getSnappedSeekTime(e.clientX);
+    let isDraggingRange = false;
 
     const onPointerMove = (ev: PointerEvent) => {
-      onSeek(getSnappedSeekTime(ev.clientX));
+      if (!isDraggingRange && Math.abs(ev.clientX - startClientX) >= 4 && onSelectRange) {
+        isDraggingRange = true;
+      }
+      if (isDraggingRange && onSelectRange) {
+        const cur = getSnappedSeekTime(ev.clientX);
+        const start = Math.min(anchor, cur);
+        const end = Math.max(anchor, cur);
+        onSelectRange({ start, end });
+      }
     };
 
-    const onPointerUp = () => {
-      setIsScrubbing(false);
+    const onPointerUp = (ev: PointerEvent) => {
+      if (isDraggingRange && onSelectRange) {
+        const cur = getSnappedSeekTime(ev.clientX);
+        const start = Math.min(anchor, cur);
+        const end = Math.max(anchor, cur);
+        if (end - start < 0.05) {
+          onSelectRange(null);
+          onSeek(anchor);
+        } else {
+          onSelectRange({ start, end });
+        }
+      } else {
+        // Plain click without drag -> seek playhead
+        onSeek(anchor);
+      }
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
     };
@@ -387,6 +452,89 @@ export function Timeline({
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
   };
+
+  const handleRangeEdgeDrag = (e: React.PointerEvent, edge: "start" | "end") => {
+    if (!selectedRange || !onSelectRange) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const fixedAnchor = edge === "start" ? selectedRange.end : selectedRange.start;
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const cur = Math.max(0, Math.min(totalDuration, getTimeFromPointer(ev.clientX)));
+      const start = Math.min(fixedAnchor, cur);
+      const end = Math.max(fixedAnchor, cur);
+      onSelectRange({ start, end: Math.max(start + 0.05, end) });
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  };
+
+  const activeSelectedClips = clips.filter((c) => selectedClipIds.includes(c.id));
+  const hasActiveRange = Boolean(selectedRange && selectedRange.end - selectedRange.start >= 0.05);
+  const showSelectionPopover =
+    (hasActiveRange || selectedClipIds.length > 1) && !activeDragClipId && !marqueeRect;
+
+  const handleActionAddToChat = useCallback(() => {
+    if (!onAddToChat) return;
+    let targetClips = activeSelectedClips;
+    let targetRange = hasActiveRange ? selectedRange : null;
+
+    if (targetRange && targetClips.length === 0) {
+      targetClips = clips.filter(
+        (c) => c.start + c.duration > targetRange!.start && c.start < targetRange!.end
+      );
+    } else if (!targetRange && targetClips.length > 0) {
+      const minStart = Math.min(...targetClips.map((c) => c.start));
+      const maxEnd = Math.max(...targetClips.map((c) => c.start + c.duration));
+      targetRange = { start: minStart, end: maxEnd };
+    }
+
+    onAddToChat({ range: targetRange, clips: targetClips });
+    setIsCommentInputOpen(false);
+  }, [activeSelectedClips, clips, hasActiveRange, onAddToChat, selectedRange]);
+
+  const handleActionClearSelection = useCallback(() => {
+    onSelectRange?.(null);
+    if (onSelectClips) {
+      onSelectClips([]);
+    } else {
+      onSelectClip("");
+    }
+    setIsCommentInputOpen(false);
+    setCommentDraft("");
+  }, [onSelectClip, onSelectClips, onSelectRange]);
+
+  useEffect(() => {
+    if (!showSelectionPopover) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) {
+        if (e.key === "Escape" && isCommentInputOpen) {
+          setIsCommentInputOpen(false);
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "c" || e.key === "C") {
+        e.preventDefault();
+        setIsCommentInputOpen(true);
+      } else if (e.key === "a" || e.key === "A") {
+        e.preventDefault();
+        handleActionAddToChat();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        handleActionClearSelection();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showSelectionPopover, isCommentInputOpen, handleActionAddToChat, handleActionClearSelection]);
 
   // Resolve which track lane pointer is hovering over, or auto-allocate a new track if hovered at boundary
   const resolveTrackAndHover = useCallback(
@@ -546,11 +694,42 @@ export function Timeline({
     } catch {}
 
     const isMulti = e.metaKey || e.ctrlKey;
-    if (onToggleSelectClip) {
-      onToggleSelectClip(clip.id, isMulti);
-    } else {
-      onSelectClip(clip.id);
+    const activeSelection = selectedClipIds.length > 0 ? selectedClipIds : (selectedClipId ? [selectedClipId] : []);
+    const wasSelected = activeSelection.includes(clip.id);
+
+    if (isMulti) {
+      if (onToggleSelectClip) {
+        onToggleSelectClip(clip.id, true);
+      } else if (onSelectClips) {
+        onSelectClips(
+          wasSelected
+            ? activeSelection.filter((id) => id !== clip.id)
+            : [...activeSelection, clip.id]
+        );
+      }
+      // If toggling off, do not start dragging
+      if (wasSelected) return;
+    } else if (!wasSelected) {
+      if (onSelectClips) {
+        onSelectClips([clip.id]);
+      } else if (onToggleSelectClip) {
+        onToggleSelectClip(clip.id, false);
+      } else {
+        onSelectClip(clip.id);
+      }
     }
+
+    const dragIds = isMulti
+      ? Array.from(new Set([...activeSelection, clip.id]))
+      : wasSelected
+      ? activeSelection
+      : [clip.id];
+    const dragGroup = clips.filter((c) => dragIds.includes(c.id));
+    const initialStarts = new Map<string, number>();
+    for (const c of dragGroup) {
+      initialStarts.set(c.id, c.start);
+    }
+
     setActiveDragClipId(clip.id);
 
     const startX = e.clientX;
@@ -558,12 +737,26 @@ export function Timeline({
     const initialScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
     const clipType = clip.type === "audio" ? "audio" : "video";
     let rafId: number | null = null;
-    let pendingUpdates: { start: number; trackId?: string } | null = null;
+    let hasMoved = false;
+    let pendingUpdates: Array<{ id: string; updates: Partial<TimelineClip> }> | null = null;
+    let pendingPrimaryTrackId: string | undefined = undefined;
+
+    const buildGroupUpdates = (deltaSec: number, resolvedTrackId: string): Array<{ id: string; updates: Partial<TimelineClip> }> => {
+      return dragGroup.map((c) => {
+        const origStart = initialStarts.get(c.id) ?? c.start;
+        const movedStart = Math.max(0, Number((origStart + deltaSec).toFixed(3)));
+        if (c.id === clip.id) {
+          return { id: c.id, updates: { start: movedStart, trackId: resolvedTrackId } };
+        }
+        return { id: c.id, updates: { start: movedStart } };
+      });
+    };
 
     const onPointerMove = (ev: PointerEvent) => {
       const currentScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
       const scrollDiff = currentScrollLeft - initialScrollLeft;
       const deltaX = (ev.clientX - startX) + scrollDiff;
+      if (Math.abs(deltaX) > 2) hasMoved = true;
       const deltaSec = deltaX / pixelsPerSecond;
       let nextStart = Math.max(0, Number((initialStart + deltaSec).toFixed(3)));
       let currentSnapGuide: number | null = null;
@@ -572,7 +765,7 @@ export function Timeline({
       if (snapEnabled) {
         const snapThreshold = 10 / pixelsPerSecond;
         for (const other of clips) {
-          if (other.id === clip.id) continue;
+          if (dragIds.includes(other.id)) continue;
           // Snap start to other clip end
           if (Math.abs(nextStart - (other.start + other.duration)) < snapThreshold) {
             nextStart = Number((other.start + other.duration).toFixed(3));
@@ -627,16 +820,19 @@ export function Timeline({
           : `v${tracks.filter((t) => t.type === "video").length + 1}`
         : res.trackId;
 
-      pendingUpdates = {
-        start: nextStart,
-        trackId: resolvedTrackId,
-      };
+      pendingPrimaryTrackId = resolvedTrackId;
+      const effectiveDelta = nextStart - initialStart;
+      pendingUpdates = buildGroupUpdates(effectiveDelta, resolvedTrackId);
 
       if (!rafId) {
         rafId = requestAnimationFrame(() => {
-          if (pendingUpdates) {
-            if (!res.isNew) {
-              onUpdateClip?.(clip.id, pendingUpdates);
+          if (pendingUpdates && !res.isNew) {
+            if (onUpdateClips) {
+              onUpdateClips(pendingUpdates);
+            } else {
+              for (const item of pendingUpdates) {
+                onUpdateClip?.(item.id, item.updates);
+              }
             }
           }
           rafId = null;
@@ -650,15 +846,123 @@ export function Timeline({
       } catch {}
       if (rafId) cancelAnimationFrame(rafId);
 
-      if (pendingUpdates) {
-        if (pendingUpdates.trackId) {
-          ensureTrackExists(pendingUpdates.trackId, clipType);
+      if (pendingUpdates && hasMoved) {
+        if (pendingPrimaryTrackId) {
+          ensureTrackExists(pendingPrimaryTrackId, clipType);
         }
-        onUpdateClip?.(clip.id, pendingUpdates);
+        if (onUpdateClips) {
+          onUpdateClips(pendingUpdates);
+        } else {
+          for (const item of pendingUpdates) {
+            onUpdateClip?.(item.id, item.updates);
+          }
+        }
+      } else if (!hasMoved && !isMulti && wasSelected && activeSelection.length > 1) {
+        // Clicking an already-selected clip without dragging selects only that clip
+        if (onSelectClips) {
+          onSelectClips([clip.id]);
+        } else {
+          onSelectClip(clip.id);
+        }
       }
+
       setActiveDragClipId(null);
       setHoverDropTrackId(null);
       setSnapGuideTime(null);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  };
+
+  // Marquee (Rubber-Band) Selection Handler on Empty Timeline Canvas
+  const handleMarqueePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const container = lanesContainerRef.current;
+    if (!container) return;
+
+    const isAdditive = e.metaKey || e.ctrlKey || e.shiftKey;
+    const baseSelected = new Set<string>(
+      isAdditive
+        ? selectedClipIds.length > 0
+          ? selectedClipIds
+          : selectedClipId
+          ? [selectedClipId]
+          : []
+        : []
+    );
+
+    const startRect = container.getBoundingClientRect();
+    const startScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
+    const startScrollTop = tracksScrollRef.current ? tracksScrollRef.current.scrollTop : 0;
+    const originX = e.clientX - startRect.left;
+    const originY = e.clientY - startRect.top;
+
+    let hasDragged = false;
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const curRect = container.getBoundingClientRect();
+      const curScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
+      const curScrollTop = tracksScrollRef.current ? tracksScrollRef.current.scrollTop : 0;
+      const curX = ev.clientX - curRect.left + (curScrollLeft - startScrollLeft) * 0;
+      const curY = ev.clientY - curRect.top + (curScrollTop - startScrollTop) * 0;
+
+      if (!hasDragged && Math.hypot(curX - originX, curY - originY) < 4) {
+        return;
+      }
+      hasDragged = true;
+
+      const left = Math.max(0, Math.min(originX, curX));
+      const top = Math.max(0, Math.min(originY, curY));
+      const right = Math.max(originX, curX);
+      const bottom = Math.max(originY, curY);
+      const rect = { left, top, width: right - left, height: bottom - top };
+      setMarqueeRect(rect);
+
+      // AABB intersection against all rendered clips in container coordinates
+      const nextSelected = new Set<string>(baseSelected);
+      const clipEls = container.querySelectorAll<HTMLElement>("[data-clip-id]");
+      clipEls.forEach((el) => {
+        const id = el.getAttribute("data-clip-id");
+        if (!id) return;
+        const r = el.getBoundingClientRect();
+        const cLeft = r.left - curRect.left;
+        const cTop = r.top - curRect.top;
+        const cRight = cLeft + r.width;
+        const cBottom = cTop + r.height;
+
+        const intersects =
+          cLeft < rect.left + rect.width &&
+          cRight > rect.left &&
+          cTop < rect.top + rect.height &&
+          cBottom > rect.top;
+
+        if (intersects) {
+          nextSelected.add(id);
+        }
+      });
+
+      const nextArr = Array.from(nextSelected);
+      if (onSelectClips) {
+        onSelectClips(nextArr);
+      } else if (nextArr.length > 0) {
+        onSelectClip(nextArr[nextArr.length - 1]);
+      } else {
+        onSelectClip("");
+      }
+    };
+
+    const onPointerUp = () => {
+      if (!hasDragged && !isAdditive) {
+        if (onSelectClips) {
+          onSelectClips([]);
+        } else {
+          onSelectClip("");
+        }
+      }
+      setMarqueeRect(null);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
     };
@@ -1099,6 +1403,121 @@ export function Timeline({
         </div>
       </TooltipProvider>
 
+      {/* Floating Selection Action Popover (Portaled to body so overflow-hidden never clips it) */}
+      {showSelectionPopover && typeof document !== "undefined" && (() => {
+        const scrollEl = tracksScrollRef.current;
+        if (!scrollEl) return null;
+        const scrollRect = scrollEl.getBoundingClientRect();
+        const rangeStart = hasActiveRange && selectedRange
+          ? selectedRange.start
+          : Math.min(...activeSelectedClips.map((c) => c.start));
+        const rangeEnd = hasActiveRange && selectedRange
+          ? selectedRange.end
+          : Math.max(...activeSelectedClips.map((c) => c.start + c.duration));
+        const duration = Math.max(0, rangeEnd - rangeStart);
+
+        const rawLeft = scrollRect.left + rangeStart * pixelsPerSecond - scrollEl.scrollLeft;
+        const clampedLeft = Math.max(12, Math.min(window.innerWidth - 264, rawLeft));
+        const topPx = Math.max(12, scrollRect.top - 8);
+
+        const headerLabel = hasActiveRange && selectedRange
+          ? `${formatCompactRangeTime(rangeStart)} – ${formatCompactRangeTime(rangeEnd)}`
+          : `${activeSelectedClips.length} clips selected`;
+
+        return createPortal(
+          <div
+            style={{
+              position: "fixed",
+              left: `${clampedLeft}px`,
+              top: `${topPx}px`,
+              transform: "translateY(-100%)",
+              zIndex: 9999,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="w-60 rounded-xl border border-white/[0.1] bg-[#14151a]/95 backdrop-blur-md shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.07] text-[11px]">
+              <span className="font-mono font-medium tabular-nums text-zinc-100">
+                {headerLabel}
+              </span>
+              <span className="font-mono tabular-nums text-zinc-500">
+                {duration.toFixed(1)}s
+              </span>
+            </div>
+
+            <Command className="bg-transparent text-zinc-200">
+              <CommandList>
+                <CommandGroup className="p-1">
+                  <CommandItem
+                    onSelect={() => setIsCommentInputOpen((v) => !v)}
+                    className="h-8 flex items-center justify-between px-2.5 rounded-md text-xs cursor-pointer aria-selected:bg-white/[0.06]"
+                  >
+                    <div className="flex items-center gap-2">
+                      <MessageSquare className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
+                      <span>Comment</span>
+                    </div>
+                    <Kbd className="bg-white/[0.06] text-zinc-400 border border-white/[0.08] font-mono text-[10px]">C</Kbd>
+                  </CommandItem>
+
+                  {isCommentInputOpen && (
+                    <div className="px-2 py-1.5 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={commentDraft}
+                        onChange={(e) => setCommentDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && commentDraft.trim()) {
+                            onAddComment?.({
+                              time: rangeStart,
+                              endTime: hasActiveRange ? rangeEnd : undefined,
+                              text: commentDraft.trim(),
+                            });
+                            setCommentDraft("");
+                            setIsCommentInputOpen(false);
+                          } else if (e.key === "Escape") {
+                            setIsCommentInputOpen(false);
+                          }
+                        }}
+                        placeholder={`Note at ${formatCompactRangeTime(rangeStart)}...`}
+                        className="flex-1 h-7 px-2 rounded-md bg-[#0b0c10] border border-white/[0.12] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-sky-400/60"
+                      />
+                    </div>
+                  )}
+
+                  <CommandItem
+                    onSelect={handleActionAddToChat}
+                    className="h-8 flex items-center justify-between px-2.5 rounded-md text-xs cursor-pointer aria-selected:bg-white/[0.06]"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Paperclip className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
+                      <span>Add to chat</span>
+                    </div>
+                    <Kbd className="bg-white/[0.06] text-zinc-400 border border-white/[0.08] font-mono text-[10px]">A</Kbd>
+                  </CommandItem>
+                </CommandGroup>
+
+                <CommandSeparator className="bg-white/[0.07]" />
+
+                <CommandGroup className="p-1">
+                  <CommandItem
+                    onSelect={handleActionClearSelection}
+                    className="h-8 flex items-center justify-between px-2.5 rounded-md text-xs text-zinc-400 cursor-pointer aria-selected:bg-white/[0.06] aria-selected:text-zinc-200"
+                  >
+                    <div className="flex items-center gap-2">
+                      <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>Clear range</span>
+                    </div>
+                    <Kbd className="bg-white/[0.06] text-zinc-400 border border-white/[0.08] font-mono text-[10px]">Esc</Kbd>
+                  </CommandItem>
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </div>,
+          document.body
+        );
+      })()}
+
       {/* 2. TIMELINE CONTENT (Left Track Headers + Right Scrollable Multitrack Canvas) */}
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         {/* Left Track Headers Column */}
@@ -1292,6 +1711,39 @@ export function Timeline({
                   </div>
                 );
               })}
+
+              {/* Ruler Time-Range Highlight Bar with Left/Right Resize Handles */}
+              {hasActiveRange && selectedRange && (
+                <div
+                  style={{
+                    left: `${selectedRange.start * pixelsPerSecond}px`,
+                    width: `${Math.max(6, (selectedRange.end - selectedRange.start) * pixelsPerSecond)}px`,
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute top-0 bottom-0 bg-sky-400/20 border-x-2 border-sky-400 z-20"
+                >
+                  <div
+                    onPointerDown={(e) => handleRangeEdgeDrag(e, "start")}
+                    className="absolute -left-1.5 top-0 bottom-0 w-3 cursor-ew-resize"
+                    title="Adjust Range Start"
+                  />
+                  <div
+                    onPointerDown={(e) => handleRangeEdgeDrag(e, "end")}
+                    className="absolute -right-1.5 top-0 bottom-0 w-3 cursor-ew-resize"
+                    title="Adjust Range End"
+                  />
+                </div>
+              )}
+
+              {/* Comment Markers on Ruler */}
+              {timelineComments.map((cm) => (
+                <div
+                  key={cm.id}
+                  style={{ left: `${cm.time * pixelsPerSecond}px` }}
+                  title={cm.text}
+                  className="absolute bottom-0.5 -translate-x-1/2 w-2 h-2 rounded-full bg-amber-400 border border-black z-30 pointer-events-auto"
+                />
+              ))}
             </div>
 
             {/* HOVER SKIMMER GUIDE LINE & POINT-BY-POINT TIMECODE BADGE */}
@@ -1314,8 +1766,26 @@ export function Timeline({
               }}
               className="absolute top-0 bottom-0 z-40 pointer-events-none flex flex-col items-center"
             >
-              {/* White Triangle Needle Cap */}
-              <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[8px] border-t-white -mt-0.5 drop-shadow-md" />
+              {/* White Triangle Needle Cap (Draggable Playhead Scrub) */}
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setIsScrubbing(true);
+                  const onMove = (ev: PointerEvent) => onSeek(getTimeFromPointer(ev.clientX));
+                  const onUp = () => {
+                    setIsScrubbing(false);
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                  };
+                  window.addEventListener("pointermove", onMove);
+                  window.addEventListener("pointerup", onUp);
+                }}
+                className="pointer-events-auto cursor-ew-resize px-1.5 -mt-0.5 flex justify-center"
+                title="Drag playhead"
+              >
+                <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[8px] border-t-white drop-shadow-md" />
+              </div>
               {/* Solid White Line Crossing All Tracks */}
               <div className="w-[1.5px] flex-1 bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)]" />
             </div>
@@ -1331,6 +1801,7 @@ export function Timeline({
             {/* TRACK LANES */}
             <div
               ref={lanesContainerRef}
+              onPointerDown={handleMarqueePointerDown}
               onDragOver={(e) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "copy";
@@ -1364,7 +1835,7 @@ export function Timeline({
                   onDropFiles?.(e.dataTransfer.files);
                 }
               }}
-              className="flex flex-col relative w-full"
+              className="flex-1 flex flex-col relative w-full"
             >
               {/* Dynamic Drop-to-Create Video Track Zone (At top of video tracks) */}
               {hoverDropTrackId === "new-video" && (
@@ -1386,11 +1857,6 @@ export function Timeline({
                     key={track.id}
                     data-track-lane-id={track.id}
                     data-track-lane-type={track.type}
-                    onPointerDown={(e) => {
-                      if (e.target === e.currentTarget) {
-                        onSelectClip("");
-                      }
-                    }}
                     onDragOver={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -1432,6 +1898,7 @@ export function Timeline({
                       return (
                         <div
                           key={clip.id}
+                          data-clip-id={clip.id}
                           onPointerDown={(e) => handleClipDragStart(e, clip)}
                           onDragOver={(e) => {
                             e.preventDefault();
@@ -1576,6 +2043,30 @@ export function Timeline({
                 >
                   <span>+ Drop here to create Audio {tracks.filter((t) => t.type === "audio").length + 1}</span>
                 </div>
+              )}
+
+              {/* Vertical Range Boundary Guides Across All Tracks */}
+              {hasActiveRange && selectedRange && (
+                <div
+                  style={{
+                    left: `${selectedRange.start * pixelsPerSecond}px`,
+                    width: `${Math.max(6, (selectedRange.end - selectedRange.start) * pixelsPerSecond)}px`,
+                  }}
+                  className="absolute top-0 bottom-0 bg-sky-400/[0.05] border-x border-sky-400/50 pointer-events-none z-20"
+                />
+              )}
+
+              {/* Rubber-Band Marquee Selection Rectangle */}
+              {marqueeRect && (
+                <div
+                  style={{
+                    left: `${marqueeRect.left}px`,
+                    top: `${marqueeRect.top}px`,
+                    width: `${marqueeRect.width}px`,
+                    height: `${marqueeRect.height}px`,
+                  }}
+                  className="absolute pointer-events-none border border-indigo-400 bg-indigo-500/20 rounded-sm z-50"
+                />
               )}
             </div>
           </div>
