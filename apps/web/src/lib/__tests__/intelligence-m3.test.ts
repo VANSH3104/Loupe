@@ -30,6 +30,18 @@ describe("M3: Skill Registry & SKILL.md Validation", () => {
     expect(reg.get("cinematic-editor")?.version).toBe("1.0.0");
     expect(reg.get("professional-colorist")?.allowedOperations).toContain("APPLY_COLOR_GRADE");
     expect(reg.get("speech-cleanup")?.requirements.needsAudioAnalysis).toBe(true);
+    expect(reg.get("vlog-pacing")?.version).toBe("1.0.0");
+    expect(reg.get("broll-director")?.requirements.needsVision).toBe(true);
+    expect(reg.get("audio-mastering")?.requirements.needsAudioAnalysis).toBe(true);
+    expect(reg.get("social-reframer")?.allowedOperations).toContain("APPLY_TEMPLATE");
+    expect(reg.get("motion-overlays")?.allowedOperations).toContain("CLIP_TRANSFORM");
+
+    const reelsMatches = reg.matchSkills("Reframe this horizontal vlog for Instagram Reels 9:16");
+    expect(reelsMatches[0].id).toBe("social-reframer");
+    expect(reelsMatches.some((s) => s.id === "vlog-pacing")).toBe(true);
+
+    const audioMatches = reg.matchSkills("Duck the music bed because the voice sounds muffled");
+    expect(audioMatches[0].id).toBe("audio-mastering");
   });
 
   it("rejects malformed SKILL.md metadata, duplicate IDs, cycles, and missing skills", () => {
