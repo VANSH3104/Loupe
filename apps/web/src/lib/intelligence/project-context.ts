@@ -1,4 +1,6 @@
-import type { AspectRatio, TimelineClip, TimelineTrack } from "@/types/editor";
+import type { AspectRatio, ChatContextAttachment, TimelineClip, TimelineTrack } from "@/types/editor";
+import type { CreativeElement } from "../elements/element-types";
+import { defaultElementRegistry } from "../elements/element-registry";
 import type { ResourceRegistry } from "./resource-registry";
 import type { MediaAnalysisSummary } from "./media/media-types";
 
@@ -33,6 +35,31 @@ export interface TrackSummary {
   hidden: boolean;
 }
 
+export interface ElementsSummary {
+  readonly totalElements: number;
+  readonly countsByType: Record<string, number>;
+  readonly containerCount: number;
+  readonly exportUnsupportedTypes: readonly string[];
+}
+
+export interface SelectedClipContext {
+  id: string;
+  name: string;
+  type: NonNullable<TimelineClip["type"]> | "unknown";
+  trackId: string;
+  trackIndex: number;
+  startTime: number;
+  duration: number;
+  metadata: {
+    url?: string;
+    filePath?: string;
+    offline?: boolean;
+    colorGrade?: TimelineClip["colorGrade"];
+    transform?: TimelineClip["transform"];
+    textOverlay?: TimelineClip["textOverlay"];
+  };
+}
+
 export interface ProjectContext {
   readonly projectId: string;
   readonly projectName: string;
@@ -43,12 +70,15 @@ export interface ProjectContext {
   readonly totalDuration: number;
   readonly currentTime: number;
   readonly selectedClipIds: readonly string[];
+  readonly selectedClips: readonly SelectedClipContext[];
+  readonly attachedContexts?: readonly ChatContextAttachment[];
   readonly tracks: readonly TrackSummary[];
   readonly clips: readonly ClipSummary[];
   readonly totalClipCount: number;
   readonly availableCapabilities: readonly string[];
   readonly unavailableCapabilities: readonly string[];
   readonly mediaIntelligence?: MediaAnalysisSummary;
+  readonly elementsSummary?: ElementsSummary;
 }
 
 export interface BuildProjectContextInput {
@@ -60,12 +90,15 @@ export interface BuildProjectContextInput {
   totalDuration: number;
   currentTime: number;
   selectedClipId?: string | null;
+  selectedClipIds?: readonly string[];
+  attachments?: readonly ChatContextAttachment[];
   tracks?: TimelineTrack[];
   clips: TimelineClip[];
   registry: ResourceRegistry;
   /** Optional time window [start, end] to include only relevant clips */
   timeWindow?: { start: number; end: number };
   mediaIntelligence?: MediaAnalysisSummary;
+  elements?: readonly CreativeElement[];
 }
 
 function resolveResolution(aspectRatio: AspectRatio): { width: number; height: number } {
@@ -85,7 +118,12 @@ function resolveResolution(aspectRatio: AspectRatio): { width: number; height: n
  * editor state without copying raw media binaries, full waveforms, or undo history.
  */
 export function buildProjectContext(input: BuildProjectContextInput): ProjectContext {
-  const selectedIds = input.selectedClipId ? [input.selectedClipId] : [];
+  const selectedIds = input.selectedClipIds
+    ? Array.from(new Set(input.selectedClipIds.filter(Boolean)))
+    : input.selectedClipId
+    ? [input.selectedClipId]
+    : [];
+  const selectedIdSet = new Set(selectedIds);
   const allResources = input.registry.getAll();
 
   const availableCapabilities: string[] = [];
@@ -137,6 +175,54 @@ export function buildProjectContext(input: BuildProjectContextInput): ProjectCon
     hidden: Boolean(t.hidden),
   }));
 
+  let elementsSummary: ElementsSummary | undefined;
+  if (input.elements && input.elements.length > 0) {
+    const countsByType: Record<string, number> = {};
+    let containerCount = 0;
+    const unsupportedSet = new Set<string>();
+    for (const el of input.elements) {
+      countsByType[el.type] = (countsByType[el.type] ?? 0) + 1;
+      const caps = defaultElementRegistry.getCapabilities(el.type);
+      if (caps.canHaveChildren) containerCount += 1;
+      if (!caps.exportSupported) unsupportedSet.add(el.type);
+    }
+    elementsSummary = {
+      totalElements: input.elements.length,
+      countsByType,
+      containerCount,
+      exportUnsupportedTypes: Array.from(unsupportedSet),
+    };
+  }
+
+  const trackIndexById = new Map<string, number>();
+  (input.tracks || []).forEach((t, idx) => {
+    trackIndexById.set(t.id, t.index ?? idx);
+  });
+
+  const selectedClips: SelectedClipContext[] = input.clips
+    .filter((c) => selectedIdSet.has(c.id))
+    .map((c) => {
+      const parsedNum = Number.parseInt(c.trackId.replace(/\D+/g, ""), 10);
+      const fallbackIdx = Number.isFinite(parsedNum) ? Math.max(0, parsedNum - 1) : 0;
+      return {
+        id: c.id,
+        name: c.name,
+        type: c.type ?? "unknown",
+        trackId: c.trackId,
+        trackIndex: trackIndexById.get(c.trackId) ?? fallbackIdx,
+        startTime: Number(c.start.toFixed(3)),
+        duration: Number(c.duration.toFixed(3)),
+        metadata: {
+          url: c.url,
+          filePath: c.filePath,
+          offline: c.offline,
+          colorGrade: c.colorGrade,
+          transform: c.transform,
+          textOverlay: c.textOverlay,
+        },
+      };
+    });
+
   return {
     projectId: input.projectId || "active-project",
     projectName: input.projectName || "Untitled Project",
@@ -147,11 +233,14 @@ export function buildProjectContext(input: BuildProjectContextInput): ProjectCon
     totalDuration: Number(input.totalDuration.toFixed(3)),
     currentTime: Number(input.currentTime.toFixed(3)),
     selectedClipIds: selectedIds,
+    selectedClips,
+    attachedContexts: input.attachments && input.attachments.length > 0 ? input.attachments : undefined,
     tracks: trackSummaries,
     clips: clipSummaries,
     totalClipCount: input.clips.length,
     availableCapabilities,
     unavailableCapabilities,
     mediaIntelligence: input.mediaIntelligence,
+    elementsSummary,
   };
 }
