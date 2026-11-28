@@ -1,9 +1,19 @@
-import type { AspectRatio, EngineCommand, TimelineClip, TimelineTrack } from "@/types/editor";
+import type {
+  AgentClarification,
+  AgentExecutionMode,
+  AgentStep,
+  AspectRatio,
+  ChatContextAttachment,
+  EngineCommand,
+  TimelineClip,
+  TimelineTrack,
+} from "@/types/editor";
 import type { UserSettings } from "@/types/models";
 import { parseUserPromptToCommands } from "./ai-intent";
 import { defaultResourceRegistry, type ResourceRegistry } from "./intelligence/resource-registry";
 import { classifyTask, type TaskRoute } from "./intelligence/task-classifier";
 import { validateCommands, type ValidationIssue } from "./intelligence/command-validator";
+import type { CreativeElement } from "./elements/element-types";
 import { buildProjectContext } from "./intelligence/project-context";
 import { defaultContextBuilder, type ContextBuilder } from "./intelligence/context-builder";
 import { resolveModelCapabilities } from "./intelligence/model-capabilities";
@@ -140,11 +150,39 @@ export interface AiEditorResponse {
   isFallback?: boolean;
   route?: TaskRoute;
   requiresClarification?: boolean;
+  clarification?: AgentClarification;
+  steps?: AgentStep[];
   validationIssues?: ValidationIssue[];
   timelineVersion?: number;
   matchedSkillIds?: string[];
   editingPlan?: EditingPlan;
   qualityVerification?: QualityVerificationResult;
+}
+
+/**
+ * Determines whether a generated plan requires explicit user confirmation
+ * under the selected execution mode ("auto" | "manual" | "mixed").
+ */
+export function requiresConfirmationForPlan(
+  mode: AgentExecutionMode,
+  commands: readonly EngineCommand[],
+  aspectRatio?: AspectRatio | null
+): boolean {
+  const hasMutations = commands.length > 0 || Boolean(aspectRatio);
+  if (!hasMutations) return false;
+  if (mode === "auto") return false;
+  if (mode === "manual") return true;
+
+  // "mixed" mode: pause for destructive/split operations or multi-clip batches
+  const hasDestructiveOrSplit = commands.some(
+    (c) => c.type === "RIPPLE_DELETE" || c.type === "CLIP_SPLIT"
+  );
+  if (hasDestructiveOrSplit) return true;
+
+  const targetClipIds = new Set(
+    commands.map((c) => c.clipId).filter((id): id is string => Boolean(id))
+  );
+  return targetClipIds.size > 1 || commands.length > 2;
 }
 
 export function getStoredUserSettings(): UserSettings {
@@ -369,8 +407,11 @@ async function callAnthropic(
 export async function executeAiEditorPrompt({
   prompt,
   clips,
+  elements,
   currentTime,
   selectedClipId,
+  selectedClipIds,
+  attachments,
   timelineVersion = 1,
   aspectRatio = "16:9",
   totalDuration,
@@ -384,17 +425,21 @@ export async function executeAiEditorPrompt({
   signal,
   timeoutMs = 20000,
   onProgress,
+  onStep,
 }: {
   prompt: string;
   clips: TimelineClip[];
   currentTime: number;
   selectedClipId?: string | null;
+  selectedClipIds?: readonly string[];
+  attachments?: readonly ChatContextAttachment[];
   timelineVersion?: number;
   aspectRatio?: AspectRatio;
   totalDuration?: number;
   tracks?: TimelineTrack[];
   projectId?: string;
   projectName?: string;
+  elements?: readonly CreativeElement[];
   registry?: ResourceRegistry;
   contextBuilder?: ContextBuilder;
   skillRegistry?: SkillRegistry;
@@ -402,12 +447,26 @@ export async function executeAiEditorPrompt({
   signal?: AbortSignal;
   timeoutMs?: number;
   onProgress?: (stage: string, detail: string) => void;
+  onStep?: (step: AgentStep) => void;
 }): Promise<AiEditorResponse> {
   const activeRegistry = registry ?? defaultResourceRegistry;
   const activeContextBuilder = contextBuilder ?? defaultContextBuilder;
   const activeSkillRegistry = skillRegistry ?? defaultSkillRegistry;
+  const steps: AgentStep[] = [];
+  const emitStep = (step: AgentStep) => {
+    const idx = steps.findIndex((s) => s.id === step.id);
+    if (idx >= 0) steps[idx] = step;
+    else steps.push(step);
+    onStep?.(step);
+  };
 
   onProgress?.("classifying", "Analyzing editing intent...");
+  emitStep({
+    id: "step_read_timeline",
+    kind: "read_timeline",
+    label: `Read timeline (${clips.length} clip${clips.length === 1 ? "" : "s"}, v${timelineVersion})`,
+    status: "done",
+  });
 
   // 0. Deterministic-First Task Classification (zero LLM tokens / network calls when resolved locally)
   const classification = classifyTask(
@@ -419,6 +478,12 @@ export async function executeAiEditorPrompt({
   );
 
   if (classification.route === "deterministic" && classification.commands) {
+    emitStep({
+      id: "step_plan",
+      kind: "plan",
+      label: `Planned ${classification.commands.length} local edit${classification.commands.length === 1 ? "" : "s"}`,
+      status: "done",
+    });
     return {
       explanation: classification.summary || `Executed deterministic command for: "${prompt}"`,
       aspectRatio: null,
@@ -427,6 +492,7 @@ export async function executeAiEditorPrompt({
       modelUsed: "built-in",
       isFallback: false,
       route: "deterministic",
+      steps,
       timelineVersion,
     };
   }
@@ -435,6 +501,21 @@ export async function executeAiEditorPrompt({
     const details = classification.missingInformation?.length
       ? ` ${classification.missingInformation.join(" ")}`
       : "";
+    const visualClips = clips.filter((c) => c.type !== "audio").slice(0, 4);
+    const clipOptions =
+      !selectedClipId && visualClips.length > 0
+        ? visualClips.map((c) => ({
+            id: c.id,
+            label: `${c.name} (${c.start.toFixed(1)}s)`,
+            value: `Apply to "${c.name}" (${c.id}): ${prompt}`,
+          }))
+        : undefined;
+    const clarification: AgentClarification = {
+      question: classification.reason || "Could you clarify what you'd like me to edit?",
+      options: clipOptions,
+      allowCustomInput: true,
+      pendingPrompt: prompt,
+    };
     return {
       explanation: `${classification.reason || "Clarification required."}${details}`,
       aspectRatio: null,
@@ -444,6 +525,8 @@ export async function executeAiEditorPrompt({
       isFallback: false,
       route: "clarification_required",
       requiresClarification: true,
+      clarification,
+      steps,
       validationIssues: classification.validationIssues,
       timelineVersion,
     };
@@ -472,12 +555,32 @@ export async function executeAiEditorPrompt({
 
   onProgress?.("analyzing_media", "Inspecting media intelligence...");
   const matchedSkills = activeSkillRegistry.matchSkills(prompt);
+  if (matchedSkills.length > 0) {
+    emitStep({
+      id: "step_skills",
+      kind: "skill",
+      label: `Matched skill${matchedSkills.length > 1 ? "s" : ""}: ${matchedSkills.map((s) => s.id).join(", ")}`,
+      status: "done",
+    });
+  }
+  emitStep({
+    id: "step_inspect_media",
+    kind: "inspect_frames",
+    label: `Inspecting ${clips.length} timeline asset${clips.length === 1 ? "" : "s"}`,
+    status: "running",
+  });
   const primarySkill = matchedSkills[0];
   const mediaAnalyses = await analyzeMediaAssets(clips, activeRegistry, {
     sampleFrames: false,
     signal,
   });
   const mediaSummary = summarizeMediaIntelligence(mediaAnalyses, activeRegistry);
+  emitStep({
+    id: "step_inspect_media",
+    kind: "inspect_frames",
+    label: `Inspected ${mediaSummary.analyzedAssetCount} asset${mediaSummary.analyzedAssetCount === 1 ? "" : "s"} (${mediaSummary.totalScenes} scenes, ${mediaSummary.totalBeats} beats)`,
+    status: "done",
+  });
 
   const resourcePlan = await planResources({
     prompt,
@@ -512,8 +615,11 @@ export async function executeAiEditorPrompt({
     totalDuration: computedDuration,
     currentTime,
     selectedClipId,
+    selectedClipIds,
+    attachments,
     tracks,
     clips,
+    elements,
     registry: activeRegistry,
     mediaIntelligence: mediaSummary,
     timeWindow:
@@ -732,6 +838,14 @@ export async function executeAiEditorPrompt({
     });
 
     if (providerResponded) {
+      emitStep({
+        id: "step_plan",
+        kind: "plan",
+        label: repairResult.success
+          ? `Prepared ${repairResult.commands.length} edit${repairResult.commands.length === 1 ? "" : "s"} (${model})`
+          : "Validation rejected proposed edits",
+        status: repairResult.success ? "done" : "error",
+      });
       return {
         explanation: repairResult.success
           ? repairResult.explanation
@@ -742,6 +856,7 @@ export async function executeAiEditorPrompt({
         modelUsed: model,
         isFallback: false,
         route: "model_required",
+        steps,
         validationIssues: repairResult.success ? undefined : repairResult.issues,
         timelineVersion,
       };
@@ -760,6 +875,7 @@ export async function executeAiEditorPrompt({
       modelUsed: "built-in",
       isFallback: true,
       route: "model_required",
+      steps,
       validationIssues: validation.valid ? undefined : validation.issues,
       timelineVersion,
     };
@@ -781,6 +897,7 @@ export async function executeAiEditorPrompt({
     modelUsed: "built-in",
     isFallback: true,
     route: "model_required",
+    steps,
     validationIssues: validation.valid ? undefined : validation.issues,
     timelineVersion,
   };
