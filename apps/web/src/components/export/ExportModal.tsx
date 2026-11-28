@@ -3,6 +3,7 @@ import { X, Film, CheckCircle2, AlertCircle, Loader2, Sparkles } from "lucide-re
 import { exportTimelineNative, type ExportSettings } from "@/lib/media-engine";
 import { resolveStageComposition } from "@/lib/stage-presets";
 import { isDesktopApp } from "@/lib/platform";
+import { flattenComposition, type CreativeElement } from "@/lib/elements";
 import type { TimelineClip, TimelineTrack } from "@/types/editor";
 
 interface ExportModalProps {
@@ -10,6 +11,7 @@ interface ExportModalProps {
   onClose: () => void;
   projectName: string;
   clips: TimelineClip[];
+  elements?: readonly CreativeElement[];
   tracks: TimelineTrack[];
   aspectRatio: string;
 }
@@ -19,6 +21,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onClose,
   projectName,
   clips,
+  elements,
   tracks,
   aspectRatio,
 }) => {
@@ -64,6 +67,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     };
 
     // Build timeline json for media engine
+    const slotPlacementByClipId: Record<string, { draw_rect: any; clip_rect: any }> = {};
+    for (const c of clips) {
+      if (c.stageSlots && c.stageSlots.length > 0) {
+        const resolved = resolveStageComposition(c.stageSlots, clips, width, height, c.start);
+        for (const r of resolved) {
+          if (r.sourceClipId) {
+            slotPlacementByClipId[r.sourceClipId] = {
+              draw_rect: r.draw_rect,
+              clip_rect: r.clip_rect,
+            };
+          }
+        }
+      }
+    }
+
     const clipsMap: Record<string, any> = {};
     for (const c of clips) {
       clipsMap[c.id] = {
@@ -84,12 +102,62 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         transform: c.transform || null,
         color_grade: c.colorGrade || null,
         text_overlay: c.textOverlay || null,
+        slot_placement: slotPlacementByClipId[c.id] || null,
         stage_slots: c.stageSlots || null,
         resolved_composition:
           c.stageSlots && c.stageSlots.length > 0
             ? resolveStageComposition(c.stageSlots, clips, width, height, c.start)
             : null,
       };
+    }
+
+    // Flatten hierarchical CreativeElements into ordered overlays for FFmpeg export
+    let flattenedOverlays: Array<Record<string, unknown>> = [];
+    if (elements && elements.length > 0) {
+      const flat = flattenComposition(elements, { width, height, fps });
+      if (flat.errors.length > 0 || flat.unsupportedElements.length > 0 || flat.missingAssets.length > 0) {
+        const reasons = [
+          ...flat.errors,
+          ...flat.missingAssets.map((m) => `${m.elementId}: ${m.reason}`),
+          ...flat.unsupportedElements.map((u) => `${u.elementId} (${u.type}): ${u.reason}`),
+        ];
+        setExportResult({
+          success: false,
+          error: `Export preflight failed: ${reasons.join("; ")}`,
+        });
+        setIsExporting(false);
+        return;
+      }
+      flattenedOverlays = flat.visualLayers
+        .filter((l) => l.elementType === "shape" || l.elementType === "text" || l.elementType === "image")
+        .map((l) => ({
+          id: l.id,
+          kind: l.elementType,
+          start: l.start,
+          duration: l.duration,
+          z_order: l.zOrder,
+          x: l.worldTransform.x,
+          y: l.worldTransform.y,
+          scale_x: l.worldTransform.scaleX,
+          scale_y: l.worldTransform.scaleY,
+          rotation: l.worldTransform.rotation,
+          opacity: l.opacity,
+          src: l.src ?? null,
+          fit: l.fit ?? null,
+          shape_kind: l.shapeKind ?? null,
+          width: l.width ?? null,
+          height: l.height ?? null,
+          fill: l.fill ?? null,
+          stroke: l.stroke ?? null,
+          stroke_width: l.strokeWidth ?? null,
+          corner_radius: l.cornerRadius ?? null,
+          text: l.text ?? null,
+          font_family: l.fontFamily ?? null,
+          font_size: l.fontSize ?? null,
+          color: l.color ?? null,
+          text_align: l.textAlign ?? null,
+          content_hash: l.contentHash,
+        }));
     }
 
     const timelineData = {
@@ -108,6 +176,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         volume: t.volume ?? 1.0,
       })),
       clips: clipsMap,
+      overlays: flattenedOverlays,
     };
 
     try {
