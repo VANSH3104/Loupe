@@ -4,6 +4,11 @@ import cinematicEditorMd from "./cinematic-editor/SKILL.md?raw";
 import professionalColoristMd from "./professional-colorist/SKILL.md?raw";
 import speechCleanupMd from "./speech-cleanup/SKILL.md?raw";
 import musicSyncMd from "./music-sync/SKILL.md?raw";
+import vlogPacingMd from "./vlog-pacing/SKILL.md?raw";
+import brollDirectorMd from "./broll-director/SKILL.md?raw";
+import audioMasteringMd from "./audio-mastering/SKILL.md?raw";
+import socialReframerMd from "./social-reframer/SKILL.md?raw";
+import motionOverlaysMd from "./motion-overlays/SKILL.md?raw";
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -153,6 +158,11 @@ export function createSkillRegistry(options: { loadBuiltins?: boolean } = {}): S
     register(speechCleanupMd);
     register(musicSyncMd);
     register(professionalColoristMd);
+    register(vlogPacingMd);
+    register(brollDirectorMd);
+    register(audioMasteringMd);
+    register(socialReframerMd);
+    register(motionOverlaysMd);
   }
 
   return {
@@ -165,19 +175,25 @@ export function createSkillRegistry(options: { loadBuiltins?: boolean } = {}): S
     },
     matchSkills(prompt: string, intentCategory?: string): SkillDefinition[] {
       const lower = prompt.toLowerCase();
-      const matched: SkillDefinition[] = [];
+      const scored: Array<{ skill: SkillDefinition; score: number }> = [];
 
       for (const skill of skills.values()) {
-        const keywordHit = (skill.triggers.keywords || []).some((kw) =>
-          lower.includes(kw.toLowerCase())
-        );
-        const intentHit = intentCategory ? skill.triggers.intents.includes(intentCategory) : false;
-        if (keywordHit || intentHit) {
-          matched.push(skill);
+        let score = 0;
+        for (const kw of skill.triggers.keywords || []) {
+          if (lower.includes(kw.toLowerCase())) {
+            score += kw.includes(" ") ? 3 : 2;
+          }
+        }
+        if (intentCategory && skill.triggers.intents.includes(intentCategory)) {
+          score += 2;
+        }
+        if (score > 0) {
+          scored.push({ skill, score });
         }
       }
 
-      return matched;
+      scored.sort((a, b) => b.score - a.score);
+      return scored.map((entry) => entry.skill);
     },
     resolveDependencies(skillIds: string[]) {
       const ordered: string[] = [];
