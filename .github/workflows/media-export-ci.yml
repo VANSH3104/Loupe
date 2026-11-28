@@ -26,16 +26,34 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ffmpeg
 
-      - name: Verify FFmpeg and FFprobe
+      - name: Verify FFmpeg, FFprobe & Required Filters/Encoders
         run: |
           ffmpeg -version
           ffprobe -version
+          FILTERS=$(ffmpeg -hide_banner -filters)
+          for f in drawtext overlay scale crop rotate colorchannelmixer amix; do
+            echo "$FILTERS" | grep -qw "$f" || { echo "Missing required FFmpeg filter: $f"; exit 1; }
+          done
+          ENCODERS=$(ffmpeg -hide_banner -encoders)
+          echo "$ENCODERS" | grep -Eq "libx264|h264_videotoolbox" || { echo "Missing H.264 encoder"; exit 1; }
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run Rust Media & Real Export E2E Tests
+        env:
+          LOUPE_REQUIRE_FFMPEG: "1"
         run: cargo test --manifest-path crates/media/Cargo.toml -- --nocapture
+
+      - name: Check Tauri Desktop Crate
+        run: cargo check --manifest-path apps/web/src-tauri/Cargo.toml
+
+      - name: Upload Rust Test Artifacts on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: media-export-logs-${{ runner.os }}
+          path: crates/media/target/
 
       - name: Setup Node & pnpm
         uses: pnpm/action-setup@v4
