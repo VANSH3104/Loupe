@@ -109,9 +109,19 @@ ${opsSchemaBlock}${skillBlock}`;
             `\n...(${pc.clips.length} clips in window, ${pc.totalClipCount} total)`;
         }
 
+        const selectedLines =
+          pc.selectedClips.length > 0
+            ? pc.selectedClips
+                .map(
+                  (sc) =>
+                    `  * ${sc.id} (${sc.type}, track[${sc.trackIndex}]=${sc.trackId}): "${sc.name}" @ ${sc.startTime}s (${sc.duration}s)`
+                )
+                .join("\n")
+            : "";
+
         projectSummary = [
           `Project: "${pc.projectName}" | v${pc.timelineVersion} | ${pc.aspectRatio} (${pc.resolution ? `${pc.resolution.width}x${pc.resolution.height}` : "unknown"}) | Playhead: ${pc.currentTime}s | Duration: ${pc.totalDuration}s`,
-          `Selected: ${selectedKey}`,
+          `Selected (${pc.selectedClips.length}): ${selectedKey}${selectedLines ? `\n${selectedLines}` : ""}`,
           `Clips (${pc.clips.length}/${pc.totalClipCount}):`,
           joinedClips,
         ].join("\n");
@@ -139,7 +149,25 @@ ${opsSchemaBlock}${skillBlock}`;
               .join("\n")}`
           : "";
 
-      const userMessage = `${projectSummary}${mediaBlock}${analysisBlock}\n\nUser Request: "${prompt}"`;
+      const attachmentsBlock =
+        pc.attachedContexts && pc.attachedContexts.length > 0
+          ? `\nAttached Timeline Context (${pc.attachedContexts.length}):\n${pc.attachedContexts
+              .map((att) => {
+                const clipDetails =
+                  att.clips.length > 0
+                    ? att.clips
+                        .map(
+                          (c) =>
+                            `    - ${c.id} (${c.type}, track[${c.trackIndex}]=${c.trackId}): "${c.name}" @ ${c.startTime}s (${c.duration}s)`
+                        )
+                        .join("\n")
+                    : "    - (no clips in range)";
+                return `- [${att.kind}] ${att.label}: ${att.startTime}s..${att.endTime}s (duration ${att.duration}s)\n${clipDetails}`;
+              })
+              .join("\n")}`
+          : "";
+
+      const userMessage = `${projectSummary}${attachmentsBlock}${mediaBlock}${analysisBlock}\n\nUser Request: "${prompt}"`;
 
       return {
         systemPrompt,
