@@ -1,10 +1,17 @@
 import type { TimelineClip, UploadedMedia, AspectRatio } from "@/types/editor";
+import { normalizeStageSlot } from "./stage-presets";
+
+import type { CreativeElement } from "./elements/element-types";
+import { deserializeProject } from "./elements/project-serialization";
+import { persistAssetBinary } from "./media-storage";
 
 export interface StudioProject {
+  schemaVersion?: number;
   id: string;
   name: string;
   aspectRatio: AspectRatio;
   clips: TimelineClip[];
+  elements?: CreativeElement[];
   uploadedMedia: UploadedMedia[];
   duration: number;
   updatedAt: string;
@@ -38,7 +45,37 @@ export function getSavedProjects(): StudioProject[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => {
+      let proj: StudioProject;
+      try {
+        const result = deserializeProject(item);
+        proj = result.errors.length > 0 ? (item as StudioProject) : result.project;
+      } catch {
+        proj = item as StudioProject;
+      }
+      if (proj && Array.isArray(proj.uploadedMedia)) {
+        proj.uploadedMedia = proj.uploadedMedia.filter(
+          (m) =>
+            !m.id?.includes("78833049") &&
+            !m.url?.includes("78833049") &&
+            !m.name?.includes("78833049")
+        );
+      }
+      if (proj && Array.isArray(proj.clips)) {
+        proj.clips = proj.clips.map((c) => {
+          if (c.stageSlots && Array.isArray(c.stageSlots)) {
+            return {
+              ...c,
+              stageSlots: c.stageSlots.map((s) => normalizeStageSlot(s)),
+            };
+          }
+          return c;
+        });
+      }
+      return proj;
+    });
   } catch {
     return [];
   }
@@ -56,11 +93,19 @@ function sanitizeProjectForStorage(p: StudioProject): StudioProject {
       }
       return c;
     }),
-    uploadedMedia: (p.uploadedMedia || []).map((m) => {
+    uploadedMedia: (p.uploadedMedia || [])
+      .filter(
+        (m) =>
+          !m.id?.includes("78833049") &&
+          !m.url?.includes("78833049") &&
+          !m.name?.includes("78833049")
+      )
+      .map((m) => {
       let url = m.url;
       let thumbnailUrl = m.thumbnailUrl;
-      // Do not duplicate large base64 data strings into localStorage
+      // Do not duplicate large base64 data strings into localStorage; ensure IndexedDB backup first
       if (url && url.startsWith("data:") && url.length > 500) {
+        void persistAssetBinary(m.id, m.name, m.type, url, m.mimeType);
         url = "";
       }
       if (thumbnailUrl && thumbnailUrl.startsWith("data:") && thumbnailUrl.length > 1000) {
