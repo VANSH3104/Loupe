@@ -1,5 +1,6 @@
 pub mod asset;
 pub mod cache;
+pub mod composition;
 pub mod decode;
 pub mod export;
 pub mod filtergraph;
@@ -17,11 +18,19 @@ pub use decode::{
 };
 pub use export::{
     build_temp_export_path, cancel_export_job, generate_export_job_id, get_export_job_status,
-    get_ffmpeg_runtime_status, register_export_job, render_timeline, render_timeline_job,
-    request_export_cancel, validate_exported_output, ExportJobState, ExportJobStatus,
-    ExportOutputValidation, ExportSettings, FfmpegRuntimeStatus,
+    get_ffmpeg_runtime_status, prune_finished_export_jobs, register_export_job, remove_export_job,
+    render_timeline, render_timeline_job, request_export_cancel, try_register_export_job,
+    validate_exported_output, ExportJobState, ExportJobStatus, ExportOutputValidation,
+    ExportSettings, FfmpegRuntimeStatus,
 };
-pub use filtergraph::{build_filtergraph, escape_ffmpeg_text, BuiltFiltergraph};
+pub use composition::{
+    compute_overlay_hash, encode_rgba_png, prepare_composition_overlays, prune_overlay_cache,
+    rasterize_shape_rgba, FlattenedOverlay, FlattenedOverlayKind, PreparedOverlay,
+    PreparedOverlayBatch,
+};
+pub use filtergraph::{
+    build_composition_filtergraph, build_filtergraph, escape_ffmpeg_text, BuiltFiltergraph,
+};
 pub use probe::{probe_file, AudioStreamInfo, MediaMetadata, SubtitleStreamInfo, VideoStreamInfo};
 pub use timeline::{NleTimeline, TimeRange, TimelineClip, Track, TrackType};
 pub use transcode::{generate_proxy_media, ProxyOptions};
@@ -109,6 +118,9 @@ mod tests {
             text_overlay: None,
             fade_in: None,
             fade_out: None,
+            slot_placement: None,
+            resolved_composition: None,
+            stage_slots: None,
         };
 
         // Add linked 10s audio clip on A1
@@ -132,6 +144,9 @@ mod tests {
             text_overlay: None,
             fade_in: None,
             fade_out: None,
+            slot_placement: None,
+            resolved_composition: None,
+            stage_slots: None,
         };
 
         tl.add_clip(vid_clip);
