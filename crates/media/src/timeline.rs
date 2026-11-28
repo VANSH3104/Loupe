@@ -1,3 +1,4 @@
+use crate::composition::FlattenedOverlay;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -165,6 +166,40 @@ pub struct ExportTextOverlay {
     pub position: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ExportSlotRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ExportSlotPlacement {
+    pub draw_rect: ExportSlotRect,
+    pub clip_rect: ExportSlotRect,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ResolvedCompositionObject {
+    #[serde(default, alias = "slotId")]
+    pub slot_id: Option<String>,
+    #[serde(default, alias = "trackId")]
+    pub track_id: Option<String>,
+    #[serde(default, alias = "sourceClipId")]
+    pub source_clip_id: Option<String>,
+    #[serde(default, alias = "filePath")]
+    pub file_path: Option<String>,
+    #[serde(default, alias = "drawRect")]
+    pub draw_rect: ExportSlotRect,
+    #[serde(default, alias = "clipRect")]
+    pub clip_rect: ExportSlotRect,
+    #[serde(default)]
+    pub opacity: Option<f64>,
+    #[serde(default, alias = "zIndex")]
+    pub z_index: Option<i32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineClip {
     pub id: String,
@@ -197,6 +232,13 @@ pub struct TimelineClip {
     pub fade_in: Option<f64>,
     #[serde(default)]
     pub fade_out: Option<f64>,
+    /// Optional slot placement for Grid layouts (draw_rect scaled/positioned, clip_rect mask)
+    #[serde(default, alias = "slotPlacement", alias = "slot_placement")]
+    pub slot_placement: Option<ExportSlotPlacement>,
+    #[serde(default, alias = "resolvedComposition", alias = "resolved_composition")]
+    pub resolved_composition: Option<Vec<ResolvedCompositionObject>>,
+    #[serde(default, alias = "stageSlots", alias = "stage_slots")]
+    pub stage_slots: Option<serde_json::Value>,
 }
 
 impl TimelineClip {
@@ -218,6 +260,8 @@ pub struct NleTimeline {
     pub timebase_fps: f64,
     pub tracks: Vec<Track>,
     pub clips: HashMap<String, TimelineClip>,
+    #[serde(default)]
+    pub overlays: Vec<FlattenedOverlay>,
 }
 
 impl Default for NleTimeline {
@@ -251,6 +295,7 @@ impl Default for NleTimeline {
                 },
             ],
             clips: HashMap::new(),
+            overlays: Vec::new(),
         }
     }
 }
@@ -263,10 +308,17 @@ impl NleTimeline {
     }
 
     pub fn total_duration(&self) -> f64 {
-        self.clips
+        let clip_end = self
+            .clips
             .values()
             .map(|c| c.timeline_range.end())
-            .fold(0.0, f64::max)
+            .fold(0.0, f64::max);
+        let overlay_end = self
+            .overlays
+            .iter()
+            .map(|o| o.start + o.duration)
+            .fold(0.0, f64::max);
+        clip_end.max(overlay_end)
     }
 
     pub fn add_track(&mut self, track_type: TrackType, name: Option<String>) -> String {
@@ -346,6 +398,9 @@ impl NleTimeline {
             text_overlay: clip.text_overlay.clone(),
             fade_in: clip.fade_in,
             fade_out: clip.fade_out,
+            slot_placement: clip.slot_placement.clone(),
+            resolved_composition: clip.resolved_composition.clone(),
+            stage_slots: clip.stage_slots.clone(),
         };
 
         let part1_id = part1.id.clone();
@@ -466,6 +521,9 @@ impl NleTimeline {
             text_overlay: original.text_overlay,
             fade_in: original.fade_in,
             fade_out: original.fade_out,
+            slot_placement: original.slot_placement,
+            resolved_composition: original.resolved_composition,
+            stage_slots: original.stage_slots,
         };
 
         self.clips.insert(new_id.clone(), copy);
