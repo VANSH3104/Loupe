@@ -13,6 +13,11 @@ import {
   reorderStageSlot,
   duplicateStageSlot,
   createNewStageSlot,
+  fitSlotRectToMediaAspect,
+  fitStageSlotsToMedia,
+  normalizeStageSlot,
+  computeFit,
+  compute_slot_draw_rect,
 } from "../stage-presets";
 import type { UploadedMedia, TimelineClip, TimelineTrack, StagePreset } from "@/types/editor";
 
@@ -204,5 +209,237 @@ describe("Stage Presets & Compositor System", () => {
     const aligned = alignStageSlots(dup.slots, [dup.newSlotId], "center-h");
     const centered = aligned.find((s) => s.slotId === dup.newSlotId)!;
     expect(centered.rect.x).toBeCloseTo((100 - centered.rect.width) / 2, 1);
+  });
+
+  it("fits slot rectangles to media aspect ratio without cropping", () => {
+    // Tall left Hero slot (58% x 94% on 16:9 canvas) with landscape 1920x1080 media
+    const tallSlot = { x: 2, y: 3, width: 58, height: 94 };
+    const fittedLandscape = fitSlotRectToMediaAspect(tallSlot, 1920, 1080, 16 / 9);
+    expect(fittedLandscape.width).toBe(58);
+    expect(fittedLandscape.height).toBeCloseTo(58, 1);
+    expect(fittedLandscape.y).toBeCloseTo(3 + (94 - 58) / 2, 1);
+
+    // Wide slot (80% x 40% on 16:9 canvas) with square 1000x1000 media
+    const wideSlot = { x: 10, y: 10, width: 80, height: 40 };
+    const fittedSquare = fitSlotRectToMediaAspect(wideSlot, 1000, 1000, 16 / 9);
+    expect(fittedSquare.height).toBe(40);
+    expect(fittedSquare.width).toBeCloseTo(22.5, 1);
+    expect(fittedSquare.x).toBeCloseTo(10 + (80 - 22.5) / 2, 1);
+
+    // fitStageSlotsToMedia sets cropMode: "contain" and adapts slot bounds from media dimensions
+    const preset = DEFAULT_STAGE_PRESETS.find((p) => p.id === "split-hero-left")!;
+    const mediaList: UploadedMedia[] = [
+      {
+        id: "m1",
+        name: "screen.mp4",
+        url: "blob:screen",
+        type: "video",
+        duration: 6,
+        size: "5 MB",
+        dimensions: "1920×1080",
+      },
+    ];
+    const clips: TimelineClip[] = [
+      { id: "c1", name: "screen.mp4", start: 0, duration: 6, trackId: "v1", color: "#fff", url: "blob:screen" },
+    ];
+    const assignedSlots = preset.slots.map((s, idx) => ({ ...s, trackId: `v${idx + 1}` }));
+    const fittedSlots = fitStageSlotsToMedia(assignedSlots, clips, mediaList, 16 / 9);
+    expect(fittedSlots[0].cropMode).toBe("contain");
+    expect(fittedSlots[0].rect.height).toBeLessThan(assignedSlots[0].rect.height);
+  });
+
+  describe("computeFit & Grid Slot Viewport Clipping", () => {
+    it("normalizes an old slot with no new fields to offset 0, 0, scale 1.0, and default cropMode", () => {
+      // Old slot representation from previous project versions (lacks content_offset_x, content_offset_y, content_scale)
+      const oldSlot = {
+        slotId: "old_s1",
+        label: "Hero Video",
+        rect: { x: 0, y: 0, width: 50, height: 100 },
+      };
+
+      const normalized = normalizeStageSlot(oldSlot as any);
+      expect(normalized.content_offset_x).toBe(0.0);
+      expect(normalized.content_offset_y).toBe(0.0);
+      expect(normalized.content_scale).toBe(1.0);
+      expect(normalized.cropMode).toBe("cover");
+
+      // Also converts legacy contentOffsetX / contentOffsetY if present
+      const legacySlot = {
+        slotId: "legacy_s2",
+        label: "Panned Slot",
+        rect: { x: 50, y: 0, width: 50, height: 100 },
+        cropMode: "contain" as const,
+        contentOffsetX: 25,
+        contentOffsetY: -10,
+      };
+      const normalizedLegacy = normalizeStageSlot(legacySlot as any);
+      expect(normalizedLegacy.content_offset_x).toBe(0.25);
+      expect(normalizedLegacy.content_offset_y).toBe(-0.1);
+      expect(normalizedLegacy.content_scale).toBe(1.0);
+      expect(normalizedLegacy.cropMode).toBe("contain");
+    });
+    it("handles 16:9 source in a 50%x100% cell with Cover, Contain, and Stretch", () => {
+      const src16x9 = { width: 1920, height: 1080 };
+      const cell50x100 = { x: 0, y: 0, width: 960, height: 1080 };
+
+      // Cover: scale = max(960/1920, 1080/1080) = 1.0. Fills cell, no black bars, clipped to cell boundary.
+      const cover = computeFit(src16x9, cell50x100, "cover", { x: 50, y: 50 });
+      expect(cover.scaleX).toBe(1.0);
+      expect(cover.scaleY).toBe(1.0);
+      expect(cover.drawRect.width).toBe(1920);
+      expect(cover.drawRect.height).toBe(1080);
+      expect(cover.drawRect.x).toBe(-480); // centered horizontally: (960 - 1920) / 2
+      expect(cover.drawRect.y).toBe(0);
+      expect(cover.clipRect).toEqual(cell50x100);
+
+      // Cover with focal point shift: x = 0 (left-aligned)
+      const coverLeft = computeFit(src16x9, cell50x100, "cover", { x: 0, y: 50 });
+      expect(coverLeft.drawRect.x).toBe(0);
+      expect(coverLeft.clipRect).toEqual(cell50x100);
+
+      // Cover with focal point shift: x = 100 (right-aligned)
+      const coverRight = computeFit(src16x9, cell50x100, "cover", { x: 100, y: 50 });
+      expect(coverRight.drawRect.x).toBe(-960);
+      expect(coverRight.clipRect).toEqual(cell50x100);
+
+      // Contain: scale = min(960/1920, 1080/1080) = 0.5. Letterboxed vertically inside cell.
+      const contain = computeFit(src16x9, cell50x100, "contain");
+      expect(contain.scaleX).toBe(0.5);
+      expect(contain.scaleY).toBe(0.5);
+      expect(contain.drawRect.width).toBe(960);
+      expect(contain.drawRect.height).toBe(540);
+      expect(contain.drawRect.x).toBe(0);
+      expect(contain.drawRect.y).toBe(270); // centered vertically: (1080 - 540) / 2
+      expect(contain.clipRect).toEqual(cell50x100);
+
+      // Stretch: scales X and Y independently to exactly fill the cell
+      const stretch = computeFit(src16x9, cell50x100, "stretch");
+      expect(stretch.drawRect).toEqual(cell50x100);
+      expect(stretch.scaleX).toBe(960 / 1920);
+      expect(stretch.scaleY).toBe(1080 / 1080);
+      expect(stretch.clipRect).toEqual(cell50x100);
+    });
+
+    it("handles 9:16 source in a wide cell", () => {
+      const src9x16 = { width: 1080, height: 1920 };
+      const wideCell = { x: 0, y: 0, width: 1920, height: 540 };
+
+      // Cover: scale = max(1920/1080, 540/1920) = 1.777... Fills cell completely without black bars.
+      const cover = computeFit(src9x16, wideCell, "cover", { x: 50, y: 50 });
+      expect(cover.scaleX).toBeCloseTo(1920 / 1080, 3);
+      expect(cover.scaleY).toBeCloseTo(1920 / 1080, 3);
+      expect(cover.drawRect.width).toBe(1920);
+      expect(cover.drawRect.height).toBeCloseTo(1920 * (16 / 9), 1);
+      expect(cover.clipRect).toEqual(wideCell);
+
+      // Contain: scale = min(1920/1080, 540/1920) = 540/1920 = 0.28125. Pillarboxed inside cell.
+      const contain = computeFit(src9x16, wideCell, "contain");
+      expect(contain.scaleX).toBeCloseTo(540 / 1920, 4);
+      expect(contain.scaleY).toBeCloseTo(540 / 1920, 4);
+      expect(contain.drawRect.height).toBe(540);
+      expect(contain.drawRect.width).toBeCloseTo(1080 * (540 / 1920), 2);
+      expect(contain.clipRect).toEqual(wideCell);
+    });
+
+    it("verifies 3-slot layout (Hero left half, top-right, bottom-right) where no slot draws outside its cell", () => {
+      const slots: StageSlot[] = [
+        {
+          slotId: "hero",
+          label: "Hero Video",
+          trackId: "v1",
+          rect: { x: 0, y: 0, width: 50, height: 100 },
+          cropMode: "cover",
+          contentOffsetX: 0,
+          contentOffsetY: 0,
+        },
+        {
+          slotId: "top_right",
+          label: "Top Right",
+          trackId: "v2",
+          rect: { x: 50, y: 0, width: 50, height: 50 },
+          cropMode: "contain",
+        },
+        {
+          slotId: "bottom_right",
+          label: "Bottom Right",
+          trackId: "v3",
+          rect: { x: 50, y: 50, width: 50, height: 50 },
+          cropMode: "contain",
+        },
+      ];
+
+      const clips: TimelineClip[] = [
+        { id: "c1", name: "hero.mp4", start: 0, duration: 10, trackId: "v1", color: "#3b82f6", url: "/hero.mp4" },
+        { id: "c2", name: "tr.mp4", start: 0, duration: 10, trackId: "v2", color: "#10b981", url: "/tr.mp4" },
+        { id: "c3", name: "br.mp4", start: 0, duration: 10, trackId: "v3", color: "#f59e0b", url: "/br.mp4" },
+      ];
+
+      const resolved = resolveStageComposition(slots, clips, 1920, 1080, 2);
+      expect(resolved).toHaveLength(3);
+
+      const hero = resolved.find((s) => s.slotId === "hero")!;
+      const tr = resolved.find((s) => s.slotId === "top_right")!;
+      const br = resolved.find((s) => s.slotId === "bottom_right")!;
+
+      // Hero slot cell and clip boundary
+      expect(hero.pixelRect).toEqual({ x: 0, y: 0, width: 960, height: 1080 });
+      expect(hero.clipRect).toEqual({ x: 0, y: 0, width: 960, height: 1080 });
+
+      // TR slot cell and clip boundary
+      expect(tr.pixelRect).toEqual({ x: 960, y: 0, width: 960, height: 540 });
+      expect(tr.clipRect).toEqual({ x: 960, y: 0, width: 960, height: 540 });
+
+      // BR slot cell and clip boundary
+      expect(br.pixelRect).toEqual({ x: 960, y: 540, width: 960, height: 540 });
+      expect(br.clipRect).toEqual({ x: 960, y: 540, width: 960, height: 540 });
+
+      // Verification: Hero's clipped region NEVER enters TR or BR's x-space (>= 960)
+      expect(hero.clipRect.x + hero.clipRect.width).toBeLessThanOrEqual(tr.clipRect.x);
+      expect(hero.clipRect.x + hero.clipRect.width).toBeLessThanOrEqual(br.clipRect.x);
+
+      // TR's clipped region NEVER enters BR's y-space (>= 540)
+      expect(tr.clipRect.y + tr.clipRect.height).toBeLessThanOrEqual(br.clipRect.y);
+
+      // Every slot's visible output is strictly bounded to its own cell
+      for (const item of resolved) {
+        expect(item.clipRect.x).toBeGreaterThanOrEqual(0);
+        expect(item.clipRect.y).toBeGreaterThanOrEqual(0);
+        expect(item.clipRect.x + item.clipRect.width).toBeLessThanOrEqual(1920);
+        expect(item.clipRect.y + item.clipRect.height).toBeLessThanOrEqual(1080);
+      }
+    });
+
+    it("verifies compute_slot_draw_rect directly in pixel space across Cover, Contain, Stretch, offset, and zoom", () => {
+      const srcSize = { width: 1920, height: 1080 };
+      const cellRect = { x: 0, y: 0, width: 960, height: 1080 };
+
+      // Cover: fills cell height (1080), overflows width (1920 > 960), centered at x=-480
+      const cover = compute_slot_draw_rect(srcSize, cellRect, "cover", 1.0, { x: 0, y: 0 });
+      expect(cover.draw_rect).toEqual({ x: -480, y: 0, width: 1920, height: 1080 });
+      expect(cover.clip_rect).toEqual(cellRect);
+
+      // Contain: letterboxes inside cell, fits width 960, height 540, centered vertically at y=270
+      const contain = compute_slot_draw_rect(srcSize, cellRect, "contain", 1.0, { x: 0, y: 0 });
+      expect(contain.draw_rect).toEqual({ x: 0, y: 270, width: 960, height: 540 });
+      expect(contain.clip_rect).toEqual(cellRect);
+
+      // Stretch: exact cell dimensions
+      const stretch = compute_slot_draw_rect(srcSize, cellRect, "stretch", 1.0, { x: 0, y: 0 });
+      expect(stretch.draw_rect).toEqual({ x: 0, y: 0, width: 960, height: 1080 });
+      expect(stretch.clip_rect).toEqual(cellRect);
+
+      // Offset: moving content right by 0.2 of cell width shifts center by +192px
+      const shifted = compute_slot_draw_rect(srcSize, cellRect, "cover", 1.0, { x: 0.2, y: 0 });
+      expect(shifted.draw_rect.x).toBeCloseTo(-288, 1);
+      expect(shifted.draw_rect.y).toBe(0);
+      expect(shifted.draw_rect.width).toBe(1920);
+      expect(shifted.draw_rect.height).toBe(1080);
+      expect(shifted.clip_rect).toEqual(cellRect);
+
+      // Zoom: content_scale 1.5 increases draw size to 2880x1620
+      const zoomed = compute_slot_draw_rect(srcSize, cellRect, "cover", 1.5, { x: 0, y: 0 });
+      expect(zoomed.draw_rect).toEqual({ x: -960, y: -270, width: 2880, height: 1620 });
+      expect(zoomed.clip_rect).toEqual(cellRect);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import type { StagePreset, StageSlot, UploadedMedia, TimelineClip, TimelineTrack } from "@/types/editor";
+import type { StagePreset, StageSlot, StageSlotRect, UploadedMedia, TimelineClip, TimelineTrack } from "@/types/editor";
 
 export const DEFAULT_STAGE_PRESETS: StagePreset[] = [
   // ==========================================
@@ -725,6 +725,312 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
 // VISUAL COMPOSITION ENGINE & HELPERS
 // ==========================================
 
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type SlotRect = Rect;
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+export interface FocalPoint {
+  x: number; // 0..100 percentage, default 50
+  y: number; // 0..100 percentage, default 50
+}
+
+export interface FitResult {
+  cellRect: Rect;
+  drawRect: Rect;
+  clipRect: Rect;
+  scaleX: number;
+  scaleY: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface SlotTransformResult {
+  draw_rect: SlotRect;
+  clip_rect: SlotRect;
+  base_scale_x: number;
+  base_scale_y: number;
+  content_scale: number;
+  content_offset_x: number;
+  content_offset_y: number;
+  user_scale?: number;
+  offset_x?: number;
+  offset_y?: number;
+}
+
+/**
+ * Normalizes a StageSlot ensuring new content transform fields exist with defaults
+ * so that old projects without these fields load seamlessly.
+ */
+export function normalizeStageSlot(slot: Partial<StageSlot>): StageSlot {
+  const content_offset_x = slot.content_offset_x ?? (slot.offset_x ?? (slot.contentOffsetX ? slot.contentOffsetX / 100 : 0.0));
+  const content_offset_y = slot.content_offset_y ?? (slot.offset_y ?? (slot.contentOffsetY ? slot.contentOffsetY / 100 : 0.0));
+  const content_scale = slot.content_scale ?? (slot.user_scale ?? 1.0);
+  const fit_mode = slot.fit_mode ?? (slot.cropMode ?? "cover");
+
+  return {
+    slotId: slot.slotId || `slot_${Date.now()}`,
+    label: slot.label || "Video Slot",
+    shortLabel: slot.shortLabel,
+    rect: slot.rect ? { ...slot.rect } : { x: 0, y: 0, width: 50, height: 50 },
+    rotation: slot.rotation ?? 0,
+    scaleX: slot.scaleX ?? 1,
+    scaleY: slot.scaleY ?? 1,
+    contentOffsetX: slot.contentOffsetX ?? Number((content_offset_x * 100).toFixed(1)),
+    contentOffsetY: slot.contentOffsetY ?? Number((content_offset_y * 100).toFixed(1)),
+    content_offset_x,
+    content_offset_y,
+    content_scale,
+    fit_mode,
+    offset_x: content_offset_x,
+    offset_y: content_offset_y,
+    user_scale: content_scale,
+    cropMode: fit_mode,
+    anchorX: slot.anchorX ?? 50,
+    anchorY: slot.anchorY ?? 50,
+    opacity: slot.opacity ?? 1,
+    aspectLocked: slot.aspectLocked ?? false,
+    zIndex: slot.zIndex,
+    locked: Boolean(slot.locked),
+    visible: slot.visible !== false,
+    trackId: slot.trackId,
+    mediaId: slot.mediaId,
+    mediaUrl: slot.mediaUrl,
+    mediaName: slot.mediaName,
+    cropInsets: slot.cropInsets,
+    cornerRadius: slot.cornerRadius,
+    colorGradeOverride: slot.colorGradeOverride,
+  };
+}
+
+/**
+ * Shared slot draw rect function used by preview and exporter.
+ * CORE CONCEPT: CELL = MASK, VIDEO = MOVABLE CONTENT
+ *
+ * 1. cell_rect: fixed mask / viewport (from grid layout)
+ * 2. draw_rect: actual scaled & positioned video rectangle
+ * 3. clip_rect: cell_rect (ALWAYS, for every fit mode)
+ */
+export function compute_slot_draw_rect(
+  src_size: { width: number; height: number },
+  cell_rect: SlotRect,
+  fit_mode: "cover" | "contain" | "stretch" = "cover",
+  content_scale: number = 1.0,
+  content_offset: { x: number; y: number } = { x: 0, y: 0 }
+): SlotTransformResult {
+  const src_w = src_size.width;
+  const src_h = src_size.height;
+  const cell_w = cell_rect.width;
+  const cell_h = cell_rect.height;
+
+  if (src_w <= 0 || src_h <= 0 || cell_w <= 0 || cell_h <= 0) {
+    const fallback = { x: cell_rect.x, y: cell_rect.y, width: Math.max(0, cell_w), height: Math.max(0, cell_h) };
+    return {
+      draw_rect: fallback,
+      clip_rect: fallback,
+      base_scale_x: 1,
+      base_scale_y: 1,
+      content_scale: 1,
+      content_offset_x: 0,
+      content_offset_y: 0,
+      user_scale: 1,
+      offset_x: 0,
+      offset_y: 0,
+    };
+  }
+
+  // 1. base_scale:
+  //    Cover   -> max(cell_w / src_w, cell_h / src_h)
+  //    Contain -> min(cell_w / src_w, cell_h / src_h)
+  //    Stretch -> separate sx = cell_w / src_w, sy = cell_h / src_h
+  let base_scale_x: number;
+  let base_scale_y: number;
+
+  const mode = (fit_mode || "cover").toLowerCase();
+  if (mode === "contain") {
+    const s = Math.min(cell_w / src_w, cell_h / src_h);
+    base_scale_x = s;
+    base_scale_y = s;
+  } else if (mode === "stretch") {
+    base_scale_x = cell_w / src_w;
+    base_scale_y = cell_h / src_h;
+  } else {
+    // Cover
+    const s = Math.max(cell_w / src_w, cell_h / src_h);
+    base_scale_x = s;
+    base_scale_y = s;
+  }
+
+  const c_scale = typeof content_scale === "number" && !isNaN(content_scale) && content_scale > 0 ? content_scale : 1.0;
+  const off_x = typeof content_offset?.x === "number" && !isNaN(content_offset.x) ? content_offset.x : 0.0;
+  const off_y = typeof content_offset?.y === "number" && !isNaN(content_offset.y) ? content_offset.y : 0.0;
+
+  // 2. draw_w = src_w * base_scale_x * content_scale
+  //    draw_h = src_h * base_scale_y * content_scale
+  const draw_w = src_w * base_scale_x * c_scale;
+  const draw_h = src_h * base_scale_y * c_scale;
+
+  // 3. centre = cell_center + (content_offset_x * cell_w, content_offset_y * cell_h)
+  const cell_center_x = cell_rect.x + cell_w / 2;
+  const cell_center_y = cell_rect.y + cell_h / 2;
+  const centre_x = cell_center_x + off_x * cell_w;
+  const centre_y = cell_center_y + off_y * cell_h;
+
+  // 4. draw_rect = rect centred on `centre` with size (draw_w, draw_h)
+  const draw_rect: SlotRect = {
+    x: Number((centre_x - draw_w / 2).toFixed(3)),
+    y: Number((centre_y - draw_h / 2).toFixed(3)),
+    width: Number(draw_w.toFixed(3)),
+    height: Number(draw_h.toFixed(3)),
+  };
+
+  // 5. clip_rect = cell_rect (ALWAYS, for every fit mode)
+  const clip_rect: SlotRect = {
+    x: cell_rect.x,
+    y: cell_rect.y,
+    width: cell_w,
+    height: cell_h,
+  };
+
+  return {
+    draw_rect,
+    clip_rect,
+    base_scale_x,
+    base_scale_y,
+    content_scale: c_scale,
+    content_offset_x: off_x,
+    content_offset_y: off_y,
+    user_scale: c_scale,
+    offset_x: off_x,
+    offset_y: off_y,
+  };
+}
+
+export const compute_slot_transform = compute_slot_draw_rect;
+
+/**
+ * Clamping function:
+ * - Cover: clamp offset and min scale so the cell is always fully covered (no black gaps).
+ * - Contain / Stretch: allow free movement, keeping at least ~20% of draw_rect overlapping the cell.
+ */
+export function clamp_slot_transform(
+  src_size: { width: number; height: number },
+  cell_rect: SlotRect,
+  fit_mode: "cover" | "contain" | "stretch" = "cover",
+  user_scale: number = 1.0,
+  offset: { x: number; y: number } = { x: 0, y: 0 }
+): { user_scale: number; offset: { x: number; y: number } } {
+  const mode = (fit_mode || "cover").toLowerCase();
+  const src_w = src_size.width;
+  const src_h = src_size.height;
+  const cell_w = cell_rect.width;
+  const cell_h = cell_rect.height;
+
+  if (src_w <= 0 || src_h <= 0 || cell_w <= 0 || cell_h <= 0) {
+    return { user_scale: 1.0, offset: { x: 0, y: 0 } };
+  }
+
+  if (mode === "cover") {
+    // Min scale must be at least 1.0 so cell is covered
+    const clamped_scale = Math.max(1.0, user_scale || 1.0);
+    const base_scale = Math.max(cell_w / src_w, cell_h / src_h);
+    const draw_w = src_w * base_scale * clamped_scale;
+    const draw_h = src_h * base_scale * clamped_scale;
+
+    // Max allowed offset in fraction of cell size
+    const max_off_x = Math.max(0, (draw_w - cell_w) / (2 * cell_w));
+    const max_off_y = Math.max(0, (draw_h - cell_h) / (2 * cell_h));
+
+    const clamped_x = Math.max(-max_off_x, Math.min(max_off_x, offset.x || 0));
+    const clamped_y = Math.max(-max_off_y, Math.min(max_off_y, offset.y || 0));
+
+    return {
+      user_scale: Number(clamped_scale.toFixed(4)),
+      offset: {
+        x: Number(clamped_x.toFixed(4)),
+        y: Number(clamped_y.toFixed(4)),
+      },
+    };
+  }
+
+  // Contain / Stretch:
+  const clamped_scale = Math.max(0.1, user_scale || 1.0);
+  let base_sx = cell_w / src_w;
+  let base_sy = cell_h / src_h;
+  if (mode === "contain") {
+    const s = Math.min(cell_w / src_w, cell_h / src_h);
+    base_sx = s;
+    base_sy = s;
+  }
+  const draw_w = src_w * base_sx * clamped_scale;
+  const draw_h = src_h * base_sy * clamped_scale;
+
+  // Allow movement while keeping ~20% overlap
+  const max_off_x = (cell_w / 2 + draw_w / 2 - 0.2 * Math.min(cell_w, draw_w)) / cell_w;
+  const max_off_y = (cell_h / 2 + draw_h / 2 - 0.2 * Math.min(cell_h, draw_h)) / cell_h;
+
+  const clamped_x = Math.max(-max_off_x, Math.min(max_off_x, offset.x || 0));
+  const clamped_y = Math.max(-max_off_y, Math.min(max_off_y, offset.y || 0));
+
+  return {
+    user_scale: Number(clamped_scale.toFixed(4)),
+    offset: {
+      x: Number(clamped_x.toFixed(4)),
+      y: Number(clamped_y.toFixed(4)),
+    },
+  };
+}
+
+/**
+ * Computes exact placement and clipping for media inside a grid cell.
+ * Backwards-compatible wrapper around compute_slot_transform.
+ */
+export function computeFit(
+  srcSize: Size,
+  cellRect: Rect,
+  fitMode: "cover" | "contain" | "stretch" = "cover",
+  focalPoint: FocalPoint = { x: 50, y: 50 }
+): FitResult {
+  const fx = Math.max(0, Math.min(100, focalPoint.x ?? 50));
+  const fy = Math.max(0, Math.min(100, focalPoint.y ?? 50));
+
+  // In Cover, focal point (50, 50) means centered. (0, 50) means left-aligned, (100, 50) right-aligned.
+  // Converting focal point fraction to normalized cell offset:
+  const base_scale = fitMode === "contain" 
+    ? Math.min(cellRect.width / srcSize.width, cellRect.height / srcSize.height)
+    : Math.max(cellRect.width / srcSize.width, cellRect.height / srcSize.height);
+  const draw_w = srcSize.width * base_scale;
+  const draw_h = srcSize.height * base_scale;
+
+  const offX = cellRect.width > 0 && draw_w > cellRect.width
+    ? ((cellRect.width - draw_w) * (fx / 100) - (cellRect.width - draw_w) / 2) / cellRect.width
+    : 0;
+  const offY = cellRect.height > 0 && draw_h > cellRect.height
+    ? ((cellRect.height - draw_h) * (fy / 100) - (cellRect.height - draw_h) / 2) / cellRect.height
+    : 0;
+
+  const transform = compute_slot_transform(srcSize, cellRect, fitMode, 1.0, { x: offX, y: offY });
+
+  return {
+    cellRect,
+    drawRect: transform.draw_rect,
+    clipRect: transform.clip_rect,
+    scaleX: transform.base_scale_x,
+    scaleY: transform.base_scale_y,
+    offsetX: Number((transform.draw_rect.x - cellRect.x).toFixed(3)),
+    offsetY: Number((transform.draw_rect.y - cellRect.y).toFixed(3)),
+  };
+}
+
 export interface ResolvedCompositionObject {
   slotId: string;
   label: string;
@@ -740,6 +1046,10 @@ export interface ResolvedCompositionObject {
   pixelRect: { x: number; y: number; width: number; height: number };
   // Clipped pixel coordinates intersected with [0..outputWidth, 0..outputHeight]
   clippedPixelRect: { x: number; y: number; width: number; height: number };
+  drawRect: { x: number; y: number; width: number; height: number };
+  clipRect: { x: number; y: number; width: number; height: number };
+  fitResult: FitResult;
+  focalPoint: { x: number; y: number };
   isPartiallyOutside: boolean;
   isCompletelyOutside: boolean;
   rotation: number;
@@ -764,7 +1074,8 @@ export function resolveStageComposition(
   clips: TimelineClip[],
   outputWidth: number,
   outputHeight: number,
-  time?: number
+  time?: number,
+  mediaSizes?: Record<string, { width: number; height: number }>
 ): ResolvedCompositionObject[] {
   const sorted = slots
     .map((slot, index) => ({ slot, originalIndex: index }))
@@ -803,6 +1114,27 @@ export function resolveStageComposition(
       px < 0 || py < 0 || px + pw > outputWidth || py + ph > outputHeight;
     const isCompletelyOutside = clipW <= 0 || clipH <= 0;
 
+    const content_scale = slot.content_scale ?? (slot.user_scale ?? 1.0);
+    const content_offset_x = slot.content_offset_x ?? (slot.offset_x ?? (slot.contentOffsetX ? slot.contentOffsetX / 100 : 0));
+    const content_offset_y = slot.content_offset_y ?? (slot.offset_y ?? (slot.contentOffsetY ? slot.contentOffsetY / 100 : 0));
+    const fit_mode = (slot.fit_mode || slot.cropMode || "cover") as "cover" | "contain" | "stretch";
+    const srcSize =
+      (trackClip?.id && mediaSizes?.[trackClip.id]) ||
+      (slot.mediaId && mediaSizes?.[slot.mediaId]) ||
+      { width: 1920, height: 1080 };
+
+    const slotTransform = compute_slot_draw_rect(
+      srcSize,
+      { x: px, y: py, width: pw, height: ph },
+      fit_mode,
+      content_scale,
+      { x: content_offset_x, y: content_offset_y }
+    );
+
+    const focalX = slot.focalPoint?.x ?? (50 + content_offset_x * 100);
+    const focalY = slot.focalPoint?.y ?? (50 + content_offset_y * 100);
+    const fit = computeFit(srcSize, { x: px, y: py, width: pw, height: ph }, fit_mode, { x: focalX, y: focalY });
+
     return {
       slotId: slot.slotId,
       label: slot.label,
@@ -815,6 +1147,20 @@ export function resolveStageComposition(
       rect: { ...slot.rect },
       pixelRect: { x: px, y: py, width: pw, height: ph },
       clippedPixelRect: { x: clipLeft, y: clipTop, width: clipW, height: clipH },
+      drawRect: slotTransform.draw_rect,
+      clipRect: slotTransform.clip_rect,
+      draw_rect: slotTransform.draw_rect,
+      clip_rect: slotTransform.clip_rect,
+      slotTransform,
+      fitResult: fit,
+      user_scale: content_scale,
+      offset_x: content_offset_x,
+      offset_y: content_offset_y,
+      content_scale,
+      content_offset_x,
+      content_offset_y,
+      fit_mode,
+      focalPoint: { x: focalX, y: focalY },
       isPartiallyOutside,
       isCompletelyOutside,
       rotation: slot.rotation ?? 0,
@@ -1019,4 +1365,100 @@ export function createNewStageSlot(
     locked: false,
   };
   return { slots: [...slots, newSlot], newSlotId: newId };
+}
+
+export function parseMediaDimensions(dimensions?: string): { width: number; height: number } | null {
+  if (!dimensions) return null;
+  const match = dimensions.match(/(\d+)\s*[×xX]\s*(\d+)/);
+  if (!match) return null;
+  const width = Number.parseInt(match[1], 10);
+  const height = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  return { width, height };
+}
+
+/**
+ * Fits a normalized slot rectangle (0..100%) to the natural aspect ratio of its media
+ * inside the slot's existing bounds, so the full image/video stays intact with zero cropping.
+ */
+export function fitSlotRectToMediaAspect(
+  rect: StageSlot["rect"],
+  mediaWidth: number,
+  mediaHeight: number,
+  canvasAspectRatio: number = 16 / 9
+): StageSlot["rect"] {
+  if (mediaWidth <= 0 || mediaHeight <= 0 || rect.width <= 0 || rect.height <= 0) {
+    return rect;
+  }
+  const mediaAspect = mediaWidth / mediaHeight;
+  const slotVisualAspect = (rect.width / rect.height) * canvasAspectRatio;
+
+  if (Math.abs(slotVisualAspect - mediaAspect) < 0.01) {
+    return rect;
+  }
+
+  if (slotVisualAspect > mediaAspect) {
+    const nextWidth = Number((rect.height * (mediaAspect / canvasAspectRatio)).toFixed(2));
+    const nextX = Number((rect.x + (rect.width - nextWidth) / 2).toFixed(2));
+    return {
+      x: Math.max(0, nextX),
+      y: rect.y,
+      width: Math.min(rect.width, Math.max(4, nextWidth)),
+      height: rect.height,
+    };
+  }
+
+  const nextHeight = Number((rect.width * (canvasAspectRatio / mediaAspect)).toFixed(2));
+  const nextY = Number((rect.y + (rect.height - nextHeight) / 2).toFixed(2));
+  return {
+    x: rect.x,
+    y: Math.max(0, nextY),
+    width: rect.width,
+    height: Math.min(rect.height, Math.max(4, nextHeight)),
+  };
+}
+
+export function fitStageSlotsToMedia(
+  slots: StageSlot[],
+  clips: TimelineClip[],
+  mediaList: UploadedMedia[],
+  canvasAspectRatio: number = 16 / 9,
+  referenceWindow?: { start: number; duration: number }
+): StageSlot[] {
+  return slots.map((slot) => {
+    const trackClips = slot.trackId
+      ? clips.filter((c) => c.trackId === slot.trackId && c.type !== "audio")
+      : [];
+    const trackClip =
+      (referenceWindow
+        ? trackClips.find(
+            (c) =>
+              c.start < referenceWindow.start + referenceWindow.duration &&
+              c.start + c.duration > referenceWindow.start
+          )
+        : undefined) || trackClips[0];
+    const media =
+      (slot.mediaId ? mediaList.find((m) => m.id === slot.mediaId) : undefined) ||
+      (slot.mediaUrl ? mediaList.find((m) => m.url === slot.mediaUrl) : undefined) ||
+      (trackClip
+        ? mediaList.find(
+            (m) =>
+              (trackClip.url && m.url === trackClip.url) ||
+              (trackClip.filePath && m.filePath === trackClip.filePath) ||
+              m.name === trackClip.name
+          )
+        : undefined);
+    const dims = parseMediaDimensions(media?.dimensions);
+    const nextRect = dims
+      ? fitSlotRectToMediaAspect(slot.rect, dims.width, dims.height, canvasAspectRatio)
+      : slot.rect;
+
+    return {
+      ...slot,
+      cropMode: "contain",
+      rect: nextRect,
+    };
+  });
 }
