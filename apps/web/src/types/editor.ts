@@ -11,20 +11,30 @@ export type SidebarTab =
   | "connectors"
   | "settings";
 
+export interface StageSlotRect {
+  x: number;      // % of canvas width (may be < 0 or > 100 when positioned outside output bounds)
+  y: number;      // % of canvas height (may be < 0 or > 100 when positioned outside output bounds)
+  width: number;  // % of canvas width
+  height: number; // % of canvas height
+}
+
 export interface StageSlot {
   slotId: string;
   label: string;
   shortLabel?: string;
-  rect: {
-    x: number;      // % of canvas width (may be < 0 or > 100 when positioned outside output bounds)
-    y: number;      // % of canvas height (may be < 0 or > 100 when positioned outside output bounds)
-    width: number;  // % of canvas width
-    height: number; // % of canvas height
-  };
+  rect: StageSlotRect;
   // Interactive Composition Object Transform Properties
   rotation?: number;        // degrees (-360..360, default 0)
   scaleX?: number;          // content scale X inside object frame (default 1)
   scaleY?: number;          // content scale Y inside object frame (default 1)
+  // Movable Content Inside Cell (CapCut / Canva style)
+  content_offset_x?: number; // fraction of cell width (-1..1), default 0.0
+  content_offset_y?: number; // fraction of cell height (-1..1), default 0.0
+  content_scale?: number;    // extra zoom on top of fit, default 1.0
+  focalPoint?: {            // focal point % (0..100, default 50, 50)
+    x: number;
+    y: number;
+  };
   anchorX?: number;         // transform origin X % (0..100, default 50)
   anchorY?: number;         // transform origin Y % (0..100, default 50)
   opacity?: number;         // 0..1 (default 1)
@@ -66,6 +76,7 @@ export interface UploadedMedia {
   url: string;
   type: "video" | "audio" | "image";
   format?: string;
+  mimeType?: string;
   duration: number;
   size: string;
   dimensions?: string;
@@ -310,10 +321,89 @@ export interface DynamicEngineCommand {
 
 export type EngineCommand = DynamicEngineCommand;
 
+export interface TimelineRangeSelection {
+  start: number;
+  end: number;
+}
+
+export interface TimelineComment {
+  id: string;
+  time: number;
+  endTime?: number;
+  text: string;
+  createdAt: number;
+}
+
+export interface ChatAttachmentClip {
+  id: string;
+  name: string;
+  type: NonNullable<TimelineClip["type"]> | "unknown";
+  trackId: string;
+  trackIndex: number;
+  startTime: number;
+  duration: number;
+}
+
+export interface ChatContextAttachment {
+  id: string;
+  kind: "range" | "clips";
+  label: string;
+  startTime: number;
+  endTime: number;
+  duration: number;
+  clips: ChatAttachmentClip[];
+}
+
+export type AgentExecutionMode = "auto" | "manual" | "mixed";
+
+export interface AgentStep {
+  id: string;
+  kind: "read_timeline" | "inspect_frames" | "analyze_audio" | "skill" | "plan" | "validate" | "apply";
+  label: string;
+  status: "running" | "done" | "skipped" | "error";
+  detail?: string;
+}
+
+export interface AgentClarificationOption {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface AgentClarification {
+  question: string;
+  options?: AgentClarificationOption[];
+  allowCustomInput?: boolean;
+  pendingPrompt?: string;
+  answeredValue?: string;
+}
+
+export interface AgentProposedPlan {
+  commands: EngineCommand[];
+  aspectRatio?: AspectRatio | null;
+  summary: string;
+  status: "pending" | "applied" | "discarded";
+  timelineVersion: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
   commands?: string[];
+  attachments?: ChatContextAttachment[];
+  steps?: AgentStep[];
+  clarification?: AgentClarification;
+  proposedPlan?: AgentProposedPlan;
   timestamp: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  projectId?: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ChatMessage[];
+  draftAttachments?: ChatContextAttachment[];
 }
