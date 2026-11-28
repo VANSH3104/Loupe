@@ -62,8 +62,13 @@ function MediaCard({
   onRelinkClick,
 }: MediaCardProps) {
   const [isHovered, setIsHovered] = useState(false);
+  const [imgLoadError, setImgLoadError] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const thumb = useVideoThumbnail(media.url, media.thumbnailUrl);
+
+  useEffect(() => {
+    setImgLoadError(false);
+  }, [media.url, media.thumbnailUrl]);
 
   useEffect(() => {
     if (media.type === "video" && videoRef.current) {
@@ -158,12 +163,42 @@ function MediaCard({
           </>
         ) : media.type === "image" ? (
           <div className="w-full h-full p-2 flex items-center justify-center bg-[#090a10]">
-            <img
-              src={media.thumbnailUrl || media.url}
-              alt={media.name}
-              draggable={false}
-              className="max-w-full max-h-full object-contain pointer-events-none select-none drop-shadow-sm"
-            />
+            {(media.thumbnailUrl || media.url) && !imgLoadError ? (
+              <img
+                src={media.thumbnailUrl || media.url}
+                alt={media.name}
+                draggable={false}
+                onError={() => setImgLoadError(true)}
+                className="max-w-full max-h-full object-contain pointer-events-none select-none drop-shadow-sm"
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-1 text-amber-400/90 text-center">
+                {imgLoadError ? (
+                  <>
+                    <AlertTriangle className="w-5 h-5" />
+                    <span className="text-[9px] font-mono">Preview Unavailable</span>
+                    {onRelinkClick && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRelinkClick();
+                        }}
+                        className="mt-0.5 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-[9px] text-amber-200 border border-amber-500/30 flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Link2 className="w-2.5 h-2.5" />
+                        <span>Relink</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon className="w-6 h-6 text-slate-500 opacity-60" />
+                    <span className="text-[9px] font-mono text-slate-500">Loading...</span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           /* Audio */
