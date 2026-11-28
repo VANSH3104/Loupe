@@ -1,4 +1,5 @@
 import type { UploadedMedia } from "@/types/editor";
+import { persistAssetBinary, setCachedObjectUrl } from "./media-storage";
 
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -30,12 +31,19 @@ export function detectMediaKind(file: File): {
  * Inspects any uploaded file (SVG, PNG, JPG, MP4, WAV, etc.)
  * Extracts dimensions, duration, thumbnails, and returns a unified UploadedMedia record.
  */
-export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
+export async function inspectMediaFile(file: File, existingId?: string): Promise<UploadedMedia> {
   const { type, format } = detectMediaKind(file);
   const filePath = (file as any).path || "";
   let url = URL.createObjectURL(file);
-  const id = `m_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const id = existingId || `m_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const size = formatFileSize(file.size);
+  const mimeType = file.type || undefined;
+
+  // Persist binary Blob into IndexedDB for browser / cross-navigation durability
+  if (!filePath) {
+    await persistAssetBinary(id, file.name, type, file, mimeType);
+    setCachedObjectUrl(id, url);
+  }
 
   if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__ && filePath) {
     try {
@@ -74,11 +82,12 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
         }
 
         return {
-          id: asset.id,
+          id: existingId || asset.id,
           name: asset.name,
           url,
           type: asset.kind as any,
           format: meta.format_name,
+          mimeType,
           duration: meta.duration > 0 ? Number(meta.duration.toFixed(2)) : 10.0,
           size,
           dimensions,
@@ -87,7 +96,11 @@ export async function inspectMediaFile(file: File): Promise<UploadedMedia> {
           sampleRate,
           channels,
           isVfr: meta.is_vfr,
-          thumbnailUrl: asset.thumbnail_path ? convertFileSrc(asset.thumbnail_path) : undefined,
+          thumbnailUrl: asset.thumbnail_path
+            ? convertFileSrc(asset.thumbnail_path)
+            : asset.kind === "image"
+            ? url
+            : undefined,
           filePath,
           offline: false,
           createdAt: Date.now(),
