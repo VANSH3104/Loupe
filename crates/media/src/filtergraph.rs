@@ -1,3 +1,4 @@
+use crate::composition::{FlattenedOverlayKind, PreparedOverlay};
 use crate::export::ExportSettings;
 use crate::timeline::TimelineClip;
 
@@ -42,8 +43,34 @@ pub fn build_filtergraph(
     settings: &ExportSettings,
     total_duration: f64,
 ) -> Result<BuiltFiltergraph, String> {
-    if video_clips.is_empty() && audio_clips.is_empty() {
-        return Err("Cannot build filtergraph: no active video or audio clips".to_string());
+    build_composition_filtergraph(video_clips, audio_clips, &[], settings, total_duration)
+}
+
+fn format_ffmpeg_hex_color(color: Option<&str>, opacity: f64) -> String {
+    let alpha = opacity.clamp(0.0, 1.0);
+    let hex = color.unwrap_or("#ffffff").trim();
+    if let Some(stripped) = hex.strip_prefix('#') {
+        if stripped.len() == 6 && stripped.chars().all(|c| c.is_ascii_hexdigit()) {
+            return format!("0x{}@{:.2}", stripped, alpha);
+        }
+    }
+    if hex.starts_with("0x") {
+        return format!("{}@{:.2}", hex, alpha);
+    }
+    format!("white@{:.2}", alpha)
+}
+
+/// Builds a validated FFmpeg filter_complex graph combining video/audio clips and
+/// flattened CreativeElement overlays (shapes, images, and standalone text) in z-order.
+pub fn build_composition_filtergraph(
+    video_clips: &[TimelineClip],
+    audio_clips: &[TimelineClip],
+    overlays: &[PreparedOverlay],
+    settings: &ExportSettings,
+    total_duration: f64,
+) -> Result<BuiltFiltergraph, String> {
+    if video_clips.is_empty() && audio_clips.is_empty() && overlays.is_empty() {
+        return Err("Cannot build filtergraph: no active video, audio, or creative overlays".to_string());
     }
     if settings.width == 0 || settings.height == 0 || !settings.fps.is_finite() || settings.fps <= 0.0 {
         return Err("Invalid export dimensions or FPS".to_string());
@@ -54,9 +81,10 @@ pub fn build_filtergraph(
     let mut supported_ops: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
 
-    // 1. Video Filtergraph
+    // 1. Video & Creative Overlay Filtergraph
+    let has_visual = !video_clips.is_empty() || !overlays.is_empty();
     let mut final_video_label = "vout".to_string();
-    if !video_clips.is_empty() {
+    if has_visual {
         parts.push(format!(
             "color=c=black:s={}x{}:r={}:d={:.3}[base_v]",
             settings.width, settings.height, settings.fps, safe_duration
@@ -79,11 +107,71 @@ pub fn build_filtergraph(
             chain.push("setpts=PTS-STARTPTS".to_string());
             supported_ops.push("trim".to_string());
 
-            // Transform: crop, mirror, scale, opacity, position
+            // Transform: slot placement (Grid layouts) OR normal clip transform
             let mut overlay_x = "(W-w)/2".to_string();
             let mut overlay_y = "(H-h)/2".to_string();
 
-            if let Some(ref tr) = clip.transform {
+            if let Some(ref placement) = clip.slot_placement {
+                let draw_r = &placement.draw_rect;
+                let clip_r = &placement.clip_rect;
+
+                if let Some(ref tr) = clip.transform {
+                    if tr.mirror.horizontal {
+                        chain.push("hflip".to_string());
+                        supported_ops.push("mirror_horizontal".to_string());
+                    }
+                    if tr.mirror.vertical {
+                        chain.push("vflip".to_string());
+                        supported_ops.push("mirror_vertical".to_string());
+                    }
+                }
+
+                // 1. Scale the source video to draw_rect size
+                let draw_w = (draw_r.width.round() as i64).max(2);
+                let draw_h = (draw_r.height.round() as i64).max(2);
+                let even_draw_w = if draw_w % 2 != 0 { draw_w + 1 } else { draw_w };
+                let even_draw_h = if draw_h % 2 != 0 { draw_h + 1 } else { draw_h };
+
+                chain.push(format!("scale={}:{}", even_draw_w, even_draw_h));
+                supported_ops.push("slot_scale".to_string());
+
+                // 2. Visible intersection with clip_rect
+                let vis_left = draw_r.x.max(clip_r.x);
+                let vis_top = draw_r.y.max(clip_r.y);
+                let vis_right = (draw_r.x + draw_r.width).min(clip_r.x + clip_r.width);
+                let vis_bottom = (draw_r.y + draw_r.height).min(clip_r.y + clip_r.height);
+
+                let vis_w = (vis_right - vis_left).max(0.0);
+                let vis_h = (vis_bottom - vis_top).max(0.0);
+
+                if vis_w > 0.0 && vis_h > 0.0 {
+                    let crop_x = (vis_left - draw_r.x).max(0.0).round() as i64;
+                    let crop_y = (vis_top - draw_r.y).max(0.0).round() as i64;
+                    let crop_w = (vis_w.round() as i64).max(2);
+                    let crop_h = (vis_h.round() as i64).max(2);
+                    let even_crop_w = if crop_w % 2 != 0 { crop_w + 1 } else { crop_w };
+                    let even_crop_h = if crop_h % 2 != 0 { crop_h + 1 } else { crop_h };
+
+                    chain.push(format!("crop={}:{}:{}:{}", even_crop_w, even_crop_h, crop_x, crop_y));
+                    supported_ops.push("slot_crop".to_string());
+
+                    overlay_x = format!("{:.0}", vis_left.round());
+                    overlay_y = format!("{:.0}", vis_top.round());
+                    supported_ops.push("slot_position".to_string());
+                } else {
+                    chain.push("crop=2:2:0:0,format=rgba,colorchannelmixer=aa=0.0".to_string());
+                    overlay_x = "0".to_string();
+                    overlay_y = "0".to_string();
+                }
+
+                if let Some(ref tr) = clip.transform {
+                    if tr.opacity.is_finite() && tr.opacity < 0.99 {
+                        let alpha = tr.opacity.clamp(0.0, 1.0);
+                        chain.push(format!("format=rgba,colorchannelmixer=aa={:.3}", alpha));
+                        supported_ops.push("opacity".to_string());
+                    }
+                }
+            } else if let Some(ref tr) = clip.transform {
                 if let Some(ref crop) = tr.crop {
                     let cw = (1.0 - (crop.left + crop.right) / 100.0).clamp(0.05, 1.0);
                     let ch = (1.0 - (crop.top + crop.bottom) / 100.0).clamp(0.05, 1.0);
@@ -230,6 +318,133 @@ pub fn build_filtergraph(
             current_bg = next_bg;
         }
 
+        // Composite flattened overlays (Shape PNGs, Image inputs, Text drawtext) in sorted z_order
+        let mut next_overlay_input_idx = video_clips.len() + audio_clips.len();
+        for (ov_idx, prep) in overlays.iter().enumerate() {
+            let ov = &prep.overlay;
+            let ov_end = ov.start + ov.duration;
+            let next_bg = format!("ov_bg_{}", ov_idx);
+
+            match ov.kind {
+                FlattenedOverlayKind::Shape => {
+                    let in_idx = next_overlay_input_idx;
+                    next_overlay_input_idx += 1;
+                    let sx = if ov.scale_x.is_finite() && ov.scale_x > 0.0 { ov.scale_x } else { 1.0 };
+                    let sy = if ov.scale_y.is_finite() && ov.scale_y > 0.0 { ov.scale_y } else { 1.0 };
+                    let ov_label = format!("ov_s_{}", ov_idx);
+                    let mut chain = vec!["format=rgba".to_string()];
+                    if (sx - 1.0).abs() > 0.01 || (sy - 1.0).abs() > 0.01 {
+                        chain.push(format!("scale=trunc(iw*{:.4}):trunc(ih*{:.4})", sx, sy));
+                    }
+                    chain.push(format!("fps={}", settings.fps));
+                    parts.push(format!("[{}:v]{}[{}]", in_idx, chain.join(","), ov_label));
+                    parts.push(format!(
+                        "[{}][{}]overlay=x=(W-w)/2+({:.2}):y=(H-h)/2+({:.2}):enable='between(t,{:.3},{:.3})'[{}]",
+                        current_bg, ov_label, ov.x, ov.y, ov.start, ov_end, next_bg
+                    ));
+                    supported_ops.push("shape_overlay".to_string());
+                }
+                FlattenedOverlayKind::Image => {
+                    let in_idx = next_overlay_input_idx;
+                    next_overlay_input_idx += 1;
+                    let ov_label = format!("ov_i_{}", ov_idx);
+                    let mut chain = Vec::new();
+                    let sx = if ov.scale_x.is_finite() && ov.scale_x > 0.0 { ov.scale_x } else { 1.0 };
+                    let sy = if ov.scale_y.is_finite() && ov.scale_y > 0.0 { ov.scale_y } else { 1.0 };
+                    let target_w = ((settings.width as f64) * sx).round().max(16.0) as u32;
+                    let target_h = ((settings.height as f64) * sy).round().max(16.0) as u32;
+
+                    match ov.fit.as_deref().unwrap_or("contain") {
+                        "cover" => {
+                            chain.push(format!(
+                                "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{}",
+                                target_w, target_h, target_w, target_h
+                            ));
+                        }
+                        "fill" => {
+                            chain.push(format!("scale={}:{}", target_w, target_h));
+                        }
+                        _ => {
+                            chain.push(format!(
+                                "scale={}:{}:force_original_aspect_ratio=decrease",
+                                target_w, target_h
+                            ));
+                        }
+                    }
+                    chain.push("format=rgba".to_string());
+                    if ov.opacity < 0.99 {
+                        chain.push(format!("colorchannelmixer=aa={:.3}", ov.opacity.clamp(0.0, 1.0)));
+                    }
+                    if ov.rotation.is_finite() && ov.rotation.abs() > 0.05 {
+                        let rad = ov.rotation.to_radians();
+                        chain.push(format!(
+                            "rotate={:.6}:ow=rotw({:.6}):oh=roth({:.6}):c=none",
+                            rad, rad, rad
+                        ));
+                        supported_ops.push("image_rotation".to_string());
+                    }
+                    chain.push(format!("fps={}", settings.fps));
+                    parts.push(format!("[{}:v]{}[{}]", in_idx, chain.join(","), ov_label));
+                    parts.push(format!(
+                        "[{}][{}]overlay=x=(W-w)/2+({:.2}):y=(H-h)/2+({:.2}):enable='between(t,{:.3},{:.3})'[{}]",
+                        current_bg, ov_label, ov.x, ov.y, ov.start, ov_end, next_bg
+                    ));
+                    supported_ops.push("image_overlay".to_string());
+                }
+                FlattenedOverlayKind::Text => {
+                    let text_val = ov.text.as_deref().unwrap_or("").trim();
+                    if text_val.is_empty() {
+                        continue;
+                    }
+                    let escaped = escape_ffmpeg_text(text_val);
+                    let fsize = (ov.font_size.unwrap_or(48.0) * ov.scale_y.max(0.1)).clamp(8.0, 240.0) as u32;
+                    let font_color = format_ffmpeg_hex_color(ov.color.as_deref(), ov.opacity);
+                    let font_opt = ov
+                        .font_family
+                        .as_deref()
+                        .filter(|f| !f.trim().is_empty())
+                        .map(|f| format!(":font='{}'", escape_ffmpeg_text(f.trim())))
+                        .unwrap_or_default();
+
+                    if ov.rotation.is_finite() && ov.rotation.abs() > 0.05 {
+                        let rad = ov.rotation.to_radians();
+                        let box_w = settings.width.min(2048);
+                        let box_h = (fsize * 4).clamp(64, settings.height.min(1024));
+                        let txt_label = format!("ov_t_{}", ov_idx);
+                        let inner_x = match ov.text_align.as_deref() {
+                            Some("left") => "16",
+                            Some("right") => "w-text_w-16",
+                            _ => "(w-text_w)/2",
+                        };
+                        parts.push(format!(
+                            "color=c=black@0.0:s={}x{}:r={}:d={:.3},format=rgba,drawtext=text='{}'{}:fontsize={}:fontcolor={}:x={}:y=(h-text_h)/2,rotate={:.6}:ow=rotw({:.6}):oh=roth({:.6}):c=none[{}]",
+                            box_w, box_h, settings.fps, safe_duration,
+                            escaped, font_opt, fsize, font_color, inner_x,
+                            rad, rad, rad, txt_label
+                        ));
+                        parts.push(format!(
+                            "[{}][{}]overlay=x=(W-w)/2+({:.2}):y=(H-h)/2+({:.2}):enable='between(t,{:.3},{:.3})'[{}]",
+                            current_bg, txt_label, ov.x, ov.y, ov.start, ov_end, next_bg
+                        ));
+                        supported_ops.push("text_rotation".to_string());
+                    } else {
+                        let x_expr = match ov.text_align.as_deref() {
+                            Some("left") => format!("16+({:.2})", ov.x),
+                            Some("right") => format!("w-text_w-16+({:.2})", ov.x),
+                            _ => format!("(w-text_w)/2+({:.2})", ov.x),
+                        };
+                        let y_expr = format!("(h-text_h)/2+({:.2})", ov.y);
+                        parts.push(format!(
+                            "[{}]drawtext=text='{}'{}:fontsize={}:fontcolor={}:x={}:y={}:enable='between(t,{:.3},{:.3})'[{}]",
+                            current_bg, escaped, font_opt, fsize, font_color, x_expr, y_expr, ov.start, ov_end, next_bg
+                        ));
+                    }
+                    supported_ops.push("text_element_overlay".to_string());
+                }
+            }
+            current_bg = next_bg;
+        }
+
         final_video_label = current_bg;
     } else {
         parts.push(format!(
@@ -335,7 +550,49 @@ mod tests {
             text_overlay: None,
             fade_in: None,
             fade_out: None,
+            slot_placement: None,
+            resolved_composition: None,
+            stage_slots: None,
         }
+    }
+
+    #[test]
+    fn test_filtergraph_grid_slot_placement() {
+        use crate::timeline::{ExportSlotPlacement, ExportSlotRect};
+
+        let mut vc = dummy_video_clip("v1");
+        // Hero 50%x100% cell of a 1920x1080 canvas
+        // In Cover mode: draw_rect is [-480, 0, 1920, 1080], clip_rect is [0, 0, 960, 1080]
+        vc.slot_placement = Some(ExportSlotPlacement {
+            draw_rect: ExportSlotRect {
+                x: -480.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0,
+            },
+            clip_rect: ExportSlotRect {
+                x: 0.0,
+                y: 0.0,
+                width: 960.0,
+                height: 1080.0,
+            },
+        });
+
+        let fg = build_filtergraph(&[vc], &[], &ExportSettings {
+            output_path: "/tmp/out.mp4".to_string(),
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            video_bitrate_kbps: None,
+            format: "mp4".to_string(),
+            codec: "h264".to_string(),
+        }, 5.0).expect("filtergraph should build for slot");
+
+        assert!(fg.filter_complex.contains("scale=1920:1080"));
+        // Cropped to visible cell area (960x1080) with crop_x=480, crop_y=0
+        assert!(fg.filter_complex.contains("crop=960:1080:480:0"));
+        // Overlaid at cell origin (0, 0)
+        assert!(fg.filter_complex.contains("overlay=x=0:y=0"));
     }
 
     #[test]
@@ -407,5 +664,102 @@ mod tests {
             codec: "h264".to_string(),
         }, 5.0).unwrap_err();
         assert!(err.contains("duration"));
+    }
+
+    #[test]
+    fn test_composition_filtergraph_with_shapes_images_and_text() {
+        use crate::composition::{FlattenedOverlay, FlattenedOverlayKind, PreparedOverlay};
+        use std::path::PathBuf;
+
+        let overlays = vec![
+            PreparedOverlay {
+                overlay: FlattenedOverlay {
+                    id: "rect-1".to_string(),
+                    kind: FlattenedOverlayKind::Shape,
+                    start: 0.5,
+                    duration: 4.0,
+                    z_order: 1,
+                    x: 25.0,
+                    y: -10.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation: 0.0,
+                    opacity: 0.85,
+                    src: None,
+                    fit: None,
+                    shape_kind: Some("rectangle".to_string()),
+                    width: Some(200.0),
+                    height: Some(100.0),
+                    fill: Some("#6366f1".to_string()),
+                    stroke: None,
+                    stroke_width: None,
+                    corner_radius: Some(8.0),
+                    text: None,
+                    font_family: None,
+                    font_size: None,
+                    color: None,
+                    text_align: None,
+                    content_hash: None,
+                },
+                asset_path: Some(PathBuf::from("/tmp/rect-1.png")),
+                cache_hit: false,
+            },
+            PreparedOverlay {
+                overlay: FlattenedOverlay {
+                    id: "txt-1".to_string(),
+                    kind: FlattenedOverlayKind::Text,
+                    start: 1.0,
+                    duration: 3.0,
+                    z_order: 2,
+                    x: 0.0,
+                    y: 40.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation: 0.0,
+                    opacity: 0.9,
+                    src: None,
+                    fit: None,
+                    shape_kind: None,
+                    width: None,
+                    height: None,
+                    fill: None,
+                    stroke: None,
+                    stroke_width: None,
+                    corner_radius: None,
+                    text: Some("Loupe Studio 100%".to_string()),
+                    font_family: Some("Inter".to_string()),
+                    font_size: Some(48.0),
+                    color: Some("#ffffff".to_string()),
+                    text_align: Some("center".to_string()),
+                    content_hash: None,
+                },
+                asset_path: None,
+                cache_hit: false,
+            },
+        ];
+
+        // Overlay-only composition (0 video clips) at 9:16 60fps
+        let fg = build_composition_filtergraph(
+            &[],
+            &[],
+            &overlays,
+            &ExportSettings {
+                output_path: "/tmp/comp.mp4".to_string(),
+                width: 1080,
+                height: 1920,
+                fps: 60.0,
+                video_bitrate_kbps: None,
+                format: "mp4".to_string(),
+                codec: "h264".to_string(),
+            },
+            5.0,
+        )
+        .expect("composition filtergraph");
+
+        assert!(fg.filter_complex.contains("color=c=black:s=1080x1920:r=60:d=5.000"));
+        assert!(fg.filter_complex.contains("between(t,0.500,4.500)"));
+        assert!(fg.filter_complex.contains("drawtext=text='Loupe Studio 100\\%'"));
+        assert!(fg.supported_operations.contains(&"shape_overlay".to_string()));
+        assert!(fg.supported_operations.contains(&"text_element_overlay".to_string()));
     }
 }
