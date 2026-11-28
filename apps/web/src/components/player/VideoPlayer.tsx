@@ -42,7 +42,14 @@ import type { AspectRatio, StageSlot, TimelineClip, UploadedMedia } from "@/type
 import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { BUILTIN_LUTS } from "@/lib/lut-generator";
-import { alignStageSlots, reorderStageSlot, duplicateStageSlot } from "@/lib/stage-presets";
+import {
+  DEFAULT_STAGE_PRESETS,
+  alignStageSlots,
+  reorderStageSlot,
+  duplicateStageSlot,
+  fitSlotRectToMediaAspect,
+  compute_slot_draw_rect,
+} from "@/lib/stage-presets";
 import { LOOK_PRESETS } from "@/components/color/GradePanel";
 import { monotoneCubicInterpolation } from "#/lib/rgb-curve";
 import {
@@ -51,6 +58,7 @@ import {
   type CanvasCoordinates,
 } from "@/lib/canvas-coords";
 import { subscribeDragGhost, getGlobalDraggedMedia } from "@/lib/drag-store";
+import type { CoreCreativeElementType, CreativeElement } from "@/lib/elements";
 
 interface VideoPlayerProps {
   videoUrl: string | null;
@@ -76,6 +84,7 @@ interface VideoPlayerProps {
   onDropFilesOnCanvas?: (files: FileList | null, screenX: number, screenY: number) => void;
   onRelinkMedia?: (file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
+  relinkRevision?: number;
   colorGrade?: any;
   skimmerTime?: number | null;
   onSelectClip?: (id: string | null) => void;
@@ -86,6 +95,16 @@ interface VideoPlayerProps {
   onRedo?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
+  creativeElements?: readonly CreativeElement[];
+  selectedElementIds?: readonly string[];
+  onSelectElements?: (ids: string[]) => void;
+  onCreateElement?: (type: CoreCreativeElementType, overrides?: Record<string, unknown>) => void;
+  onUpdateElement?: (id: string, patch: Partial<CreativeElement>, recordUndo?: boolean) => void;
+  onDeleteElements?: (ids: string[]) => void;
+  onDuplicateElement?: (id: string) => void;
+  onGroupSelected?: () => void;
+  onUngroupElement?: (groupId: string) => void;
+  onReorderElement?: (id: string, deltaLayer: number) => void;
 }
 
 function hexToRgb(hex: string) {
@@ -866,7 +885,7 @@ const StageSlotMedia = memo(function StageSlotMedia({
         src={mediaUrl}
         alt={label}
         style={itemStyle}
-        className="w-full h-full pointer-events-none select-none"
+        className="pointer-events-none select-none max-w-none max-h-none"
       />
     );
   }
@@ -876,7 +895,7 @@ const StageSlotMedia = memo(function StageSlotMedia({
       ref={videoElRef}
       src={mediaUrl}
       style={itemStyle}
-      className="w-full h-full pointer-events-none select-none"
+      className="pointer-events-none select-none max-w-none max-h-none"
       muted
       playsInline
       autoPlay={isPlaying}
@@ -907,6 +926,7 @@ export function VideoPlayer({
   onDropFilesOnCanvas,
   onRelinkMedia,
   onRelinkFolder,
+  relinkRevision,
   colorGrade,
   skimmerTime,
   onSelectClip,
@@ -917,6 +937,16 @@ export function VideoPlayer({
   onRedo,
   canUndo = false,
   canRedo = false,
+  creativeElements,
+  selectedElementIds = [],
+  onSelectElements,
+  onCreateElement,
+  onUpdateElement,
+  onDeleteElements,
+  onDuplicateElement,
+  onGroupSelected,
+  onUngroupElement,
+  onReorderElement,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -925,12 +955,21 @@ export function VideoPlayer({
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [clipToOutput, setClipToOutput] = useState(false);
   const [isInteractingSlot, setIsInteractingSlot] = useState(false);
+  const [isPanMode, setIsPanMode] = useState(false);
+  const [isPanningContent, setIsPanningContent] = useState(false);
+  const panStartRef = useRef<{ startX: number; startY: number; initialOffsetX: number; initialOffsetY: number } | null>(null);
   const [stageSize, setStageSize] = useState({ width: 800, height: 450 });
   const [hoverDropCoords, setHoverDropCoords] = useState<CanvasCoordinates | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const moveableRef = useRef<Moveable | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (relinkRevision !== undefined && relinkRevision > 0) {
+      setFailedUrls(new Set());
+    }
+  }, [relinkRevision]);
 
   // Register high-precision canvas coordinate resolver and drop executor for drag-store
   useEffect(() => {
@@ -1228,6 +1267,12 @@ export function VideoPlayer({
     left: 0,
     right: 0,
   });
+  const originalCropRef = useRef<{ top: number; bottom: number; left: number; right: number; aspectRatioPreset?: any }>({
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+  });
 
   const [cropDrag, setCropDrag] = useState<{
     handle: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "top" | "bottom" | "left" | "right";
@@ -1238,11 +1283,18 @@ export function VideoPlayer({
     boxHeight: number;
   } | null>(null);
 
+  const [cropTargetClipId, setCropTargetClipId] = useState<string | null>(null);
+
   const handleStartCrop = useCallback(
     (clipId?: string) => {
       const targetId = clipId || selectedClipId;
       const targetClip = clips.find((c) => c.id === targetId);
       if (!targetClip || targetClip.type === "audio") return;
+
+      if (targetId && targetId !== selectedClipId) {
+        onSelectClip?.(targetId);
+      }
+      setCropTargetClipId(targetId);
 
       const curCrop = transform?.crop || targetClip.transform?.crop || {
         top: 0,
@@ -1251,21 +1303,32 @@ export function VideoPlayer({
         right: 0,
         aspectRatioPreset: "none",
       };
-      setDraftCrop({
+      const initial = {
         top: curCrop.top || 0,
         bottom: curCrop.bottom || 0,
         left: curCrop.left || 0,
         right: curCrop.right || 0,
+        aspectRatioPreset: curCrop.aspectRatioPreset || "none",
+      };
+      originalCropRef.current = initial;
+      setDraftCrop({
+        top: initial.top,
+        bottom: initial.bottom,
+        left: initial.left,
+        right: initial.right,
       });
       const p = curCrop.aspectRatioPreset;
       setCropPreset(p && p !== "none" ? p.toUpperCase() : "Free");
       setIsCropping(true);
     },
-    [clips, selectedClipId, transform]
+    [clips, selectedClipId, transform, onSelectClip]
   );
 
   const handleApplyCrop = useCallback(() => {
     onRecordHistory?.("Apply Crop");
+    if (cropTargetClipId && cropTargetClipId !== selectedClipId) {
+      onSelectClip?.(cropTargetClipId);
+    }
     onUpdateTransform?.({
       crop: {
         top: Math.round(draftCrop.top),
@@ -1276,11 +1339,33 @@ export function VideoPlayer({
       },
     }, true);
     setIsCropping(false);
-  }, [draftCrop, cropPreset, onUpdateTransform, onRecordHistory]);
+    setCropTargetClipId(null);
+  }, [draftCrop, cropPreset, onUpdateTransform, onRecordHistory, cropTargetClipId, selectedClipId, onSelectClip]);
 
   const handleCancelCrop = useCallback(() => {
     setIsCropping(false);
-  }, []);
+    setCropDrag(null);
+    const restored = originalCropRef.current;
+    setDraftCrop({
+      top: restored.top,
+      bottom: restored.bottom,
+      left: restored.left,
+      right: restored.right,
+    });
+    if (cropTargetClipId && cropTargetClipId !== selectedClipId) {
+      onSelectClip?.(cropTargetClipId);
+    }
+    onUpdateTransform?.({
+      crop: {
+        top: restored.top,
+        bottom: restored.bottom,
+        left: restored.left,
+        right: restored.right,
+        aspectRatioPreset: restored.aspectRatioPreset || "none",
+      },
+    }, false);
+    setCropTargetClipId(null);
+  }, [onUpdateTransform, cropTargetClipId, selectedClipId, onSelectClip]);
 
   const handleApplyRatioPreset = useCallback((preset: string) => {
     onRecordHistory?.(`Crop Preset: ${preset}`);
@@ -1330,6 +1415,10 @@ export function VideoPlayer({
       bottom: curCrop.bottom || 0,
       left: curCrop.left || 0,
       right: curCrop.right || 0,
+    };
+    originalCropRef.current = {
+      ...initial,
+      aspectRatioPreset: curCrop.aspectRatioPreset || "none",
     };
     setDraftCrop(initial);
     setIsCropping(true);
@@ -1397,21 +1486,12 @@ export function VideoPlayer({
           right = Math.max(0, Math.min(100 - cropDrag.initialCrop.left - 5, cropDrag.initialCrop.right - deltaXPercent));
         }
 
-        const nextCrop = {
+        return {
           top: Number(top.toFixed(1)),
           bottom: Number(bottom.toFixed(1)),
           left: Number(left.toFixed(1)),
           right: Number(right.toFixed(1)),
         };
-
-        onUpdateTransform?.({
-          crop: {
-            ...nextCrop,
-            aspectRatioPreset: cropPreset.toLowerCase() as any,
-          },
-        });
-
-        return nextCrop;
       });
     };
 
@@ -1451,13 +1531,17 @@ export function VideoPlayer({
         e.stopPropagation();
         handleCancelCrop();
       } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         handleCancelCrop();
       } else if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
         handleApplyCrop();
       }
     };
-    window.addEventListener("keydown", handleCropKeys);
-    return () => window.removeEventListener("keydown", handleCropKeys);
+    window.addEventListener("keydown", handleCropKeys, true);
+    return () => window.removeEventListener("keydown", handleCropKeys, true);
   }, [isCropping, handleApplyCrop, handleCancelCrop]);
 
   const [activeDrag, setActiveDrag] = useState<{
@@ -1985,9 +2069,26 @@ export function VideoPlayer({
                                 onClick={() => {
                                   const modes: ("contain" | "cover" | "stretch")[] = ["contain", "cover", "stretch"];
                                   const nextMode = modes[(modes.indexOf(singleSelectedSlot.cropMode || "contain") + 1) % modes.length];
-                                  const next = allSlots.map((s) =>
-                                    s.slotId === singleSelectedSlot.slotId ? { ...s, cropMode: nextMode } : s
-                                  );
+                                  const slotEl = slotRefs.current[singleSelectedSlot.slotId];
+                                  const videoEl = slotEl?.querySelector("video");
+                                  const imgEl = slotEl?.querySelector("img");
+                                  const mediaW = videoEl?.videoWidth || imgEl?.naturalWidth || 0;
+                                  const mediaH = videoEl?.videoHeight || imgEl?.naturalHeight || 0;
+                                  const stageAspect = stageSize.width && stageSize.height ? stageSize.width / stageSize.height : 16 / 9;
+                                  const activePreset = activeStageClip.stagePresetId
+                                    ? DEFAULT_STAGE_PRESETS.find((p) => p.id === activeStageClip.stagePresetId)
+                                    : undefined;
+
+                                  const next = allSlots.map((s) => {
+                                    if (s.slotId !== singleSelectedSlot.slotId) return s;
+                                    return {
+                                      ...s,
+                                      cropMode: nextMode,
+                                      content_offset_x: 0,
+                                      content_offset_y: 0,
+                                      content_scale: 1.0,
+                                    };
+                                  });
                                   onUpdateStageSlots?.(activeStageClip.id, next, undefined, undefined, true);
                                 }}
                                 className="flex items-center gap-1 px-1.5 py-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer capitalize"
@@ -1995,6 +2096,20 @@ export function VideoPlayer({
                               >
                                 <Crop className="w-3 h-3" />
                                 <span>{singleSelectedSlot.cropMode || "contain"}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setIsPanMode((prev) => !prev)}
+                                className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                                  isPanMode
+                                    ? "bg-indigo-600/30 text-indigo-300 font-semibold ring-1 ring-indigo-500/50"
+                                    : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
+                                }`}
+                                title="Pan & Frame Media Inside Slot (Drag inside to reposition view)"
+                              >
+                                <Move className="w-3 h-3" />
+                                <span>{isPanMode ? "Panning" : "Pan Media"}</span>
                               </button>
 
                               <button
@@ -2238,6 +2353,23 @@ export function VideoPlayer({
                         : "overflow-visible ring-1 ring-white/25"
                     }`}
                   >
+                    {/* Grid Slot Wireframe Outline Boxes (shows all slot boundaries like in user screenshot) */}
+                    {!isPlaying && !isFullscreen && sortedSlots.map(({ slot }) => (
+                      <div
+                        key={`wireframe_${slot.slotId}`}
+                        style={{
+                          left: `${slot.rect.x}%`,
+                          top: `${slot.rect.y}%`,
+                          width: `${slot.rect.width}%`,
+                          height: `${slot.rect.height}%`,
+                        }}
+                        className={`absolute pointer-events-none border border-dashed transition-colors duration-150 z-10 ${
+                          effectiveSelectedIds.includes(slot.slotId)
+                            ? "border-sky-400/80 bg-sky-500/[0.03]"
+                            : "border-white/20 bg-transparent hover:border-white/35"
+                        }`}
+                      />
+                    ))}
                     {sortedSlots.map(({ slot, originalIndex }) => {
                       const trackClip = slot.trackId
                         ? clips.find(
@@ -2286,14 +2418,46 @@ export function VideoPlayer({
                           ? `inset(${inset.top}% ${inset.right}% ${inset.bottom}% ${inset.left}%)`
                           : undefined;
 
+                      const content_offset_x = slot.content_offset_x ?? (slot.offset_x ?? (slot.contentOffsetX ? slot.contentOffsetX / 100 : 0));
+                      const content_offset_y = slot.content_offset_y ?? (slot.offset_y ?? (slot.contentOffsetY ? slot.contentOffsetY / 100 : 0));
+                      const content_scale = slot.content_scale ?? (slot.user_scale ?? 1.0);
+                      const fit_mode = (slot.cropMode || slot.fit_mode || "cover") as "cover" | "contain" | "stretch";
+
+                      const stageW = stageSize.width || 800;
+                      const stageH = stageSize.height || 450;
+                      const cellW = (slot.rect.width / 100) * stageW;
+                      const cellH = (slot.rect.height / 100) * stageH;
+                      const cellX = (slot.rect.x / 100) * stageW;
+                      const cellY = (slot.rect.y / 100) * stageH;
+
+                      const slotDom = slotRefs.current[slot.slotId];
+                      const domVideo = slotDom?.querySelector("video");
+                      const domImg = slotDom?.querySelector("img");
+                      const naturalW = domVideo?.videoWidth || domImg?.naturalWidth || 0;
+                      const naturalH = domVideo?.videoHeight || domImg?.naturalHeight || 0;
+                      const srcSize = naturalW > 0 && naturalH > 0 ? { width: naturalW, height: naturalH } : { width: 1920, height: 1080 };
+
+                      const transformResult = compute_slot_draw_rect(
+                        srcSize,
+                        { x: cellX, y: cellY, width: cellW, height: cellH },
+                        fit_mode,
+                        content_scale,
+                        { x: content_offset_x, y: content_offset_y }
+                      );
+
+                      const drawLeftPct = cellW > 0 ? ((transformResult.draw_rect.x - cellX) / cellW) * 100 : 0;
+                      const drawTopPct = cellH > 0 ? ((transformResult.draw_rect.y - cellY) / cellH) * 100 : 0;
+                      const drawWidthPct = cellW > 0 ? (transformResult.draw_rect.width / cellW) * 100 : 100;
+                      const drawHeightPct = cellH > 0 ? (transformResult.draw_rect.height / cellH) * 100 : 100;
+
                       const itemStyle: React.CSSProperties = {
-                        transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${innerRot}deg)`,
-                        objectFit:
-                          slot.cropMode === "cover"
-                            ? "cover"
-                            : slot.cropMode === "stretch"
-                              ? "fill"
-                              : "contain",
+                        position: "absolute",
+                        left: `${drawLeftPct}%`,
+                        top: `${drawTopPct}%`,
+                        width: `${drawWidthPct}%`,
+                        height: `${drawHeightPct}%`,
+                        objectFit: "fill",
+                        transform: `scale(${effMirrorH ? -1 : 1}, ${effMirrorV ? -1 : 1}) rotate(${innerRot}deg)`,
                         filter: slotGrading.filterCss,
                         clipPath: clipPathCss,
                       };
@@ -2307,6 +2471,55 @@ export function VideoPlayer({
                           }}
                           onMouseDown={(e) => {
                             e.stopPropagation();
+                            if (isPanMode && isSlotSelected) {
+                              e.preventDefault();
+                              setIsPanningContent(true);
+                              panStartRef.current = {
+                                startX: e.clientX,
+                                startY: e.clientY,
+                                initialOffsetX: content_offset_x,
+                                initialOffsetY: content_offset_y,
+                              };
+
+                              const handleMouseMove = (moveEv: MouseEvent) => {
+                                if (!panStartRef.current || !stageContainerRef.current) return;
+                                const rect = stageContainerRef.current.getBoundingClientRect();
+                                const cellPixelW = rect.width * (slot.rect.width / 100);
+                                const cellPixelH = rect.height * (slot.rect.height / 100);
+                                const deltaX = cellPixelW > 0 ? (moveEv.clientX - panStartRef.current.startX) / cellPixelW : 0;
+                                const deltaY = cellPixelH > 0 ? (moveEv.clientY - panStartRef.current.startY) / cellPixelH : 0;
+                                const nextX = Math.max(-1, Math.min(1, panStartRef.current.initialOffsetX + deltaX));
+                                const nextY = Math.max(-1, Math.min(1, panStartRef.current.initialOffsetY + deltaY));
+
+                                const nextSlots = allSlots.map((s) =>
+                                  s.slotId === slot.slotId
+                                    ? {
+                                        ...s,
+                                        content_offset_x: Number(nextX.toFixed(4)),
+                                        content_offset_y: Number(nextY.toFixed(4)),
+                                        contentOffsetX: Number((nextX * 100).toFixed(1)),
+                                        contentOffsetY: Number((nextY * 100).toFixed(1)),
+                                      }
+                                    : s
+                                );
+                                onUpdateStageSlots?.(activeStageClip.id, nextSlots, undefined, undefined, false);
+                              };
+
+                              const handleMouseUp = () => {
+                                setIsPanningContent(false);
+                                panStartRef.current = null;
+                                window.removeEventListener("mousemove", handleMouseMove);
+                                window.removeEventListener("mouseup", handleMouseUp);
+                                if (activeStageClip) {
+                                  onRecordHistory?.();
+                                }
+                              };
+
+                              window.addEventListener("mousemove", handleMouseMove);
+                              window.addEventListener("mouseup", handleMouseUp);
+                              return;
+                            }
+
                             if (e.shiftKey || e.metaKey || e.ctrlKey) {
                               const exists = effectiveSelectedIds.includes(slot.slotId);
                               const next = exists
@@ -2317,6 +2530,10 @@ export function VideoPlayer({
                               onSelectSlotIds?.([slot.slotId]);
                             }
                             onSelectClip?.(activeStageClip.id);
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setIsPanMode((prev) => !prev);
                           }}
                           style={{
                             left: `${slot.rect.x}%`,
@@ -2329,9 +2546,16 @@ export function VideoPlayer({
                             borderRadius: slot.cornerRadius ? `${slot.cornerRadius}px` : undefined,
                             // CRITICAL: Keep exact layer zIndex regardless of selection so videos never jump/disappear!
                             zIndex: (slot.zIndex ?? originalIndex) + 10,
+                            clipPath: "inset(0)",
                           }}
                           className={`absolute p-0 overflow-hidden select-none ${
-                            slot.locked ? "cursor-not-allowed" : "cursor-move"
+                            slot.locked
+                              ? "cursor-not-allowed"
+                              : isPanMode && isSlotSelected
+                                ? isPanningContent
+                                  ? "cursor-grabbing"
+                                  : "cursor-grab"
+                                : "cursor-move"
                           }`}
                         >
                           <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-transparent">
@@ -2368,7 +2592,7 @@ export function VideoPlayer({
                     })}
 
                     {/* Moveable Interactive Selection Overlay (Completely Separate From Video Rendering, origin=false) */}
-                    {!isPlaying && !isFullscreen && selectedTargets.length > 0 && (
+                    {!isPlaying && !isFullscreen && !isPanMode && selectedTargets.length > 0 && (
                       <Moveable
                         ref={moveableRef}
                         target={selectedTargets.length === 1 ? selectedTargets[0] : selectedTargets}
@@ -2540,7 +2764,52 @@ export function VideoPlayer({
                       />
                     )}
 
-                    {/* Live Drag & Drop Placement Preview Box */}
+                    {/* Active Grid Slot Selection Box & Transform Handles (Strictly follows cell rect) */}
+                    {!isPlaying && !isFullscreen && singleSelectedSlot && (() => {
+                      const boxLeft = singleSelectedSlot.rect.x;
+                      const boxTop = singleSelectedSlot.rect.y;
+                      const boxWidth = singleSelectedSlot.rect.width;
+                      const boxHeight = singleSelectedSlot.rect.height;
+
+                      return (
+                        <div
+                          style={{
+                            left: `${boxLeft}%`,
+                            top: `${boxTop}%`,
+                            width: `${boxWidth}%`,
+                            height: `${boxHeight}%`,
+                            transform: `rotate(${singleSelectedSlot.rotation ?? 0}deg)`,
+                            zIndex: 45,
+                          }}
+                          className="absolute pointer-events-none border-2 border-sky-400 select-none shadow-[0_0_15px_rgba(56,189,248,0.25)]"
+                        >
+                          {/* Top-Left Fit Mode & Ratio Indicator Badge */}
+                          <div className="absolute -top-7 left-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/85 border border-white/20 text-[10px] font-mono text-zinc-200 pointer-events-none select-none shadow">
+                            <span className="w-2.5 h-2 rounded-[2px] border border-zinc-400 inline-block" />
+                            <span>{singleSelectedSlot.cropMode === "cover" ? "Cover" : singleSelectedSlot.cropMode === "stretch" ? "Stretch" : "Fit"}</span>
+                            <ChevronDown className="w-2.5 h-2.5 text-zinc-400" />
+                          </div>
+
+                          {/* Top Rotate / Pivot Handle */}
+                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 border-sky-500 flex items-center justify-center text-sky-500 shadow pointer-events-none">
+                            <RotateCw className="w-2.5 h-2.5" />
+                          </div>
+                          <div className="absolute -top-2 left-1/2 w-0.5 h-2 bg-sky-400 -translate-x-1/2 pointer-events-none" />
+
+                          {/* Four Corner Handles */}
+                          <div className="absolute -top-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-sky-500 rounded-full shadow pointer-events-none" />
+                          <div className="absolute -top-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-sky-500 rounded-full shadow pointer-events-none" />
+                          <div className="absolute -bottom-1.5 -left-1.5 w-3 h-3 bg-white border-2 border-sky-500 rounded-full shadow pointer-events-none" />
+                          <div className="absolute -bottom-1.5 -right-1.5 w-3 h-3 bg-white border-2 border-sky-500 rounded-full shadow pointer-events-none" />
+
+                          {/* Edge Center Pill Handles */}
+                          <div className="absolute top-1/2 -left-1 -translate-y-1/2 w-1.5 h-4 bg-white rounded-full border border-sky-500 shadow pointer-events-none" />
+                          <div className="absolute top-1/2 -right-1 -translate-y-1/2 w-1.5 h-4 bg-white rounded-full border border-sky-500 shadow pointer-events-none" />
+                          <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-4 h-1.5 bg-white rounded-full border border-sky-500 shadow pointer-events-none" />
+                          <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-4 h-1.5 bg-white rounded-full border border-sky-500 shadow pointer-events-none" />
+                        </div>
+                      );
+                    })()}
                     {hoverDropCoords && !isPlaying && !isFullscreen && (() => {
                       const previewRect = computeDroppedObjectRect(hoverDropCoords);
                       return (
@@ -3168,6 +3437,8 @@ export function VideoPlayer({
               </div>
             </div>
           )}
+
+          {/* Creative Canvas Overlay removed */}
 
           {/* Live Drag & Drop Placement Preview Box (When no active Stage clip exists) */}
           {(!activeStageClip || !activeStageClip.stageSlots || activeStageClip.stageSlots.length === 0) &&
