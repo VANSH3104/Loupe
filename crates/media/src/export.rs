@@ -5,7 +5,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use crate::decode::find_ffmpeg_path;
-use crate::filtergraph::build_filtergraph;
+use crate::composition::{prepare_composition_overlays, FlattenedOverlayKind};
+use crate::filtergraph::build_composition_filtergraph;
 use crate::probe::{find_ffprobe_path, probe_file};
 use crate::timeline::{NleTimeline, TrackType};
 
@@ -39,6 +40,10 @@ fn job_registry() -> &'static Mutex<HashMap<String, ExportJobEntry>> {
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn lock_registry() -> std::sync::MutexGuard<'static, HashMap<String, ExportJobEntry>> {
+    job_registry().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub fn generate_export_job_id() -> String {
     let seq = JOB_COUNTER.fetch_add(1, Ordering::SeqCst);
     let ts = std::time::SystemTime::now()
@@ -48,7 +53,16 @@ pub fn generate_export_job_id() -> String {
     format!("export_{}_{}", ts, seq)
 }
 
-pub fn register_export_job(job_id: &str) -> Arc<AtomicBool> {
+pub fn try_register_export_job(job_id: &str) -> Result<Arc<AtomicBool>, String> {
+    if job_id.trim().is_empty() {
+        return Err("Export job_id cannot be empty".to_string());
+    }
+    let mut map = lock_registry();
+    if let Some(existing) = map.get(job_id) {
+        if existing.status.state == ExportJobState::Running {
+            return Err(format!("Export job '{}' is already running", job_id));
+        }
+    }
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let entry = ExportJobEntry {
         cancel_flag: Arc::clone(&cancel_flag),
@@ -60,43 +74,81 @@ pub fn register_export_job(job_id: &str) -> Arc<AtomicBool> {
             error: None,
         },
     };
-    if let Ok(mut map) = job_registry().lock() {
-        map.insert(job_id.to_string(), entry);
-    }
-    cancel_flag
+    map.insert(job_id.to_string(), entry);
+    Ok(cancel_flag)
+}
+
+pub fn register_export_job(job_id: &str) -> Arc<AtomicBool> {
+    try_register_export_job(job_id).unwrap_or_else(|_| Arc::new(AtomicBool::new(false)))
 }
 
 fn update_export_job(job_id: &str, state: ExportJobState, progress: f64, output_path: Option<String>, error: Option<String>) {
-    if let Ok(mut map) = job_registry().lock() {
-        if let Some(entry) = map.get_mut(job_id) {
-            entry.status.state = state;
-            entry.status.progress = progress;
-            entry.status.output_path = output_path;
-            entry.status.error = error;
+    let mut map = lock_registry();
+    if let Some(entry) = map.get_mut(job_id) {
+        // Terminal states cannot be overwritten
+        if entry.status.state != ExportJobState::Running {
+            return;
         }
+        entry.status.state = state;
+        entry.status.progress = progress;
+        entry.status.output_path = output_path;
+        entry.status.error = error;
     }
 }
 
 pub fn cancel_export_job(job_id: &str) -> bool {
-    if let Ok(mut map) = job_registry().lock() {
-        if let Some(entry) = map.get_mut(job_id) {
-            entry.cancel_flag.store(true, Ordering::SeqCst);
-            return true;
+    let mut map = lock_registry();
+    if let Some(entry) = map.get_mut(job_id) {
+        if entry.status.state != ExportJobState::Running {
+            return false;
         }
+        entry.cancel_flag.store(true, Ordering::SeqCst);
+        return true;
     }
     false
 }
 
+pub fn remove_export_job(job_id: &str) -> Result<bool, String> {
+    let mut map = lock_registry();
+    if let Some(entry) = map.get(job_id) {
+        if entry.status.state == ExportJobState::Running {
+            return Err(format!("Cannot remove running export job '{}'", job_id));
+        }
+        map.remove(job_id);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn prune_finished_export_jobs(max_keep_finished: usize) -> usize {
+    let mut map = lock_registry();
+    let finished_ids: Vec<String> = map
+        .iter()
+        .filter(|(_, e)| e.status.state != ExportJobState::Running)
+        .map(|(k, _)| k.clone())
+        .collect();
+    if finished_ids.len() <= max_keep_finished {
+        return 0;
+    }
+    let to_remove = finished_ids.len() - max_keep_finished;
+    let mut removed = 0;
+    for id in finished_ids.into_iter().take(to_remove) {
+        if map.remove(&id).is_some() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 pub fn get_export_job_status(job_id: &str) -> Option<ExportJobStatus> {
-    job_registry()
-        .lock()
-        .ok()
-        .and_then(|map| map.get(job_id).map(|e| e.status.clone()))
+    let map = lock_registry();
+    map.get(job_id).map(|e| e.status.clone())
 }
 
 pub fn request_export_cancel() {
-    if let Ok(map) = job_registry().lock() {
-        for entry in map.values() {
+    let map = lock_registry();
+    for entry in map.values() {
+        if entry.status.state == ExportJobState::Running {
             entry.cancel_flag.store(true, Ordering::SeqCst);
         }
     }
@@ -251,7 +303,7 @@ pub fn render_timeline_job(
     timeline: &NleTimeline,
     settings: &ExportSettings,
 ) -> Result<String, String> {
-    let cancel_flag = register_export_job(job_id);
+    let cancel_flag = try_register_export_job(job_id)?;
     let ffmpeg = match find_ffmpeg_path() {
         Some(p) => p,
         None => {
@@ -286,27 +338,66 @@ pub fn render_timeline_job(
         }
     }
 
-    if video_clips.is_empty() && audio_clips.is_empty() {
-        return Err("Timeline contains no valid media clips to export".to_string());
+    if video_clips.is_empty() && audio_clips.is_empty() && timeline.overlays.is_empty() {
+        let msg = "Timeline contains no valid media clips or creative overlays to export".to_string();
+        update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+        return Err(msg);
     }
+
+    // Prepare flattened creative overlays (shape PNG rasterization + image validation)
+    let prepared_overlays = match prepare_composition_overlays(&timeline.overlays, None) {
+        Ok(batch) => batch,
+        Err(msg) => {
+            update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+            return Err(msg);
+        }
+    };
 
     // Sort clips by timeline in
     video_clips.sort_by(|a, b| a.timeline_range.start.partial_cmp(&b.timeline_range.start).unwrap());
     audio_clips.sort_by(|a, b| a.timeline_range.start.partial_cmp(&b.timeline_range.start).unwrap());
 
+    let total_duration = timeline.total_duration().max(0.1);
+
     let mut cmd = Command::new(&ffmpeg);
     cmd.arg("-y");
 
-    // Feed inputs
+    // Feed inputs: video clips, audio clips, then file-backed flattened overlays (shape PNGs, images)
     for vc in &video_clips {
         cmd.arg("-i").arg(vc.file_path.as_ref().unwrap());
     }
     for ac in &audio_clips {
         cmd.arg("-i").arg(ac.file_path.as_ref().unwrap());
     }
+    for prep in &prepared_overlays.items {
+        if prep.overlay.kind == FlattenedOverlayKind::Shape
+            || prep.overlay.kind == FlattenedOverlayKind::Image
+        {
+            if let Some(ref asset_path) = prep.asset_path {
+                cmd.arg("-loop")
+                    .arg("1")
+                    .arg("-t")
+                    .arg(format!("{:.3}", total_duration))
+                    .arg("-i")
+                    .arg(asset_path);
+            }
+        }
+    }
 
-    let total_duration = timeline.total_duration().max(0.1);
-    let fg = build_filtergraph(&video_clips, &audio_clips, settings, total_duration)?;
+    let fg = match build_composition_filtergraph(
+        &video_clips,
+        &audio_clips,
+        &prepared_overlays.items,
+        settings,
+        total_duration,
+    ) {
+        Ok(fg) => fg,
+        Err(msg) => {
+            prepared_overlays.cleanup_job_temps();
+            update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+            return Err(msg);
+        }
+    };
 
     cmd.arg("-filter_complex").arg(&fg.filter_complex);
     cmd.arg("-map").arg(&fg.video_map);
@@ -374,6 +465,13 @@ pub fn render_timeline_job(
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                // Guard against cancellation racing right before completion/rename
+                if cancel_flag.load(Ordering::SeqCst) {
+                    let _ = std::fs::remove_file(&temp_path);
+                    let msg = format!("Export job '{}' cancelled before finalization", job_id);
+                    update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
+                    return Err(msg);
+                }
                 if !status.success() {
                     let _ = std::fs::remove_file(&temp_path);
                     let msg = format!("FFmpeg export render failed with exit status: {}", status);
