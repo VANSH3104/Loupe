@@ -1,15 +1,36 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import {
   Send,
   X,
   Bot,
-  User,
   Settings as SettingsIcon,
   Loader2,
   Cpu,
   RefreshCw,
+  History,
+  Plus,
+  Paperclip,
+  Sparkles,
+  SquareDashedMousePointer,
+  Pencil,
+  Trash2,
+  Check,
+  ChevronRight,
+  ChevronDown,
+  Terminal,
+  Eye,
+  AudioLines,
+  Play,
+  Copy,
 } from "lucide-react";
-import type { ChatMessage, TimelineClip } from "@/types/editor";
+import type {
+  AgentExecutionMode,
+  AgentStep,
+  ChatContextAttachment,
+  ChatMessage,
+  ChatSession,
+  TimelineClip,
+} from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import {
   getStoredUserSettings,
@@ -18,11 +39,42 @@ import {
   fetchAvailableModels,
 } from "@/lib/ai-service";
 import { mcpBridge } from "@/lib/mcp-bridge";
+import { groupChatSessionsByDate } from "@/lib/chat-store";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 interface CopilotPanelProps {
   messages: ChatMessage[];
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, attachments?: ChatContextAttachment[]) => void;
   selectedClip?: TimelineClip | null;
+  selectedClipCount?: number;
   transform?: ClipTransform;
   onUpdateTransform?: (updates: Partial<ClipTransform>) => void;
   onUpdateClipZoom?: (scale: number) => void;
@@ -30,26 +82,133 @@ interface CopilotPanelProps {
   onToggleCollapse?: () => void;
   isAiThinking?: boolean;
   onOpenSettings?: () => void;
+  sessions?: ChatSession[];
+  activeSessionId?: string | null;
+  onSelectSession?: (sessionId: string) => void;
+  onNewChat?: () => void;
+  onRenameSession?: (sessionId: string, newTitle: string) => void;
+  onDeleteSession?: (sessionId: string) => void;
+  attachments?: ChatContextAttachment[];
+  onRemoveAttachment?: (attachmentId: string) => void;
+  onFocusAttachment?: (attachment: ChatContextAttachment) => void;
+  onAttachCurrentSelection?: () => void;
+  focusInputSignal?: number;
+  executionMode?: AgentExecutionMode;
+  onChangeExecutionMode?: (mode: AgentExecutionMode) => void;
+  liveSteps?: AgentStep[];
+  onAnswerClarification?: (messageId: string, answer: string) => void;
+  onApplyProposedPlan?: (messageId: string) => void;
+  onDiscardProposedPlan?: (messageId: string) => void;
+}
+
+const QUICK_ACTIONS = [
+  { label: "Trim pauses & silences", prompt: "Trim pauses and remove silences" },
+  { label: "Warm cinematic grade", prompt: "Grade selected clips warm with subtle contrast" },
+  { label: "Sync cuts to beat", prompt: "Sync cuts to the music beat" },
+  { label: "Switch to 9:16 vertical", prompt: "Switch aspect ratio to 9:16" },
+];
+
+function StepIcon({ kind, status }: { kind: AgentStep["kind"]; status: AgentStep["status"] }) {
+  if (status === "running") {
+    return <Loader2 className="w-3 h-3 animate-spin text-[#8b5cf6] shrink-0" strokeWidth={1.5} />;
+  }
+  switch (kind) {
+    case "inspect_frames":
+      return <Eye className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.5} />;
+    case "analyze_audio":
+      return <AudioLines className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.5} />;
+    case "skill":
+      return <Sparkles className="w-3 h-3 text-[#8b5cf6] shrink-0" strokeWidth={1.5} />;
+    case "apply":
+      return <Check className="w-3 h-3 text-[#10b981] shrink-0" strokeWidth={1.5} />;
+    default:
+      return <Terminal className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.5} />;
+  }
+}
+
+function AgentStepsTrace({
+  steps,
+  defaultOpen = false,
+}: {
+  steps: AgentStep[];
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (steps.length === 0) return null;
+
+  const summary =
+    steps.length === 1
+      ? steps[0].label
+      : `Ran ${steps.length} steps (${steps[steps.length - 1].label})`;
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="mb-2">
+      <CollapsibleTrigger className="flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-slate-200 transition cursor-pointer w-full text-left py-0.5">
+        <ChevronRight
+          className={`w-3 h-3 shrink-0 transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+          strokeWidth={1.5}
+        />
+        <span className="truncate">{summary}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-1.5 ml-1.5 pl-2.5 border-l border-[#212536] space-y-1">
+        {steps.map((step) => (
+          <div
+            key={step.id}
+            className="flex items-center gap-1.5 text-[11px] text-slate-400 leading-snug"
+          >
+            <StepIcon kind={step.kind} status={step.status} />
+            <span className={step.status === "error" ? "text-red-400" : "text-slate-400"}>
+              {step.label}
+            </span>
+          </div>
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  );
 }
 
 export function CopilotPanel({
   messages,
   onSendMessage,
   selectedClip,
+  selectedClipCount = 0,
   onToggleCollapse,
   isAiThinking = false,
   onOpenSettings,
+  sessions = [],
+  activeSessionId = null,
+  onSelectSession,
+  onNewChat,
+  onRenameSession,
+  onDeleteSession,
+  attachments = [],
+  onRemoveAttachment,
+  onFocusAttachment,
+  onAttachCurrentSelection,
+  focusInputSignal = 0,
+  executionMode = "mixed",
+  onChangeExecutionMode,
+  liveSteps = [],
+  onAnswerClarification,
+  onApplyProposedPlan,
+  onDiscardProposedPlan,
 }: CopilotPanelProps) {
   const [promptInput, setPromptInput] = useState("");
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isQuickActionsOpen, setIsQuickActionsOpen] = useState(false);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [clarificationDrafts, setClarificationDrafts] = useState<Record<string, string>>({});
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Active provider & model
   const [modelBadge, setModelBadge] = useState<{ provider: string; model: string }>({
     provider: "openai",
-    model: "gpt-4o",
+    model: "auto",
   });
-  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [availableModels, setAvailableModels] = useState<string[]>(["auto"]);
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
 
   // MCP Bridge Connection State
@@ -64,16 +223,22 @@ export function CopilotPanel({
     };
   }, []);
 
+  useEffect(() => {
+    if (focusInputSignal > 0) {
+      textareaRef.current?.focus();
+    }
+  }, [focusInputSignal]);
+
   const syncSettingsAndModels = () => {
     const s = getStoredUserSettings();
     const provider = s.aiProvider || "openai";
-    const currentModel = s.modelName || (provider === "gemini" ? "gemini-2.5-flash" : "gpt-4o");
+    const currentModel = s.modelName || (provider === "gemini" ? "gemini-2.5-flash" : "auto");
     setModelBadge({ provider, model: currentModel });
     const discovered = getDiscoveredModels(provider);
     if (!discovered.includes(currentModel) && currentModel) {
       setAvailableModels([currentModel, ...discovered]);
     } else {
-      setAvailableModels(discovered);
+      setAvailableModels(discovered.length > 0 ? discovered : ["auto"]);
     }
   };
 
@@ -108,19 +273,21 @@ export function CopilotPanel({
     }
   };
 
-  const handleModelSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const nextModel = e.target.value;
+  const handleModelValueChange = (nextModel: string) => {
     updateActiveModel(nextModel);
     setModelBadge((prev) => ({ ...prev, model: nextModel }));
   };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isAiThinking]);
+  }, [messages, isAiThinking, liveSteps]);
 
   const handleSend = () => {
-    if (!promptInput.trim() || isAiThinking) return;
-    onSendMessage(promptInput.trim());
+    if ((!promptInput.trim() && attachments.length === 0) || isAiThinking) return;
+    const text =
+      promptInput.trim() ||
+      `Apply edits to attached timeline context (${attachments.map((a) => a.label).join(", ")})`;
+    onSendMessage(text, attachments);
     setPromptInput("");
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
@@ -140,204 +307,719 @@ export function CopilotPanel({
     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
   };
 
-  return (
-    <aside className="w-full h-full flex flex-col bg-[#08090e] border-l border-[#161822] overflow-hidden select-none">
-      {/* Top Header: Timeline Copilot */}
-      <div className="flex flex-col border-b border-[#161822] bg-[#0c0d14] shrink-0">
-        <div className="flex items-center justify-between px-3 py-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-semibold text-white tracking-tight flex items-center gap-1.5">
-              <Bot className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Timeline Copilot</span>
-            </span>
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId]
+  );
 
-            {/* MCP Live Status Pill */}
-            <div
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono border transition ${
+  const groupedSessions = useMemo(
+    () => groupChatSessionsByDate(sessions),
+    [sessions]
+  );
+
+  const contextUsageRatio = useMemo(() => {
+    const msgChars = messages.reduce((acc, m) => acc + m.text.length, 0);
+    const attChars = attachments.reduce((acc, a) => acc + a.clips.length * 120 + 80, 0);
+    const total = msgChars + attChars + promptInput.length;
+    return Math.min(1, Math.max(0.08, total / 12000));
+  }, [messages, attachments, promptInput]);
+
+  const ringCircumference = 2 * Math.PI * 6;
+  const ringOffset = ringCircumference * (1 - contextUsageRatio);
+
+  const renderSessionGroup = (label: string, items: ChatSession[]) => {
+    if (items.length === 0) return null;
+    return (
+      <div className="mb-2 last:mb-0">
+        <div className="px-2.5 py-1 text-[10px] font-medium tracking-wider uppercase text-slate-500">
+          {label}
+        </div>
+        <div className="space-y-0.5">
+          {items.map((session) => {
+            const isActive = session.id === activeSessionId;
+            const isEditing = editingSessionId === session.id;
+            return (
+              <div
+                key={session.id}
+                onClick={() => {
+                  if (isEditing) return;
+                  onSelectSession?.(session.id);
+                  setIsHistoryOpen(false);
+                }}
+                className={`group h-8 flex items-center justify-between gap-2 px-2.5 rounded-lg text-xs cursor-pointer transition ${
+                  isActive
+                    ? "bg-[#181c28] text-[#f2f2f4] border border-[#212536]"
+                    : "text-slate-300 hover:bg-[#181c28]/70 hover:text-[#f2f2f4]"
+                }`}
+              >
+                {isEditing ? (
+                  <div
+                    className="flex items-center gap-1 flex-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={editingTitle}
+                      onChange={(e) => setEditingTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && editingTitle.trim()) {
+                          onRenameSession?.(session.id, editingTitle.trim());
+                          setEditingSessionId(null);
+                        } else if (e.key === "Escape") {
+                          setEditingSessionId(null);
+                        }
+                      }}
+                      className="flex-1 bg-[#090a0f] border border-[#212536] rounded px-1.5 py-0.5 text-xs text-[#f2f2f4] focus:outline-none focus:border-[#8b5cf6]/60"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editingTitle.trim()) {
+                          onRenameSession?.(session.id, editingTitle.trim());
+                        }
+                        setEditingSessionId(null);
+                      }}
+                      className="p-0.5 text-[#10b981] hover:text-emerald-300"
+                    >
+                      <Check className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="truncate flex-1">{session.title || "New chat"}</span>
+                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
+                      {onRenameSession && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingSessionId(session.id);
+                            setEditingTitle(session.title || "New chat");
+                          }}
+                          className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white"
+                          title="Rename chat"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      {onDeleteSession && sessions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSession(session.id);
+                          }}
+                          className="p-1 rounded hover:bg-red-500/20 text-slate-400 hover:text-red-400"
+                          title="Delete chat"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <TooltipProvider delay={250}>
+      <aside className="w-full h-full flex flex-col bg-[#111214] border-l border-white/[0.08] overflow-hidden select-none text-zinc-100">
+        {/* Top Header Bar: Active Chat Pill + MCP Status + Actions */}
+        <div className="h-10 px-2.5 border-b border-white/[0.07] flex items-center justify-between gap-1.5 bg-[#141518] shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <Popover open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 rounded-lg bg-[#12151e] hover:bg-[#181c28] border border-[#212536] text-xs font-medium text-[#f2f2f4] max-w-[160px] justify-start gap-1.5 cursor-pointer"
+                    title="Switch chat session"
+                  />
+                }
+              >
+                <Bot className="w-3.5 h-3.5 text-[#8b5cf6] shrink-0" strokeWidth={1.5} />
+                <span className="truncate">
+                  {activeSession?.title || "Timeline Copilot"}
+                </span>
+                <ChevronDown className="w-3 h-3 text-slate-500 shrink-0" strokeWidth={1.5} />
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                sideOffset={6}
+                className="w-80 rounded-xl border border-[#212536] bg-[#12151e]/95 backdrop-blur-md shadow-2xl p-2"
+              >
+                <div className="flex items-center justify-between px-2 pb-1.5">
+                  <span className="text-[11px] font-medium text-slate-300">Chat History</span>
+                  {onNewChat && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        onNewChat();
+                        setIsHistoryOpen(false);
+                      }}
+                      className="h-6 px-2 text-[11px] text-[#8b5cf6] hover:text-[#f2f2f4] hover:bg-[#181c28] gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>New chat</span>
+                    </Button>
+                  )}
+                </div>
+                <Separator className="bg-[#212536] mb-1.5" />
+                <ScrollArea className="max-h-72 pr-1">
+                  {sessions.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-500">
+                      No saved chat sessions yet.
+                    </div>
+                  ) : (
+                    <>
+                      {renderSessionGroup("TODAY", groupedSessions.today)}
+                      {renderSessionGroup("PREVIOUS 7 DAYS", groupedSessions.previous7Days)}
+                      {renderSessionGroup("OLDER", groupedSessions.older)}
+                    </>
+                  )}
+                </ScrollArea>
+              </PopoverContent>
+            </Popover>
+
+            <Badge
+              variant="outline"
+              className={`text-[10px] font-mono px-1.5 py-0 h-5 shrink-0 gap-1 ${
                 mcpConnected
-                  ? "bg-emerald-950/40 text-emerald-300 border-emerald-500/30"
-                  : "bg-slate-900/60 text-slate-500 border-slate-700/40"
+                  ? "bg-[#10b981]/10 border-[#10b981]/30 text-[#10b981]"
+                  : "bg-[#12151e] border-[#212536] text-slate-400"
               }`}
-              title={
-                mcpConnected
-                  ? "MCP Server Connected: External agents can control this editor via JSON-RPC"
-                  : "MCP Server Standby: Launch via `pnpm mcp:server` or connect in settings"
-              }
+              title={mcpConnected ? "MCP Bridge Connected" : "MCP Bridge Idle"}
             >
-              <Cpu className="w-2.5 h-2.5" />
-              <span>{mcpConnected ? "MCP Active" : "MCP Idle"}</span>
-            </div>
+              <Cpu className="w-2.5 h-2.5" strokeWidth={1.5} />
+              <span>{mcpConnected ? "MCP" : "Idle"}</span>
+            </Badge>
           </div>
 
-          <div className="flex items-center gap-1">
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="p-1 rounded text-slate-500 hover:text-slate-300 hover:bg-white/[0.04] transition cursor-pointer"
-                title="AI Settings & API Keys"
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => setIsHistoryOpen((o) => !o)}
+                    className="text-slate-400 hover:text-[#f2f2f4] hover:bg-[#181c28] cursor-pointer"
+                  />
+                }
               >
-                <SettingsIcon className="w-3.5 h-3.5" />
-              </button>
+                <History className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-[11px]">
+                Chat History
+              </TooltipContent>
+            </Tooltip>
+
+            {onNewChat && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={onNewChat}
+                      className="text-slate-400 hover:text-[#f2f2f4] hover:bg-[#181c28] cursor-pointer"
+                    />
+                  }
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="text-[11px]">
+                  New Chat
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            {onOpenSettings && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={onOpenSettings}
+                      className="text-slate-400 hover:text-[#f2f2f4] hover:bg-[#181c28] cursor-pointer"
+                    />
+                  }
+                >
+                  <SettingsIcon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="text-[11px]">
+                  AI Settings
+                </TooltipContent>
+              </Tooltip>
             )}
 
             {onToggleCollapse && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 onClick={onToggleCollapse}
-                className="p-1 rounded text-slate-500 hover:text-slate-300 hover:bg-white/[0.04] transition cursor-pointer"
-                title="Collapse Panel"
+                className="text-slate-400 hover:text-[#f2f2f4] hover:bg-[#181c28] cursor-pointer"
+                title="Hide Copilot"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </Button>
             )}
           </div>
         </div>
 
-        {/* Selected Clip Context Pill (if a clip or region is selected) */}
-        {selectedClip && (
-          <div className="px-3 pb-1.5 flex items-center justify-between text-[10px] font-mono text-slate-400">
-            <div className="flex items-center gap-1 truncate max-w-[190px]">
-              <span className="text-slate-500">Target:</span>
-              <span className="text-indigo-300 font-medium truncate">{selectedClip.name}</span>
+        {/* Target Context Sub-Bar */}
+        {(selectedClip || selectedClipCount > 1) && (
+          <div className="px-3 py-1.5 border-b border-white/[0.06] bg-[#141518] flex items-center justify-between text-[11px]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-zinc-500">Target</span>
+              <span className="text-zinc-200 font-mono truncate max-w-[175px]">
+                {selectedClipCount > 1
+                  ? `${selectedClipCount} clips selected`
+                  : selectedClip?.name}
+              </span>
             </div>
-            <span className="text-slate-500 shrink-0">{selectedClip.duration.toFixed(1)}s</span>
+            {selectedClipCount <= 1 && selectedClip && (
+              <span className="text-[10px] font-mono tabular-nums text-zinc-500">
+                {selectedClip.duration.toFixed(1)}s
+              </span>
+            )}
           </div>
         )}
 
-        {/* Model Selector Bar */}
-        <div className="flex items-center justify-between px-3 py-1 bg-[#090a10] border-t border-[#161822]">
-          <span className="text-[10px] text-slate-500 font-medium">Model:</span>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 hover:text-slate-200 bg-[#12141d] hover:bg-[#181b26] border border-[#222638] px-2 py-0.5 rounded transition cursor-pointer max-w-[150px] truncate"
-            title="Click to configure AI Model in Settings"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 shrink-0" />
-            <span className="capitalize shrink-0">{modelBadge.provider}:</span>
-            <span className="text-slate-200 font-medium truncate">{modelBadge.model}</span>
-            <SettingsIcon className="w-2.5 h-2.5 text-slate-500 ml-0.5 shrink-0" />
-          </button>
-        </div>
-      </div>
-
-      {/* COPILOT CHAT STREAM */}
-      <div className="flex-1 flex flex-col min-h-0 bg-[#08090e]">
-        {/* Messages Scroll Area */}
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3 scrollbar-thin">
-          {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500 space-y-2">
-              <div className="w-9 h-9 rounded-xl bg-[#12141e] border border-[#202538] flex items-center justify-center text-slate-400">
-                <Bot className="w-4 h-4" />
-              </div>
-              <div className="text-xs font-medium text-slate-300">Timeline Copilot</div>
-              <div className="text-[11px] text-slate-500 max-w-[220px] leading-relaxed">
-                Type instructions to cut silences, reframe video, apply color grade, add grid layouts, or edit clips.
-              </div>
-            </div>
-          ) : (
-            messages.map((msg) => {
-              const isUser = msg.role === "user";
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex gap-2 text-xs leading-relaxed select-text ${
-                    isUser ? "flex-row-reverse" : "flex-row"
-                  }`}
-                >
-                  <div
-                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-slate-300 ${
-                      isUser
-                        ? "bg-indigo-600 text-white"
-                        : "bg-[#181a28] border border-white/10"
-                    }`}
-                  >
-                    {isUser ? <User className="w-3.5 h-3.5" /> : <Bot className="w-3.5 h-3.5 text-indigo-400" />}
-                  </div>
-
-                  <div
-                    className={`max-w-[85%] rounded-xl px-3 py-2 ${
-                      isUser
-                        ? "bg-indigo-600/90 text-white shadow-xs"
-                        : "bg-[#12141f] border border-[#1d2030] text-slate-200"
-                    }`}
-                  >
-                    <p className="whitespace-pre-wrap break-words">{msg.text}</p>
-                    {msg.timestamp && (
-                      <span className="block text-[9px] text-slate-400 mt-1 opacity-70 text-right">
-                        {msg.timestamp}
-                      </span>
-                    )}
-                  </div>
+        {/* Messages Transcript — Simple, Box-Free Chat */}
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#111214]">
+          <ScrollArea className="flex-1 px-4 py-4">
+            <div className="space-y-5 text-[13px]">
+              {messages.length === 0 ? (
+                <div className="py-12 px-4 text-center space-y-2 text-zinc-500">
+                  <div className="text-xs font-medium text-zinc-300">Timeline Copilot</div>
+                  <p className="text-xs leading-relaxed">
+                    Drag the timeline ruler and press{" "}
+                    <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 border border-white/[0.08] text-zinc-300 font-mono text-[10px]">
+                      A
+                    </kbd>{" "}
+                    to attach a range, or ask for an edit.
+                  </p>
                 </div>
-              );
-            })
-          )}
+              ) : (
+                messages.map((msg) => {
+                  const isUser = msg.role === "user";
 
-          {isAiThinking && (
-            <div className="flex items-center gap-2 p-2 rounded-lg bg-[#12141f] border border-[#1d2030] text-indigo-300 text-xs">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Analyzing timeline and generating edits...</span>
+                  if (isUser) {
+                    return (
+                      <div key={msg.id} className="flex flex-col items-end gap-1.5">
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="flex flex-wrap justify-end gap-1">
+                            {msg.attachments.map((att) => (
+                              <Badge
+                                key={att.id}
+                                variant="outline"
+                                onClick={() => onFocusAttachment?.(att)}
+                                className="bg-zinc-800/80 text-zinc-200 border-white/[0.1] text-[10px] font-mono tabular-nums px-2 py-0 h-5 cursor-pointer hover:bg-zinc-700"
+                              >
+                                <SquareDashedMousePointer className="w-2.5 h-2.5" strokeWidth={1.5} />
+                                <span>{att.label}</span>
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                        <div className="max-w-[85%] rounded-2xl bg-[#222327] border border-white/[0.07] px-3.5 py-2 text-zinc-100 leading-relaxed">
+                          <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={msg.id} className="group/msg space-y-2 text-zinc-200">
+                      {msg.steps && msg.steps.length > 0 && (
+                        <AgentStepsTrace steps={msg.steps} defaultOpen={false} />
+                      )}
+
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">{msg.text}</p>
+
+                      {/* Interactive Clarifying Question & User Input */}
+                      {msg.clarification && (
+                        <div className="pt-1 space-y-2">
+                          {msg.clarification.answeredValue ? (
+                            <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-mono">
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">Answered: {msg.clarification.answeredValue}</span>
+                            </div>
+                          ) : (
+                            <>
+                              {msg.clarification.options && msg.clarification.options.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {msg.clarification.options.map((opt) => (
+                                    <Button
+                                      key={opt.id}
+                                      type="button"
+                                      variant="outline"
+                                      size="xs"
+                                      onClick={() => onAnswerClarification?.(msg.id, opt.value)}
+                                      className="h-7 px-2.5 rounded-lg bg-[#1c1d21] hover:bg-[#26272c] border-white/[0.1] text-zinc-200 text-xs cursor-pointer"
+                                    >
+                                      {opt.label}
+                                    </Button>
+                                  ))}
+                                </div>
+                              )}
+                              {msg.clarification.allowCustomInput !== false && (
+                                <div className="flex items-center gap-1.5 max-w-sm">
+                                  <input
+                                    type="text"
+                                    value={clarificationDrafts[msg.id] ?? ""}
+                                    onChange={(e) =>
+                                      setClarificationDrafts((prev) => ({
+                                        ...prev,
+                                        [msg.id]: e.target.value,
+                                      }))
+                                    }
+                                    onKeyDown={(e) => {
+                                      const val = (clarificationDrafts[msg.id] ?? "").trim();
+                                      if (e.key === "Enter" && val) {
+                                        onAnswerClarification?.(msg.id, val);
+                                        setClarificationDrafts((prev) => ({ ...prev, [msg.id]: "" }));
+                                      }
+                                    }}
+                                    placeholder="Or type your answer..."
+                                    className="flex-1 h-7 px-2.5 rounded-lg bg-[#18191c] border border-white/[0.1] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                                  />
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    onClick={() => {
+                                      const val = (clarificationDrafts[msg.id] ?? "").trim();
+                                      if (!val) return;
+                                      onAnswerClarification?.(msg.id, val);
+                                      setClarificationDrafts((prev) => ({ ...prev, [msg.id]: "" }));
+                                    }}
+                                    className="h-7 px-2.5 bg-zinc-100 hover:bg-white text-zinc-900 text-xs cursor-pointer"
+                                  >
+                                    Reply
+                                  </Button>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Proposed Plan Confirmation (Manual / Mixed mode) */}
+                      {msg.proposedPlan && (
+                        <div className="p-2.5 rounded-xl bg-[#18191c] border border-white/[0.08] space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-zinc-200">
+                              {msg.proposedPlan.commands.length} proposed edit
+                              {msg.proposedPlan.commands.length === 1 ? "" : "s"}
+                            </span>
+                            {msg.proposedPlan.status !== "pending" && (
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] px-1.5 py-0 h-4 ${
+                                  msg.proposedPlan.status === "applied"
+                                    ? "border-emerald-500/30 text-emerald-400 bg-emerald-500/10"
+                                    : "border-white/10 text-zinc-400"
+                                }`}
+                              >
+                                {msg.proposedPlan.status}
+                              </Badge>
+                            )}
+                          </div>
+                          {msg.proposedPlan.status === "pending" && (
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                onClick={() => onApplyProposedPlan?.(msg.id)}
+                                className="h-7 px-2.5 bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-medium gap-1 cursor-pointer"
+                              >
+                                <Play className="w-2.5 h-2.5" />
+                                <span>Apply edits</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => onDiscardProposedPlan?.(msg.id)}
+                                className="h-7 px-2 text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
+                              >
+                                Discard
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Quiet Copy Action */}
+                      <div className="flex items-center gap-2 pt-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(msg.text);
+                            setCopiedMsgId(msg.id);
+                            setTimeout(() => setCopiedMsgId(null), 1500);
+                          }}
+                          className="p-1 rounded hover:bg-white/[0.06] text-zinc-500 hover:text-zinc-300 transition cursor-pointer"
+                          title="Copy reply"
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <Check className="w-3 h-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3 h-3" strokeWidth={1.5} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {isAiThinking && (
+                <div className="text-zinc-400 text-xs space-y-1">
+                  {liveSteps.length > 0 ? (
+                    <AgentStepsTrace steps={liveSteps} defaultOpen={true} />
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" />
+                      <span>Inspecting timeline...</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
             </div>
-          )}
+          </ScrollArea>
 
-          <div ref={messagesEndRef} />
-        </div>
-
-        {/* Input Bar */}
-        <div className="p-2.5 border-t border-[#161822] bg-[#0c0d14] shrink-0">
-          <div className="flex flex-col gap-1.5 p-1.5 rounded-xl bg-[#12141f] border border-[#202336] focus-within:border-indigo-500/50 focus-within:ring-1 focus-within:ring-indigo-500/30 transition">
-            <textarea
-              ref={textareaRef}
-              value={promptInput}
-              onChange={handleTextareaInput}
-              onKeyDown={handleKeyDown}
-              placeholder="Ask Copilot (e.g., 'Grade this clip warm', 'Add side by side layout', 'Split clip at 2s')..."
-              rows={1}
-              className="w-full bg-transparent resize-none text-xs text-white placeholder-slate-500 focus:outline-none max-h-28 scrollbar-thin px-1 py-0.5 leading-relaxed"
-            />
-
-            <div className="flex items-center justify-between pt-1 border-t border-[#181a28]">
-              {/* Quick Model Switch Dropdown */}
-              <div className="flex items-center gap-1 min-w-0">
-                <select
-                  value={modelBadge.model}
-                  onChange={handleModelSelect}
-                  className="bg-[#181a28] border border-[#252838] text-[10px] text-slate-300 font-mono rounded px-1.5 py-0.5 focus:outline-none cursor-pointer max-w-[130px] truncate"
-                  title="Switch Active AI Model"
-                >
-                  {availableModels.map((m) => (
-                    <option key={m} value={m} className="bg-[#12141d] text-white">
-                      {m}
-                    </option>
+          {/* Composer Input Box with Neutral Charcoal Palette */}
+          <div className="p-2.5 border-t border-white/[0.07] bg-[#141518] shrink-0">
+            <div className="flex flex-col gap-1.5 p-2 rounded-xl bg-[#1a1b1f] border border-white/[0.08] focus-within:border-white/20 transition">
+              {/* Attached Timeline Selection Badges */}
+              {attachments.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                  {attachments.map((att) => (
+                    <Badge
+                      key={att.id}
+                      variant="outline"
+                      onClick={() => onFocusAttachment?.(att)}
+                      className="group/chip bg-[#3b82f6]/15 text-[#93c5fd] border-[#3b82f6]/30 hover:bg-[#3b82f6]/25 text-[11px] font-mono tabular-nums px-2 py-0.5 h-6 cursor-pointer transition gap-1.5"
+                      title={`${att.clips.length} clip(s) · Click to locate on timeline`}
+                    >
+                      <SquareDashedMousePointer className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+                      <span>{att.label}</span>
+                      {onRemoveAttachment && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveAttachment(att.id);
+                          }}
+                          className="ml-0.5 opacity-60 group-hover/chip:opacity-100 hover:text-white transition cursor-pointer"
+                          title="Remove attachment"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </Badge>
                   ))}
-                </select>
+                </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={handleRefreshModels}
-                  disabled={isRefreshingModels}
-                  className="p-1 rounded hover:bg-white/[0.06] text-slate-400 hover:text-white transition cursor-pointer shrink-0"
-                  title="Refresh / Discover models from connected API"
-                >
-                  <RefreshCw className={`w-2.5 h-2.5 ${isRefreshingModels ? "animate-spin text-indigo-400" : ""}`} />
-                </button>
+              <Textarea
+                ref={textareaRef}
+                value={promptInput}
+                onChange={handleTextareaInput}
+                onKeyDown={handleKeyDown}
+                placeholder="Ask Copilot (e.g., 'Grade this clip warm', 'Trim pauses')..."
+                rows={2}
+                className="min-h-[44px] max-h-28 resize-none border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 px-0.5 py-0.5 text-xs text-[#f2f2f4] placeholder:text-slate-500 leading-relaxed"
+              />
+
+              {/* Composer Footer Toolbar */}
+              <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[#212536]">
+                <div className="flex items-center gap-1">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => onAttachCurrentSelection?.()}
+                          className="text-slate-400 hover:text-[#f2f2f4] hover:bg-[#181c28] cursor-pointer"
+                        />
+                      }
+                    >
+                      <Paperclip className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="text-[11px]">
+                      Attach selected timeline range or clips
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <Popover open={isQuickActionsOpen} onOpenChange={setIsQuickActionsOpen}>
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="text-slate-400 hover:text-[#8b5cf6] hover:bg-[#181c28] cursor-pointer"
+                          title="AI Quick Actions"
+                        />
+                      }
+                    >
+                      <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      side="top"
+                      sideOffset={8}
+                      className="w-56 rounded-xl border border-[#212536] bg-[#12151e]/95 backdrop-blur-md shadow-2xl p-1"
+                    >
+                      <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                        Quick Actions
+                      </div>
+                      {QUICK_ACTIONS.map((qa) => (
+                        <button
+                          key={qa.label}
+                          type="button"
+                          onClick={() => {
+                            setPromptInput(qa.prompt);
+                            setIsQuickActionsOpen(false);
+                            textareaRef.current?.focus();
+                          }}
+                          className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-[#181c28] transition cursor-pointer"
+                        >
+                          {qa.label}
+                        </button>
+                      ))}
+                    </PopoverContent>
+                  </Popover>
+
+                  {/* Execution Mode Selector using shadcn ToggleGroup */}
+                  {onChangeExecutionMode && (
+                    <ToggleGroup
+                      value={[executionMode]}
+                      onValueChange={(vals) => {
+                        const next = vals[vals.length - 1];
+                        if (next === "auto" || next === "mixed" || next === "manual") {
+                          onChangeExecutionMode(next);
+                        }
+                      }}
+                      size="sm"
+                      className="bg-[#0d0e14] border border-[#212536] p-0.5 rounded-md ml-0.5"
+                    >
+                      {(["auto", "mixed", "manual"] as AgentExecutionMode[]).map((m) => (
+                        <ToggleGroupItem
+                          key={m}
+                          value={m}
+                          className="h-5 px-1.5 text-[10px] capitalize rounded-sm text-slate-400 hover:text-[#f2f2f4] aria-pressed:bg-[#181c28] aria-pressed:text-[#f2f2f4] cursor-pointer"
+                        >
+                          {m}
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1 min-w-0">
+                  <Select
+                    value={modelBadge.model}
+                    onValueChange={(val) => {
+                      if (val) handleModelValueChange(String(val));
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="h-6 border-0 bg-transparent dark:bg-transparent hover:bg-[#181c28] text-[11px] font-mono text-slate-300 px-1.5 max-w-[96px] cursor-pointer"
+                      title="Switch Active AI Model"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-[#12151e] border-[#212536] text-[#f2f2f4]">
+                      {availableModels.map((m) => (
+                        <SelectItem key={m} value={m} className="text-xs font-mono">
+                          {m}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  <button
+                    type="button"
+                    onClick={handleRefreshModels}
+                    disabled={isRefreshingModels}
+                    className="p-1 rounded hover:bg-[#181c28] text-slate-400 hover:text-[#f2f2f4] transition cursor-pointer shrink-0"
+                    title="Refresh models"
+                  >
+                    <RefreshCw
+                      className={`w-2.5 h-2.5 ${isRefreshingModels ? "animate-spin text-[#8b5cf6]" : ""}`}
+                    />
+                  </button>
+
+                  {/* Context Usage Ring */}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <div className="w-5 h-5 flex items-center justify-center shrink-0 cursor-default">
+                          <svg className="w-4 h-4 -rotate-90" viewBox="0 0 16 16">
+                            <circle
+                              cx="8"
+                              cy="8"
+                              r="6"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              className="text-[#212536]"
+                            />
+                            <circle
+                              cx="8"
+                              cy="8"
+                              r="6"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeDasharray={ringCircumference}
+                              strokeDashoffset={ringOffset}
+                              strokeLinecap="round"
+                              className="text-[#f0b75e] transition-all duration-300"
+                            />
+                          </svg>
+                        </div>
+                      }
+                    />
+                    <TooltipContent side="top" className="text-[11px]">
+                      Context usage: {Math.round(contextUsageRatio * 100)}%
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    onClick={handleSend}
+                    disabled={(!promptInput.trim() && attachments.length === 0) || isAiThinking}
+                    className="rounded-full bg-[#f2f2f4] hover:bg-white disabled:bg-[#181c28] text-[#090a0f] disabled:text-slate-500 cursor-pointer shrink-0"
+                    title="Send message"
+                  >
+                    <Send className="w-3 h-3" strokeWidth={1.75} />
+                  </Button>
+                </div>
               </div>
-
-              <button
-                type="button"
-                onClick={handleSend}
-                disabled={!promptInput.trim() || isAiThinking}
-                className="flex items-center gap-1 px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:bg-[#181a24] text-white disabled:text-slate-600 transition cursor-pointer disabled:cursor-not-allowed text-xs font-medium active:scale-95 shrink-0"
-              >
-                <span>Send</span>
-                <Send className="w-2.5 h-2.5" />
-              </button>
             </div>
           </div>
         </div>
-      </div>
-    </aside>
+      </aside>
+    </TooltipProvider>
   );
 }
