@@ -7,6 +7,8 @@ import { TextPanel } from "./TextPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import { ClipInspectorPanel } from "./ClipInspectorPanel";
+import { ElementInspectorPanel } from "./ElementInspectorPanel";
+import type { CreativeElement } from "@/lib/elements";
 import type { ClipTransform } from "@/types/models";
 import { X, Maximize2, Minimize2 } from "lucide-react";
 import type {
@@ -57,6 +59,14 @@ interface SidebarContainerProps {
   onDeleteClip?: (clipId: string) => void;
   onDuplicateClip?: (clipId: string) => void;
   onSelectClip?: (id: string) => void;
+  selectedElement?: CreativeElement | null;
+  creativeElements?: readonly CreativeElement[];
+  onUpdateElement?: (id: string, patch: Partial<CreativeElement>, recordUndo?: boolean) => void;
+  onDeleteElement?: (id: string) => void;
+  onDuplicateElement?: (id: string) => void;
+  onUngroupElement?: (groupId: string) => void;
+  onReparentElement?: (elementId: string, newParentId: string | null) => void;
+  onReorderElement?: (elementId: string, deltaLayer: number) => void;
 }
 
 export function SidebarContainer({
@@ -96,6 +106,14 @@ export function SidebarContainer({
   onDeleteClip,
   onDuplicateClip,
   onSelectClip,
+  selectedElement,
+  creativeElements,
+  onUpdateElement,
+  onDeleteElement,
+  onDuplicateElement,
+  onUngroupElement,
+  onReparentElement,
+  onReorderElement,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
@@ -186,21 +204,40 @@ export function SidebarContainer({
           />
         )}
         {activeTab === "inspector" && (
-          <ClipInspectorPanel
-            selectedClip={selectedClip || null}
-            clips={timelineClips}
-            onSelectClip={onSelectClip}
-            transform={transform}
-            onUpdateTransform={onUpdateTransform}
-            onUpdateClip={onUpdateClip}
-            onUpdateColorGrade={onUpdateColorGrade}
-            onSplitClip={onSplitClip}
-            onDeleteClip={onDeleteClip}
-            onDuplicateClip={onDuplicateClip}
-            onClose={onCloseInspector}
-            isExpanded={isFullHeight}
-            onToggleExpand={onToggleFullHeight}
-          />
+          selectedElement &&
+          (["shape", "text", "group", "composition"] as string[]).includes(selectedElement.type) &&
+          !(selectedElement.metadata as Record<string, unknown> | undefined)?.stagePresetId &&
+          selectedClip?.type !== "stage" &&
+          !selectedClip?.stageSlots &&
+          onUpdateElement ? (
+            <ElementInspectorPanel
+              element={selectedElement}
+              allElements={creativeElements ?? []}
+              onUpdateElement={onUpdateElement}
+              onDeleteElement={onDeleteElement ?? (() => {})}
+              onDuplicateElement={onDuplicateElement ?? (() => {})}
+              onUngroupElement={onUngroupElement ?? (() => {})}
+              onReparentElement={onReparentElement ?? (() => {})}
+              onReorderElement={onReorderElement ?? (() => {})}
+              onClose={onCloseInspector}
+            />
+          ) : (
+            <ClipInspectorPanel
+              selectedClip={selectedClip || null}
+              clips={timelineClips}
+              onSelectClip={onSelectClip}
+              transform={transform}
+              onUpdateTransform={onUpdateTransform}
+              onUpdateClip={onUpdateClip}
+              onUpdateColorGrade={onUpdateColorGrade}
+              onSplitClip={onSplitClip}
+              onDeleteClip={onDeleteClip}
+              onDuplicateClip={onDuplicateClip}
+              onClose={onCloseInspector}
+              isExpanded={isFullHeight}
+              onToggleExpand={onToggleFullHeight}
+            />
+          )
         )}
         {activeTab === "templates" && (
           <TemplatesPanel currentAspect={aspectRatio} onSelectAspect={setAspectRatio} />
