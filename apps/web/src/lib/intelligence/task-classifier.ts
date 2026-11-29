@@ -42,6 +42,9 @@ const CLIP_TARGETED_KEYWORDS =
 
 const SILENCE_KEYWORDS = /\b(silence|dead air|pause|gap|shant|jump cut)\b/i;
 
+const OPEN_ENDED_VIDEO_INTENT =
+  /\b(better|improve|pacing|arrange|rearrange|re-arrange|reorder|re-order|youtube|shorts|reels?|tiktok|montage|highlight|flow|engaging|polish|my video|this video|whole video|entire video|all clips|full video)\b/i;
+
 export function classifyTask(
   prompt: string,
   clips: TimelineClip[],
@@ -84,11 +87,12 @@ export function classifyTask(
 
   // 3. Ambiguous deictic / multi-clip target check
   const isGlobalOrTemplate = /\b(template|hormozi|preset|vibe|silence|dead air|pause|jump cut)\b/i.test(trimmed);
+  const isOpenEndedVideoIntent = OPEN_ENDED_VIDEO_INTENT.test(trimmed);
   const hasExplicitRange = /range\s+[0-9.]+\s*s?\s+to\s+[0-9.]+\s*s?/i.test(trimmed);
   const visualClips = clips.filter(
     (c) => c.type !== "audio" && !c.name.toLowerCase().includes("region") && !(c.trackId === "v2" && !c.url)
   );
-  const refersToSelected = /\b(this clip|that clip|selected clip|this video|that part)\b/i.test(trimmed);
+  const refersToSelected = /\b(this clip|that clip|selected clip|that part)\b/i.test(trimmed);
 
   if (refersToSelected && !selectedClipId && !hasExplicitRange) {
     return {
@@ -101,6 +105,7 @@ export function classifyTask(
 
   if (
     !isGlobalOrTemplate &&
+    !isOpenEndedVideoIntent &&
     !hasExplicitRange &&
     !selectedClipId &&
     CLIP_TARGETED_KEYWORDS.test(trimmed) &&
@@ -151,11 +156,14 @@ export function classifyTask(
     /\b(reel|instagram|shorts|tiktok|montage|highlight)\b/i.test(trimmed),
   ].filter(Boolean).length;
 
-  if (domainHits >= 2 && !/\b(template|hormozi)\b/i.test(trimmed)) {
+  if ((domainHits >= 2 || isOpenEndedVideoIntent) && !/\b(template|hormozi)\b/i.test(trimmed)) {
     return {
       route: "model_required",
       confidence: 0.85,
-      reason: "Compound multi-skill prompt requires coordinated multi-skill orchestration.",
+      reason:
+        domainHits >= 2
+          ? "Compound multi-skill prompt requires coordinated multi-skill orchestration."
+          : "Open-ended creative request requires AI planning.",
     };
   }
 
