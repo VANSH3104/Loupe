@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, memo } from "react";
+import { useState, useRef, useCallback, useEffect, memo, Fragment } from "react";
 import { createPortal } from "react-dom";
 import {
   Play,
@@ -30,7 +30,12 @@ import {
 } from "lucide-react";
 import type { TimelineClip, TimelineComment, TimelineRangeSelection } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
-import { getGlobalDraggedMedia, clearGlobalDraggedMedia } from "@/lib/drag-store";
+import {
+  getGlobalDraggedMedia,
+  clearGlobalDraggedMedia,
+  getGlobalDraggedMotion,
+  clearGlobalDraggedMotion,
+} from "@/lib/drag-store";
 import { useVideoThumbnail } from "@/lib/video-thumbnails";
 import {
   TooltipProvider,
@@ -80,6 +85,10 @@ export interface TimelineProps {
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onUpdateClips?: (updates: Array<{ id: string; updates: Partial<TimelineClip> }>) => void;
   onAddMediaClipAt?: (media: any, trackId: string, time: number) => void;
+  onDropMotionPreset?: (preset: any, timeSec: number, trackId: string) => void;
+  onSelectMotionTransition?: (clipId: string) => void;
+  onRemoveMotionTransition?: (clipId: string) => void;
+  inspectedMotionClipId?: string | null;
   onDropFiles?: (files: FileList | null) => void;
   selectedClipIds?: string[];
   onSelectClips?: (ids: string[]) => void;
@@ -183,6 +192,10 @@ export function Timeline({
   onUpdateClip,
   onUpdateClips,
   onAddMediaClipAt,
+  onDropMotionPreset,
+  onSelectMotionTransition,
+  onRemoveMotionTransition: _onRemoveMotionTransition,
+  inspectedMotionClipId,
   onDropFiles,
   onUndo,
   onRedo,
@@ -209,6 +222,7 @@ export function Timeline({
   const [isCommentInputOpen, setIsCommentInputOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [hoverDropTrackId, setHoverDropTrackId] = useState<string | null>(null);
+  const [motionDropGuideTime, setMotionDropGuideTime] = useState<number | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [skimmerTime, setSkimmerTime] = useState<number | null>(null);
@@ -281,10 +295,18 @@ export function Timeline({
     });
   }, []);
 
+  const deletedTrackIdsRef = useRef<Set<string>>(new Set());
+
   // Automatically keep tracks in sync with any track ID referenced by clips
   useEffect(() => {
     const existingTrackIds = new Set(clips.map((c) => c.trackId).filter(Boolean));
+    for (const id of Array.from(deletedTrackIdsRef.current)) {
+      if (!existingTrackIds.has(id)) {
+        deletedTrackIdsRef.current.delete(id);
+      }
+    }
     for (const tId of existingTrackIds) {
+      if (deletedTrackIdsRef.current.has(tId)) continue;
       if (!tracks.some((t) => t.id === tId)) {
         const isLayout = tId === "layout" || tId === "stage";
         const isVideo = isLayout || tId.startsWith("v");
@@ -609,6 +631,90 @@ export function Timeline({
   );
 
   // Add Dynamic Track (used by Drag-to-Create and exposed to AI agents)
+  const isMotionPresetDrag = useCallback(
+    (e: React.DragEvent) =>
+      Boolean(getGlobalDraggedMotion()) ||
+      Array.from(e.dataTransfer.types || []).includes("application/x-motion-preset"),
+    []
+  );
+
+  const resolveMotionTargetTrack = useCallback(
+    (clientY: number, explicitTrackId?: string) => {
+      if (explicitTrackId) return explicitTrackId;
+      if (!lanesContainerRef.current) return "layout";
+      const containerRect = lanesContainerRef.current.getBoundingClientRect();
+      const relativeY = clientY - containerRect.top;
+      if (relativeY < 18) return "layout";
+      const res = resolveTrackAndHover(clientY, "video");
+      return res.isNew ? "layout" : res.trackId;
+    },
+    [resolveTrackAndHover]
+  );
+
+  // Only allow snapping to true cut seams between two adjacent visual clips on the same track
+  const snapMotionDropTime = useCallback(
+    (rawTime: number, trackId: string): number | null => {
+      const pool = clips.filter(
+        (c) =>
+          c.type !== "audio" &&
+          c.type !== "stage" &&
+          c.trackId !== "layout" &&
+          (trackId === "layout" || c.trackId === trackId)
+      );
+      const cutSeams: number[] = [];
+      for (const prev of pool) {
+        const prevEnd = prev.start + prev.duration;
+        const hasAdjacentNext = pool.some(
+          (next) =>
+            next.id !== prev.id &&
+            next.trackId === prev.trackId &&
+            Math.abs(next.start - prevEnd) <= 0.25
+        );
+        if (hasAdjacentNext) {
+          cutSeams.push(prevEnd);
+        }
+      }
+      if (cutSeams.length === 0) return null;
+
+      let bestTime: number | null = null;
+      let bestDist = 1.0;
+      for (const seam of cutSeams) {
+        const d = Math.abs(seam - rawTime);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTime = seam;
+        }
+      }
+      return bestTime;
+    },
+    [clips]
+  );
+
+  const handleMotionDrop = useCallback(
+    (e: React.DragEvent, explicitTrackId?: string) => {
+      const globalMotion = getGlobalDraggedMotion();
+      const raw = e.dataTransfer.getData("application/x-motion-preset");
+      if (!globalMotion && !raw) return false;
+      try {
+        const preset = globalMotion || JSON.parse(raw);
+        const targetTrackId = resolveMotionTargetTrack(e.clientY, explicitTrackId);
+        const timeSec = snapMotionDropTime(getTimeFromPointer(e.clientX), targetTrackId);
+        if (timeSec === null) {
+          toast.info("Drop motion between two adjacent clips on the timeline");
+          clearGlobalDraggedMotion();
+          return true;
+        }
+        onDropMotionPreset?.(preset, timeSec, targetTrackId);
+        clearGlobalDraggedMotion();
+        return true;
+      } catch {
+        clearGlobalDraggedMotion();
+        return false;
+      }
+    },
+    [getTimeFromPointer, resolveMotionTargetTrack, snapMotionDropTime, onDropMotionPreset]
+  );
+
   const handleAddTrack = useCallback(
     (type: "video" | "audio") => {
       const isVideo = type === "video";
@@ -624,7 +730,7 @@ export function Timeline({
 
   // Delete Track (exposed to UI and AI agents)
   const handleDeleteTrack = useCallback(
-    (trackId: string) => {
+    (trackId: string, notifyParent = true) => {
       const target = tracks.find((t) => t.id === trackId);
       if (!target) return;
 
@@ -634,8 +740,11 @@ export function Timeline({
         return;
       }
 
+      deletedTrackIdsRef.current.add(trackId);
       setTracks((prev) => prev.filter((t) => t.id !== trackId));
-      onDeleteTrack?.(trackId);
+      if (notifyParent) {
+        onDeleteTrack?.(trackId);
+      }
     },
     [tracks, onDeleteTrack]
   );
@@ -648,6 +757,25 @@ export function Timeline({
       (window as any).__TIMELINE_SET_HOVER_TRACK__ = setHoverDropTrackId;
       (window as any).__TIMELINE_ENSURE_TRACK__ = ensureTrackExists;
       (window as any).__TIMELINE_DELETE_TRACK__ = handleDeleteTrack;
+      (window as any).__TIMELINE_SET_MOTION_GUIDE__ = (clientX: number | null, trackId?: string | null) => {
+        if (clientX === null) {
+          setMotionDropGuideTime(null);
+          return;
+        }
+        const snapped = snapMotionDropTime(getTimeFromPointer(clientX), trackId || "layout");
+        setMotionDropGuideTime(snapped);
+      };
+      (window as any).__TIMELINE_DROP_MOTION__ = (preset: any, clientX: number, trackId?: string) => {
+        const targetTrackId = trackId || resolveMotionTargetTrack(0);
+        const timeSec = snapMotionDropTime(getTimeFromPointer(clientX), targetTrackId);
+        if (timeSec === null) {
+          toast.info("Drop motion between two adjacent clips on the timeline");
+          setMotionDropGuideTime(null);
+          return;
+        }
+        onDropMotionPreset?.(preset, timeSec, targetTrackId);
+        setMotionDropGuideTime(null);
+      };
       (window as any).__AI_CREATE_TRACK__ = handleAddTrack;
       (window as any).__AI_DELETE_TRACK__ = handleDeleteTrack;
     }
@@ -658,11 +786,13 @@ export function Timeline({
         delete (window as any).__TIMELINE_SET_HOVER_TRACK__;
         delete (window as any).__TIMELINE_ENSURE_TRACK__;
         delete (window as any).__TIMELINE_DELETE_TRACK__;
+        delete (window as any).__TIMELINE_SET_MOTION_GUIDE__;
+        delete (window as any).__TIMELINE_DROP_MOTION__;
         delete (window as any).__AI_CREATE_TRACK__;
         delete (window as any).__AI_DELETE_TRACK__;
       }
     };
-  }, [getTimeFromPointer, resolveTrackAndHover, ensureTrackExists, handleAddTrack, handleDeleteTrack]);
+  }, [getTimeFromPointer, resolveTrackAndHover, ensureTrackExists, handleAddTrack, handleDeleteTrack, snapMotionDropTime, resolveMotionTargetTrack, onDropMotionPreset]);
 
   // Keep selected clip in view when playhead moves (NEVER auto-scroll while dragging or scrubbing!)
   useEffect(() => {
@@ -1798,6 +1928,18 @@ export function Timeline({
               />
             )}
 
+            {/* MOTION PRESET DROP-TIME INDICATOR LINE & PILL */}
+            {motionDropGuideTime !== null && (
+              <div
+                style={{ left: `${motionDropGuideTime * pixelsPerSecond}px` }}
+                className="absolute top-0 bottom-0 w-[2px] bg-violet-400 z-50 pointer-events-none shadow-[0_0_10px_rgba(167,139,250,0.9)] flex flex-col items-center"
+              >
+                <div className="mt-1 px-1.5 py-0.5 rounded bg-violet-600/95 border border-violet-300/60 text-[9px] font-mono font-semibold text-white shadow-md whitespace-nowrap">
+                  + Motion {formatHighPrecision(motionDropGuideTime)}
+                </div>
+              </div>
+            )}
+
             {/* TRACK LANES */}
             <div
               ref={lanesContainerRef}
@@ -1805,6 +1947,12 @@ export function Timeline({
               onDragOver={(e) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "copy";
+                if (isMotionPresetDrag(e)) {
+                  setMotionDropGuideTime(getTimeFromPointer(e.clientX));
+                  const target = resolveMotionTargetTrack(e.clientY);
+                  setHoverDropTrackId(target === "layout" ? "new-video" : target);
+                  return;
+                }
                 const globalMedia = getGlobalDraggedMedia();
                 const mediaType = (globalMedia?.type || "video") as "video" | "audio" | "image";
                 const res = resolveTrackAndHover(e.clientY, mediaType);
@@ -1813,11 +1961,16 @@ export function Timeline({
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                   setHoverDropTrackId(null);
+                  setMotionDropGuideTime(null);
                 }
               }}
               onDrop={(e) => {
                 e.preventDefault();
                 setHoverDropTrackId(null);
+                setMotionDropGuideTime(null);
+                if (handleMotionDrop(e)) {
+                  return;
+                }
                 const item = parseDropItem(e);
                 if (item) {
                   const dropTime = getTimeFromPointer(e.clientX);
@@ -1862,16 +2015,24 @@ export function Timeline({
                       e.stopPropagation();
                       e.dataTransfer.dropEffect = "copy";
                       setHoverDropTrackId(track.id);
+                      if (isMotionPresetDrag(e)) {
+                        setMotionDropGuideTime(getTimeFromPointer(e.clientX));
+                      }
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                         setHoverDropTrackId(null);
+                        setMotionDropGuideTime(null);
                       }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
                       setHoverDropTrackId(null);
+                      setMotionDropGuideTime(null);
+                      if (handleMotionDrop(e, track.id)) {
+                        return;
+                      }
                       const item = parseDropItem(e);
                       if (item) {
                         const dropTime = getTimeFromPointer(e.clientX);
@@ -1894,20 +2055,35 @@ export function Timeline({
                       const clipLeft = clip.start * pixelsPerSecond;
                       const clipWidth = Math.max(32, clip.duration * pixelsPerSecond);
                       const isDragging = activeDragClipId === clip.id;
+                      const mt = clip.motionTransition;
+                      const badgeLeft =
+                        mt?.position === "out"
+                          ? clipLeft + clipWidth
+                          : mt?.position === "full"
+                            ? clipLeft + clipWidth / 2
+                            : clipLeft;
 
                       return (
+                        <Fragment key={clip.id}>
                         <div
-                          key={clip.id}
                           data-clip-id={clip.id}
                           onPointerDown={(e) => handleClipDragStart(e, clip)}
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
                             e.dataTransfer.dropEffect = "copy";
+                            if (isMotionPresetDrag(e)) {
+                              setMotionDropGuideTime(getTimeFromPointer(e.clientX));
+                            }
                           }}
                           onDrop={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
+                            setHoverDropTrackId(null);
+                            setMotionDropGuideTime(null);
+                            if (handleMotionDrop(e, track.id)) {
+                              return;
+                            }
                             const item = parseDropItem(e);
                             if (item) {
                               const dropTime = getTimeFromPointer(e.clientX);
@@ -2029,6 +2205,30 @@ export function Timeline({
                             <div className="w-0.5 h-3 bg-slate-300 rounded-full" />
                           </div>
                         </div>
+
+                        {/* Circular Cut-Seam Motion Transition Badge (opens Motion Inspector on click) */}
+                        {mt && (
+                          <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectMotionTransition?.(clip.id);
+                            }}
+                            style={{ left: `${badgeLeft}px` }}
+                            title={`${mt.name} (${mt.duration.toFixed(1)}s) — Click to edit`}
+                            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-40 w-6 h-6 rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.6)] border flex items-center justify-center transition-transform hover:scale-110 cursor-pointer ${
+                              inspectedMotionClipId === clip.id
+                                ? "bg-white text-zinc-900 border-sky-400 ring-2 ring-sky-400/50 scale-110"
+                                : "bg-zinc-100 hover:bg-white text-zinc-900 border-black/25"
+                            }`}
+                          >
+                            <span className="text-[8px] font-bold tracking-tight leading-none">
+                              {mt.shortLabel.slice(0, 3)}
+                            </span>
+                          </button>
+                        )}
+                        </Fragment>
                       );
                     })}
                   </div>
