@@ -3,6 +3,7 @@ export type AspectRatio = "16:9" | "9:16" | "1:1" | "21:9";
 export type SidebarTab =
   | "media"
   | "stage"
+  | "motion"
   | "inspector"
   | "templates"
   | "audio"
@@ -105,6 +106,17 @@ export interface TimelineTrack {
   volume?: number;
 }
 
+export interface ClipMotionTransition {
+  presetId: string;
+  name: string;
+  shortLabel: string;
+  duration: number;
+  easing?: string;
+  intensity?: number;
+  direction?: "left" | "right" | "up" | "down";
+  position: "between" | "in" | "out" | "full";
+}
+
 export interface TimelineClip {
   id: string;
   name: string;
@@ -141,6 +153,7 @@ export interface TimelineClip {
   stagePresetId?: string;
   stagePresetName?: string;
   stageSlots?: StageSlot[];
+  motionTransition?: ClipMotionTransition;
 }
 
 export interface ColorGradeState {
@@ -358,10 +371,12 @@ export type AgentExecutionMode = "auto" | "manual" | "mixed";
 
 export interface AgentStep {
   id: string;
-  kind: "read_timeline" | "inspect_frames" | "analyze_audio" | "skill" | "plan" | "validate" | "apply";
+  kind: "read_timeline" | "inspect_frames" | "analyze_audio" | "skill" | "plan" | "validate" | "apply" | "mcp";
   label: string;
   status: "running" | "done" | "skipped" | "error";
   detail?: string;
+  path?: string;
+  mcpTool?: string;
 }
 
 export interface AgentClarificationOption {
@@ -396,6 +411,7 @@ export interface ChatMessage {
   clarification?: AgentClarification;
   proposedPlan?: AgentProposedPlan;
   timestamp: string;
+  isFallback?: boolean; // true when executed via local engine (no cloud provider)
 }
 
 export interface ChatSession {
