@@ -247,6 +247,7 @@ describe("M3: Skill Orchestrator", () => {
       registry: resReg,
       skillRegistry: skillReg,
       contextBuilder: ctxBuilder,
+      strictSkillOperations: true,
       modelRunner: async ({ skill, context }) => {
         seenVersions.push(context.timelineVersion);
         if (skill.id === "cinematic-editor") {
@@ -284,6 +285,7 @@ describe("M3: Skill Orchestrator", () => {
       registry: resReg,
       skillRegistry: skillReg,
       contextBuilder: ctxBuilder,
+      strictSkillOperations: true,
       modelRunner: async ({ skill }) => {
         if (skill.id === "cinematic-editor") {
           return {
