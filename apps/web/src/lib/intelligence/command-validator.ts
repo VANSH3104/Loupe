@@ -1,6 +1,7 @@
 import type { EngineCommand, TimelineClip } from "@/types/editor";
 import { BUILTIN_TEMPLATES } from "@/lib/template-engine";
 import type { ResourceRegistry } from "./resource-registry";
+import { defaultAdapterRegistry } from "./adapters/adapter-registry";
 
 export interface ValidationIssue {
   code: string;
@@ -30,6 +31,10 @@ const SUPPORTED_COMMAND_TYPES = new Set<string>([
   "CLIP_SPLIT",
   "RIPPLE_DELETE",
   "APPLY_TEMPLATE",
+  "MOVE_CLIP",
+  "REORDER_CLIPS",
+  "APPLY_STAGE_GRID",
+  "ADD_TEXT",
 ]);
 
 function isFiniteNum(v: unknown): v is number {
@@ -109,7 +114,12 @@ export function validateCommands(
   };
 
   commands.forEach((cmd, idx) => {
-    if (!cmd || typeof cmd.type !== "string" || !SUPPORTED_COMMAND_TYPES.has(cmd.type)) {
+    if (
+      !cmd ||
+      typeof cmd.type !== "string" ||
+      (!SUPPORTED_COMMAND_TYPES.has(cmd.type) &&
+        !defaultAdapterRegistry.supportsOperation(cmd.type))
+    ) {
       issues.push({
         code: "UNSUPPORTED_COMMAND",
         message: `Unsupported command type "${String(cmd?.type)}"`,
@@ -312,8 +322,74 @@ export function validateCommands(
         break;
       }
 
-      default:
+      case "MOVE_CLIP": {
+        if (typeof cmd.clipId !== "string" || !clips.some((c) => c.id === cmd.clipId)) {
+          issues.push({
+            code: "CLIP_NOT_FOUND",
+            message: `MOVE_CLIP requires a valid clipId (got "${String(cmd.clipId)}")`,
+            field: "clipId",
+            commandIndex: idx,
+          });
+        }
+        if (!isFiniteNum(cmd.newStart) || cmd.newStart < 0) {
+          issues.push({
+            code: "PARAM_OUT_OF_RANGE",
+            message: `newStart must be a finite number >= 0 (got ${String(cmd.newStart)})`,
+            field: "newStart",
+            commandIndex: idx,
+          });
+        }
         break;
+      }
+
+      case "REORDER_CLIPS": {
+        const order = cmd.order as unknown;
+        if (!Array.isArray(order) || order.length === 0) {
+          issues.push({
+            code: "MISSING_PARAMETER",
+            message: "REORDER_CLIPS requires a non-empty array of clip IDs in order",
+            field: "order",
+            commandIndex: idx,
+          });
+          break;
+        }
+        order.forEach((id, oIdx) => {
+          if (typeof id !== "string" || !clips.some((c) => c.id === id)) {
+            issues.push({
+              code: "CLIP_NOT_FOUND",
+              message: `Clip "${String(id)}" at order[${oIdx}] does not exist on timeline`,
+              field: `order[${oIdx}]`,
+              commandIndex: idx,
+            });
+          }
+        });
+        if (cmd.startOffset !== undefined && (!isFiniteNum(cmd.startOffset) || cmd.startOffset < 0)) {
+          issues.push({
+            code: "PARAM_OUT_OF_RANGE",
+            message: `startOffset must be a finite number >= 0 (got ${String(cmd.startOffset)})`,
+            field: "startOffset",
+            commandIndex: idx,
+          });
+        }
+        break;
+      }
+
+      default: {
+        const adapterResult = defaultAdapterRegistry.validateOperation(cmd, {
+          clips,
+          currentTime,
+          selectedClipId: selectedClipId ?? null,
+        });
+        if (adapterResult && !adapterResult.valid) {
+          for (const issue of adapterResult.issues) {
+            issues.push({
+              ...issue,
+              commandIndex: issue.commandIndex ?? idx,
+            });
+          }
+        }
+        break;
+      }
     }
   });
 
