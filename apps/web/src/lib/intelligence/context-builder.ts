@@ -3,6 +3,7 @@ import type { ProjectContext } from "./project-context";
 import type { ModelCapabilities } from "./model-capabilities";
 import type { SkillDefinition } from "./skills/skill-types";
 import type { ResourcePlan } from "./resource-planner";
+import { defaultAdapterRegistry } from "./adapters/adapter-registry";
 
 export interface ContextBuildRequest {
   prompt: string;
@@ -37,6 +38,8 @@ const OPERATION_DOCS: Record<string, string> = {
   APPLY_KEN_BURNS:
     '"APPLY_KEN_BURNS": { clipId, startScale: number, endScale: number, duration: number }',
   CLIP_FUSE: '"CLIP_FUSE": { topClipId, blendMode, opacity }',
+  MOVE_CLIP: '"MOVE_CLIP": { clipId, newStart: number, trackId?: string }',
+  REORDER_CLIPS: '"REORDER_CLIPS": { order: string[], startOffset?: number }',
 };
 
 export interface ContextBuilder {
@@ -62,21 +65,32 @@ export function createContextBuilder(): ContextBuilder {
         resourcePlan,
       } = req;
 
-      const opsList = selectedSkill
-        ? selectedSkill.allowedOperations.filter((op) => op in OPERATION_DOCS)
-        : requiredOperations && requiredOperations.length > 0
-        ? requiredOperations.filter((op) => op in OPERATION_DOCS)
-        : Object.keys(OPERATION_DOCS);
+      const allOperationDocs: Record<string, string> = {
+        ...OPERATION_DOCS,
+        ...defaultAdapterRegistry.getAllOperationDocs(),
+      };
 
-      const opsSchemaBlock = opsList.map((op) => `- ${OPERATION_DOCS[op]}`).join("\n");
+      const opsList =
+        requiredOperations && requiredOperations.length > 0
+          ? requiredOperations.filter((op) => op in allOperationDocs)
+          : Object.keys(allOperationDocs);
+
+      const opsSchemaBlock = opsList.map((op) => `- ${allOperationDocs[op]}`).join("\n");
+
+      const creativeGuidance = defaultAdapterRegistry.getCreativeGuidance(
+        requiredOperations && requiredOperations.length > 0 ? opsList : undefined
+      );
+      const guidanceBlock = creativeGuidance ? `\nCreative Direction & Craft:\n${creativeGuidance}` : "";
 
       const skillBlock = selectedSkill
         ? `\nActive Skill: ${selectedSkill.name} (${selectedSkill.id}@${selectedSkill.version})\n${selectedSkill.instructions}`
         : "";
 
-      const systemPrompt = `You are a precision creative editing AI inside Loupe.
+      const systemPrompt = `You are a Creative Director & Senior Video Editor inside Loupe.
+Think holistically about editorial pacing, hook structure, visual hierarchy, grids/split-screen composition, typography/titles, color cohesion, and camera motion before issuing timeline edits.
 Respond ONLY with valid JSON:
-{ "explanation": "1-sentence summary", "aspectRatio": "16:9"|"9:16"|"1:1"|null, "commands": [...] }
+{ "thinking": "1-2 sentence creative editorial rationale", "explanation": "1-sentence summary for user", "aspectRatio": "16:9"|"9:16"|"1:1"|null, "commands": [...] }
+${guidanceBlock}
 
 Allowed Operations:
 ${opsSchemaBlock}${skillBlock}`;
