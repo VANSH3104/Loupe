@@ -1,5 +1,7 @@
 import { MediaPanel } from "./MediaPanel";
 import { StagePanel } from "./StagePanel";
+import { MotionPanel } from "./MotionPanel";
+import { MotionInspectorPanel } from "./MotionInspectorPanel";
 import { TemplatesPanel } from "./TemplatesPanel";
 import { AudioPanel } from "./AudioPanel";
 import { SubtitlesPanel } from "./SubtitlesPanel";
@@ -46,6 +48,11 @@ interface SidebarContainerProps {
   currentTime?: number;
   onApplyStageNode?: (preset: StagePreset, slots: StageSlot[], duration?: number) => void;
   onApplyCameraMotion?: (motion: any) => void;
+  inspectedMotionClip?: TimelineClip | null;
+  onUpdateMotionTransition?: (clipId: string, patch: any) => void;
+  onApplyMotionToAllCuts?: (motion: any, trackId: string) => void;
+  onRemoveMotionTransition?: (clipId: string) => void;
+  onCloseMotionInspector?: () => void;
   onCloseInspector?: () => void;
   onUpdateStageSlots?: (clipId: string, slots: StageSlot[], presetId?: string, presetName?: string, recordUndo?: boolean) => void;
   onAssignMediaToSlotTrack?: (stageClipId: string, slotId: string, media: { name: string; url: string; type?: "video" | "image"; id?: string }) => void;
@@ -93,6 +100,11 @@ export function SidebarContainer({
   currentTime,
   onApplyStageNode,
   onApplyCameraMotion,
+  inspectedMotionClip,
+  onUpdateMotionTransition,
+  onApplyMotionToAllCuts,
+  onRemoveMotionTransition,
+  onCloseMotionInspector,
   onCloseInspector,
   onUpdateStageSlots,
   onAssignMediaToSlotTrack,
@@ -118,6 +130,7 @@ export function SidebarContainer({
   const titles: Record<SidebarTab, string> = {
     media: "Library",
     stage: "Grid",
+    motion: "Camera Motion",
     inspector: "Clip Inspector",
     templates: "Timeline Presets",
     color: "Color Grading & Wheels",
@@ -193,7 +206,6 @@ export function SidebarContainer({
             tracks={tracks || []}
             currentTime={currentTime || 0}
             onApplyStageNode={onApplyStageNode || (() => {})}
-            onApplyCameraMotion={onApplyCameraMotion}
             onCloseInspector={onCloseInspector}
             onUpdateStageSlots={onUpdateStageSlots}
             onAssignMediaToSlotTrack={onAssignMediaToSlotTrack}
@@ -202,6 +214,28 @@ export function SidebarContainer({
             selectedSlotIds={selectedSlotIds}
             onSelectSlotIds={onSelectSlotIds}
           />
+        )}
+        {activeTab === "motion" && (
+          inspectedMotionClip?.motionTransition && onUpdateMotionTransition ? (
+            <MotionInspectorPanel
+              clip={inspectedMotionClip}
+              trackName={tracks?.find((t) => t.id === inspectedMotionClip.trackId)?.name || "Track"}
+              totalCutCount={
+                (timelineClips || []).filter(
+                  (c) =>
+                    c.type !== "audio" &&
+                    c.type !== "stage" &&
+                    c.trackId === inspectedMotionClip.trackId
+                ).length
+              }
+              onUpdateMotion={onUpdateMotionTransition}
+              onApplyToAllCuts={onApplyMotionToAllCuts || (() => {})}
+              onRemoveMotion={onRemoveMotionTransition || (() => {})}
+              onClose={onCloseMotionInspector || (() => {})}
+            />
+          ) : (
+            <MotionPanel onApplyCameraMotion={onApplyCameraMotion} />
+          )
         )}
         {activeTab === "inspector" && (
           selectedElement &&
