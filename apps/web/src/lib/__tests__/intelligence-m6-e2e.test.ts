@@ -256,7 +256,8 @@ describe("M6: End-to-End Acceptance Scenarios", () => {
 
     expect(res.isFallback).toBe(true);
     expect(res.commands).toHaveLength(0);
-    expect(res.explanation).toContain("Network timeout");
+    expect(res.explanation).toContain("couldn't reach the AI provider");
+    expect(res.explanation).not.toContain("Note: Cloud AI ping failed");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
