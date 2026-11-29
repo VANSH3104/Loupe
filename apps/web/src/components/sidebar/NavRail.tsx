@@ -7,6 +7,7 @@ import {
   Music,
   Subtitles,
   SlidersHorizontal,
+  Compass,
 } from "lucide-react";
 import type { SidebarTab } from "@/types/editor";
 
@@ -29,6 +30,7 @@ export function NavRail({
   const navItems: Array<{ id: SidebarTab; label: string; icon: React.ReactNode }> = [
     { id: "media", label: "Media", icon: <FolderClosed className="w-4 h-4" /> },
     { id: "stage", label: "Grid", icon: <Grid2x2 className="w-4 h-4" /> },
+    { id: "motion", label: "Motion", icon: <Compass className="w-4 h-4" /> },
     { id: "templates", label: "Templates", icon: <LayoutGrid className="w-4 h-4" /> },
     { id: "text", label: "Text", icon: <Type className="w-4 h-4" /> },
     { id: "audio", label: "Audio", icon: <Music className="w-4 h-4" /> },
