@@ -82,16 +82,37 @@ export function getSavedProjects(): StudioProject[] {
 }
 
 function sanitizeProjectForStorage(p: StudioProject): StudioProject {
+  const stripDataUrl = (val: string | undefined, maxLen = 500): string | undefined => {
+    if (val && val.startsWith("data:") && val.length > maxLen) {
+      return undefined;
+    }
+    return val;
+  };
+
   return {
     ...p,
     clips: (p.clips || []).map((c) => {
-      // Waveform float arrays can be tens of thousands of numbers (hundreds of KB per clip)
-      // Strip waveform from localStorage since it's cached in memory & saved to native disk
-      if (c.waveform) {
-        const { waveform, ...rest } = c;
-        return rest;
+      // Waveform float arrays, inline data: URLs, and multi-MB .cube LUT strings blow past localStorage's ~5MB quota
+      const { waveform: _waveform, ...rest } = c;
+      let nextUrl = rest.url;
+      if (nextUrl && nextUrl.startsWith("data:") && nextUrl.length > 500) {
+        void persistAssetBinary(rest.id, rest.name, rest.type === "audio" ? "audio" : rest.type === "image" ? "image" : "video", nextUrl);
+        nextUrl = "";
       }
-      return c;
+      const nextColorGrade = rest.colorGrade?.lutCubeData && rest.colorGrade.lutCubeData.length > 2000
+        ? { ...rest.colorGrade, lutCubeData: undefined }
+        : rest.colorGrade;
+      const nextStageSlots = rest.stageSlots?.map((s) => ({
+        ...s,
+        thumbnailUrl: stripDataUrl((s as any).thumbnailUrl, 500),
+      }));
+      return {
+        ...rest,
+        url: nextUrl,
+        thumbnailUrl: stripDataUrl(rest.thumbnailUrl, 1000),
+        colorGrade: nextColorGrade,
+        ...(nextStageSlots ? { stageSlots: nextStageSlots } : {}),
+      };
     }),
     uploadedMedia: (p.uploadedMedia || [])
       .filter(
@@ -101,22 +122,22 @@ function sanitizeProjectForStorage(p: StudioProject): StudioProject {
           !m.name?.includes("78833049")
       )
       .map((m) => {
-      let url = m.url;
-      let thumbnailUrl = m.thumbnailUrl;
-      // Do not duplicate large base64 data strings into localStorage; ensure IndexedDB backup first
-      if (url && url.startsWith("data:") && url.length > 500) {
-        void persistAssetBinary(m.id, m.name, m.type, url, m.mimeType);
-        url = "";
-      }
-      if (thumbnailUrl && thumbnailUrl.startsWith("data:") && thumbnailUrl.length > 1000) {
-        thumbnailUrl = undefined;
-      }
-      return {
-        ...m,
-        url,
-        thumbnailUrl,
-      };
-    }),
+        let url = m.url;
+        let thumbnailUrl = m.thumbnailUrl;
+        // Do not duplicate large base64 data strings into localStorage; ensure IndexedDB backup first
+        if (url && url.startsWith("data:") && url.length > 500) {
+          void persistAssetBinary(m.id, m.name, m.type, url, m.mimeType);
+          url = "";
+        }
+        if (thumbnailUrl && thumbnailUrl.startsWith("data:") && thumbnailUrl.length > 1000) {
+          thumbnailUrl = undefined;
+        }
+        return {
+          ...m,
+          url,
+          thumbnailUrl,
+        };
+      }),
   };
 }
 
@@ -134,14 +155,33 @@ export function saveProjectsList(projects: StudioProject[]) {
         return;
       } catch {
         try {
-          // Fallback 2: Keep only current project metadata
+          // Fallback 2: Keep only current project without uploadedMedia
           const minimal = projects.slice(0, 1).map((p) => ({
             ...sanitizeProjectForStorage(p),
             uploadedMedia: [],
           }));
           localStorage.setItem(STORAGE_KEY, JSON.stringify(minimal));
           return;
-        } catch {}
+        } catch {
+          try {
+            // Fallback 3: Bare project metadata so localStorage never throws QuotaExceededError
+            const bare = projects.slice(0, 1).map((p) => ({
+              id: p.id,
+              name: p.name,
+              aspectRatio: p.aspectRatio,
+              duration: p.duration,
+              createdAt: p.createdAt,
+              updatedAt: p.updatedAt,
+              location: p.location,
+              clips: [],
+              uploadedMedia: [],
+            }));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(bare));
+            return;
+          } catch {
+            return;
+          }
+        }
       }
     }
     console.warn("Storage notice (non-fatal):", err);
@@ -272,10 +312,14 @@ export async function importProjectFromFile(file: File): Promise<StudioProject> 
 // Native Tauri disk persistence helper
 function saveProjectToTauriDisk(project: StudioProject) {
   if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+    const customDir = project.location
+      ? project.location.replace(/\/[^/]+$/, "")
+      : getCustomSaveDirectory();
     import("@tauri-apps/api/core").then(({ invoke }) => {
       invoke("save_project_to_disk", {
         projectId: project.id,
         data: project,
+        customDir,
       }).catch((e) => console.warn("Tauri disk save notice:", e));
     });
   }
