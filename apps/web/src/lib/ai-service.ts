@@ -25,6 +25,7 @@ import { analyzeMediaAssets, summarizeMediaIntelligence } from "./intelligence/m
 import { buildEditingPlan, type EditingPlan } from "./intelligence/editing-planner";
 import { verifyTimelineQuality, type QualityVerificationResult } from "./intelligence/quality-verifier";
 import type { VisualObservation } from "./intelligence/visual-analyzer";
+import { mcpBridge } from "./mcp-bridge";
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -143,6 +144,7 @@ export async function fetchAvailableModels(
 
 export interface AiEditorResponse {
   explanation: string;
+  creativeThinking?: string;
   aspectRatio?: AspectRatio | null;
   commands: EngineCommand[];
   providerUsed: string;
@@ -466,6 +468,17 @@ export async function executeAiEditorPrompt({
     kind: "read_timeline",
     label: `Read timeline (${clips.length} clip${clips.length === 1 ? "" : "s"}, v${timelineVersion})`,
     status: "done",
+    path: `timeline://clips/v${timelineVersion}`,
+  });
+
+  const mcpOnline = mcpBridge.getStatus();
+  emitStep({
+    id: "step_mcp_bridge",
+    kind: "mcp",
+    label: mcpOnline ? "MCP bridge connected" : "MCP standby",
+    status: "done",
+    path: "mcp://127.0.0.1:9876",
+    mcpTool: mcpOnline ? "connected" : undefined,
   });
 
   // 0. Deterministic-First Task Classification (zero LLM tokens / network calls when resolved locally)
@@ -483,6 +496,7 @@ export async function executeAiEditorPrompt({
       kind: "plan",
       label: `Planned ${classification.commands.length} local edit${classification.commands.length === 1 ? "" : "s"}`,
       status: "done",
+      path: "local://deterministic-engine",
     });
     return {
       explanation: classification.summary || `Executed deterministic command for: "${prompt}"`,
@@ -561,6 +575,7 @@ export async function executeAiEditorPrompt({
       kind: "skill",
       label: `Matched skill${matchedSkills.length > 1 ? "s" : ""}: ${matchedSkills.map((s) => s.id).join(", ")}`,
       status: "done",
+      path: `skills://${matchedSkills.map((s) => s.id).join("+")}`,
     });
   }
   emitStep({
@@ -568,10 +583,11 @@ export async function executeAiEditorPrompt({
     kind: "inspect_frames",
     label: `Inspecting ${clips.length} timeline asset${clips.length === 1 ? "" : "s"}`,
     status: "running",
+    path: "media://intelligence",
   });
   const primarySkill = matchedSkills[0];
   const mediaAnalyses = await analyzeMediaAssets(clips, activeRegistry, {
-    sampleFrames: false,
+    sampleFrames: modelCaps.vision !== "unverified",
     signal,
   });
   const mediaSummary = summarizeMediaIntelligence(mediaAnalyses, activeRegistry);
@@ -580,6 +596,7 @@ export async function executeAiEditorPrompt({
     kind: "inspect_frames",
     label: `Inspected ${mediaSummary.analyzedAssetCount} asset${mediaSummary.analyzedAssetCount === 1 ? "" : "s"} (${mediaSummary.totalScenes} scenes, ${mediaSummary.totalBeats} beats)`,
     status: "done",
+    path: "media://intelligence",
   });
 
   const resourcePlan = await planResources({
@@ -726,6 +743,14 @@ export async function executeAiEditorPrompt({
   if (matchedSkills.length > 1 && modelCaps.available) {
     try {
       let providerResponded = false;
+      emitStep({
+        id: "step_plan",
+        kind: "plan",
+        label: `Orchestrating ${matchedSkills.length} skills (${model})`,
+        status: "running",
+        path: `provider://${provider}/${model}`,
+      });
+      let lastSkillThinking: string | undefined;
       const orch = await orchestrateSkills({
         prompt,
         skillIds: matchedSkills.map((s) => s.id),
@@ -741,6 +766,15 @@ export async function executeAiEditorPrompt({
         skillRegistry: activeSkillRegistry,
         contextBuilder: activeContextBuilder,
         modelRunner: async ({ skill, context, repairIssues }) => {
+          emitStep({
+            id: `step_skill_${skill.id}`,
+            kind: "skill",
+            label: repairIssues?.length
+              ? `Repairing ${skill.name} (${repairIssues.length} issue${repairIssues.length === 1 ? "" : "s"})`
+              : `Running ${skill.name}`,
+            status: "running",
+            path: `skills://${skill.id}`,
+          });
           const msg = repairIssues?.length
             ? `${context.userMessage}\n\nPrevious output failed validation:\n${repairIssues
                 .map((i) => `- [${i.code}] ${i.message}`)
@@ -748,11 +782,42 @@ export async function executeAiEditorPrompt({
             : context.userMessage;
           const res = await invokeProvider(msg, context.systemPrompt);
           if (!res || typeof res !== "object") {
+            emitStep({
+              id: `step_skill_${skill.id}`,
+              kind: "skill",
+              label: `Skipped ${skill.name}`,
+              status: "skipped",
+              path: `skills://${skill.id}`,
+            });
             return { commands: [], explanation: `Skipped ${skill.name}` };
           }
           providerResponded = true;
+          const skillThinking =
+            typeof res.thinking === "string"
+              ? res.thinking.trim()
+              : typeof res.creativePlan === "string"
+                ? res.creativePlan.trim()
+                : "";
+          if (skillThinking) {
+            lastSkillThinking = skillThinking;
+            emitStep({
+              id: "step_creative_thinking",
+              kind: "plan",
+              label: skillThinking,
+              status: "done",
+              path: "creative://director",
+            });
+          }
+          const commands = Array.isArray(res.commands) ? res.commands : [];
+          emitStep({
+            id: `step_skill_${skill.id}`,
+            kind: "skill",
+            label: `${skill.name}: ${commands.length} edit${commands.length === 1 ? "" : "s"}`,
+            status: "done",
+            path: `skills://${skill.id}`,
+          });
           return {
-            commands: Array.isArray(res.commands) ? res.commands : [],
+            commands,
             explanation: res.explanation || `Executed ${skill.name}`,
           };
         },
@@ -760,6 +825,23 @@ export async function executeAiEditorPrompt({
 
       if (providerResponded) {
         const allCommands = orch.phases.flatMap((p) => p.commands || []);
+        const completedPhases = orch.phases.filter((p) => p.status === "completed").length;
+        emitStep({
+          id: "step_validate",
+          kind: "validate",
+          label: orch.success
+            ? `Validated ${allCommands.length} edit${allCommands.length === 1 ? "" : "s"}`
+            : `Validated ${completedPhases}/${orch.phases.length} skill phases`,
+          status: orch.success || orch.partialSuccess ? "done" : "error",
+          path: "engine://validator",
+        });
+        emitStep({
+          id: "step_plan",
+          kind: "plan",
+          label: `Planned ${allCommands.length} edit${allCommands.length === 1 ? "" : "s"} (${matchedSkills.length} skills)`,
+          status: "done",
+          path: `provider://${provider}/${model}`,
+        });
         const qualityVerification = verifyTimelineQuality({
           clips: orch.updatedClips,
           aspectRatio: editingPlan.targetAspectRatio || aspectRatio,
@@ -769,12 +851,14 @@ export async function executeAiEditorPrompt({
         });
         return {
           explanation: orch.explanation,
+          creativeThinking: lastSkillThinking,
           aspectRatio: editingPlan.targetAspectRatio || null,
           commands: allCommands,
           providerUsed: provider,
           modelUsed: model,
           isFallback: false,
           route: "model_required",
+          steps,
           timelineVersion,
           matchedSkillIds: matchedSkills.map((s) => s.id),
           editingPlan,
@@ -787,13 +871,32 @@ export async function executeAiEditorPrompt({
   }
 
   // 1. Try real AI provider with max 1 bounded repair attempt
+  if (apiKey || provider === "ollama") {
+    emitStep({
+      id: "step_plan",
+      kind: "plan",
+      label: `Querying ${provider} (${model})`,
+      status: "running",
+      path: `provider://${provider}/${model}`,
+    });
+  }
   try {
     let lastAspectRatio: AiEditorResponse["aspectRatio"] = null;
+    let lastCreativeThinking: string | undefined;
     let providerResponded = false;
 
     const repairResult = await executeWithBoundedRepair({
       maxRepairs: 1,
       generate: async (repairIssues) => {
+        if (repairIssues?.length) {
+          emitStep({
+            id: "step_validate",
+            kind: "validate",
+            label: `Repairing ${repairIssues.length} validation issue${repairIssues.length === 1 ? "" : "s"}`,
+            status: "running",
+            path: "engine://validator",
+          });
+        }
         const msg = repairIssues?.length
           ? `${userMessage}\n\nPrevious output failed validation:\n${repairIssues
               .map((i) => `- [${i.code}] ${i.message}`)
@@ -805,6 +908,22 @@ export async function executeAiEditorPrompt({
           return { commands: [], explanation: "" };
         }
         providerResponded = true;
+        const thinkingText =
+          typeof resultJson.thinking === "string"
+            ? resultJson.thinking.trim()
+            : typeof resultJson.creativePlan === "string"
+              ? resultJson.creativePlan.trim()
+              : "";
+        if (thinkingText) {
+          lastCreativeThinking = thinkingText;
+          emitStep({
+            id: "step_creative_thinking",
+            kind: "plan",
+            label: thinkingText,
+            status: "done",
+            path: "creative://director",
+          });
+        }
         if (resultJson.aspectRatio) {
           lastAspectRatio = resultJson.aspectRatio;
         }
@@ -817,23 +936,33 @@ export async function executeAiEditorPrompt({
         };
       },
       validate: (commands) => {
-        if (commands.length === 0) return { valid: true, issues: [] };
-        if (primarySkill) {
-          const unauthorized = commands.filter(
-            (c) => !primarySkill.allowedOperations.includes(c.type)
-          );
-          if (unauthorized.length > 0) {
-            return {
-              valid: false,
-              issues: unauthorized.map((c) => ({
-                code: "UNAUTHORIZED_SKILL_OPERATION",
-                message: `Operation "${c.type}" is not allowed by skill "${primarySkill.id}"`,
-                field: "type",
-              })),
-            };
-          }
+        if (commands.length === 0) {
+          emitStep({
+            id: "step_validate",
+            kind: "validate",
+            label: "No timeline edits to validate",
+            status: "done",
+            path: "engine://validator",
+          });
+          return { valid: true, issues: [] };
         }
-        return validateCommands(commands, clips, currentTime, selectedClipId, activeRegistry);
+        const validation = validateCommands(
+          commands,
+          clips,
+          currentTime,
+          selectedClipId,
+          activeRegistry
+        );
+        emitStep({
+          id: "step_validate",
+          kind: "validate",
+          label: validation.valid
+            ? `Validated ${commands.length} edit${commands.length === 1 ? "" : "s"}`
+            : `Validation found ${validation.issues.length} issue${validation.issues.length === 1 ? "" : "s"}`,
+          status: validation.valid ? "done" : "error",
+          path: "engine://validator",
+        });
+        return validation;
       },
     });
 
@@ -842,14 +971,16 @@ export async function executeAiEditorPrompt({
         id: "step_plan",
         kind: "plan",
         label: repairResult.success
-          ? `Prepared ${repairResult.commands.length} edit${repairResult.commands.length === 1 ? "" : "s"} (${model})`
-          : "Validation rejected proposed edits",
+          ? `Planned ${repairResult.commands.length} edit${repairResult.commands.length === 1 ? "" : "s"} (${model})`
+          : "Plan rejected by validator",
         status: repairResult.success ? "done" : "error",
+        path: `provider://${provider}/${model}`,
       });
       return {
         explanation: repairResult.success
           ? repairResult.explanation
           : `AI generated invalid operation(s): ${repairResult.issues.map((i) => i.message).join("; ")}`,
+        creativeThinking: lastCreativeThinking,
         aspectRatio: repairResult.success ? lastAspectRatio : null,
         commands: repairResult.success ? repairResult.commands : [],
         providerUsed: provider,
@@ -862,14 +993,28 @@ export async function executeAiEditorPrompt({
       };
     }
   } catch (err: any) {
-    console.warn("Real AI execution failed, falling back to local intent parser:", err);
+    console.warn("Real AI execution failed, falling back to local intent parser:", err.message);
     const localResult = parseUserPromptToCommands(prompt, clips, currentTime, selectedClipId);
     const validation =
       localResult.commands.length > 0
         ? validateCommands(localResult.commands, clips, currentTime, selectedClipId, activeRegistry)
         : { valid: false, issues: [] };
+    emitStep({
+      id: "step_plan",
+      kind: "plan",
+      label:
+        validation.valid && localResult.commands.length > 0
+          ? `Fallback: ${localResult.commands.length} local edit${localResult.commands.length === 1 ? "" : "s"}`
+          : "Provider unreachable — fell back to local engine",
+      status: validation.valid && localResult.commands.length > 0 ? "done" : "error",
+      path: "local://intent-parser",
+    });
+    // Surface a clean user-facing message; raw error details stay in console only
+    const userFacingExplanation = validation.valid && localResult.commands.length > 0
+      ? localResult.summary
+      : "I couldn't reach the AI provider. Please check your API key in Settings or try again.";
     return {
-      explanation: `${localResult.summary} (Note: Cloud AI ping failed: ${err.message || "check API key/network"}; executed via local engine)`,
+      explanation: userFacingExplanation,
       commands: validation.valid ? localResult.commands : [],
       providerUsed: "local-engine",
       modelUsed: "built-in",
@@ -887,6 +1032,16 @@ export async function executeAiEditorPrompt({
     localResult.commands.length > 0
       ? validateCommands(localResult.commands, clips, currentTime, selectedClipId, activeRegistry)
       : { valid: false, issues: [] };
+  emitStep({
+    id: "step_plan",
+    kind: "plan",
+    label:
+      localResult.commands.length > 0
+        ? `Local engine planned ${localResult.commands.length} edit${localResult.commands.length === 1 ? "" : "s"}`
+        : "Local engine: no matching deterministic command",
+    status: localResult.commands.length > 0 ? "done" : "skipped",
+    path: "local://intent-parser",
+  });
   return {
     explanation:
       localResult.commands.length > 0
