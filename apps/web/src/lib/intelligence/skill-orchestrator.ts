@@ -52,6 +52,7 @@ export interface OrchestrateSkillsInput {
   contextBuilder: ContextBuilder;
   modelRunner: SkillModelRunner;
   signal?: AbortSignal;
+  strictSkillOperations?: boolean;
 }
 
 /**
@@ -80,6 +81,7 @@ export async function orchestrateSkills(
     contextBuilder,
     modelRunner,
     signal,
+    strictSkillOperations = false,
   } = input;
 
   // 1. Resolve dependencies & detect cycles / missing skills
@@ -192,19 +194,20 @@ export async function orchestrateSkills(
       generate: (repairIssues) =>
         modelRunner({ skill, context: builtCtx, repairIssues, signal }),
       validate: (commands) => {
-        // Enforce skill-specific allowedOperations
-        const unauthorized = commands.filter(
-          (c) => !skill.allowedOperations.includes(c.type)
-        );
-        if (unauthorized.length > 0) {
-          return {
-            valid: false,
-            issues: unauthorized.map((c) => ({
-              code: "UNAUTHORIZED_SKILL_OPERATION",
-              message: `Operation "${c.type}" is not allowed by skill "${skill.id}"`,
-              field: "type",
-            })),
-          };
+        if (strictSkillOperations) {
+          const unauthorized = commands.filter(
+            (c) => !skill.allowedOperations.includes(c.type)
+          );
+          if (unauthorized.length > 0) {
+            return {
+              valid: false,
+              issues: unauthorized.map((c) => ({
+                code: "UNAUTHORIZED_SKILL_OPERATION",
+                message: `Operation "${c.type}" is not allowed by skill "${skill.id}"`,
+                field: "type",
+              })),
+            };
+          }
         }
         return validateCommands(
           commands,
