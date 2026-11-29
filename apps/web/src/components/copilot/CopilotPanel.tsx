@@ -22,6 +22,8 @@ import {
   AudioLines,
   Play,
   Copy,
+  Plug,
+  Brain,
 } from "lucide-react";
 import type {
   AgentExecutionMode,
@@ -38,7 +40,7 @@ import {
   updateActiveModel,
   fetchAvailableModels,
 } from "@/lib/ai-service";
-import { mcpBridge } from "@/lib/mcp-bridge";
+import { mcpBridge, type McpActivityEvent } from "@/lib/mcp-bridge";
 import { groupChatSessionsByDate } from "@/lib/chat-store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -110,58 +112,128 @@ const QUICK_ACTIONS = [
 
 function StepIcon({ kind, status }: { kind: AgentStep["kind"]; status: AgentStep["status"] }) {
   if (status === "running") {
-    return <Loader2 className="w-3 h-3 animate-spin text-[#8b5cf6] shrink-0" strokeWidth={1.5} />;
+    return <Loader2 className="w-3 h-3 animate-spin text-zinc-400 shrink-0" strokeWidth={1.5} />;
+  }
+  if (status === "error") {
+    return <span className="w-1.5 h-1.5 rounded-full bg-zinc-500 shrink-0 mx-[3px]" />;
   }
   switch (kind) {
     case "inspect_frames":
-      return <Eye className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.5} />;
+      return <Eye className="w-3 h-3 text-zinc-500 shrink-0" strokeWidth={1.5} />;
     case "analyze_audio":
-      return <AudioLines className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.5} />;
+      return <AudioLines className="w-3 h-3 text-zinc-500 shrink-0" strokeWidth={1.5} />;
     case "skill":
-      return <Sparkles className="w-3 h-3 text-[#8b5cf6] shrink-0" strokeWidth={1.5} />;
+      return <Sparkles className="w-3 h-3 text-zinc-500 shrink-0" strokeWidth={1.5} />;
+    case "mcp":
+      return <Plug className="w-3 h-3 text-zinc-500 shrink-0" strokeWidth={1.5} />;
     case "apply":
-      return <Check className="w-3 h-3 text-[#10b981] shrink-0" strokeWidth={1.5} />;
+      return <Check className="w-3 h-3 text-zinc-400 shrink-0" strokeWidth={1.5} />;
     default:
-      return <Terminal className="w-3 h-3 text-slate-400 shrink-0" strokeWidth={1.5} />;
+      return <Terminal className="w-3 h-3 text-zinc-500 shrink-0" strokeWidth={1.5} />;
   }
 }
 
 function AgentStepsTrace({
   steps,
   defaultOpen = false,
+  isLive = false,
+  mcpConnected = false,
+  mcpActivity = [],
 }: {
   steps: AgentStep[];
   defaultOpen?: boolean;
+  isLive?: boolean;
+  mcpConnected?: boolean;
+  mcpActivity?: McpActivityEvent[];
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  if (steps.length === 0) return null;
+  const [elapsedSec, setElapsedSec] = useState(0);
 
-  const summary =
-    steps.length === 1
+  useEffect(() => {
+    if (!isLive) return;
+    setElapsedSec(0);
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 500);
+    return () => clearInterval(timer);
+  }, [isLive]);
+
+  if (steps.length === 0 && !isLive) return null;
+
+  const totalCount = steps.length;
+  const activeStep = [...steps].reverse().find((s) => s.status === "running") ?? steps[steps.length - 1];
+  const headerText = isLive
+    ? elapsedSec > 0
+      ? `Working for ${elapsedSec}s`
+      : "Working"
+    : totalCount === 1
       ? steps[0].label
-      : `Ran ${steps.length} steps (${steps[steps.length - 1].label})`;
+      : `Ran ${totalCount} steps`;
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="mb-2">
-      <CollapsibleTrigger className="flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-slate-200 transition cursor-pointer w-full text-left py-0.5">
+    <Collapsible open={open} onOpenChange={setOpen} className="mb-1.5">
+      <CollapsibleTrigger className="flex items-center gap-1.5 text-[12px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer text-left py-0.5">
+        <span>{headerText}</span>
         <ChevronRight
-          className={`w-3 h-3 shrink-0 transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+          className={`w-3 h-3 text-zinc-500 shrink-0 transition-transform duration-150 ${open ? "rotate-90" : ""}`}
           strokeWidth={1.5}
         />
-        <span className="truncate">{summary}</span>
+        {mcpConnected && (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-mono text-zinc-500 ml-1"
+            title="MCP Bridge Connected"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/90" />
+            <span>MCP</span>
+          </span>
+        )}
       </CollapsibleTrigger>
-      <CollapsibleContent className="mt-1.5 ml-1.5 pl-2.5 border-l border-[#212536] space-y-1">
+
+      {isLive && !open && (
+        <div className="flex items-center gap-2 pt-1.5 text-[12px] text-zinc-400">
+          <Brain className="w-3.5 h-3.5 text-zinc-500 shrink-0 animate-pulse" strokeWidth={1.5} />
+          <span className="truncate">{activeStep ? activeStep.label : "Thinking"}</span>
+        </div>
+      )}
+
+      <CollapsibleContent className="mt-1.5 ml-1 pl-2.5 border-l border-white/[0.07] space-y-1.5">
         {steps.map((step) => (
           <div
             key={step.id}
-            className="flex items-center gap-1.5 text-[11px] text-slate-400 leading-snug"
+            className="flex items-center justify-between gap-2 text-[11px] leading-snug"
           >
-            <StepIcon kind={step.kind} status={step.status} />
-            <span className={step.status === "error" ? "text-red-400" : "text-slate-400"}>
-              {step.label}
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <StepIcon kind={step.kind} status={step.status} />
+              <span
+                className={`truncate ${
+                  step.status === "running" ? "text-zinc-200" : "text-zinc-400"
+                }`}
+                title={step.label}
+              >
+                {step.label}
+              </span>
+            </div>
+            {step.mcpTool && (
+              <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                {step.mcpTool}
+              </span>
+            )}
           </div>
         ))}
+        {isLive && mcpConnected && mcpActivity.length > 0 && (
+          <div className="pt-1 mt-1 border-t border-white/[0.05] space-y-1">
+            {mcpActivity.slice(-3).map((evt) => (
+              <div
+                key={evt.id}
+                className="flex items-center gap-1.5 text-[10px] text-zinc-400 font-mono"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 shrink-0" />
+                <span className="truncate">{evt.action}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </CollapsibleContent>
     </Collapsible>
   );
@@ -213,13 +285,18 @@ export function CopilotPanel({
 
   // MCP Bridge Connection State
   const [mcpConnected, setMcpConnected] = useState(() => mcpBridge.getStatus());
+  const [mcpActivity, setMcpActivity] = useState<McpActivityEvent[]>(() => mcpBridge.getRecentActivity());
 
   useEffect(() => {
     const unsub = mcpBridge.subscribe((connected) => {
       setMcpConnected(connected);
     });
+    const unsubActivity = mcpBridge.subscribeActivity((events) => {
+      setMcpActivity(events);
+    });
     return () => {
       unsub();
+      unsubActivity();
     };
   }, []);
 
@@ -279,8 +356,11 @@ export function CopilotPanel({
   };
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isAiThinking, liveSteps]);
+    const frame = requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [messages, isAiThinking, liveSteps, mcpActivity]);
 
   const handleSend = () => {
     if ((!promptInput.trim() && attachments.length === 0) || isAiThinking) return;
@@ -489,18 +569,22 @@ export function CopilotPanel({
               </PopoverContent>
             </Popover>
 
-            <Badge
-              variant="outline"
-              className={`text-[10px] font-mono px-1.5 py-0 h-5 shrink-0 gap-1 ${
-                mcpConnected
-                  ? "bg-[#10b981]/10 border-[#10b981]/30 text-[#10b981]"
-                  : "bg-[#12151e] border-[#212536] text-slate-400"
-              }`}
-              title={mcpConnected ? "MCP Bridge Connected" : "MCP Bridge Idle"}
-            >
-              <Cpu className="w-2.5 h-2.5" strokeWidth={1.5} />
-              <span>{mcpConnected ? "MCP" : "Idle"}</span>
-            </Badge>
+            {mcpConnected ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-[10px] font-mono text-zinc-300 px-1.5 shrink-0"
+                title="MCP Bridge Connected (ws://127.0.0.1:9876)"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span>MCP</span>
+              </span>
+            ) : (
+              <span
+                className="text-[10px] font-mono text-zinc-600 px-1.5 shrink-0"
+                title="MCP Bridge Standby"
+              >
+                MCP
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
@@ -597,8 +681,8 @@ export function CopilotPanel({
 
         {/* Messages Transcript — Simple, Box-Free Chat */}
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#111214]">
-          <ScrollArea className="flex-1 px-4 py-4">
-            <div className="space-y-5 text-[13px]">
+          <ScrollArea className="flex-1 min-h-0 h-full">
+            <div className="px-4 py-4 space-y-5 text-[13px] pb-3">
               {messages.length === 0 ? (
                 <div className="py-12 px-4 text-center space-y-2 text-zinc-500">
                   <div className="text-xs font-medium text-zinc-300">Timeline Copilot</div>
@@ -642,10 +726,32 @@ export function CopilotPanel({
                   return (
                     <div key={msg.id} className="group/msg space-y-2 text-zinc-200">
                       {msg.steps && msg.steps.length > 0 && (
-                        <AgentStepsTrace steps={msg.steps} defaultOpen={false} />
+                        <AgentStepsTrace
+                          steps={msg.steps}
+                          defaultOpen={false}
+                          mcpConnected={mcpConnected}
+                        />
                       )}
 
                       <p className="whitespace-pre-wrap break-words leading-relaxed">{msg.text}</p>
+
+                      {msg.isFallback && (
+                        <div className="flex items-center gap-2.5 pt-0.5">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[10px] font-mono text-zinc-400">
+                            <Cpu className="w-2.5 h-2.5 text-zinc-500" strokeWidth={1.5} />
+                            <span>Local engine</span>
+                          </span>
+                          {onOpenSettings && (
+                            <button
+                              type="button"
+                              onClick={onOpenSettings}
+                              className="text-[11px] text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+                            >
+                              Add API key →
+                            </button>
+                          )}
+                        </div>
+                      )}
 
                       {/* Interactive Clarifying Question & User Input */}
                       {msg.clarification && (
@@ -785,19 +891,18 @@ export function CopilotPanel({
               )}
 
               {isAiThinking && (
-                <div className="text-zinc-400 text-xs space-y-1">
-                  {liveSteps.length > 0 ? (
-                    <AgentStepsTrace steps={liveSteps} defaultOpen={true} />
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" />
-                      <span>Inspecting timeline...</span>
-                    </div>
-                  )}
+                <div className="py-0.5 text-zinc-400 text-xs">
+                  <AgentStepsTrace
+                    steps={liveSteps}
+                    defaultOpen={false}
+                    isLive={true}
+                    mcpConnected={mcpConnected}
+                    mcpActivity={mcpActivity}
+                  />
                 </div>
               )}
 
-              <div ref={messagesEndRef} />
+              <div ref={messagesEndRef} className="h-px" />
             </div>
           </ScrollArea>
 
