@@ -481,6 +481,110 @@ export function executeEngineCommand(
       };
     }
 
+    case "MOVE_CLIP": {
+      const targetId = cmd.clipId || selectedClipId;
+      if (!targetId || !clips.some((c) => c.id === targetId)) {
+        return {
+          success: false,
+          message: `Target clip "${String(targetId)}" not found for MOVE_CLIP`,
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+      if (typeof cmd.newStart !== "number" || !Number.isFinite(cmd.newStart)) {
+        return {
+          success: false,
+          message: "MOVE_CLIP requires a finite numeric newStart",
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+
+      const clampedStart = Number(Math.max(0, cmd.newStart).toFixed(3));
+      const nextTrackId = typeof cmd.trackId === "string" && cmd.trackId.trim() ? cmd.trackId : undefined;
+
+      const updatedClips = clips.map((clip) =>
+        clip.id === targetId
+          ? {
+              ...clip,
+              start: clampedStart,
+              ...(nextTrackId ? { trackId: nextTrackId } : {}),
+            }
+          : clip
+      );
+
+      executedCommands.push(
+        `move_clip(clip="${targetId}", newStart=${clampedStart}${nextTrackId ? `, trackId="${nextTrackId}"` : ""})`
+      );
+      return {
+        success: true,
+        message: `Moved clip ${targetId} to ${clampedStart}s${nextTrackId ? ` on ${nextTrackId}` : ""}`,
+        updatedClips,
+        executedCommands,
+      };
+    }
+
+    case "REORDER_CLIPS": {
+      const order = Array.isArray(cmd.order) ? cmd.order : [];
+      if (order.length === 0) {
+        return {
+          success: false,
+          message: "REORDER_CLIPS requires a non-empty order array",
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+
+      const clipById = new Map(clips.map((c) => [c.id, c]));
+      const orderedClips: TimelineClip[] = [];
+      const seen = new Set<string>();
+      for (const id of order) {
+        if (typeof id === "string" && !seen.has(id)) {
+          const found = clipById.get(id);
+          if (found) {
+            seen.add(id);
+            orderedClips.push(found);
+          }
+        }
+      }
+
+      if (orderedClips.length === 0) {
+        return {
+          success: false,
+          message: "No valid clips found for REORDER_CLIPS",
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+
+      const minStart = Math.min(...orderedClips.map((c) => c.start));
+      const initialStart =
+        typeof cmd.startOffset === "number" && Number.isFinite(cmd.startOffset)
+          ? Math.max(0, cmd.startOffset)
+          : Math.max(0, minStart);
+
+      let cursor = initialStart;
+      const newStarts = new Map<string, number>();
+      for (const clip of orderedClips) {
+        newStarts.set(clip.id, Number(cursor.toFixed(3)));
+        cursor += clip.duration;
+      }
+
+      const updatedClips = clips.map((clip) =>
+        newStarts.has(clip.id) ? { ...clip, start: newStarts.get(clip.id)! } : clip
+      );
+
+      executedCommands.push(
+        `reorder_clips(count=${orderedClips.length}, startOffset=${Number(initialStart.toFixed(3))})`
+      );
+      return {
+        success: true,
+        message: `Reordered ${orderedClips.length} clip(s) starting at ${Number(initialStart.toFixed(3))}s`,
+        updatedClips,
+        executedCommands,
+      };
+    }
+
     default: {
       // User-defined & Community extensible fallback:
       // Accepts any dynamic operation name and applies parameters in real time without hardcoded limits
