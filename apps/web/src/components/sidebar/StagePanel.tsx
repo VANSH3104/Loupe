@@ -11,9 +11,6 @@ import {
   ChevronRight,
   X,
   Video,
-  ZoomIn,
-  MoveHorizontal,
-  Compass,
   RotateCw,
   ArrowLeftRight,
   Crop,
@@ -43,8 +40,6 @@ import { SliderRow } from "@/components/ui/slider-row";
 import { toast } from "sonner";
 import {
   DEFAULT_STAGE_PRESETS,
-  CAMERA_MOTION_PRESETS,
-  type CameraMotionPreset,
   getCustomStagePresets,
   saveCustomStagePreset,
   deleteCustomStagePreset,
@@ -73,7 +68,6 @@ interface StagePanelProps {
   tracks: TimelineTrack[];
   currentTime: number;
   onApplyStageNode: (preset: StagePreset, slots: StageSlot[], duration?: number) => void;
-  onApplyCameraMotion?: (motion: CameraMotionPreset) => void;
   onUploadMedia?: (files: FileList | null) => void;
   activeStageClip?: TimelineClip | null;
   onCloseInspector?: () => void;
@@ -93,7 +87,6 @@ export function StagePanel({
   tracks,
   currentTime,
   onApplyStageNode,
-  onApplyCameraMotion,
   onUploadMedia,
   activeStageClip,
   onCloseInspector,
@@ -113,7 +106,6 @@ export function StagePanel({
 
   // Accordion open/collapse states for organizing
   const [isPresetsOpen, setIsPresetsOpen] = useState(true);
-  const [isCameraMotionOpen, setIsCameraMotionOpen] = useState(true);
   const [isLayersOpen, setIsLayersOpen] = useState(true);
   const [isInspectorSectionOpen, setIsInspectorSectionOpen] = useState(true);
   const [isSwitchGridOpen, setIsSwitchGridOpen] = useState(true);
@@ -288,13 +280,6 @@ export function StagePanel({
     const assigned = autoAssignSlots(preset, mediaList, tracks, clips);
     // 6 seconds default duration as requested
     onApplyStageNode(preset, assigned, 6.0);
-  };
-
-  // Add camera motion block / apply camera motion
-  const handleAddCameraMotion = (motion: CameraMotionPreset) => {
-    if (onApplyCameraMotion) {
-      onApplyCameraMotion(motion);
-    }
   };
 
   // Slot Assignment Actions
@@ -1332,7 +1317,7 @@ export function StagePanel({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search grid & camera presets..."
+              placeholder="Search grid presets..."
               className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#14151a] border border-[#24252d] text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition"
             />
             {searchQuery && (
@@ -1412,82 +1397,6 @@ export function StagePanel({
             )}
           </div>
 
-          {/* ========================================== */}
-          {/* SECTION 2: CAMERA MOTION ACCORDION */}
-          {/* ========================================== */}
-          <div className="rounded-xl border border-[#24252d] bg-[#14151a] overflow-hidden">
-            <button
-              onClick={() => setIsCameraMotionOpen((p) => !p)}
-              className="w-full px-3 py-2.5 flex items-center justify-between text-xs font-semibold text-white hover:bg-white/[0.04] transition cursor-pointer select-none"
-            >
-              <div className="flex items-center gap-2">
-                {isCameraMotionOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
-                )}
-                <span>Camera motion</span>
-              </div>
-              <span className="text-[10px] font-mono text-zinc-500">
-                {CAMERA_MOTION_PRESETS.length}
-              </span>
-            </button>
-
-            {isCameraMotionOpen && (
-              <div className="p-2.5 border-t border-[#24252d] space-y-2.5">
-                {/* Hero Dynamic Zoom Card */}
-                <button
-                  onClick={() => handleAddCameraMotion(CAMERA_MOTION_PRESETS[0])}
-                  className="w-full p-2 rounded-xl border border-[#24252d] hover:border-zinc-500 bg-[#16171d] hover:bg-[#1e2029] transition cursor-pointer flex flex-col gap-2 items-start text-left shadow-xs group"
-                >
-                  <div className="w-full aspect-[16/9] rounded-lg bg-gradient-to-br from-[#1c1d25] via-[#24252d] to-[#14151a] border border-[#2e303b] p-2 flex flex-col items-center justify-center relative shadow-sm overflow-hidden">
-                    <div className="w-16 h-10 rounded border border-white/20 bg-white/5 flex items-center justify-center group-hover:scale-105 transition">
-                      <ZoomIn className="w-5 h-5 text-white" />
-                    </div>
-                    <div className="w-12 h-0.5 bg-white/20 rounded-full mt-2" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-semibold text-white group-hover:text-zinc-200 transition">
-                      {CAMERA_MOTION_PRESETS[0].name}
-                    </div>
-                    <p className="text-[10px] text-zinc-400 mt-0.5">
-                      {CAMERA_MOTION_PRESETS[0].description}
-                    </p>
-                  </div>
-                </button>
-
-                {/* Additional Camera Motion Presets */}
-                {CAMERA_MOTION_PRESETS.slice(1).map((motion) => (
-                  <button
-                    key={motion.id}
-                    onClick={() => handleAddCameraMotion(motion)}
-                    className="w-full p-2 rounded-xl border border-[#24252d] hover:border-zinc-500 bg-[#16171d] hover:bg-[#1e2029] transition cursor-pointer flex items-center gap-3 text-left shadow-xs group"
-                  >
-                    <div className="w-8 h-8 rounded-lg bg-[#24252d] border border-[#2e303b] flex items-center justify-center text-zinc-300 group-hover:scale-105 transition shrink-0">
-                      {motion.iconType === "pan-left" || motion.iconType === "pan-right" ? (
-                        <MoveHorizontal className="w-3.5 h-3.5" />
-                      ) : (
-                        <Compass className="w-3.5 h-3.5" />
-                      )}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs font-semibold text-white group-hover:text-zinc-200 transition">
-                        {motion.name}
-                      </div>
-                      <p className="text-[10px] text-zinc-400 truncate mt-0.5">
-                        {motion.description}
-                      </p>
-                    </div>
-
-                    <span className="text-[9px] font-mono text-zinc-400 px-1.5 py-0.5 rounded bg-[#24252d] border border-[#2e303b] shrink-0">
-                      {motion.shortLabel}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
       )}
     </div>
