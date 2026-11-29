@@ -128,6 +128,15 @@ export function validateMcpAction(
   return { valid: true };
 }
 
+export interface McpActivityEvent {
+  id: string;
+  action: string;
+  path: string;
+  status: "running" | "done" | "error";
+  detail?: string;
+  timestamp: number;
+}
+
 class McpBridgeClient {
   private ws: WebSocket | null = null;
   private handlers: McpBridgeHandlers | null = null;
@@ -135,6 +144,8 @@ class McpBridgeClient {
   private isConnected = false;
   private authToken: string | null = null;
   private listeners: Set<(connected: boolean) => void> = new Set();
+  private activityListeners: Set<(events: McpActivityEvent[]) => void> = new Set();
+  private recentActivity: McpActivityEvent[] = [];
 
   public setAuthToken(token: string | null) {
     this.authToken = token;
@@ -151,6 +162,32 @@ class McpBridgeClient {
     return () => {
       this.listeners.delete(cb);
     };
+  }
+
+  public subscribeActivity(cb: (events: McpActivityEvent[]) => void): () => void {
+    this.activityListeners.add(cb);
+    cb(this.recentActivity);
+    return () => {
+      this.activityListeners.delete(cb);
+    };
+  }
+
+  public getRecentActivity(): McpActivityEvent[] {
+    return this.recentActivity;
+  }
+
+  private recordActivity(event: McpActivityEvent) {
+    const idx = this.recentActivity.findIndex((e) => e.id === event.id);
+    if (idx >= 0) {
+      this.recentActivity = [
+        ...this.recentActivity.slice(0, idx),
+        event,
+        ...this.recentActivity.slice(idx + 1),
+      ];
+    } else {
+      this.recentActivity = [...this.recentActivity.slice(-11), event];
+    }
+    this.activityListeners.forEach((cb) => cb(this.recentActivity));
   }
 
   public getStatus() {
@@ -224,6 +261,15 @@ class McpBridgeClient {
 
   private async handleAction(action: string, requestId: string, payload: any) {
     if (!this.handlers || !this.ws) return;
+
+    const activityId = `mcp_${requestId || Date.now()}`;
+    this.recordActivity({
+      id: activityId,
+      action,
+      path: `mcp://127.0.0.1:9876/${action}`,
+      status: "running",
+      timestamp: Date.now(),
+    });
 
     let response: any = { success: true };
 
@@ -499,6 +545,15 @@ class McpBridgeClient {
         payload: response,
       })
     );
+
+    this.recordActivity({
+      id: activityId,
+      action,
+      path: `mcp://127.0.0.1:9876/${action}`,
+      status: response.success ? "done" : "error",
+      detail: response.message || response.error,
+      timestamp: Date.now(),
+    });
 
     // Push latest state after action
     setTimeout(() => this.notifyStateChange(), 50);
