@@ -58,6 +58,7 @@ import {
   type CanvasCoordinates,
 } from "@/lib/canvas-coords";
 import { subscribeDragGhost, getGlobalDraggedMedia } from "@/lib/drag-store";
+import { evaluateMotionAtTime } from "@/lib/motion-engine";
 import type { CoreCreativeElementType, CreativeElement } from "@/lib/elements";
 
 interface VideoPlayerProps {
@@ -1048,6 +1049,12 @@ export function VideoPlayer({
           c.trackId !== "ai1" &&
           c.type !== "audio" &&
           c.type !== "adjustment" &&
+          !(
+            !c.url &&
+            (c.id.startsWith("motion_") ||
+              (c.type as string) === "motion" ||
+              Boolean((c as any).motionPresetId))
+          ) &&
           effectiveTime >= c.start - 0.005 &&
           effectiveTime < c.start + c.duration
       )
@@ -1077,6 +1084,35 @@ export function VideoPlayer({
         effectiveTime < c.start + c.duration
     );
   }, [clips, effectiveTime]);
+
+  // Active Camera Motion Clip at effectiveTime (motion_ clip or clip with motionPresetId)
+  const activeMotionClip = useMemo(() => {
+    return clips.find(
+      (c) =>
+        (c.id.startsWith("motion_") ||
+          (c.type as string) === "motion" ||
+          Boolean((c as any).motionPresetId)) &&
+        !c.url &&
+        effectiveTime >= c.start - 0.005 &&
+        effectiveTime < c.start + c.duration
+    );
+  }, [clips, effectiveTime]);
+
+  const activeMotionEval = useMemo(() => {
+    if (!activeMotionClip) return null;
+    const presetId =
+      ((activeMotionClip as any).motionPresetId as string | undefined) ||
+      activeMotionClip.stagePresetId ||
+      activeMotionClip.id;
+    const localTimeSec = Math.max(0, effectiveTime - activeMotionClip.start);
+    const durationSec = Math.max(0.05, activeMotionClip.duration || 1);
+    return evaluateMotionAtTime(
+      presetId,
+      localTimeSec,
+      durationSec,
+      (activeMotionClip as any).motionOptions
+    );
+  }, [activeMotionClip, effectiveTime]);
 
   // Hardware Playback Rate & Pitch Synchronization for Video Monitor
   useEffect(() => {
@@ -2919,6 +2955,71 @@ export function VideoPlayer({
                   effScaleY = curY * (effMirrorV ? -1 : 1) * videoScale;
                 }
 
+                // Real-time Camera Motion Engine evaluation (from clip.motionTransition, clip.motionPresetId, or active motion_ clip)
+                const mt = clip.motionTransition;
+                let mtEval: ReturnType<typeof evaluateMotionAtTime> | null = null;
+                if (mt) {
+                  const mtDur = Math.max(0.1, mt.duration || 1.5);
+                  let mtLocal = 0;
+                  let mtActive = false;
+                  if (mt.position === "out") {
+                    const mtStart = clip.start + Math.max(0, clip.duration - mtDur);
+                    mtLocal = effectiveTime - mtStart;
+                    mtActive = mtLocal >= 0 && mtLocal <= mtDur;
+                  } else if (mt.position === "full") {
+                    mtLocal = effectiveTime - clip.start;
+                    mtActive = mtLocal >= 0 && mtLocal <= clip.duration;
+                  } else {
+                    // "between" or "in": animate across the incoming cut window [clip.start, clip.start + mtDur]
+                    mtLocal = effectiveTime - clip.start;
+                    mtActive = mtLocal >= 0 && mtLocal <= mtDur;
+                  }
+                  if (mtActive) {
+                    mtEval = evaluateMotionAtTime(
+                      mt.presetId,
+                      mtLocal,
+                      mt.position === "full" ? Math.max(0.1, clip.duration) : mtDur,
+                      {
+                        intensity: mt.intensity,
+                        easing: mt.easing as any,
+                        coverClamp: true,
+                      }
+                    );
+                  }
+                }
+
+                const ownMotionPresetId = (clip as any).motionPresetId as string | undefined;
+                const appliesGlobalMotion =
+                  Boolean(activeMotionClip && activeMotionEval) &&
+                  ((activeMotionClip as any).targetClipId
+                    ? (activeMotionClip as any).targetClipId === clip.id
+                    : !activeMotionClip!.trackId ||
+                      activeMotionClip!.trackId === "layout" ||
+                      activeMotionClip!.trackId === "grid" ||
+                      activeMotionClip!.trackId === "stage" ||
+                      activeMotionClip!.trackId === "motion" ||
+                      activeMotionClip!.trackId === clip.trackId);
+                const motionResult = mtEval
+                  ? mtEval
+                  : ownMotionPresetId
+                    ? evaluateMotionAtTime(
+                        ownMotionPresetId,
+                        Math.max(0, effectiveTime - clip.start),
+                        Math.max(0.05, clip.duration || 1),
+                        (clip as any).motionOptions
+                      )
+                    : appliesGlobalMotion
+                      ? activeMotionEval
+                      : null;
+
+                const motionScale = motionResult?.scale ?? 1;
+                const motionOffsetX = motionResult?.offsetX ?? 0;
+                const motionOffsetY = motionResult?.offsetY ?? 0;
+                const motionRot = motionResult?.rotation ?? 0;
+                const finalScaleX = effScaleX * motionScale;
+                const finalScaleY = effScaleY * motionScale;
+                const finalRot = effRot + motionRot;
+
                 // Compute real-time Color Grading filter strictly for this specific clip (never bleed to other timeline clips)
                 const activeVisualClip = activeVisualClips[activeVisualClips.length - 1];
                 const activeTargetClipId = selectedClipId || activeVisualClip?.id || clips.find((c) => c.type === "video" || c.type === "image")?.id || clips[0]?.id;
@@ -2938,8 +3039,13 @@ export function VideoPlayer({
                 const effBlend = (isSelected && transform?.blendMode ? transform.blendMode : clipT.blendMode) || "normal";
                 const effBlendCss = effBlend !== "normal" ? effBlend : undefined;
 
+                const motionTranslateCss =
+                  motionOffsetX !== 0 || motionOffsetY !== 0
+                    ? ` translate(${motionOffsetX}%, ${motionOffsetY}%)`
+                    : "";
+
                 const visualStyle: React.CSSProperties = {
-                  transform: `translate(${posX}px, ${posY}px) scale(${effScaleX}, ${effScaleY}) rotate(${effRot}deg)`,
+                  transform: `translate(${posX}px, ${posY}px)${motionTranslateCss} scale(${finalScaleX}, ${finalScaleY}) rotate(${finalRot}deg)`,
                   opacity: effOpacity,
                   filter: isImg && curveTables ? (imageFilterCss || filterCss) : filterCss,
                   mixBlendMode: effBlendCss as any,
@@ -3084,7 +3190,7 @@ export function VideoPlayer({
                           ...visualStyle,
                           clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : visualStyle.clipPath,
                         }}
-                        className={`absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center ${isPlaying ? "" : "transition-transform duration-75"}`}
+                        className={`absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center ${isPlaying || motionResult ? "" : "transition-transform duration-75"}`}
                       />
                       {/* Split Comparison Center Divider */}
                       {isColorSplitCompare && isSelected && (
@@ -3178,7 +3284,7 @@ export function VideoPlayer({
                           ...visualStyle,
                           clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : visualStyle.clipPath,
                         }}
-                        className={`absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center ${isPlaying ? "" : "transition-transform duration-75"}`}
+                        className={`absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center ${isPlaying || motionResult ? "" : "transition-transform duration-75"}`}
                       />
                       {/* Split Comparison Center Divider */}
                       {isColorSplitCompare && isSelected && (
