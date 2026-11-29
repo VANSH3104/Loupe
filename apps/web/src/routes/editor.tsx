@@ -14,6 +14,7 @@ import type {
   AgentExecutionMode,
   AgentStep,
   AspectRatio,
+  EngineCommand,
   SidebarTab,
   UploadedMedia,
   TimelineClip,
@@ -66,7 +67,8 @@ import { defaultResourceRegistry } from "@/lib/intelligence/resource-registry";
 import { executeValidatedBatch } from "@/lib/intelligence/timeline-transaction";
 import { defaultClipTransform } from "@/types/editor";
 import { mcpBridge } from "@/lib/mcp-bridge";
-import { DEFAULT_STAGE_PRESETS, suggestStagePreset, autoAssignSlots, createNewStageSlot, normalizeStageSlot } from "@/lib/stage-presets";
+import { DEFAULT_STAGE_PRESETS, CAMERA_MOTION_PRESETS, suggestStagePreset, autoAssignSlots, createNewStageSlot, normalizeStageSlot, type CameraMotionPreset } from "@/lib/stage-presets";
+import { buildMotionKeyframesForPreset, type EasingType } from "@/lib/motion-engine";
 import { screenToCanvasCoordinates, computeDroppedObjectRect } from "@/lib/canvas-coords";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
@@ -76,6 +78,7 @@ function StudioEditorPage() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
   const [videoScale, setVideoScale] = useState(1.0);
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>("media");
+  const [inspectedMotionClipId, setInspectedMotionClipId] = useState<string | null>(null);
   const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
   const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false);
   const [isRightCollapsed, setIsRightCollapsed] = useState(false);
@@ -1227,22 +1230,32 @@ function StudioEditorPage() {
     if (!files || files.length === 0) return;
     const fileList = Array.from(files);
 
-    for (const file of fileList) {
-      const item = await inspectMediaFile(file);
-
-      setUploadedMedia((prev) => [...prev, item]);
-
-      // If no active media preview, preview this imported asset
-      setActiveVideoUrl((current) => {
-        if (!current) {
-          setActiveMediaItem(item);
-          return item.url;
-        }
-        return current;
-      });
-
-      toast.success(`Imported "${item.name}" to Media Pool`);
+    // Inspect in parallel batches of 4 to avoid sequential blocking & redundant re-renders
+    const CONCURRENCY = 4;
+    const imported: UploadedMedia[] = [];
+    for (let i = 0; i < fileList.length; i += CONCURRENCY) {
+      const batch = fileList.slice(i, i + CONCURRENCY);
+      const results = await Promise.all(batch.map((file) => inspectMediaFile(file)));
+      imported.push(...results);
     }
+
+    if (imported.length === 0) return;
+    setUploadedMedia((prev) => [...prev, ...imported]);
+
+    // If no active media preview, preview the first imported asset
+    setActiveVideoUrl((current) => {
+      if (!current) {
+        setActiveMediaItem(imported[0]);
+        return imported[0].url;
+      }
+      return current;
+    });
+
+    toast.success(
+      imported.length === 1
+        ? `Imported "${imported[0].name}" to Media Pool`
+        : `Imported ${imported.length} assets to Media Pool`
+    );
   };
 
   const handleSelectMedia = (m: UploadedMedia) => {
@@ -2271,46 +2284,165 @@ function StudioEditorPage() {
     [currentTime, clips, selectedClipId, recordHistory, setSelectedClipId]
   );
 
-  // Apply Camera Motion Preset (5.0s block labeled "Z...")
+  // Apply Camera Motion Preset directly onto the target clip / cut seam (no separate node)
   const handleApplyCameraMotion = useCallback(
-    (motion: CameraMotionPreset) => {
+    (
+      motion: CameraMotionPreset,
+      options?: {
+        startTime?: number;
+        duration?: number;
+        trackId?: string;
+        intensity?: number;
+        easing?: EasingType;
+      }
+    ) => {
+      const targetTime =
+        options?.startTime !== undefined && Number.isFinite(options.startTime)
+          ? Math.max(0, options.startTime)
+          : currentTime;
+
+      const visualClips = clips.filter(
+        (c) => c.type !== "audio" && c.type !== "stage" && c.trackId !== "layout" && !c.id.startsWith("motion_")
+      );
+      if (visualClips.length === 0) {
+        toast.info("Add a video or image clip to the timeline first");
+        return;
+      }
+
+      const trackPool =
+        options?.trackId && options.trackId !== "layout"
+          ? visualClips.filter((c) => c.trackId === options.trackId)
+          : [];
+      const candidates = trackPool.length > 0 ? trackPool : visualClips;
+
+      // Motion transitions are ONLY applicable at a cut seam between two adjacent clips on the same track
+      const cutCandidates: Array<{ clip: TimelineClip; seamTime: number }> = [];
+      for (const nextClip of candidates) {
+        const hasPrevAdjacent = candidates.some(
+          (prev) =>
+            prev.id !== nextClip.id &&
+            prev.trackId === nextClip.trackId &&
+            Math.abs(nextClip.start - (prev.start + prev.duration)) <= 0.25
+        );
+        if (hasPrevAdjacent) {
+          cutCandidates.push({ clip: nextClip, seamTime: nextClip.start });
+        }
+      }
+
+      if (cutCandidates.length === 0) {
+        toast.info("Motion transitions can only be placed between two adjacent clips");
+        return;
+      }
+
+      let bestMatch = cutCandidates[0];
+      let bestDist = Math.abs(cutCandidates[0].seamTime - targetTime);
+      for (const cand of cutCandidates.slice(1)) {
+        const d = Math.abs(cand.seamTime - targetTime);
+        if (d < bestDist) {
+          bestDist = d;
+          bestMatch = cand;
+        }
+      }
+
+      const targetClip = bestMatch.clip;
+      const position: "between" = "between";
+
+      const motionDuration =
+        options?.duration !== undefined && Number.isFinite(options.duration) && options.duration > 0
+          ? Number(options.duration.toFixed(2))
+          : Math.min(2.0, Math.max(0.6, targetClip.duration));
+      const motionIntensity =
+        options?.intensity !== undefined && Number.isFinite(options.intensity)
+          ? options.intensity
+          : 1.0;
+      const motionEasing: EasingType = options?.easing || "ease-in-out";
+
       recordHistory(`Apply Camera Motion: ${motion.name}`);
-      const startSec = Number(currentTime.toFixed(2));
-      const motionDuration = 5.0;
-
-      const newMotionClip: TimelineClip = {
-        id: `motion_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        name: motion.shortLabel || "Z...",
-        start: startSec,
-        duration: motionDuration,
-        trackId: "layout",
-        color: "#2563eb",
-        type: "video",
-        transform: {
-          position: motion.transform.startPosition,
-          scale: { x: motion.transform.startScale, y: motion.transform.startScale },
-          rotation: 0,
-          anchor: { x: 0.5, y: 0.5 },
-          opacity: 1,
-          blendMode: "normal",
-          mirror: { horizontal: false, vertical: false },
-          keyframes: {
-            scale: [
-              { time: 0, value: { x: motion.transform.startScale, y: motion.transform.startScale } },
-              { time: motionDuration, value: { x: motion.transform.endScale, y: motion.transform.endScale } },
-            ],
-            position: [
-              { time: 0, value: motion.transform.startPosition },
-              { time: motionDuration, value: motion.transform.endPosition },
-            ],
-          },
-        },
-      };
-
-      setClips((prev) => [...prev, newMotionClip]);
-      setSelectedClipId(newMotionClip.id);
+      const targetId = targetClip.id;
+      setClips((prev) =>
+        prev.map((c) =>
+          c.id === targetId
+            ? {
+                ...c,
+                motionTransition: {
+                  presetId: motion.id,
+                  name: motion.name,
+                  shortLabel: motion.shortLabel || "Motion",
+                  duration: motionDuration,
+                  easing: motionEasing,
+                  intensity: motionIntensity,
+                  position,
+                },
+              }
+            : c
+        )
+      );
+      setSelectedClipId(targetId);
+      toast.success(`Added ${motion.name} to "${targetClip.name}"`);
     },
-    [currentTime, recordHistory, setSelectedClipId]
+    [clips, currentTime, selectedClipId, recordHistory, setSelectedClipId]
+  );
+
+  const handleRemoveMotionTransition = useCallback(
+    (clipId: string) => {
+      recordHistory("Remove Camera Motion");
+      setClips((prev) =>
+        prev.map((c) => (c.id === clipId ? { ...c, motionTransition: undefined } : c))
+      );
+      setInspectedMotionClipId((prev) => (prev === clipId ? null : prev));
+    },
+    [recordHistory]
+  );
+
+  const handleSelectMotionTransition = useCallback(
+    (clipId: string) => {
+      setInspectedMotionClipId(clipId);
+      setActiveSidebarTab("motion");
+      setIsLeftCollapsed(false);
+    },
+    []
+  );
+
+  const handleUpdateMotionTransition = useCallback(
+    (clipId: string, patch: Partial<NonNullable<TimelineClip["motionTransition"]>>) => {
+      setClips((prev) =>
+        prev.map((c) =>
+          c.id === clipId && c.motionTransition
+            ? { ...c, motionTransition: { ...c.motionTransition, ...patch } }
+            : c
+        )
+      );
+    },
+    []
+  );
+
+  const handleApplyMotionToAllCuts = useCallback(
+    (motion: NonNullable<TimelineClip["motionTransition"]>, trackId: string) => {
+      recordHistory(`Apply ${motion.name} to all cuts`);
+      setClips((prev) => {
+        const trackVisuals = prev.filter(
+          (c) => c.type !== "audio" && c.type !== "stage" && c.trackId === trackId
+        );
+        return prev.map((c) => {
+          if (c.type === "audio" || c.type === "stage" || c.trackId !== trackId) return c;
+          const isCutSeam = trackVisuals.some(
+            (other) =>
+              other.id !== c.id &&
+              Math.abs(c.start - (other.start + other.duration)) <= 0.25
+          );
+          return isCutSeam
+            ? { ...c, motionTransition: { ...motion, position: "between" } }
+            : c;
+        });
+      });
+      toast.success(`Applied ${motion.name} to all cuts on track`);
+    },
+    [recordHistory]
+  );
+
+  const inspectedMotionClip = useMemo(
+    () => (inspectedMotionClipId ? clips.find((c) => c.id === inspectedMotionClipId) || null : null),
+    [clips, inspectedMotionClipId]
   );
 
   // Update Stage Slots in Inspector or Interactive Canvas (with optional Undo snapshot)
@@ -2887,7 +3019,7 @@ function StudioEditorPage() {
       recordHistory(`Delete Track ${trackId}`);
       setClips((prev) => prev.filter((c) => c.trackId !== trackId));
       if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_DELETE_TRACK__ === "function") {
-        (window as any).__TIMELINE_DELETE_TRACK__(trackId);
+        (window as any).__TIMELINE_DELETE_TRACK__(trackId, false);
       }
     },
     [recordHistory]
@@ -3151,6 +3283,120 @@ function StudioEditorPage() {
     handleAddToChatFromTimeline({ range: selectedRange, clips: selClips });
   }, [clips, handleAddToChatFromTimeline, selectedClipIds, selectedRange]);
 
+  const applyStageAndTextCommands = useCallback(
+    (commands: EngineCommand[]): string[] => {
+      const applied: string[] = [];
+      for (const cmd of commands) {
+        if (cmd.type === "APPLY_STAGE_GRID") {
+          const presetId = typeof cmd.presetId === "string" ? cmd.presetId : undefined;
+          const preset =
+            DEFAULT_STAGE_PRESETS.find((p) => p.id === presetId) ||
+            suggestStagePreset(uploadedMedia, clips);
+          const assigned = autoAssignSlots(preset, uploadedMedia, timelineTracks, clips);
+          const duration =
+            typeof cmd.duration === "number" && Number.isFinite(cmd.duration) && cmd.duration > 0
+              ? cmd.duration
+              : 6.0;
+          handleApplyStageNode(preset, assigned, duration);
+          applied.push(`apply_stage_grid(preset="${preset.id}", duration=${duration})`);
+        } else if (cmd.type === "ADD_TEXT") {
+          const textValue =
+            typeof cmd.text === "string" && cmd.text.trim() ? cmd.text.trim() : "Title";
+          const style = typeof cmd.style === "string" ? cmd.style : undefined;
+          const start =
+            typeof cmd.startTime === "number" && Number.isFinite(cmd.startTime)
+              ? Math.max(0, cmd.startTime)
+              : currentTime;
+          const duration =
+            typeof cmd.duration === "number" && Number.isFinite(cmd.duration) && cmd.duration > 0
+              ? cmd.duration
+              : 3;
+          const fontSize =
+            typeof cmd.fontSize === "number" && Number.isFinite(cmd.fontSize) && cmd.fontSize > 0
+              ? cmd.fontSize
+              : style === "hook"
+                ? 64
+                : 42;
+          const color =
+            typeof cmd.color === "string" && cmd.color.trim() ? cmd.color : "#ffffff";
+          const name =
+            typeof cmd.name === "string" && cmd.name.trim()
+              ? cmd.name
+              : style === "hook"
+                ? "Hook Title"
+                : `Text: ${textValue.slice(0, 18)}`;
+          handleCreateElement("text", {
+            name,
+            text: textValue,
+            start,
+            duration,
+            fontSize,
+            color,
+          });
+          applied.push(`add_text(text="${textValue.slice(0, 24)}", start=${start})`);
+        } else if (cmd.type === "APPLY_CAMERA_MOTION") {
+          const PRESET_ALIAS_MAP: Record<string, string> = {
+            "dynamic-zoom": "motion-zoom-in",
+            "push-in": "motion-cinematic-push",
+            "pull-back": "motion-pull-back",
+            "pan-left": "motion-pan-left",
+            "pan-right": "motion-pan-right",
+            "tilt-up": "motion-tilt-up",
+            "organic-drift": "motion-drift",
+          };
+          const VALID_EASINGS: ReadonlySet<string> = new Set([
+            "linear",
+            "ease-in",
+            "ease-out",
+            "ease-in-out",
+            "cubic-bezier",
+          ]);
+          const rawPresetId = typeof cmd.presetId === "string" ? cmd.presetId.trim() : "";
+          const resolvedId = PRESET_ALIAS_MAP[rawPresetId] ?? rawPresetId;
+          const preset =
+            CAMERA_MOTION_PRESETS.find((m) => m.id === resolvedId) ||
+            CAMERA_MOTION_PRESETS.find((m) =>
+              m.name.toLowerCase().includes(rawPresetId.toLowerCase())
+            ) ||
+            CAMERA_MOTION_PRESETS[0];
+          handleApplyCameraMotion(preset, {
+            startTime:
+              typeof cmd.startTime === "number" && Number.isFinite(cmd.startTime) && cmd.startTime >= 0
+                ? cmd.startTime
+                : undefined,
+            duration:
+              typeof cmd.duration === "number" && Number.isFinite(cmd.duration) && cmd.duration > 0
+                ? cmd.duration
+                : undefined,
+            trackId:
+              typeof cmd.trackId === "string" && cmd.trackId.trim()
+                ? cmd.trackId.trim()
+                : undefined,
+            intensity:
+              typeof cmd.intensity === "number" && Number.isFinite(cmd.intensity)
+                ? cmd.intensity
+                : undefined,
+            easing:
+              typeof cmd.easing === "string" && VALID_EASINGS.has(cmd.easing)
+                ? (cmd.easing as EasingType)
+                : undefined,
+          });
+          applied.push(`apply_camera_motion(preset="${preset.id}")`);
+        }
+      }
+      return applied;
+    },
+    [
+      uploadedMedia,
+      clips,
+      timelineTracks,
+      currentTime,
+      handleApplyStageNode,
+      handleCreateElement,
+      handleApplyCameraMotion,
+    ]
+  );
+
   const handleSendPrompt = async (text: string, attachedChips?: ChatContextAttachment[]) => {
     const activeAttachments = attachedChips && attachedChips.length > 0 ? attachedChips : draftAttachments;
     if ((!text.trim() && activeAttachments.length === 0) || isAiThinking) return;
@@ -3243,6 +3489,7 @@ function StudioEditorPage() {
             steps: response.steps,
             clarification: response.clarification,
             timestamp: "Now",
+            isFallback: response.isFallback,
           },
         ]);
         return;
@@ -3270,6 +3517,7 @@ function StudioEditorPage() {
               timelineVersion: planVersion,
             },
             timestamp: "Now",
+            isFallback: response.isFallback,
           },
         ]);
         return;
@@ -3280,64 +3528,79 @@ function StudioEditorPage() {
       const finalSteps: AgentStep[] = [...(response.steps ?? [])];
 
       if (response.commands && response.commands.length > 0) {
-        const batchResult = executeValidatedBatch(
-          {
-            batchId: `batch_${Date.now()}`,
-            timelineVersion: planVersion,
-            commands: response.commands,
-            explanation: response.explanation,
-            reversibility: "reversible_timeline",
-          },
-          clips,
-          currentTime,
-          selectedClipId,
-          timelineVersionRef.current,
-          defaultResourceRegistry
+        const timelineCommands = response.commands.filter(
+          (c) =>
+            c.type !== "APPLY_STAGE_GRID" &&
+            c.type !== "ADD_TEXT" &&
+            c.type !== "APPLY_CAMERA_MOTION"
         );
 
-        if (!batchResult.committed) {
-          setChatMessages((prev) => [
-            ...prev,
+        if (timelineCommands.length > 0) {
+          const batchResult = executeValidatedBatch(
             {
-              id: `a_${Date.now()}`,
-              role: "assistant",
-              text: `Rejected invalid operation batch: ${batchResult.error || "Validation failed"}`,
-              steps: finalSteps,
-              timestamp: "Now",
+              batchId: `batch_${Date.now()}`,
+              timelineVersion: planVersion,
+              commands: timelineCommands,
+              explanation: response.explanation,
+              reversibility: "reversible_timeline",
             },
-          ]);
-          return;
-        }
+            clips,
+            currentTime,
+            selectedClipId,
+            timelineVersionRef.current,
+            defaultResourceRegistry
+          );
 
-        recordHistory("Copilot: " + text);
-        if (response.aspectRatio) {
+          if (!batchResult.committed) {
+            setChatMessages((prev) => [
+              ...prev,
+              {
+                id: `a_${Date.now()}`,
+                role: "assistant",
+                text: `Rejected invalid operation batch: ${batchResult.error || "Validation failed"}`,
+                steps: finalSteps,
+                timestamp: "Now",
+              },
+            ]);
+            return;
+          }
+
+          recordHistory("Copilot: " + text);
+          if (response.aspectRatio) {
+            setAspectRatio(response.aspectRatio as AspectRatio);
+          }
+          setClips(batchResult.updatedClips);
+          executedCmdStrings.push(...batchResult.executedCommands);
+
+          // Sync activeTransform if visual clip was modified by AI command
+          const activeTarget =
+            batchResult.updatedClips.find((c) => c.id === selectedClipId) ||
+            batchResult.updatedClips.find((c) => c.type !== "audio");
+          if (activeTarget?.transform) {
+            const t = activeTarget.transform;
+            setActiveTransform({
+              scale: t.scale?.x ?? 1.0,
+              scaleX: t.scale?.x ?? 1.0,
+              scaleY: t.scale?.y ?? 1.0,
+              positionX: t.position?.x ?? 0,
+              positionY: t.position?.y ?? 0,
+              rotation: t.rotation ?? 0,
+              opacity: t.opacity ?? 1.0,
+            });
+          }
+        } else if (response.aspectRatio) {
+          recordHistory("Copilot: " + text);
           setAspectRatio(response.aspectRatio as AspectRatio);
         }
-        setClips(batchResult.updatedClips);
-        executedCmdStrings.push(...batchResult.executedCommands);
+
+        const uiCmdStrings = applyStageAndTextCommands(response.commands);
+        executedCmdStrings.push(...uiCmdStrings);
         finalSteps.push({
           id: "step_apply",
           kind: "apply",
-          label: `Applied ${batchResult.executedCommands.length} edit${batchResult.executedCommands.length === 1 ? "" : "s"} to timeline`,
+          label: `Applied ${executedCmdStrings.length} edit${executedCmdStrings.length === 1 ? "" : "s"} to timeline`,
           status: "done",
         });
-
-        // Sync activeTransform if visual clip was modified by AI command
-        const activeTarget =
-          batchResult.updatedClips.find((c) => c.id === selectedClipId) ||
-          batchResult.updatedClips.find((c) => c.type !== "audio");
-        if (activeTarget?.transform) {
-          const t = activeTarget.transform;
-          setActiveTransform({
-            scale: t.scale?.x ?? 1.0,
-            scaleX: t.scale?.x ?? 1.0,
-            scaleY: t.scale?.y ?? 1.0,
-            positionX: t.position?.x ?? 0,
-            positionY: t.position?.y ?? 0,
-            rotation: t.rotation ?? 0,
-            opacity: t.opacity ?? 1.0,
-          });
-        }
       } else if (response.aspectRatio) {
         recordHistory("Copilot: " + text);
         setAspectRatio(response.aspectRatio as AspectRatio);
@@ -3358,6 +3621,7 @@ function StudioEditorPage() {
           commands: executedCmdStrings.length > 0 ? executedCmdStrings : undefined,
           steps: finalSteps.length > 0 ? finalSteps : undefined,
           timestamp: "Now",
+          isFallback: response.isFallback,
         },
       ]);
     } catch (err: any) {
@@ -3393,31 +3657,45 @@ function StudioEditorPage() {
     if (!plan || plan.status !== "pending") return;
 
     if (plan.commands.length > 0) {
-      const batchResult = executeValidatedBatch(
-        {
-          batchId: `batch_${Date.now()}`,
-          timelineVersion: plan.timelineVersion,
-          commands: plan.commands,
-          explanation: plan.summary,
-          reversibility: "reversible_timeline",
-        },
-        clips,
-        currentTime,
-        selectedClipId,
-        timelineVersionRef.current,
-        defaultResourceRegistry
+      const timelineCommands = plan.commands.filter(
+        (c) =>
+          c.type !== "APPLY_STAGE_GRID" &&
+          c.type !== "ADD_TEXT" &&
+          c.type !== "APPLY_CAMERA_MOTION"
       );
 
-      if (!batchResult.committed) {
-        toast.error(batchResult.error || "Could not apply proposed edits");
-        return;
-      }
+      if (timelineCommands.length > 0) {
+        const batchResult = executeValidatedBatch(
+          {
+            batchId: `batch_${Date.now()}`,
+            timelineVersion: plan.timelineVersion,
+            commands: timelineCommands,
+            explanation: plan.summary,
+            reversibility: "reversible_timeline",
+          },
+          clips,
+          currentTime,
+          selectedClipId,
+          timelineVersionRef.current,
+          defaultResourceRegistry
+        );
 
-      recordHistory("Copilot: Apply proposed plan");
-      if (plan.aspectRatio) {
+        if (!batchResult.committed) {
+          toast.error(batchResult.error || "Could not apply proposed edits");
+          return;
+        }
+
+        recordHistory("Copilot: Apply proposed plan");
+        if (plan.aspectRatio) {
+          setAspectRatio(plan.aspectRatio);
+        }
+        setClips(batchResult.updatedClips);
+      } else if (plan.aspectRatio) {
+        recordHistory("Copilot: Apply proposed plan");
         setAspectRatio(plan.aspectRatio);
       }
-      setClips(batchResult.updatedClips);
+
+      applyStageAndTextCommands(plan.commands);
     } else if (plan.aspectRatio) {
       recordHistory("Copilot: Apply proposed aspect ratio");
       setAspectRatio(plan.aspectRatio);
@@ -3528,6 +3806,11 @@ function StudioEditorPage() {
             currentTime={currentTime}
             onApplyStageNode={handleApplyStageNode}
             onApplyCameraMotion={handleApplyCameraMotion}
+            inspectedMotionClip={inspectedMotionClip}
+            onUpdateMotionTransition={handleUpdateMotionTransition}
+            onApplyMotionToAllCuts={handleApplyMotionToAllCuts}
+            onRemoveMotionTransition={handleRemoveMotionTransition}
+            onCloseMotionInspector={() => setInspectedMotionClipId(null)}
             onCloseInspector={() => {
               setSelectedClipId(null);
               setActiveSidebarTab("media");
@@ -3679,6 +3962,12 @@ function StudioEditorPage() {
               );
             }}
             onAddMediaClipAt={handleAddMediaClipAt}
+            onDropMotionPreset={(preset, timeSec, trackId) =>
+              handleApplyCameraMotion(preset, { startTime: timeSec, trackId })
+            }
+            onSelectMotionTransition={handleSelectMotionTransition}
+            onRemoveMotionTransition={handleRemoveMotionTransition}
+            inspectedMotionClipId={inspectedMotionClipId}
             onDropFiles={handleUploadFiles}
             onUndo={handleUndo}
             onRedo={handleRedo}
