@@ -115,62 +115,45 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
 
   if (type === "image") {
     return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = reader.result as string;
-        const img = new Image();
-        img.onload = () => {
-          const isSvg = format === "SVG";
-          const dimensions = isSvg
-            ? "Vector"
-            : `${img.naturalWidth}×${img.naturalHeight}`;
+      const img = new Image();
+      img.onload = () => {
+        const isSvg = format === "SVG";
+        const dimensions = isSvg
+          ? "Vector"
+          : `${img.naturalWidth}×${img.naturalHeight}`;
 
-          resolve({
-            id,
-            name: file.name,
-            url: dataUrl,
-            type: "image",
-            format,
-            duration: 5.0,
-            size,
-            dimensions,
-            thumbnailUrl: dataUrl,
-            filePath,
-            createdAt: Date.now(),
-          });
-        };
-        img.onerror = () => {
-          resolve({
-            id,
-            name: file.name,
-            url: dataUrl,
-            type: "image",
-            format,
-            duration: 5.0,
-            size,
-            dimensions: format === "SVG" ? "Vector" : undefined,
-            thumbnailUrl: dataUrl,
-            filePath,
-            createdAt: Date.now(),
-          });
-        };
-        img.src = dataUrl;
-      };
-      reader.onerror = () => {
         resolve({
           id,
           name: file.name,
           url,
           type: "image",
           format,
+          mimeType,
           duration: 5.0,
           size,
+          dimensions,
           thumbnailUrl: url,
           filePath,
           createdAt: Date.now(),
         });
       };
-      reader.readAsDataURL(file);
+      img.onerror = () => {
+        resolve({
+          id,
+          name: file.name,
+          url,
+          type: "image",
+          format,
+          mimeType,
+          duration: 5.0,
+          size,
+          dimensions: format === "SVG" ? "Vector" : undefined,
+          thumbnailUrl: url,
+          filePath,
+          createdAt: Date.now(),
+        });
+      };
+      img.src = url;
     });
   }
 
