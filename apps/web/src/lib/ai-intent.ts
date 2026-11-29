@@ -728,6 +728,6 @@ export function parseUserPromptToCommands(
 
   return {
     commands: [],
-    summary: `AI analyzed intent: "${prompt}"`,
+    summary: `I understood your request but couldn't execute it locally. Connect an AI provider in Settings for full editing support.`,
   };
 }
