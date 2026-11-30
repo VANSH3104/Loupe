@@ -126,22 +126,22 @@ export function classifyTask(
     }
   }
 
-  // 4. Silence removal requires real waveform data (never fake silence windows)
-  if (SILENCE_KEYWORDS.test(trimmed) && !hasExplicitRange) {
-    const clipWithWaveform = clips.find((c) => Array.isArray(c.waveform) && c.waveform.length > 0);
-    if (!clipWithWaveform) {
+  // 4. Silence removal: only require pre-extracted waveform if it's a standalone silence-only request
+  // AND no clip has a decodable URL; compound enhancement prompts proceed organically.
+  const isCompoundHint =
+    /\b(caption|subtitle|text|graphic|effect|motion|zoom|transition|color|grade|enhance|pacing|polish)\b/i.test(
+      trimmed
+    );
+  if (SILENCE_KEYWORDS.test(trimmed) && !hasExplicitRange && !isCompoundHint) {
+    const clipWithMediaOrWaveform = clips.find(
+      (c) => (Array.isArray(c.waveform) && c.waveform.length > 0) || Boolean(c.url)
+    );
+    if (!clipWithMediaOrWaveform) {
       return {
         route: "clarification_required",
         confidence: 0.95,
-        reason: "Silence detection requires extracted audio waveform data, which is not available on the current clips.",
-        missingInformation: ["Audio waveform peaks for the target clip."],
-      };
-    }
-    if (!registry.hasCapability("audio.silence_detect")) {
-      return {
-        route: "unsupported",
-        confidence: 0.95,
-        reason: "Silence detection resource is unavailable.",
+        reason: "Add a video or audio clip with audio first so I can detect silences.",
+        missingInformation: ["Video or audio clip on the timeline."],
       };
     }
   }

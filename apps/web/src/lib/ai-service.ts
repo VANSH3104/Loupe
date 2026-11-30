@@ -25,7 +25,6 @@ import { analyzeMediaAssets, summarizeMediaIntelligence } from "./intelligence/m
 import { buildEditingPlan, type EditingPlan } from "./intelligence/editing-planner";
 import { verifyTimelineQuality, type QualityVerificationResult } from "./intelligence/quality-verifier";
 import type { VisualObservation } from "./intelligence/visual-analyzer";
-import { mcpBridge } from "./mcp-bridge";
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -463,23 +462,6 @@ export async function executeAiEditorPrompt({
   };
 
   onProgress?.("classifying", "Analyzing editing intent...");
-  emitStep({
-    id: "step_read_timeline",
-    kind: "read_timeline",
-    label: `Read timeline (${clips.length} clip${clips.length === 1 ? "" : "s"}, v${timelineVersion})`,
-    status: "done",
-    path: `timeline://clips/v${timelineVersion}`,
-  });
-
-  const mcpOnline = mcpBridge.getStatus();
-  emitStep({
-    id: "step_mcp_bridge",
-    kind: "mcp",
-    label: mcpOnline ? "MCP bridge connected" : "MCP standby",
-    status: "done",
-    path: "mcp://127.0.0.1:9876",
-    mcpTool: mcpOnline ? "connected" : undefined,
-  });
 
   // 0. Deterministic-First Task Classification (zero LLM tokens / network calls when resolved locally)
   const classification = classifyTask(
@@ -492,9 +474,16 @@ export async function executeAiEditorPrompt({
 
   if (classification.route === "deterministic" && classification.commands) {
     emitStep({
+      id: "step_read_timeline",
+      kind: "read_timeline",
+      label: `Read timeline (${clips.length} clip${clips.length === 1 ? "" : "s"}, v${timelineVersion})`,
+      status: "done",
+      path: `timeline://clips/v${timelineVersion}`,
+    });
+    emitStep({
       id: "step_plan",
       kind: "plan",
-      label: `Planned ${classification.commands.length} local edit${classification.commands.length === 1 ? "" : "s"}`,
+      label: `Planned ${classification.commands.length} edit${classification.commands.length === 1 ? "" : "s"}`,
       status: "done",
       path: "local://deterministic-engine",
     });

@@ -36,6 +36,40 @@ export interface PlanResourcesInput {
  * safe, independent read-only analyses (such as waveform silence detection)
  * before deciding whether an LLM is needed.
  */
+async function extractBrowserWaveformPeaks(url: string, bins = 200): Promise<number[] | null> {
+  if (typeof window === "undefined" || !url) return null;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    const ctx = new AudioCtx();
+    try {
+      const decoded = await ctx.decodeAudioData(buf.slice(0));
+      const ch = decoded.getChannelData(0);
+      const step = Math.max(1, Math.floor(ch.length / bins));
+      const peaks: number[] = [];
+      for (let i = 0; i < bins; i++) {
+        let sum = 0;
+        const start = i * step;
+        const end = Math.min(ch.length, start + step);
+        for (let j = start; j < end; j++) {
+          sum += ch[j] * ch[j];
+        }
+        peaks.push(Math.sqrt(sum / Math.max(1, end - start)));
+      }
+      return peaks;
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  } catch {
+    return null;
+  }
+}
+
 export async function planResources(input: PlanResourcesInput): Promise<ResourcePlan> {
   const { classification, skills, clips, registry } = input;
 
@@ -111,14 +145,28 @@ export async function planResources(input: PlanResourcesInput): Promise<Resource
       deterministicSteps.push("detect_silence_ranges");
       reasons.push("Ran deterministic waveform silence analysis.");
     } else {
-      readOnlyAnalyses.push({
-        resourceId: "deterministic.silence_detector",
-        status: "skipped_unavailable",
-        summary: "No extracted waveform peaks available on timeline clips; cannot detect silence.",
-      });
-      if (!blockedReason && skills.some((s) => s.id === "speech-cleanup")) {
-        blockedReason = "Speech Cleanup requires extracted audio waveform data (none present on clips).";
-        reasons.push(blockedReason);
+      const targetMediaClip = clips.find((c) => Boolean(c.url) && (c.type === "video" || c.type === "audio"));
+      const browserPeaks = targetMediaClip?.url
+        ? await extractBrowserWaveformPeaks(targetMediaClip.url)
+        : null;
+
+      if (targetMediaClip && browserPeaks && browserPeaks.length > 0) {
+        const ranges = detectSilenceRanges(browserPeaks, targetMediaClip.duration, 0.08, 0.35);
+        readOnlyAnalyses.push({
+          resourceId: "deterministic.silence_detector",
+          clipId: targetMediaClip.id,
+          status: "executed" as const,
+          summary: `Detected ${ranges.length} silent interval(s) in "${targetMediaClip.name}" via WebAudio`,
+          data: ranges,
+        });
+        deterministicSteps.push("detect_silence_ranges");
+        reasons.push("Ran WebAudio waveform silence analysis.");
+      } else {
+        readOnlyAnalyses.push({
+          resourceId: "deterministic.silence_detector",
+          status: "skipped_unavailable",
+          summary: "Audio waveform not pre-extracted; proceeding with visual, caption, and pacing edits.",
+        });
       }
     }
   }
