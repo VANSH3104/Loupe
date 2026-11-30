@@ -1,4 +1,5 @@
 pub mod audio_dsp;
+pub mod captions;
 pub mod color;
 pub mod eval;
 pub mod executor;
@@ -83,7 +84,7 @@ mod tests {
         assert!(prompt.contains("dupe_of:seg_3"));
 
         let op_names: Vec<&str> = OperationEntry::all().map(|op| op.name).collect();
-        assert_eq!(op_names.len(), 5);
+        assert_eq!(op_names.len(), 12);
     }
 
     #[test]

@@ -1,4 +1,6 @@
+use crate::captions::{CaptionTrack, Transcript};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +48,12 @@ pub struct TextOverlay {
 pub struct Timeline {
     pub segments: Vec<Segment>,
     pub text_overlays: Vec<TextOverlay>,
+    #[serde(default)]
+    pub transcripts: Vec<Transcript>,
+    #[serde(default)]
+    pub caption_tracks: Vec<CaptionTrack>,
+    #[serde(default)]
+    pub exported_captions: HashMap<String, String>,
 }
 
 impl Timeline {

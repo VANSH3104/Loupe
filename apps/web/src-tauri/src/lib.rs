@@ -40,6 +40,45 @@ fn probe_media_file(file_path: String) -> Result<MediaMetadata, String> {
 }
 
 #[tauri::command]
+fn run_media_qc(
+    file_path: String,
+    target_lufs: Option<f64>,
+) -> Result<ai_editor_media::MediaQcReport, String> {
+    ai_editor_media::run_media_qc(&file_path, target_lufs)
+}
+
+#[tauri::command]
+fn transcribe_media_file(
+    file_path: String,
+    language: Option<String>,
+) -> Result<ai_editor_media::TranscriptResult, String> {
+    ai_editor_media::transcribe_media_file(&file_path, language.as_deref())
+}
+
+#[tauri::command]
+fn build_ass_subtitles(
+    cues: Vec<ai_editor_media::CaptionCue>,
+    style: String,
+    width: u32,
+    height: u32,
+) -> String {
+    ai_editor_media::build_ass_subtitles(&cues, &style, width, height)
+}
+
+#[tauri::command]
+fn get_caption_ai_tools() -> Vec<ai_editor_engine::captions::CaptionAiToolSpec> {
+    ai_editor_engine::captions::caption_ai_tool_catalog()
+}
+
+#[tauri::command]
+fn dispatch_caption_ai_tool(
+    call: ai_editor_engine::captions::CaptionAiToolCall,
+) -> (String, serde_json::Value) {
+    let (op_name, args) = ai_editor_engine::captions::execute_caption_ai_tool(call);
+    (op_name.to_string(), args)
+}
+
+#[tauri::command]
 fn register_media_asset(
     file_path: String,
     custom_name: Option<String>,
@@ -527,6 +566,11 @@ pub fn run() {
         get_available_operations,
         execute_engine_operation,
         probe_media_file,
+        run_media_qc,
+        transcribe_media_file,
+        build_ass_subtitles,
+        get_caption_ai_tools,
+        dispatch_caption_ai_tool,
         register_media_asset,
         list_media_assets,
         remove_media_asset,

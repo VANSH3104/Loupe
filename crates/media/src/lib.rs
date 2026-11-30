@@ -1,16 +1,22 @@
 pub mod asset;
 pub mod cache;
+pub mod captions;
 pub mod composition;
 pub mod decode;
 pub mod export;
 pub mod filtergraph;
 pub mod probe;
+pub mod qc;
 pub mod timeline;
 pub mod transcode;
 
 pub use asset::{AssetRegistry, MediaAsset};
 pub use cache::{
     calculate_file_hash, get_app_data_dir, get_cache_dir, load_waveform_cache, save_waveform_cache,
+};
+pub use captions::{
+    build_ass_subtitles, group_words_into_cues, is_filler_word, parse_whisper_json,
+    transcribe_media_file, CaptionCue, TranscriptResult, TranscriptWord,
 };
 pub use decode::{
     extract_audio_to_mp3, extract_audio_waveform, extract_video_frame_jpeg, find_ffmpeg_path,
@@ -32,6 +38,7 @@ pub use filtergraph::{
     build_composition_filtergraph, build_filtergraph, escape_ffmpeg_text, BuiltFiltergraph,
 };
 pub use probe::{probe_file, AudioStreamInfo, MediaMetadata, SubtitleStreamInfo, VideoStreamInfo};
+pub use qc::*;
 pub use timeline::{NleTimeline, TimeRange, TimelineClip, Track, TrackType};
 pub use transcode::{generate_proxy_media, ProxyOptions};
 
