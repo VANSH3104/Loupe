@@ -1,10 +1,53 @@
 import React, { useState } from "react";
-import { X, Film, CheckCircle2, AlertCircle, Loader2, Sparkles } from "lucide-react";
+import {
+  X,
+  Film,
+  CheckCircle2,
+  AlertCircle,
+  AlertTriangle,
+  Loader2,
+  Sparkles,
+  Download,
+  ChevronDown,
+  ShieldCheck,
+} from "lucide-react";
 import { exportTimelineNative, type ExportSettings } from "@/lib/media-engine";
 import { resolveStageComposition } from "@/lib/stage-presets";
+import { getCutMotionForClip } from "@/lib/motion-engine";
 import { isDesktopApp } from "@/lib/platform";
 import { flattenComposition, type CreativeElement } from "@/lib/elements";
+import {
+  exportTimelineToEdl,
+  exportTimelineToFcpxml,
+  exportTimelineToChapters,
+} from "@/lib/nle-export";
 import type { TimelineClip, TimelineTrack } from "@/types/editor";
+
+interface QcTimeRange {
+  start: number;
+  end: number;
+  duration: number;
+}
+
+interface QcIssue {
+  kind?: string;
+  severity?: string;
+  message: string;
+}
+
+interface MediaQcReport {
+  passed: boolean;
+  file_path: string;
+  duration_sec: number;
+  size_bytes: number;
+  integrated_lufs: number | null;
+  true_peak_dbtp: number | null;
+  lra: number | null;
+  black_ranges: QcTimeRange[];
+  freeze_ranges: QcTimeRange[];
+  silence_ranges: QcTimeRange[];
+  issues: QcIssue[];
+}
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -35,16 +78,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   });
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportResult, setExportResult] = useState<{ success: boolean; path?: string; error?: string } | null>(null);
+  const [isRunningQc, setIsRunningQc] = useState<boolean>(false);
+  const [qcReport, setQcReport] = useState<MediaQcReport | null>(null);
+  const [qcError, setQcError] = useState<string | null>(null);
+  const [nleMenuOpen, setNleMenuOpen] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
-  const handleStartExport = async () => {
-    setIsExporting(true);
-    setExportResult(null);
-
+  const resolveDimensions = () => {
     let width = 1920;
     let height = 1080;
-
     if (aspectRatio === "9:16" || resolution === "vertical") {
       width = 1080;
       height = 1920;
@@ -55,6 +98,47 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       width = 1280;
       height = 720;
     }
+    return { width, height };
+  };
+
+  const handleDownloadNle = (format: "edl" | "fcpxml" | "chapters") => {
+    setNleMenuOpen(false);
+    const safeName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_timeline";
+    const { width, height } = resolveDimensions();
+    let content = "";
+    let filename = `${safeName}.txt`;
+    let mimeType = "text/plain;charset=utf-8";
+
+    if (format === "edl") {
+      content = exportTimelineToEdl(clips, projectName, fps);
+      filename = `${safeName}.edl`;
+    } else if (format === "fcpxml") {
+      content = exportTimelineToFcpxml(clips, { projectName, width, height, fps });
+      filename = `${safeName}.fcpxml`;
+      mimeType = "application/xml;charset=utf-8";
+    } else {
+      content = exportTimelineToChapters(clips);
+      filename = `${safeName}_chapters.txt`;
+    }
+
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleStartExport = async () => {
+    setIsExporting(true);
+    setExportResult(null);
+    setQcReport(null);
+    setQcError(null);
+
+    const { width, height } = resolveDimensions();
 
     const settings: ExportSettings = {
       output_path: outputPath,
@@ -100,6 +184,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         disabled: c.disabled || false,
         file_path: c.filePath || null,
         transform: c.transform || null,
+        motion_transition: c.motionTransition || null,
+        motion_samples:
+          c.motionTransition || clips.some((n) => n.id !== c.id && n.motionTransition)
+            ? [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                const sampleTime = c.start + c.duration * frac;
+                return {
+                  t: sampleTime,
+                  eval: getCutMotionForClip(c, clips, sampleTime),
+                };
+              })
+            : null,
         color_grade: c.colorGrade || null,
         text_overlay: c.textOverlay || null,
         slot_placement: slotPlacementByClipId[c.id] || null,
@@ -183,6 +278,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (isDesktopApp()) {
         const rendered = await exportTimelineNative(timelineData, settings);
         setExportResult({ success: true, path: rendered });
+
+        setIsRunningQc(true);
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const report = await invoke<MediaQcReport>("run_media_qc", {
+            filePath: rendered,
+            targetLufs: -14,
+          });
+          setQcReport(report);
+        } catch (qcErr: any) {
+          setQcError(qcErr?.message || String(qcErr));
+        } finally {
+          setIsRunningQc(false);
+        }
       } else {
         // Simulated browser rendering fallback
         await new Promise((res) => setTimeout(res, 2000));
@@ -318,18 +427,133 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Post-Render QC Badge / Card */}
+          {(isRunningQc || qcReport || qcError) && (
+            <div
+              className={`p-3 rounded-xl border text-xs space-y-2 ${
+                isRunningQc
+                  ? "bg-[#12141f] border-[#232738] text-slate-300"
+                  : qcError || (qcReport && !qcReport.passed)
+                    ? "bg-amber-950/30 border-amber-500/40 text-amber-200"
+                    : "bg-emerald-950/25 border-emerald-500/35 text-emerald-200"
+              }`}
+            >
+              {isRunningQc ? (
+                <div className="flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                  <span>Running Post-Render QC (-14 LUFS)...</span>
+                </div>
+              ) : qcError ? (
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Post-Render QC Unavailable</p>
+                    <p className="text-[11px] opacity-80 font-mono">{qcError}</p>
+                  </div>
+                </div>
+              ) : qcReport ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      {qcReport.passed ? (
+                        <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-400" />
+                      )}
+                      <span>{qcReport.passed ? "QC Passed" : "QC Warning"}</span>
+                    </div>
+                    <div className="flex items-center gap-3 font-mono text-[11px]">
+                      <span>
+                        LUFS:{" "}
+                        {qcReport.integrated_lufs !== null
+                          ? qcReport.integrated_lufs.toFixed(1)
+                          : "N/A"}
+                      </span>
+                      <span>
+                        Peak dBTP:{" "}
+                        {qcReport.true_peak_dbtp !== null
+                          ? qcReport.true_peak_dbtp.toFixed(1)
+                          : "N/A"}
+                      </span>
+                    </div>
+                  </div>
+                  {(qcReport.issues.length > 0 ||
+                    qcReport.black_ranges.length > 0 ||
+                    qcReport.freeze_ranges.length > 0 ||
+                    qcReport.silence_ranges.length > 0) && (
+                    <ul className="space-y-0.5 text-[11px] opacity-90 list-disc list-inside">
+                      {qcReport.issues.map((issue, idx) => (
+                        <li key={idx}>{issue.message}</li>
+                      ))}
+                      {qcReport.issues.length === 0 && qcReport.black_ranges.length > 0 && (
+                        <li>{qcReport.black_ranges.length} black frame segment(s) detected</li>
+                      )}
+                      {qcReport.issues.length === 0 && qcReport.freeze_ranges.length > 0 && (
+                        <li>{qcReport.freeze_ranges.length} freeze frame segment(s) detected</li>
+                      )}
+                      {qcReport.issues.length === 0 && qcReport.silence_ranges.length > 0 && (
+                        <li>{qcReport.silence_ranges.length} silence segment(s) detected</li>
+                      )}
+                    </ul>
+                  )}
+                </>
+              ) : null}
+            </div>
+          )}
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-[#0a0c12] border-t border-[#1b1e2e] flex items-center justify-between">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isExporting}
-            className="px-4 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition"
-          >
-            Cancel
-          </button>
+        <div className="px-6 py-4 bg-[#0a0c12] border-t border-[#1b1e2e] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isExporting}
+              className="px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition"
+            >
+              Cancel
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNleMenuOpen((prev) => !prev)}
+                disabled={isExporting || clips.length === 0}
+                className="px-3 py-2 rounded-lg text-xs font-medium bg-[#12141f] hover:bg-[#191d2d] border border-[#232738] text-slate-200 flex items-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Export NLE (EDL / FCPXML / Chapters)</span>
+                <ChevronDown className="w-3 h-3 text-slate-400" />
+              </button>
+
+              {nleMenuOpen && (
+                <div className="absolute left-0 bottom-full mb-1.5 w-52 bg-[#12141f] border border-[#232738] rounded-xl shadow-xl py-1 z-20">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadNle("edl")}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-indigo-500/20 hover:text-white transition"
+                  >
+                    CMX3600 EDL (.edl)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadNle("fcpxml")}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-indigo-500/20 hover:text-white transition"
+                  >
+                    Final Cut Pro (.fcpxml)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadNle("chapters")}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-indigo-500/20 hover:text-white transition"
+                  >
+                    YouTube Chapters (.txt)
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
 
           <button
             type="button"

@@ -68,8 +68,18 @@ import { executeValidatedBatch } from "@/lib/intelligence/timeline-transaction";
 import { defaultClipTransform } from "@/types/editor";
 import { mcpBridge } from "@/lib/mcp-bridge";
 import { DEFAULT_STAGE_PRESETS, CAMERA_MOTION_PRESETS, suggestStagePreset, autoAssignSlots, createNewStageSlot, normalizeStageSlot, type CameraMotionPreset } from "@/lib/stage-presets";
-import { buildMotionKeyframesForPreset, type EasingType } from "@/lib/motion-engine";
+import { buildMotionKeyframesForPreset, isAdjacentCut, type EasingType } from "@/lib/motion-engine";
 import { screenToCanvasCoordinates, computeDroppedObjectRect } from "@/lib/canvas-coords";
+import { setPlaybackTime } from "@/lib/playback-store";
+import {
+  CAPTION_STYLE_PRESETS,
+  type CaptionCue,
+  type CaptionStyleId,
+  type TimeRange,
+  type TitleCardPreset,
+  type TranscriptWord,
+} from "@/lib/captions-engine";
+import type { TextAnimationId } from "@/lib/text-animations";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
@@ -78,6 +88,9 @@ function StudioEditorPage() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
   const [videoScale, setVideoScale] = useState(1.0);
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>("media");
+  const [captionCues, setCaptionCues] = useState<CaptionCue[]>([]);
+  const [transcriptWords, setTranscriptWords] = useState<TranscriptWord[]>([]);
+  const [captionStyleId, setCaptionStyleId] = useState<CaptionStyleId>("clean");
   const [inspectedMotionClipId, setInspectedMotionClipId] = useState<string | null>(null);
   const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
   const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false);
@@ -129,29 +142,34 @@ function StudioEditorPage() {
   }, [clips, aspectRatio]);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const selectedClipId = selectedClipIds[selectedClipIds.length - 1] || null;
+  const getSidebarTabForClip = useCallback((clip: TimelineClip) => {
+    if (clip.type === "stage" || Boolean(clip.stageSlots)) return "stage" as const;
+    if (clip.type === "text" || Boolean(clip.textOverlay?.text)) return "text" as const;
+    if (Boolean((clip as any).motionPresetId) || clip.id.startsWith("motion_")) return "motion" as const;
+    return "inspector" as const;
+  }, []);
+
   const setSelectedClipId = useCallback((id: string | null) => {
     setSelectedClipIds(id ? [id] : []);
     if (id) {
       const clip = clips.find((c) => c.id === id);
       if (clip) {
-        const isStageClip = clip.type === "stage" || Boolean(clip.stageSlots);
-        setActiveSidebarTab(isStageClip ? "stage" : "inspector");
+        setActiveSidebarTab(getSidebarTabForClip(clip));
         setIsLeftCollapsed(false);
       }
     }
-  }, [clips]);
+  }, [clips, getSidebarTabForClip]);
   const handleSelectClips = useCallback((ids: string[]) => {
     setSelectedClipIds(ids);
     const primaryId = ids[ids.length - 1];
     if (primaryId) {
       const clip = clips.find((c) => c.id === primaryId);
       if (clip) {
-        const isStageClip = clip.type === "stage" || Boolean(clip.stageSlots);
-        setActiveSidebarTab(isStageClip ? "stage" : "inspector");
+        setActiveSidebarTab(getSidebarTabForClip(clip));
         setIsLeftCollapsed(false);
       }
     }
-  }, [clips]);
+  }, [clips, getSidebarTabForClip]);
   const handleToggleSelectClip = useCallback((id: string, isMulti: boolean) => {
     setSelectedClipIds((prev) => {
       if (isMulti) {
@@ -161,11 +179,10 @@ function StudioEditorPage() {
     });
     const clip = clips.find((c) => c.id === id);
     if (clip) {
-      const isStageClip = clip.type === "stage" || Boolean(clip.stageSlots);
-      setActiveSidebarTab(isStageClip ? "stage" : "inspector");
+      setActiveSidebarTab(getSidebarTabForClip(clip));
       setIsLeftCollapsed(false);
     }
-  }, [clips]);
+  }, [clips, getSidebarTabForClip]);
 
   // Dynamic Total Duration based on actual video & audio clips
   const totalDuration = useMemo(() => {
@@ -858,6 +875,7 @@ function StudioEditorPage() {
 
     if (isPlaying) {
       const cur = currentTimeRef.current;
+      setPlaybackTime(cur);
       const currentClips = clipsRef.current;
       const activeVideo = currentClips.find(
         (c) => c.type === "video" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
@@ -867,20 +885,32 @@ function StudioEditorPage() {
       );
 
       if (video && activeVideo) {
+        lastVideoClipIdRef.current = activeVideo.id;
         const videoSpeed = activeVideo.speed && activeVideo.speed > 0 ? activeVideo.speed : 1.0;
-        video.playbackRate = videoSpeed;
-        video.defaultPlaybackRate = videoSpeed;
+        if (video.playbackRate !== videoSpeed) {
+          video.playbackRate = videoSpeed;
+          video.defaultPlaybackRate = videoSpeed;
+        }
         if ("preservesPitch" in video) (video as any).preservesPitch = true;
         const mediaOffset = activeVideo.offset || 0;
-        video.currentTime = Math.max(0, (cur - activeVideo.start) * videoSpeed + mediaOffset);
+        const desiredVideoTime = Math.max(0, (cur - activeVideo.start) * videoSpeed + mediaOffset);
+        if (video.readyState >= 1 && Math.abs(video.currentTime - desiredVideoTime) > 0.03) {
+          video.currentTime = desiredVideoTime;
+        }
         const hasLinkedAudio = Boolean(
           activeAudio &&
           activeAudio.url &&
           (activeAudio.url === activeVideo.url || activeAudio.filePath === activeVideo.filePath)
         );
-        video.muted = hasLinkedAudio || Boolean(activeVideo.muted);
-        if (!video.muted) {
-          video.volume = activeVideo.volume ?? 1.0;
+        const targetMuted = hasLinkedAudio || Boolean(activeVideo.muted);
+        if (video.muted !== targetMuted) {
+          video.muted = targetMuted;
+        }
+        if (!targetMuted) {
+          const targetVol = activeVideo.volume ?? 1.0;
+          if (Math.abs(video.volume - targetVol) > 0.001) {
+            video.volume = targetVol;
+          }
         }
         if (video.paused) {
           video.play().catch(() => {});
@@ -892,13 +922,24 @@ function StudioEditorPage() {
           audio.src = activeAudio.url;
         }
         const audioSpeed = activeAudio.speed && activeAudio.speed > 0 ? activeAudio.speed : 1.0;
-        audio.playbackRate = audioSpeed;
-        audio.defaultPlaybackRate = audioSpeed;
+        if (audio.playbackRate !== audioSpeed) {
+          audio.playbackRate = audioSpeed;
+          audio.defaultPlaybackRate = audioSpeed;
+        }
         if ("preservesPitch" in audio) (audio as any).preservesPitch = true;
         const mediaOffset = activeAudio.offset || 0;
-        audio.currentTime = Math.max(0, (cur - activeAudio.start) * audioSpeed + mediaOffset);
-        audio.muted = Boolean(activeAudio.muted);
-        audio.volume = activeAudio.volume ?? 1.0;
+        const desiredAudioTime = Math.max(0, (cur - activeAudio.start) * audioSpeed + mediaOffset);
+        if (audio.readyState >= 1 && Math.abs(audio.currentTime - desiredAudioTime) > 0.03) {
+          audio.currentTime = desiredAudioTime;
+        }
+        const targetAudioMuted = Boolean(activeAudio.muted);
+        if (audio.muted !== targetAudioMuted) {
+          audio.muted = targetAudioMuted;
+        }
+        const targetAudioVol = activeAudio.volume ?? 1.0;
+        if (Math.abs(audio.volume - targetAudioVol) > 0.001) {
+          audio.volume = targetAudioVol;
+        }
         if (audio.paused) {
           audio.play().catch(() => {});
         }
@@ -906,12 +947,17 @@ function StudioEditorPage() {
     } else {
       if (video && !video.paused) video.pause();
       if (audio && !audio.paused) audio.pause();
+      lastVideoClipIdRef.current = null;
+      setPlaybackTime(currentTimeRef.current);
+      setCurrentTime(currentTimeRef.current);
     }
   }, [isPlaying]);
 
   // Live stable references for playback and sync
   const currentTimeRef = useRef(currentTime);
-  currentTimeRef.current = currentTime;
+  if (!isPlaying) {
+    currentTimeRef.current = currentTime;
+  }
 
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
@@ -930,6 +976,7 @@ function StudioEditorPage() {
           : Math.max(0, Math.min(totalDuration, timeOrFn));
 
       currentTimeRef.current = targetTime;
+      setPlaybackTime(targetTime);
       setCurrentTime(targetTime);
 
       const video = videoRef.current;
@@ -1111,37 +1158,45 @@ function StudioEditorPage() {
             activeAudioClip.url &&
             (activeAudioClip.url === activeVideoClip.url || activeAudioClip.filePath === activeVideoClip.filePath)
           );
-          video.muted = hasLinkedAudio || Boolean(activeVideoClip.muted);
-          if (!video.muted) {
-            video.volume = activeVideoClip.volume ?? 1.0;
+          const targetMuted = hasLinkedAudio || Boolean(activeVideoClip.muted);
+          if (video.muted !== targetMuted) {
+            video.muted = targetMuted;
+          }
+          if (!targetMuted) {
+            const targetVol = activeVideoClip.volume ?? 1.0;
+            if (Math.abs(video.volume - targetVol) > 0.001) {
+              video.volume = targetVol;
+            }
           }
           const mediaOffset = activeVideoClip.offset || 0;
           const desired = Math.max(0, (cur - activeVideoClip.start) * clipSpeed + mediaOffset);
 
-          if (lastVideoClipIdRef.current !== activeVideoClip.id) {
-            lastVideoClipIdRef.current = activeVideoClip.id;
-            video.currentTime = desired;
-            video.playbackRate = clipSpeed;
-            video.defaultPlaybackRate = clipSpeed;
-            if (video.paused && isPlaying) video.play().catch(() => {});
-          } else if (video.paused) {
-            // Scrubbing while paused: track playhead accurately
-            if (Math.abs(video.currentTime - desired) > 0.03) {
-              video.currentTime = desired;
-            }
-          } else if (!video.seeking) {
-            const vDrift = video.currentTime - desired;
-            if (Math.abs(vDrift) > 0.45) {
-              // Large drift (jump/cut): perform a clean seek
-              video.currentTime = desired;
-              video.playbackRate = clipSpeed;
-              video.defaultPlaybackRate = clipSpeed;
-            } else if (Math.abs(vDrift) > 0.04) {
-              // Micro drift: gently adjust playback rate without flushing decode buffers or freezing
-              video.playbackRate = vDrift > 0 ? clipSpeed * 0.96 : clipSpeed * 1.04;
-            } else if (Math.abs(video.playbackRate - clipSpeed) > 0.005) {
-              video.playbackRate = clipSpeed;
-              video.defaultPlaybackRate = clipSpeed;
+          if (video.readyState >= 2 && !video.seeking) {
+            if (lastVideoClipIdRef.current !== activeVideoClip.id) {
+              lastVideoClipIdRef.current = activeVideoClip.id;
+              if (Math.abs(video.currentTime - desired) > 0.03) {
+                video.currentTime = desired;
+              }
+              if (video.playbackRate !== clipSpeed) {
+                video.playbackRate = clipSpeed;
+                video.defaultPlaybackRate = clipSpeed;
+              }
+              if (video.paused) video.play().catch(() => {});
+            } else if (video.paused) {
+              if (Math.abs(video.currentTime - desired) > 0.03) {
+                video.currentTime = desired;
+              }
+              video.play().catch(() => {});
+            } else {
+              const vDrift = video.currentTime - desired;
+              if (Math.abs(vDrift) > 0.35) {
+                // Large drift (jump/cut): perform a clean seek
+                video.currentTime = desired;
+              }
+              if (video.playbackRate !== clipSpeed) {
+                video.playbackRate = clipSpeed;
+                video.defaultPlaybackRate = clipSpeed;
+              }
             }
           }
         } else {
@@ -1159,21 +1214,25 @@ function StudioEditorPage() {
           const audioSpeed = activeAudioClip.speed && activeAudioClip.speed > 0 ? activeAudioClip.speed : 1.0;
           const mediaOffset = activeAudioClip.offset || 0;
           const desiredAudio = Math.max(0, (cur - activeAudioClip.start) * audioSpeed + mediaOffset);
-          const drift = audio.currentTime - desiredAudio;
-          if (Math.abs(drift) > 0.25) {
-            audio.currentTime = desiredAudio;
-            audio.playbackRate = audioSpeed;
-            audio.defaultPlaybackRate = audioSpeed;
-          } else if (Math.abs(drift) > 0.04) {
-            // Gently micro-nudge playbackRate to re-align smoothly without buffer flushes
-            audio.playbackRate = drift > 0 ? audioSpeed * 0.96 : audioSpeed * 1.04;
-          } else {
-            audio.playbackRate = audioSpeed;
-            audio.defaultPlaybackRate = audioSpeed;
+          if (audio.readyState >= 2) {
+            const drift = audio.currentTime - desiredAudio;
+            if (Math.abs(drift) > 0.35) {
+              audio.currentTime = desiredAudio;
+            }
+            if (audio.playbackRate !== audioSpeed) {
+              audio.playbackRate = audioSpeed;
+              audio.defaultPlaybackRate = audioSpeed;
+            }
           }
-          audio.muted = Boolean(activeAudioClip.muted);
-          audio.volume = activeAudioClip.volume ?? 1.0;
-          if (audio.paused && isPlaying) {
+          const targetAudioMuted = Boolean(activeAudioClip.muted);
+          if (audio.muted !== targetAudioMuted) {
+            audio.muted = targetAudioMuted;
+          }
+          const targetAudioVol = activeAudioClip.volume ?? 1.0;
+          if (Math.abs(audio.volume - targetAudioVol) > 0.001) {
+            audio.volume = targetAudioVol;
+          }
+          if (audio.paused && audio.readyState >= 2) {
             audio.play().catch(() => {});
           }
         } else {
@@ -1181,42 +1240,39 @@ function StudioEditorPage() {
         }
       }
 
-      // Audio Master Clock: follow audio hardware clock if playing audio
+      // Smooth monotonic rAF clock for 60/120fps motion & UI updates; softly phase-lock to media clock only on significant drift
+      const deltaSec = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
+      let nextTime = currentTimeRef.current + deltaSec;
+
       if (audio && !audio.paused && activeAudioClip && Number.isFinite(audio.currentTime) && !audio.seeking) {
         const audioSpeed = activeAudioClip.speed && activeAudioClip.speed > 0 ? activeAudioClip.speed : 1.0;
         const mediaOffset = activeAudioClip.offset || 0;
-        const target = activeAudioClip.start + Math.max(0, (audio.currentTime - mediaOffset) / audioSpeed);
-        if (target >= totalDuration) {
-          setIsPlaying(false);
-          handleSeek(0);
-          return;
+        const audioTarget = activeAudioClip.start + Math.max(0, (audio.currentTime - mediaOffset) / audioSpeed);
+        const drift = audioTarget - nextTime;
+        if (Math.abs(drift) > 0.18) {
+          nextTime = audioTarget;
+        } else if (Math.abs(drift) > 0.03) {
+          nextTime += drift * 0.15;
         }
-        currentTimeRef.current = target;
-        setCurrentTime(target);
       } else if (video && !video.paused && activeVideoClip && Number.isFinite(video.currentTime) && !video.seeking) {
-        // Video clock if audio is absent/deleted (scaled by videoSpeed for accurate speed-up)
         const videoSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
         const mediaOffset = activeVideoClip.offset || 0;
-        const target = activeVideoClip.start + Math.max(0, (video.currentTime - mediaOffset) / videoSpeed);
-        if (target >= totalDuration) {
-          setIsPlaying(false);
-          handleSeek(0);
-          return;
+        const videoTarget = activeVideoClip.start + Math.max(0, (video.currentTime - mediaOffset) / videoSpeed);
+        const drift = videoTarget - nextTime;
+        if (Math.abs(drift) > 0.2) {
+          nextTime = videoTarget;
+        } else if (Math.abs(drift) > 0.05) {
+          nextTime += drift * 0.1;
         }
-        currentTimeRef.current = target;
-        setCurrentTime(target);
-      } else {
-        // High-precision delta timer fallback
-        const deltaSec = (now - lastTime) / 1000;
-        const nextTime = Math.min(totalDuration, currentTimeRef.current + deltaSec);
-        if (nextTime >= totalDuration) {
-          setIsPlaying(false);
-          handleSeek(0);
-          return;
-        }
-        currentTimeRef.current = nextTime;
-        setCurrentTime(nextTime);
       }
+
+      if (nextTime >= totalDuration) {
+        setIsPlaying(false);
+        handleSeek(0);
+        return;
+      }
+      currentTimeRef.current = nextTime;
+      setPlaybackTime(nextTime);
 
       lastTime = now;
       frameId = requestAnimationFrame(tick);
@@ -2210,7 +2266,19 @@ function StudioEditorPage() {
         type: "audio" as const,
       }));
 
-    return [...gridTracks, ...vTracks, ...aTracks];
+    const textTrackIds = trackIds.filter((id) => id.startsWith("text"));
+    if (clips.some((c) => c.type === "text") && !textTrackIds.includes("text1")) {
+      textTrackIds.unshift("text1");
+    }
+    const textTracks: TimelineTrack[] = textTrackIds
+      .sort((a, b) => parseInt(b.replace(/\D/g, "") || "1", 10) - parseInt(a.replace(/\D/g, "") || "1", 10))
+      .map((id) => ({
+        id,
+        name: `Text ${id.replace(/\D/g, "") || "1"}`,
+        type: "text" as const,
+      }));
+
+    return [...textTracks, ...gridTracks, ...vTracks, ...aTracks];
   }, [clips]);
 
   // Active Stage Compositor Clip & Selected Composition Object IDs
@@ -2318,19 +2386,14 @@ function StudioEditorPage() {
       // Motion transitions are ONLY applicable at a cut seam between two adjacent clips on the same track
       const cutCandidates: Array<{ clip: TimelineClip; seamTime: number }> = [];
       for (const nextClip of candidates) {
-        const hasPrevAdjacent = candidates.some(
-          (prev) =>
-            prev.id !== nextClip.id &&
-            prev.trackId === nextClip.trackId &&
-            Math.abs(nextClip.start - (prev.start + prev.duration)) <= 0.25
-        );
+        const hasPrevAdjacent = candidates.some((prev) => isAdjacentCut(prev, nextClip));
         if (hasPrevAdjacent) {
           cutCandidates.push({ clip: nextClip, seamTime: nextClip.start });
         }
       }
 
       if (cutCandidates.length === 0) {
-        toast.info("Motion transitions can only be placed between two adjacent clips");
+        toast.warning("Cannot apply cut motion: clips have a gap on the track. Close the gap so the clips touch before applying a cut transition.");
         return;
       }
 
@@ -2378,7 +2441,6 @@ function StudioEditorPage() {
         )
       );
       setSelectedClipId(targetId);
-      toast.success(`Added ${motion.name} to "${targetClip.name}"`);
     },
     [clips, currentTime, selectedClipId, recordHistory, setSelectedClipId]
   );
@@ -2405,6 +2467,9 @@ function StudioEditorPage() {
 
   const handleUpdateMotionTransition = useCallback(
     (clipId: string, patch: Partial<NonNullable<TimelineClip["motionTransition"]>>) => {
+      if (patch.presetId) {
+        recordHistory(`Switch Camera Motion: ${patch.name || patch.presetId}`);
+      }
       setClips((prev) =>
         prev.map((c) =>
           c.id === clipId && c.motionTransition
@@ -2413,7 +2478,7 @@ function StudioEditorPage() {
         )
       );
     },
-    []
+    [recordHistory]
   );
 
   const handleApplyMotionToAllCuts = useCallback(
@@ -2435,7 +2500,6 @@ function StudioEditorPage() {
             : c;
         });
       });
-      toast.success(`Applied ${motion.name} to all cuts on track`);
     },
     [recordHistory]
   );
@@ -2608,7 +2672,6 @@ function StudioEditorPage() {
         setClips(updatedClips);
         setSelectedSlotIds([newSlotId]);
         setActiveSidebarTab("stage");
-        toast.success(`Placed "${media.name}" on Canvas`);
       } else {
         // No active Stage clip at playhead -> Create new Stage Composition clip
         const stageDuration = 6.0;
@@ -2666,7 +2729,6 @@ function StudioEditorPage() {
         setSelectedClipId(stageClipId);
         setSelectedSlotIds([slotId]);
         setActiveSidebarTab("stage");
-        toast.success(`Placed "${media.name}" on Canvas`);
       }
     },
     [clips, activeStageClip, currentTime, recordHistory]
@@ -3000,6 +3062,135 @@ function StudioEditorPage() {
       setSelectedClipId(newClip.id);
     },
     [currentTime, recordHistory]
+  );
+
+  const selectedTextClip = useMemo(() => {
+    if (selectedClip && (selectedClip.type === "text" || Boolean(selectedClip.textOverlay?.text))) {
+      return selectedClip;
+    }
+    return null;
+  }, [selectedClip]);
+
+  const handleUpdateTextOverlay = useCallback(
+    (
+      clipId: string,
+      patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
+    ) => {
+      setClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c;
+          const baseOverlay = c.textOverlay ?? { text: c.name || "Title" };
+          return {
+            ...c,
+            textOverlay: {
+              ...baseOverlay,
+              ...patch,
+            },
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const handleAddTextClip = useCallback(
+    (preset: TitleCardPreset) => {
+      recordHistory(`Add Title: ${preset.name}`);
+      const existingTextTrack = timelineTracks.find((t) => t.type === "text");
+      const textTrackId = existingTextTrack?.id || "text1";
+      const parsedWeight =
+        typeof preset.fontWeight === "number"
+          ? preset.fontWeight
+          : typeof preset.fontWeight === "string"
+            ? parseInt(preset.fontWeight, 10) || 700
+            : 700;
+      const animationIn: TextAnimationId = "none";
+
+      const newClip: TimelineClip = {
+        id: `txt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        trackId: textTrackId,
+        type: "text",
+        color: "#6366f1",
+        name: preset.name,
+        start: currentTime,
+        duration: preset.defaultDuration,
+        offset: 0,
+        textOverlay: {
+          text: preset.defaultText,
+          fontSize: preset.fontSize,
+          color: preset.color,
+          position: preset.position,
+          fontFamily: preset.fontFamily || "'Inter', system-ui, sans-serif",
+          fontWeight: parsedWeight,
+          italic: preset.italic,
+          backgroundColor: preset.backgroundColor,
+          textAlign: "center",
+          animationIn,
+          animationOut: "none",
+          animationDuration: 0.5,
+          outDuration: 0.4,
+        },
+      };
+      setClips((prev) => [...prev, newClip]);
+      setSelectedClipId(newClip.id);
+    },
+    [currentTime, recordHistory, timelineTracks]
+  );
+
+  const handleApplyTranscriptKeepRanges = useCallback(
+    (keepRanges: TimeRange[], reTimedCues: CaptionCue[]) => {
+      setCaptionCues(reTimedCues);
+      setTranscriptWords(reTimedCues.flatMap((c) => c.words ?? []));
+
+      const targetClip =
+        (selectedClip && selectedClip.type !== "audio" ? selectedClip : activeVisualClip) ||
+        clips.find((c) => c.type === "video");
+
+      if (!targetClip || keepRanges.length === 0) {
+        return;
+      }
+
+      const validRanges = keepRanges.filter((r) => r.end > r.start);
+      if (validRanges.length === 0) return;
+
+      recordHistory("Transcript Edit");
+
+      const buildCompactedSegments = (baseClip: TimelineClip, idPrefix: string): TimelineClip[] => {
+        let cursor = baseClip.start;
+        return validRanges.map((range, idx) => {
+          const segDuration = Math.max(0.05, range.end - range.start);
+          const seg: TimelineClip = {
+            ...baseClip,
+            id: idx === 0 ? baseClip.id : `${baseClip.id}_${idPrefix}_${Date.now()}_${idx}`,
+            start: cursor,
+            duration: segDuration,
+            offset: (baseClip.offset || 0) + range.start,
+          };
+          cursor += segDuration;
+          return seg;
+        });
+      };
+
+      const linkedAudio = clips.find(
+        (c) =>
+          c.id !== targetClip.id &&
+          c.type === "audio" &&
+          (c.id === targetClip.linkedClipId || c.linkedClipId === targetClip.id)
+      );
+
+      setClips((prev) =>
+        prev.flatMap((c) => {
+          if (c.id === targetClip.id) return buildCompactedSegments(c, "tr");
+          if (linkedAudio && c.id === linkedAudio.id) return buildCompactedSegments(c, "tra");
+          return [c];
+        })
+      );
+
+      toast.success(
+        `Applied transcript cuts (${validRanges.length} kept segment${validRanges.length === 1 ? "" : "s"})`
+      );
+    },
+    [activeVisualClip, clips, recordHistory, selectedClip]
   );
 
   // AI Track and Clip Handlers
@@ -3342,6 +3533,11 @@ function StudioEditorPage() {
             "pan-left": "motion-pan-left",
             "pan-right": "motion-pan-right",
             "tilt-up": "motion-tilt-up",
+            "tilt-down": "motion-tilt-down",
+            "whip-pan": "motion-whip-pan",
+            "crash-zoom": "motion-crash-zoom",
+            "dutch-tilt": "motion-dutch-tilt",
+            "breathing": "motion-breathing",
             "organic-drift": "motion-drift",
           };
           const VALID_EASINGS: ReadonlySet<string> = new Set([
@@ -3435,6 +3631,101 @@ function StudioEditorPage() {
     setLiveAgentSteps([]);
 
     try {
+      const isTextSelected = Boolean(
+        selectedClip && (selectedClip.type === "text" || selectedClip.textOverlay?.text)
+      );
+      const wantsBehindSubject =
+        /(behind\s+(?:the\s+)?(?:person|subject|people|speaker|me|man|woman|body)|subject\s+mask|occlude)/i.test(
+          text
+        );
+      const wantsMotionEffect =
+        (isTextSelected &&
+          /(effect|anim|letter|alphabet|bounce|wave|spin|glow|fade|slide|pop|kinetic|go in|go out|reveal|blur)/i.test(
+            text
+          )) ||
+        /(text effect|alphabet|letter.*effect|kinetic text)/i.test(text);
+
+      if (wantsBehindSubject || wantsMotionEffect) {
+        const { generateTextEffectFromPrompt } = await import("@/lib/text-effect-runner");
+        const generated = wantsMotionEffect
+          ? await generateTextEffectFromPrompt(text)
+          : null;
+        let targetClip = isTextSelected ? selectedClip! : null;
+
+        if (!targetClip) {
+          const textTrack =
+            timelineTracks.find((t) => t.type === "text" || t.id.startsWith("text"))?.id ||
+            "text1";
+          const newId = `text_${Date.now()}`;
+          targetClip = {
+            id: newId,
+            name: generated?.name || (wantsBehindSubject ? "Behind Subject" : "AI Text"),
+            type: "text",
+            trackId: textTrack,
+            start: Number(currentTime.toFixed(2)),
+            duration: 3.5,
+            color: "bg-orange-950/60 border-orange-500/50",
+            textOverlay: {
+              text: "Your Story Starts Here",
+              fontSize: 64,
+              color: "#FFFFFF",
+              position: "center",
+              fontFamily: "'Inter', 'SF Pro Display', system-ui, sans-serif",
+              fontWeight: 700,
+              textAlign: "center",
+              animationIn: "none",
+              animationOut: "none",
+              animationDuration: 0.65,
+              outDuration: 0.55,
+              behindSubject: wantsBehindSubject || undefined,
+              ...(generated
+                ? {
+                    customEffectName: generated.name,
+                    customEffectPrompt: text,
+                    customEffectCode: generated.code,
+                  }
+                : {}),
+            },
+          };
+          setClips((prev) => [...prev, targetClip!]);
+          setSelectedClipId(newId);
+        } else {
+          handleUpdateTextOverlay(targetClip.id, {
+            ...(wantsBehindSubject ? { behindSubject: true } : {}),
+            ...(generated
+              ? {
+                  customEffectName: generated.name,
+                  customEffectPrompt: text,
+                  customEffectCode: generated.code,
+                }
+              : {}),
+          });
+        }
+
+        setCurrentTime(targetClip.start);
+
+        const summaryParts: string[] = [];
+        if (generated) summaryParts.push(`custom effect **${generated.name}**`);
+        if (wantsBehindSubject) summaryParts.push("**Behind Person (AI Mask)**");
+
+        const replyMsg: ChatMessage = {
+          id: `a_${Date.now()}`,
+          role: "assistant",
+          text: generated
+            ? `Applied ${summaryParts.join(" + ")} to "${targetClip.textOverlay?.text || targetClip.name}". You can pair it with any built-in motion or edit its Sucrase TypeScript code in **Text → Motion**.\n\n\`\`\`ts\n${generated.code}\n\`\`\``
+            : `Enabled **Behind Person (AI Mask)** on "${targetClip.textOverlay?.text || targetClip.name}" using MediaPipe subject segmentation. You can pair it with any built-in or AI text effect in **Text → Motion**.`,
+          timestamp: "Now",
+        };
+        setChatSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeChatSession?.id
+              ? { ...s, messages: [...s.messages, replyMsg], updatedAt: Date.now() }
+              : s
+          )
+        );
+        return;
+      }
+
       const capturedVersion = timelineVersionRef.current;
       const response = await executeAiEditorPrompt({
         prompt: queryPrompt,
@@ -3733,6 +4024,86 @@ function StudioEditorPage() {
     );
   };
 
+  const handleApplyTextStyleToAll = useCallback(
+    (sourceClipId: string) => {
+      const source = clips.find((c) => c.id === sourceClipId);
+      if (!source?.textOverlay) return;
+      const { text: _ignored, ...stylePatch } = source.textOverlay;
+      recordHistory("Apply Text Style to All");
+      setClips((prev) =>
+        prev.map((c) =>
+          (c.type === "text" || Boolean(c.textOverlay?.text)) && c.textOverlay && c.id !== sourceClipId
+            ? { ...c, textOverlay: { ...c.textOverlay, ...stylePatch } }
+            : c
+        )
+      );
+    },
+    [clips, recordHistory]
+  );
+
+  const handleConvertCaptionsToTextClips = useCallback(
+    (cues: CaptionCue[], styleId: CaptionStyleId) => {
+      if (cues.length === 0) return;
+      recordHistory("Convert Captions to Text Clips");
+      const textTrack =
+        timelineTracks.find((t) => t.type === "text" || t.id.startsWith("text"))?.id || "text1";
+      const preset =
+        CAPTION_STYLE_PRESETS.find((p) => p.id === styleId) ?? CAPTION_STYLE_PRESETS[0];
+
+      const newClips: TimelineClip[] = cues.map((cue, idx) => ({
+        id: `cap_text_${Date.now()}_${idx}`,
+        name: cue.text.slice(0, 24) || `Caption ${idx + 1}`,
+        type: "text",
+        trackId: textTrack,
+        start: Number(cue.start.toFixed(2)),
+        duration: Number(Math.max(0.4, cue.end - cue.start).toFixed(2)),
+        color: "bg-orange-950/60 border-orange-500/50",
+        textOverlay: {
+          text: preset.uppercase ? cue.text.toUpperCase() : cue.text,
+          fontSize: preset.fontSize,
+          color: preset.color,
+          position: preset.position,
+          fontFamily: preset.fontFamily,
+          fontWeight: preset.fontWeight,
+          textAlign: "center",
+          backgroundColor:
+            preset.backgroundColor !== "rgba(0, 0, 0, 0)" ? preset.backgroundColor : undefined,
+          outlineColor: preset.outlineColor,
+          animationIn:
+            preset.animation === "pop"
+              ? "pop-in"
+              : preset.animation === "fade"
+              ? "fade"
+              : preset.animation === "slide-up"
+              ? "rise-up"
+              : "none",
+          animationOut: "none",
+          animationDuration: 0.35,
+          outDuration: 0.25,
+        },
+      }));
+
+      setClips((prev) => [...prev, ...newClips]);
+      setCaptionCues([]);
+      setSelectedClipId(newClips[0].id);
+      setActiveSidebarTab("text");
+    },
+    [recordHistory, timelineTracks]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    (window as any).__LOUPE_CAPTIONS_API__ = {
+      getCues: () => captionCues,
+      setCues: (cues: CaptionCue[]) => setCaptionCues(cues),
+      getStyle: () => captionStyleId,
+      setStyle: (id: CaptionStyleId) => setCaptionStyleId(id),
+      listStyles: () => CAPTION_STYLE_PRESETS,
+      convertToTextClips: () => handleConvertCaptionsToTextClips(captionCues, captionStyleId),
+      applyTextStyleToAll: (clipId: string) => handleApplyTextStyleToAll(clipId),
+    };
+  }, [captionCues, captionStyleId, handleConvertCaptionsToTextClips, handleApplyTextStyleToAll]);
+
   return (
     <div className="flex flex-col h-screen w-screen bg-[#090a0f] text-[#f2f2f4] overflow-hidden">
       <EditorHeader
@@ -3828,6 +4199,25 @@ function StudioEditorPage() {
             onUngroupElement={handleUngroupElement}
             onReparentElement={handleReparentElement}
             onReorderElement={handleReorderElement}
+            activeVisualClip={activeVisualClip}
+            selectedTextClip={selectedTextClip}
+            captionCues={captionCues}
+            transcriptWords={transcriptWords}
+            captionStyleId={captionStyleId}
+            onChangeCaptionStyle={setCaptionStyleId}
+            onSetTranscriptData={(words, cues) => {
+              setTranscriptWords(words);
+              setCaptionCues(cues);
+            }}
+            onAddTextClip={handleAddTextClip}
+            onUpdateTextOverlay={handleUpdateTextOverlay}
+            onPreviewTextClip={(startTime: number) => {
+              setCurrentTime(startTime);
+            }}
+            onApplyTranscriptKeepRanges={handleApplyTranscriptKeepRanges}
+            onSeekToTime={(t: number) => setCurrentTime(t)}
+            onConvertCaptionsToTextClips={handleConvertCaptionsToTextClips}
+            onApplyTextStyleToAll={handleApplyTextStyleToAll}
           />
         }
         centerCanvas={
@@ -3876,6 +4266,10 @@ function StudioEditorPage() {
             onGroupSelected={handleGroupSelected}
             onUngroupElement={handleUngroupElement}
             onReorderElement={handleReorderElement}
+            captionCues={captionCues}
+            captionStyleId={captionStyleId}
+            onUpdateTextOverlay={handleUpdateTextOverlay}
+            onApplyTextStyleToAll={handleApplyTextStyleToAll}
           />
         }
         rightPanel={

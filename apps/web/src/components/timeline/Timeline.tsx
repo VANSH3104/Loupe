@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, memo, Fragment } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo, memo, Fragment } from "react";
 import { createPortal } from "react-dom";
 import {
   Play,
@@ -26,6 +26,7 @@ import {
   FastForward,
   MessageSquare,
   Paperclip,
+  Type,
   X,
 } from "lucide-react";
 import type { TimelineClip, TimelineComment, TimelineRangeSelection } from "@/types/editor";
@@ -37,6 +38,8 @@ import {
   clearGlobalDraggedMotion,
 } from "@/lib/drag-store";
 import { useVideoThumbnail } from "@/lib/video-thumbnails";
+import { subscribePlaybackTime } from "@/lib/playback-store";
+import { isAdjacentCut } from "@/lib/motion-engine";
 import {
   TooltipProvider,
   Tooltip,
@@ -58,7 +61,7 @@ import { toast } from "sonner";
 export interface TimelineTrack {
   id: string;
   name: string;
-  type: "video" | "audio";
+  type: "video" | "audio" | "text";
   muted?: boolean;
   locked?: boolean;
   hidden?: boolean;
@@ -171,7 +174,30 @@ const VideoFilmstrip = memo(function VideoFilmstrip({
   );
 });
 
-export function Timeline({
+// Ultra-crisp high-precision timecode for ruler header (00:00:10.933)
+function formatHighPrecision(sec: number): string {
+  const safeSec = Math.max(0, sec);
+  const totalSecs = Math.floor(safeSec);
+  const hours = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  const ms = Math.round((safeSec - totalSecs) * 1000);
+  const actualSecs = ms >= 1000 ? secs + 1 : secs;
+  const actualMs = ms >= 1000 ? 0 : ms;
+  return `${hours.toString().padStart(2, "0")}:${mins.toString().padStart(2, "0")}:${actualSecs
+    .toString()
+    .padStart(2, "0")}.${actualMs.toString().padStart(3, "0")}`;
+}
+
+// Compact time elapsed for top bar (0:07 / 0:34)
+function formatElapsed(sec: number): string {
+  const safeSec = Math.max(0, sec);
+  const mins = Math.floor(safeSec / 60);
+  const secs = Math.floor(safeSec % 60);
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export const Timeline = memo(function Timeline({
   clips,
   selectedClipId,
   selectedClipIds = [],
@@ -228,14 +254,53 @@ export function Timeline({
   const [skimmerTime, setSkimmerTime] = useState<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
 
+  // Refs for 60fps imperative playhead & timecode DOM updates without React re-renders
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+  const pixelsPerSecondRef = useRef(pixelsPerSecond);
+  pixelsPerSecondRef.current = pixelsPerSecond;
+  const playheadRef = useRef<HTMLDivElement | null>(null);
+  const elapsedRef = useRef<HTMLSpanElement | null>(null);
+  const highPrecisionRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    const applyPlaybackTime = (t: number) => {
+      currentTimeRef.current = t;
+      if (playheadRef.current) {
+        playheadRef.current.style.transform = `translate3d(${t * pixelsPerSecondRef.current}px, 0, 0)`;
+      }
+      if (elapsedRef.current) {
+        elapsedRef.current.textContent = formatElapsed(t);
+      }
+      if (highPrecisionRef.current) {
+        highPrecisionRef.current.textContent = formatHighPrecision(t);
+      }
+    };
+
+    return subscribePlaybackTime(applyPlaybackTime);
+  }, []);
+
   // Standard Video & Audio Tracks (Auto-synced with clips state)
   const [tracks, setTracks] = useState<TimelineTrack[]>(() => {
     const existingTrackIds = new Set(clips.map((c) => c.trackId).filter(Boolean));
     const initialTracks: TimelineTrack[] = [];
 
-    // Grid track: always placed at the very top above video tracks
+    // Grid track: always placed at the very top above text & video tracks
     if (existingTrackIds.has("grid") || existingTrackIds.has("layout") || existingTrackIds.has("stage") || clips.some((c) => c.type === "stage" || c.trackId === "grid" || c.trackId === "layout" || c.trackId === "stage")) {
       initialTracks.push({ id: "grid", name: "Grid", type: "video" });
+    }
+
+    // Text tracks: placed above video tracks (e.g. text, text1, text2)
+    const textIds = Array.from(existingTrackIds)
+      .filter((id) => id.startsWith("text"))
+      .sort((a, b) => {
+        const numA = parseInt(a.replace("text", ""), 10) || 1;
+        const numB = parseInt(b.replace("text", ""), 10) || 1;
+        return numB - numA;
+      });
+    for (const id of textIds) {
+      const num = parseInt(id.replace("text", ""), 10);
+      initialTracks.push({ id, name: !isNaN(num) ? `Text ${num}` : "Text", type: "text" });
     }
 
     const videoNums = Array.from(existingTrackIds)
@@ -260,25 +325,59 @@ export function Timeline({
     return initialTracks;
   });
 
-  // Dynamically ensure a track exists and preserve proper order (grid, v2, v1, a1, a2)
-  const ensureTrackExists = useCallback((trackId: string, trackType: "video" | "audio") => {
+  // Dynamically ensure a track exists and preserve proper order (grid, text, v2, v1, a1, a2)
+  const ensureTrackExists = useCallback((trackId: string, trackType: "video" | "audio" | "text") => {
     setTracks((prev) => {
       if (prev.some((t) => t.id === trackId)) return prev;
       const isGrid = trackId === "grid" || trackId === "layout" || trackId === "stage";
-      const isVideo = trackType === "video" || isGrid;
-      const trackNum =
-        parseInt(trackId.replace(/^[va]/, ""), 10) ||
-        (isVideo ? prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage").length + 1 : prev.filter((t) => t.type === "audio").length + 1);
-      const trackName = isGrid ? "Grid" : isVideo ? `Track ${trackNum}` : `Audio ${trackNum}`;
-      const newTrack: TimelineTrack = { id: trackId, name: trackName, type: isVideo ? "video" : "audio" };
+      const isText = trackType === "text" || trackId.startsWith("text");
+      const isVideo = !isText && (trackType === "video" || isGrid);
+      const trackNum = isText
+        ? parseInt(trackId.replace("text", ""), 10) ||
+          prev.filter((t) => t.type === "text" || t.id.startsWith("text")).length + 1
+        : parseInt(trackId.replace(/^[va]/, ""), 10) ||
+          (isVideo
+            ? prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage").length + 1
+            : prev.filter((t) => t.type === "audio").length + 1);
+      const trackName = isGrid
+        ? "Grid"
+        : isText
+        ? trackId === "text"
+          ? "Text"
+          : `Text ${trackNum}`
+        : isVideo
+        ? `Track ${trackNum}`
+        : `Audio ${trackNum}`;
+      const newTrack: TimelineTrack = {
+        id: trackId,
+        name: trackName,
+        type: isText ? "text" : isVideo ? "video" : "audio",
+      };
 
-      const allVideos = isVideo ? [...prev.filter((t) => t.type === "video"), newTrack] : prev.filter((t) => t.type === "video");
-      const allAudios = !isVideo ? [...prev.filter((t) => t.type === "audio"), newTrack] : prev.filter((t) => t.type === "audio");
+      const gridTracks = prev.filter((t) => t.id === "grid" || t.id === "layout" || t.id === "stage");
+      const textTracks = [
+        ...prev.filter((t) => t.type === "text" || t.id.startsWith("text")),
+        ...(isText ? [newTrack] : []),
+      ];
+      const allVideos = [
+        ...prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage"),
+        ...(isVideo && !isGrid ? [newTrack] : []),
+      ];
+      if (isGrid) gridTracks.push(newTrack);
+      const allAudios = [
+        ...prev.filter((t) => t.type === "audio"),
+        ...(!isVideo && !isText ? [newTrack] : []),
+      ];
 
-      // Sort videos descending (grid always at the top, then v3, v2, v1)
+      // Sort text tracks descending (text2, text1, text)
+      textTracks.sort((a, b) => {
+        const numA = parseInt(a.id.replace("text", ""), 10) || 0;
+        const numB = parseInt(b.id.replace("text", ""), 10) || 0;
+        return numB - numA;
+      });
+
+      // Sort videos descending (v3, v2, v1)
       allVideos.sort((a, b) => {
-        if (a.id === "grid" || a.id === "layout" || a.id === "stage") return -1;
-        if (b.id === "grid" || b.id === "layout" || b.id === "stage") return 1;
         const numA = parseInt(a.id.replace("v", ""), 10) || 0;
         const numB = parseInt(b.id.replace("v", ""), 10) || 0;
         return numB - numA;
@@ -291,7 +390,7 @@ export function Timeline({
         return numA - numB;
       });
 
-      return [...allVideos, ...allAudios];
+      return [...gridTracks, ...textTracks, ...allVideos, ...allAudios];
     });
   }, []);
 
@@ -308,9 +407,10 @@ export function Timeline({
     for (const tId of existingTrackIds) {
       if (deletedTrackIdsRef.current.has(tId)) continue;
       if (!tracks.some((t) => t.id === tId)) {
-        const isLayout = tId === "layout" || tId === "stage";
+        const isText = tId.startsWith("text");
+        const isLayout = tId === "layout" || tId === "stage" || tId === "grid";
         const isVideo = isLayout || tId.startsWith("v");
-        ensureTrackExists(tId, isVideo ? "video" : "audio");
+        ensureTrackExists(tId, isText ? "text" : isVideo ? "video" : "audio");
       }
     }
   }, [clips, tracks, ensureTrackExists]);
@@ -321,29 +421,6 @@ export function Timeline({
   const HEADER_WIDTH = 175;
   const VIDEO_LANE_HEIGHT = 60;
   const AUDIO_LANE_HEIGHT = 44;
-
-  // Ultra-crisp high-precision timecode for ruler header (Image 1: 00:00:10.933)
-  const formatHighPrecision = (sec: number) => {
-    const safeSec = Math.max(0, sec);
-    const totalSecs = Math.floor(safeSec);
-    const hours = Math.floor(totalSecs / 3600);
-    const mins = Math.floor((totalSecs % 3600) / 60);
-    const secs = totalSecs % 60;
-    const ms = Math.round((safeSec - totalSecs) * 1000);
-    const actualSecs = ms >= 1000 ? secs + 1 : secs;
-    const actualMs = ms >= 1000 ? 0 : ms;
-    return `${hours.toString().padStart(2, "0")}:${mins.toString().padStart(2, "0")}:${actualSecs
-      .toString()
-      .padStart(2, "0")}.${actualMs.toString().padStart(3, "0")}`;
-  };
-
-  // Compact time elapsed for top bar (Image 1 & Screenshot: 0:07 / 0:34)
-  const formatElapsed = (sec: number) => {
-    const safeSec = Math.max(0, sec);
-    const mins = Math.floor(safeSec / 60);
-    const secs = Math.floor(safeSec % 60);
-    return `${mins}:${secs.toString().padStart(2, "0")}`;
-  };
 
   // Convert mouse X position to timeline timestamp
   const getTimeFromPointer = useCallback(
@@ -386,29 +463,31 @@ export function Timeline({
 
   // Jump to previous clip boundary or step back
   const handleStepBack = () => {
+    const nowTime = currentTimeRef.current;
     const boundaries = clips
       .flatMap((c) => [c.start, c.start + c.duration])
-      .filter((t) => t < currentTime - 0.05)
+      .filter((t) => t < nowTime - 0.05)
       .sort((a, b) => b - a);
 
     if (boundaries.length > 0) {
       onSeek(Number(boundaries[0].toFixed(3)));
     } else {
-      onSeek(Math.max(0, Number((currentTime - 1).toFixed(3))));
+      onSeek(Math.max(0, Number((nowTime - 1).toFixed(3))));
     }
   };
 
   // Jump to next clip boundary or step forward
   const handleStepForward = () => {
+    const nowTime = currentTimeRef.current;
     const boundaries = clips
       .flatMap((c) => [c.start, c.start + c.duration])
-      .filter((t) => t > currentTime + 0.05)
+      .filter((t) => t > nowTime + 0.05)
       .sort((a, b) => a - b);
 
     if (boundaries.length > 0) {
       onSeek(Math.min(totalDuration, Number(boundaries[0].toFixed(3))));
     } else {
-      onSeek(Math.min(totalDuration, Number((currentTime + 1).toFixed(3))));
+      onSeek(Math.min(totalDuration, Number((nowTime + 1).toFixed(3))));
     }
   };
 
@@ -497,7 +576,10 @@ export function Timeline({
     window.addEventListener("pointerup", onPointerUp);
   };
 
-  const activeSelectedClips = clips.filter((c) => selectedClipIds.includes(c.id));
+  const activeSelectedClips = useMemo(
+    () => clips.filter((c) => selectedClipIds.includes(c.id)),
+    [clips, selectedClipIds]
+  );
   const hasActiveRange = Boolean(selectedRange && selectedRange.end - selectedRange.start >= 0.05);
   const showSelectionPopover =
     (hasActiveRange || selectedClipIds.length > 1) && !activeDragClipId && !marqueeRect;
@@ -572,37 +654,37 @@ export function Timeline({
       const relativeY = clientY - containerRect.top;
       const isAudio = mediaType === "audio";
 
-      const videoTracks = tracks.filter((t) => t.type === "video");
+      const visualTracks = tracks.filter((t) => t.type === "video" || t.type === "text");
       const audioTracks = tracks.filter((t) => t.type === "audio");
 
       if (!isAudio) {
-        // Video / Image: hover near top edge (above first video track) or negative relativeY
-        if (relativeY < 18) {
-          const nextNum = videoTracks.length + 1;
+        // Video / Text / Image: hover near very top edge (above first track) or negative relativeY
+        if (relativeY < 6) {
+          const nextNum = tracks.filter((t) => t.type === "video").length + 1;
           return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
         }
-        const videoTotalHeight = videoTracks.length * VIDEO_LANE_HEIGHT;
-        if (relativeY >= 18 && relativeY < videoTotalHeight) {
-          const idx = Math.min(videoTracks.length - 1, Math.floor(relativeY / VIDEO_LANE_HEIGHT));
-          const target = videoTracks[idx];
+        const visualTotalHeight = visualTracks.length * VIDEO_LANE_HEIGHT;
+        if (relativeY >= 6 && relativeY < visualTotalHeight) {
+          const idx = Math.min(visualTracks.length - 1, Math.floor(relativeY / VIDEO_LANE_HEIGHT));
+          const target = visualTracks[idx];
           return { trackId: target.id, isNew: false, label: target.name };
         }
-        // Below video lanes (e.g. over audio or bottom empty space)
-        const nextNum = videoTracks.length + 1;
+        // Below visual lanes (e.g. over audio or bottom empty space)
+        const nextNum = tracks.filter((t) => t.type === "video").length + 1;
         return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
       } else {
         // Audio
-        const videoTotalHeight = videoTracks.length * VIDEO_LANE_HEIGHT;
+        const visualTotalHeight = visualTracks.length * VIDEO_LANE_HEIGHT;
         const audioTotalHeight = audioTracks.length * AUDIO_LANE_HEIGHT;
-        const totalHeight = videoTotalHeight + audioTotalHeight;
+        const totalHeight = visualTotalHeight + audioTotalHeight;
 
         // Hovering near bottom of audio tracks or below
         if (relativeY >= totalHeight - 16 || relativeY >= totalHeight) {
           const nextNum = audioTracks.length + 1;
           return { trackId: "new-audio", isNew: true, label: `Audio ${nextNum}` };
         }
-        if (relativeY >= videoTotalHeight && relativeY < totalHeight) {
-          const relAudioY = relativeY - videoTotalHeight;
+        if (relativeY >= visualTotalHeight && relativeY < totalHeight) {
+          const relAudioY = relativeY - visualTotalHeight;
           const idx = Math.min(audioTracks.length - 1, Math.floor(relAudioY / AUDIO_LANE_HEIGHT));
           const target = audioTracks[idx];
           return { trackId: target.id, isNew: false, label: target.name };
@@ -664,12 +746,7 @@ export function Timeline({
       const cutSeams: number[] = [];
       for (const prev of pool) {
         const prevEnd = prev.start + prev.duration;
-        const hasAdjacentNext = pool.some(
-          (next) =>
-            next.id !== prev.id &&
-            next.trackId === prev.trackId &&
-            Math.abs(next.start - prevEnd) <= 0.25
-        );
+        const hasAdjacentNext = pool.some((next) => isAdjacentCut(prev, next));
         if (hasAdjacentNext) {
           cutSeams.push(prevEnd);
         }
@@ -922,14 +999,15 @@ export function Timeline({
           }
         }
         // Snap start to playhead
-        if (Math.abs(nextStart - currentTime) < snapThreshold) {
-          nextStart = currentTime;
-          currentSnapGuide = currentTime;
+        const playheadTime = currentTimeRef.current;
+        if (Math.abs(nextStart - playheadTime) < snapThreshold) {
+          nextStart = playheadTime;
+          currentSnapGuide = playheadTime;
         }
         // Snap end to playhead
-        if (Math.abs(nextStart + clip.duration - currentTime) < snapThreshold) {
-          nextStart = Math.max(0, Number((currentTime - clip.duration).toFixed(3)));
-          currentSnapGuide = currentTime;
+        if (Math.abs(nextStart + clip.duration - playheadTime) < snapThreshold) {
+          nextStart = Math.max(0, Number((playheadTime - clip.duration).toFixed(3)));
+          currentSnapGuide = playheadTime;
         }
         // Snap start to 0
         if (Math.abs(nextStart) < snapThreshold) {
@@ -1143,9 +1221,10 @@ export function Timeline({
               break;
             }
           }
-          if (Math.abs(newStart - currentTime) < snapThreshold) {
-            newStart = currentTime;
-            currentSnapGuide = currentTime;
+          const playheadTime = currentTimeRef.current;
+          if (Math.abs(newStart - playheadTime) < snapThreshold) {
+            newStart = playheadTime;
+            currentSnapGuide = playheadTime;
           }
           if (Math.abs(newStart) < snapThreshold) {
             newStart = 0;
@@ -1177,9 +1256,10 @@ export function Timeline({
               break;
             }
           }
-          if (Math.abs(newEnd - currentTime) < snapThreshold) {
-            newEnd = currentTime;
-            currentSnapGuide = currentTime;
+          const playheadTime = currentTimeRef.current;
+          if (Math.abs(newEnd - playheadTime) < snapThreshold) {
+            newEnd = playheadTime;
+            currentSnapGuide = playheadTime;
           }
         }
         setSnapGuideTime(currentSnapGuide);
@@ -1231,22 +1311,41 @@ export function Timeline({
     );
   };
 
-  // Filter clips for each track cleanly
-  const getClipsForTrack = (trackId: string, isVideo: boolean) => {
-    return clips.filter((c) => {
+  // Pre-group clips by track via useMemo to avoid O(tracks * clips) filtering on every render
+  const clipsByTrackMap = useMemo(() => {
+    const map = new Map<string, TimelineClip[]>();
+    for (const t of tracks) {
+      map.set(t.id, []);
+    }
+    const hasV2 = tracks.some((t) => t.id === "v2");
+    const defaultTextTrack = tracks.find((t) => t.type === "text" || t.id.startsWith("text"));
+    for (const c of clips) {
+      let targetTrackId: string | undefined;
       if (c.trackId) {
-        if (c.trackId === trackId) return true;
-        // Backward compatibility for legacy IDs:
-        if (trackId === "v1" && (c.trackId === "fx" || c.trackId === "grade" || c.trackId === "captions" || c.trackId === "v1")) {
-          // If track v2 doesn't exist, collapse to v1
-          const hasV2 = tracks.some((t) => t.id === "v2");
-          return !hasV2 || c.trackId === "v1";
+        if (map.has(c.trackId)) {
+          targetTrackId = c.trackId;
+        } else if (c.type === "text" && defaultTextTrack && map.has(defaultTextTrack.id)) {
+          targetTrackId = defaultTextTrack.id;
+        } else if (
+          !hasV2 &&
+          (c.trackId === "fx" || c.trackId === "grade" || c.trackId === "captions") &&
+          map.has("v1")
+        ) {
+          targetTrackId = "v1";
         }
-        return false;
+      } else {
+        if (c.type === "text" && defaultTextTrack) {
+          targetTrackId = defaultTextTrack.id;
+        } else {
+          targetTrackId = c.type === "audio" ? "a1" : "v1";
+        }
       }
-      return isVideo ? trackId === "v1" : trackId === "a1";
-    });
-  };
+      if (targetTrackId && map.has(targetTrackId)) {
+        map.get(targetTrackId)!.push(c);
+      }
+    }
+    return map;
+  }, [clips, tracks]);
 
   // Timeline width
   const timelineContentWidth = Math.max(1200, totalDuration * pixelsPerSecond + 300);
@@ -1314,7 +1413,7 @@ export function Timeline({
 
             {/* Elapsed / Total Indicator (e.g. 0:07 / 0:34) */}
             <div className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-mono text-slate-200 bg-[#12141d] border border-white/[0.08] ml-1">
-              <span>{formatElapsed(currentTime)}</span>
+              <span ref={elapsedRef}>{formatElapsed(currentTime)}</span>
               <span className="text-slate-600">/</span>
               <span className="text-slate-500">{formatElapsed(totalDuration)}</span>
             </div>
@@ -1657,7 +1756,7 @@ export function Timeline({
         >
           {/* Ruler Corner: Ultra-Crisp SMPTE / Millisecond Timecode (Image 1: 00:00:10.933) */}
           <div className="h-7 border-b border-[#181a24] bg-[#090a0f] px-3 flex items-center justify-start">
-            <span className="font-mono text-xs font-semibold tracking-tight text-white/90">
+            <span ref={highPrecisionRef} className="font-mono text-xs font-semibold tracking-tight text-white/90">
               {formatHighPrecision(currentTime)}
             </span>
           </div>
@@ -1675,9 +1774,11 @@ export function Timeline({
             </div>
           )}
 
-          {/* Standard Track Headers: Video (Track 1) and Audio (Audio 1) */}
+          {/* Standard Track Headers: Video (Track 1), Text, and Audio (Audio 1) */}
           {tracks.map((track) => {
             const isVideo = track.type === "video";
+            const isText = track.type === "text" || track.id.startsWith("text");
+            const isVisualTrack = isVideo || isText;
             const height = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
 
             return (
@@ -1694,7 +1795,7 @@ export function Timeline({
                   e.stopPropagation();
                   const item = parseDropItem(e);
                   if (item) {
-                    onAddMediaClipAt?.(item, track.id, currentTime);
+                    onAddMediaClipAt?.(item, track.id, currentTimeRef.current);
                     return;
                   }
                   if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -1705,7 +1806,9 @@ export function Timeline({
               >
                 {/* Track Icon & Full Clean Name (No truncation) */}
                 <div className="flex items-center gap-2 min-w-0 flex-1">
-                  {isVideo ? (
+                  {isText ? (
+                    <Type className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  ) : isVideo ? (
                     <Film className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                   ) : (
                     <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1730,7 +1833,21 @@ export function Timeline({
                     </Button>
                   </ActionTooltip>
 
-                  <ActionTooltip title={track.hidden ? (isVideo ? "Show Video Track" : "Unmute Audio Output") : (isVideo ? "Hide Video Track" : "Mute Audio Output")}>
+                  <ActionTooltip
+                    title={
+                      track.hidden
+                        ? isText
+                          ? "Show Text Track"
+                          : isVideo
+                          ? "Show Video Track"
+                          : "Unmute Audio Output"
+                        : isText
+                        ? "Hide Text Track"
+                        : isVideo
+                        ? "Hide Video Track"
+                        : "Mute Audio Output"
+                    }
+                  >
                     <Button
                       variant="ghost"
                       size="icon-xs"
@@ -1738,9 +1855,9 @@ export function Timeline({
                       className="h-5 w-5 text-slate-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
                     >
                       {track.hidden ? (
-                        isVideo ? <EyeOff className="w-3 h-3 text-red-400" /> : <VolumeX className="w-3 h-3 text-red-400" />
+                        isVisualTrack ? <EyeOff className="w-3 h-3 text-red-400" /> : <VolumeX className="w-3 h-3 text-red-400" />
                       ) : (
-                        isVideo ? <Eye className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />
+                        isVisualTrack ? <Eye className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />
                       )}
                     </Button>
                   </ActionTooltip>
@@ -1890,9 +2007,12 @@ export function Timeline({
 
             {/* FULL HEIGHT SOLID PLAYHEAD NEEDLE */}
             <div
+              ref={playheadRef}
               style={{
-                left: `${currentTime * pixelsPerSecond}px`,
-                transition: isScrubbing || isPlaying ? "none" : "left 60ms ease-out",
+                left: 0,
+                transform: `translate3d(${currentTime * pixelsPerSecond}px, 0, 0)`,
+                willChange: "transform",
+                transition: isScrubbing || isPlaying ? "none" : "transform 60ms ease-out",
               }}
               className="absolute top-0 bottom-0 z-40 pointer-events-none flex flex-col items-center"
             >
@@ -2003,7 +2123,7 @@ export function Timeline({
               {tracks.map((track) => {
                 const isVideo = track.type === "video";
                 const laneHeight = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
-                const trackClips = getClipsForTrack(track.id, isVideo);
+                const trackClips = clipsByTrackMap.get(track.id) ?? [];
 
                 return (
                   <div
@@ -2052,15 +2172,21 @@ export function Timeline({
                   >
                     {trackClips.map((clip) => {
                       const isSelected = selectedClipIds.length > 0 ? selectedClipIds.includes(clip.id) : selectedClipId === clip.id;
+                      const isTextClip = clip.type === "text";
                       const clipLeft = clip.start * pixelsPerSecond;
                       const clipWidth = Math.max(32, clip.duration * pixelsPerSecond);
                       const isDragging = activeDragClipId === clip.id;
                       const mt = clip.motionTransition;
+                      const hasAdjacentCutSeam = mt
+                        ? trackClips.some((prev) => isAdjacentCut(prev, clip))
+                        : false;
+                      const showCutBadge = Boolean(mt && hasAdjacentCutSeam);
+                      const mtWidth = showCutBadge && mt ? Math.max(12, mt.duration * pixelsPerSecond) : 0;
                       const badgeLeft =
                         mt?.position === "out"
-                          ? clipLeft + clipWidth
-                          : mt?.position === "full"
-                            ? clipLeft + clipWidth / 2
+                          ? clipLeft - mtWidth / 2
+                          : mt?.position === "in"
+                            ? clipLeft + mtWidth / 2
                             : clipLeft;
 
                       return (
@@ -2104,7 +2230,11 @@ export function Timeline({
                               ? "opacity-95 shadow-2xl scale-[1.01] transition-none z-40"
                               : "transition-[border-color,background-color,box-shadow,opacity] duration-150"
                           } ${
-                            isSelected
+                            isTextClip
+                              ? isSelected
+                                ? "bg-[#3b220e] border-orange-400/85 ring-1 ring-orange-400/80 shadow-md z-30"
+                                : "bg-[#2b1a0c] border-orange-500/45 hover:border-orange-400/75 z-10"
+                              : isSelected
                               ? isVideo
                                 ? "border-indigo-400 ring-1 ring-indigo-400/80 shadow-md bg-[#161829] z-30"
                                 : "border-emerald-400 ring-1 ring-emerald-400/80 shadow-md bg-emerald-950/40 z-30"
@@ -2140,6 +2270,12 @@ export function Timeline({
                             <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-blue-600/95 via-blue-500/90 to-indigo-600/95 border border-blue-400/60 rounded-md shadow-sm">
                               <span className="text-[11px] font-sans font-semibold text-white truncate drop-shadow-xs">
                                 {clip.name}
+                              </span>
+                            </div>
+                          ) : isTextClip ? (
+                            <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none">
+                              <span className="text-[11px] font-sans font-medium text-orange-200 truncate">
+                                {clip.textOverlay?.text || clip.name}
                               </span>
                             </div>
                           ) : isVideo ? (
@@ -2192,10 +2328,12 @@ export function Timeline({
                             </div>
                           )}
 
-                          {/* Duration Pill at Bottom-Right */}
-                          <span className="absolute bottom-1 right-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border z-10 bg-black/80 text-white/90 border-white/10 backdrop-blur-xs">
-                            {clip.duration.toFixed(1)}s
-                          </span>
+                          {/* Duration Pill at Bottom-Right (hidden on text clips for a clean text-only pill) */}
+                          {!isTextClip && (
+                            <span className="absolute bottom-1 right-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border z-10 bg-black/80 text-white/90 border-white/10 backdrop-blur-xs">
+                              {clip.duration.toFixed(1)}s
+                            </span>
+                          )}
 
                           {/* Right Trim Handle */}
                           <div
@@ -2206,8 +2344,8 @@ export function Timeline({
                           </div>
                         </div>
 
-                        {/* Circular Cut-Seam Motion Transition Badge (opens Motion Inspector on click) */}
-                        {mt && (
+                        {/* Circular Cut-Seam Motion Badge (End / Center / Start at Cut) */}
+                        {showCutBadge && mt && (
                           <button
                             type="button"
                             onPointerDown={(e) => e.stopPropagation()}
@@ -2274,4 +2412,4 @@ export function Timeline({
       </div>
     </div>
   );
-}
+});

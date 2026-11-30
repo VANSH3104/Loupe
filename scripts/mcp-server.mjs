@@ -12,6 +12,10 @@ import readline from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const BRIDGE_PORT = 9876;
 const PROTOCOL_VERSION = "2024-11-05";
@@ -439,9 +443,468 @@ const MCP_TOOLS = [
       required: ["text"],
     },
   },
+  {
+    name: "apply_stage_grid",
+    description: "Apply a multi-camera / split-screen Stage Grid layout preset (e.g. 'basic-2col', 'split-hero-left', 'split-hero-right', 'basic-3col', 'basic-2x2', 'split-pip-br', 'split-70-30', 'basic-2row') to the timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        presetId: {
+          type: "string",
+          description: "Stage grid preset ID (e.g. 'basic-2col', 'split-hero-left', 'split-pip-br', 'basic-2x2')",
+        },
+        duration: {
+          type: "number",
+          minimum: 0.5,
+          description: "Optional duration in seconds for the stage composition node",
+        },
+      },
+      required: ["presetId"],
+    },
+  },
+  {
+    name: "apply_camera_motion",
+    description: "Apply a cinematic camera motion preset (push-in, pull-out, pan, Ken Burns, handheld drift) to the selected or targeted clip.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        presetId: {
+          type: "string",
+          description: "Camera motion preset ID (e.g. 'push-in', 'pull-out', 'pan-left', 'pan-right', 'ken-burns-up', 'handheld-drift')",
+        },
+        startTime: { type: "number", description: "Optional start time offset in seconds" },
+        duration: { type: "number", minimum: 0.1, description: "Optional motion duration in seconds" },
+        easing: {
+          type: "string",
+          enum: ["linear", "ease-in", "ease-out", "ease-in-out"],
+          description: "Easing curve for the motion",
+        },
+        intensity: {
+          type: "number",
+          minimum: 0,
+          maximum: 100,
+          description: "Motion intensity (0-100)",
+        },
+      },
+      required: ["presetId"],
+    },
+  },
+  {
+    name: "reorder_clips",
+    description: "Reorder timeline clips sequentially according to an ordered array of clip IDs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        order: {
+          type: "array",
+          items: { type: "string" },
+          description: "Ordered list of clip IDs defining the new sequence",
+        },
+        startOffset: {
+          type: "number",
+          minimum: 0,
+          description: "Optional timeline start offset in seconds (default 0)",
+        },
+      },
+      required: ["order"],
+    },
+  },
+  {
+    name: "review_timeline",
+    description: "Analyze the live timeline state for pacing gaps (> 1.5s), overlapping clips, and missing color grades or camera motion, returning a structured JSON quality score and suggested fixes.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "export_nle_timeline",
+    description: "Generate a CMX3600 EDL, Final Cut Pro FCPXML, or YouTube Chapters string directly from the current timeline state.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        format: {
+          type: "string",
+          enum: ["edl", "fcpxml", "chapters"],
+          description: "NLE interchange or chapter format",
+        },
+        fps: { type: "number", minimum: 1, maximum: 120, description: "Timebase FPS (default 30)" },
+        title: { type: "string", description: "Project/sequence title" },
+      },
+      required: ["format"],
+    },
+  },
+  {
+    name: "qc_media_file",
+    description: "Run headless FFprobe + FFmpeg quality control (EBU R128 loudness, true peak dBTP, blackdetect, silencedetect) on an exported media file.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Absolute path to the exported MP4/MOV/WebM file" },
+        targetLufs: { type: "number", description: "Target integrated loudness in LUFS (default -14)" },
+      },
+      required: ["filePath"],
+    },
+  },
 ];
 
-// 3. MCP JSON-RPC Stdio Protocol Handler
+// 3. Headless Analysis, NLE Export & Media QC Helpers
+async function fetchLiveTimelineState() {
+  const stateRes = await sendToEditor("GET_STATE");
+  return stateRes?.success && stateRes.data ? stateRes.data : latestEditorState;
+}
+
+function hasColorGradeApplied(clip) {
+  const g = clip?.colorGrade;
+  if (!g || g.enabled === false) return false;
+  if (g.lutName && g.lutName !== "None") return true;
+  const numericFields = [
+    "exposure",
+    "brightness",
+    "contrast",
+    "highlights",
+    "shadows",
+    "temperature",
+    "tint",
+    "saturation",
+    "vibrance",
+  ];
+  return numericFields.some((k) => typeof g[k] === "number" && Math.abs(g[k]) > 0.001);
+}
+
+function hasCameraMotionApplied(clip) {
+  if (clip?.cameraMotion || clip?.cameraMotionId || clip?.motionPreset) return true;
+  const t = clip?.transform;
+  if (!t) return false;
+  return (
+    (typeof t.scale === "number" && Math.abs(t.scale - 1) > 0.01) ||
+    (typeof t.positionX === "number" && Math.abs(t.positionX) > 0.01) ||
+    (typeof t.positionY === "number" && Math.abs(t.positionY) > 0.01) ||
+    (typeof t.rotation === "number" && Math.abs(t.rotation) > 0.01)
+  );
+}
+
+function analyzeTimelineState(state) {
+  const clips = Array.isArray(state?.clips) ? state.clips : [];
+  if (clips.length === 0) {
+    return {
+      score: 0,
+      clipCount: 0,
+      totalDuration: 0,
+      summary: { gaps: 0, overlaps: 0, missingColorCount: 0, missingMotionCount: 0 },
+      issues: [{ type: "empty_timeline", severity: "high", message: "Timeline has no clips." }],
+      suggestedFixes: [{ tool: "get_timeline_state", reason: "Add media clips to the timeline first." }],
+    };
+  }
+
+  const byTrack = new Map();
+  let maxEnd = 0;
+  for (const c of clips) {
+    const start = Number(c.start) || 0;
+    const duration = Number(c.duration) || 0;
+    if (start + duration > maxEnd) maxEnd = start + duration;
+    const trackId = c.trackId || (c.type === "audio" ? "a1" : "v1");
+    if (!byTrack.has(trackId)) byTrack.set(trackId, []);
+    byTrack.get(trackId).push(c);
+  }
+
+  const issues = [];
+  const suggestedFixes = [];
+  let gaps = 0;
+  let overlaps = 0;
+  let missingColorCount = 0;
+  let missingMotionCount = 0;
+
+  for (const [trackId, trackClips] of byTrack.entries()) {
+    const sorted = [...trackClips].sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0));
+    for (let i = 0; i < sorted.length; i++) {
+      const curr = sorted[i];
+      const currStart = Number(curr.start) || 0;
+      const currDur = Number(curr.duration) || 0;
+
+      if (i > 0) {
+        const prev = sorted[i - 1];
+        const prevEnd = (Number(prev.start) || 0) + (Number(prev.duration) || 0);
+        const delta = currStart - prevEnd;
+        if (delta > 1.5) {
+          gaps++;
+          const gapSec = Number(delta.toFixed(2));
+          issues.push({
+            type: "gap",
+            severity: "medium",
+            trackId,
+            startTime: Number(prevEnd.toFixed(2)),
+            endTime: Number(currStart.toFixed(2)),
+            duration: gapSec,
+            message: `Dead-air gap of ${gapSec}s on track ${trackId} between "${prev.name || prev.id}" and "${curr.name || curr.id}".`,
+          });
+          suggestedFixes.push({
+            tool: "ripple_delete_range",
+            arguments: { startTime: Number(prevEnd.toFixed(2)), endTime: Number(currStart.toFixed(2)) },
+            reason: `Remove ${gapSec}s gap on track ${trackId}`,
+          });
+        } else if (delta < -0.01) {
+          overlaps++;
+          const overlapSec = Number(Math.abs(delta).toFixed(2));
+          issues.push({
+            type: "overlap",
+            severity: "high",
+            trackId,
+            clipId: curr.id,
+            overlapSeconds: overlapSec,
+            message: `Clip "${curr.name || curr.id}" overlaps "${prev.name || prev.id}" by ${overlapSec}s on track ${trackId}.`,
+          });
+          suggestedFixes.push({
+            tool: "reorder_clips",
+            arguments: { order: sorted.map((c) => c.id), startOffset: 0 },
+            reason: `Resolve ${overlapSec}s overlap on track ${trackId}`,
+          });
+        }
+      }
+
+      if (curr.type !== "audio" && curr.type !== "text") {
+        if (!hasColorGradeApplied(curr)) {
+          missingColorCount++;
+          issues.push({
+            type: "missing_color_grade",
+            severity: "low",
+            clipId: curr.id,
+            message: `Clip "${curr.name || curr.id}" has no color grade or LUT applied.`,
+          });
+          suggestedFixes.push({
+            tool: "apply_color_grade",
+            arguments: { clipId: curr.id, presetName: "Cinematic" },
+            reason: `Enhance visual tone on "${curr.name || curr.id}"`,
+          });
+        }
+        if (!hasCameraMotionApplied(curr)) {
+          missingMotionCount++;
+          issues.push({
+            type: "missing_camera_motion",
+            severity: "low",
+            clipId: curr.id,
+            message: `Clip "${curr.name || curr.id}" is static (no camera motion or transform keyframes).`,
+          });
+          suggestedFixes.push({
+            tool: "apply_camera_motion",
+            arguments: { presetId: "push-in", startTime: currStart, duration: Math.min(currDur, 4) },
+            reason: `Add subtle motion to "${curr.name || curr.id}"`,
+          });
+        }
+      }
+    }
+  }
+
+  const rawScore = 100 - overlaps * 15 - gaps * 10 - missingColorCount * 5 - missingMotionCount * 3;
+  const score = Math.max(0, Math.min(100, rawScore));
+
+  return {
+    score,
+    clipCount: clips.length,
+    totalDuration: Number((state?.totalDuration || state?.duration || maxEnd).toFixed(2)),
+    summary: { gaps, overlaps, missingColorCount, missingMotionCount },
+    issues,
+    suggestedFixes,
+  };
+}
+
+function formatTimecode(seconds, fps = 30) {
+  const safeSec = Math.max(0, Number(seconds) || 0);
+  const totalFrames = Math.round(safeSec * fps);
+  const frames = totalFrames % fps;
+  const totalWholeSec = Math.floor(totalFrames / fps);
+  const secs = totalWholeSec % 60;
+  const mins = Math.floor(totalWholeSec / 60) % 60;
+  const hrs = Math.floor(totalWholeSec / 3600);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(hrs)}:${pad(mins)}:${pad(secs)}:${pad(frames)}`;
+}
+
+function formatChapterTimestamp(seconds) {
+  const totalSec = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+function escapeXml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function generateNleExport(state, format, fps = 30, title = "Loupe Timeline") {
+  const clips = [...(Array.isArray(state?.clips) ? state.clips : [])].sort(
+    (a, b) => (Number(a.start) || 0) - (Number(b.start) || 0)
+  );
+
+  if (format === "edl") {
+    const lines = [`TITLE: ${title}`, "FCM: NON-DROP FRAME", ""];
+    clips.forEach((clip, idx) => {
+      const ev = String(idx + 1).padStart(3, "0");
+      const reel = (clip.name || clip.id || "AX")
+        .replace(/[^A-Za-z0-9_]/g, "")
+        .slice(0, 8)
+        .padEnd(8, " ")
+        .toUpperCase();
+      const trackCode = clip.type === "audio" ? "A" : "V";
+      const srcIn = Number(clip.sourceIn ?? clip.offset ?? 0);
+      const dur = Number(clip.duration) || 0;
+      const recIn = Number(clip.start) || 0;
+      lines.push(
+        `${ev}  ${reel} ${trackCode.padEnd(5, " ")} C        ${formatTimecode(srcIn, fps)} ${formatTimecode(srcIn + dur, fps)} ${formatTimecode(recIn, fps)} ${formatTimecode(recIn + dur, fps)}`
+      );
+      lines.push(`* FROM CLIP NAME: ${clip.name || clip.id}`);
+      lines.push("");
+    });
+    return lines.join("\n");
+  }
+
+  if (format === "fcpxml") {
+    const frameDur = `100/${Math.round(fps * 100)}s`;
+    const totalDur = clips.reduce((max, c) => Math.max(max, (Number(c.start) || 0) + (Number(c.duration) || 0)), 0);
+    const assetsXml = clips
+      .map(
+        (c, i) =>
+          `    <asset id="r${i + 2}" name="${escapeXml(c.name || c.id)}" src="${escapeXml(c.filePath ? `file://${c.filePath}` : `file:///tmp/${c.id}.mp4`)}" start="0s" duration="${(Number(c.duration) || 0).toFixed(3)}s" hasVideo="${c.type === "audio" ? "0" : "1"}" hasAudio="1"/>`
+      )
+      .join("\n");
+    const spineXml = clips
+      .map(
+        (c, i) =>
+          `          <asset-clip name="${escapeXml(c.name || c.id)}" ref="r${i + 2}" offset="${(Number(c.start) || 0).toFixed(3)}s" start="${(Number(c.sourceIn ?? c.offset ?? 0)).toFixed(3)}s" duration="${(Number(c.duration) || 0).toFixed(3)}s"/>`
+      )
+      .join("\n");
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      "<!DOCTYPE fcpxml>",
+      '<fcpxml version="1.10">',
+      "  <resources>",
+      `    <format id="r1" name="FFVideoFormat1080p${fps}" frameDuration="${frameDur}" width="1920" height="1080"/>`,
+      assetsXml,
+      "  </resources>",
+      "  <library>",
+      `    <event name="${escapeXml(title)}">`,
+      `      <project name="${escapeXml(title)}">`,
+      `        <sequence format="r1" duration="${totalDur.toFixed(3)}s">`,
+      "          <spine>",
+      spineXml,
+      "          </spine>",
+      "        </sequence>",
+      "      </project>",
+      "    </event>",
+      "  </library>",
+      "</fcpxml>",
+    ].join("\n");
+  }
+
+  // YouTube chapters
+  const videoClips = clips.filter((c) => c.type !== "audio");
+  const chapterSource = videoClips.length > 0 ? videoClips : clips;
+  if (chapterSource.length === 0) return "00:00 Intro";
+  const lines = chapterSource.map((c) => `${formatChapterTimestamp(c.start)} ${c.name || c.id}`);
+  if (!lines[0].startsWith("00:00") && !lines[0].startsWith("0:00:00")) {
+    lines.unshift("00:00 Intro");
+  }
+  return lines.join("\n");
+}
+
+async function runMediaQc(filePath, targetLufs = -14) {
+  if (!filePath || typeof filePath !== "string") {
+    throw new Error("filePath is required.");
+  }
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Media file not found: ${filePath}`);
+  }
+
+  const { stdout: probeOut } = await execFileAsync(
+    "ffprobe",
+    ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", filePath],
+    { maxBuffer: 5 * 1024 * 1024 }
+  );
+  const probe = JSON.parse(probeOut || "{}");
+  const streams = Array.isArray(probe.streams) ? probe.streams : [];
+  const videoStream = streams.find((s) => s.codec_type === "video");
+  const audioStream = streams.find((s) => s.codec_type === "audio");
+  const durationSec = probe.format?.duration ? Number(probe.format.duration) : null;
+
+  const { stderr: ffErr } = await execFileAsync(
+    "ffmpeg",
+    [
+      "-hide_banner",
+      "-nostats",
+      "-i",
+      filePath,
+      "-af",
+      "ebur128=peak=true,silencedetect=noise=-50dB:d=1.5",
+      "-vf",
+      "blackdetect=d=0.5:pix_th=0.10",
+      "-f",
+      "null",
+      "-",
+    ],
+    { maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  const lufsMatches = [...ffErr.matchAll(/I:\s*(-?\d+(?:\.\d+)?)\s*LUFS/g)];
+  const integratedLufs = lufsMatches.length > 0 ? Number(lufsMatches[lufsMatches.length - 1][1]) : null;
+
+  const peakMatches = [...ffErr.matchAll(/Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS/g)];
+  const truePeakDbtp = peakMatches.length > 0 ? Number(peakMatches[peakMatches.length - 1][1]) : null;
+
+  const blackRanges = [...ffErr.matchAll(/black_start:(\d+(?:\.\d+)?)\s+black_end:(\d+(?:\.\d+)?)\s+black_duration:(\d+(?:\.\d+)?)/g)].map(
+    (m) => ({ start: Number(m[1]), end: Number(m[2]), duration: Number(m[3]) })
+  );
+
+  const silenceStarts = [...ffErr.matchAll(/silence_start:\s*(\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
+  const silenceEnds = [...ffErr.matchAll(/silence_end:\s*(\d+(?:\.\d+)?)\s*\|\s*silence_duration:\s*(\d+(?:\.\d+)?)/g)].map((m) => ({
+    end: Number(m[1]),
+    duration: Number(m[2]),
+  }));
+  const silenceRanges = silenceEnds.map((e, i) => ({
+    start: silenceStarts[i] ?? Math.max(0, Number((e.end - e.duration).toFixed(3))),
+    end: e.end,
+    duration: e.duration,
+  }));
+
+  const issues = [];
+  if (integratedLufs !== null && Math.abs(integratedLufs - targetLufs) > 2.0) {
+    issues.push(
+      `Integrated loudness ${integratedLufs} LUFS deviates from target ${targetLufs} LUFS by > 2.0 LU.`
+    );
+  }
+  if (truePeakDbtp !== null && truePeakDbtp > -1.0) {
+    issues.push(`True peak ${truePeakDbtp} dBTP exceeds -1.0 dBTP broadcast ceiling.`);
+  }
+  if (blackRanges.length > 0) {
+    issues.push(`Detected ${blackRanges.length} black frame segment(s).`);
+  }
+  if (silenceRanges.length > 0) {
+    issues.push(`Detected ${silenceRanges.length} extended silence segment(s) (>= 1.5s).`);
+  }
+
+  return {
+    passed: issues.length === 0,
+    filePath,
+    targetLufs,
+    integratedLufs,
+    truePeakDbtp,
+    blackRanges,
+    silenceRanges,
+    durationSec,
+    videoCodec: videoStream?.codec_name ?? null,
+    audioCodec: audioStream?.codec_name ?? null,
+    issues,
+  };
+}
+
+// 4. MCP JSON-RPC Stdio Protocol Handler
 const rl = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
@@ -623,6 +1086,83 @@ rl.on("line", async (line) => {
         sendMcpResponse(id, {
           content: [{ type: "text", text: res?.success ? `Text block added: "${args.text}".` : `Failed: ${res?.error}` }],
           isError: !res?.success,
+        });
+        return;
+      }
+
+      if (toolName === "apply_stage_grid") {
+        const res = await sendToEditor("APPLY_STAGE_PRESET", args);
+        sendMcpResponse(id, {
+          content: [
+            {
+              type: "text",
+              text: res?.success
+                ? `Stage grid preset applied: ${res.message || args.presetId}`
+                : `Failed to apply stage grid: ${res?.error || "Unknown error"}`,
+            },
+          ],
+          isError: !res?.success,
+        });
+        return;
+      }
+
+      if (toolName === "apply_camera_motion") {
+        const res = await sendToEditor("APPLY_CAMERA_MOTION", args);
+        sendMcpResponse(id, {
+          content: [
+            {
+              type: "text",
+              text: res?.success
+                ? `Camera motion applied: ${res.message || args.presetId}`
+                : `Failed to apply camera motion: ${res?.error || "Unknown error"}`,
+            },
+          ],
+          isError: !res?.success,
+        });
+        return;
+      }
+
+      if (toolName === "reorder_clips") {
+        const res = await sendToEditor("REORDER_CLIPS", args);
+        sendMcpResponse(id, {
+          content: [
+            {
+              type: "text",
+              text: res?.success
+                ? `Reordered ${Array.isArray(args.order) ? args.order.length : 0} clips.`
+                : `Failed to reorder clips: ${res?.error || "Unknown error"}`,
+            },
+          ],
+          isError: !res?.success,
+        });
+        return;
+      }
+
+      if (toolName === "review_timeline") {
+        const state = await fetchLiveTimelineState();
+        const review = analyzeTimelineState(state);
+        sendMcpResponse(id, {
+          content: [{ type: "text", text: JSON.stringify(review, null, 2) }],
+        });
+        return;
+      }
+
+      if (toolName === "export_nle_timeline") {
+        const state = await fetchLiveTimelineState();
+        const format = args.format || "edl";
+        const fps = Number(args.fps) || 30;
+        const title = args.title || "Loupe Timeline";
+        const output = generateNleExport(state, format, fps, title);
+        sendMcpResponse(id, {
+          content: [{ type: "text", text: output }],
+        });
+        return;
+      }
+
+      if (toolName === "qc_media_file") {
+        const qcResult = await runMediaQc(args.filePath, args.targetLufs ?? -14);
+        sendMcpResponse(id, {
+          content: [{ type: "text", text: JSON.stringify(qcResult, null, 2) }],
         });
         return;
       }

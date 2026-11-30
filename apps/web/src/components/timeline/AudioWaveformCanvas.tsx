@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { memo, useEffect, useRef, useState } from "react";
 import { getAudioWaveform } from "@/lib/media-engine";
 import type { TimelineClip } from "@/types/editor";
 
@@ -9,12 +9,12 @@ interface AudioWaveformCanvasProps {
   barColor?: string;
 }
 
-export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
+export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = memo(function AudioWaveformCanvas({
   clip,
   width,
   height,
   barColor = "#34d399",
-}) => {
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [peaks, setPeaks] = useState<number[] | null>(clip.waveform || null);
 
@@ -113,4 +113,4 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = ({
       className="absolute inset-0 pointer-events-none"
     />
   );
-};
+});

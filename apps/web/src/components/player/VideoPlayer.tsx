@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
+import { Fragment, memo, useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
 import Moveable from "react-moveable";
 import {
   Play,
@@ -37,6 +37,15 @@ import {
   MousePointer2,
   ZoomIn,
   ZoomOut,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  MoveVertical,
+  Contrast,
+  Droplet,
+  BookmarkPlus,
+  CopyCheck,
+  Pencil,
 } from "lucide-react";
 import type { AspectRatio, StageSlot, TimelineClip, UploadedMedia } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
@@ -58,8 +67,52 @@ import {
   type CanvasCoordinates,
 } from "@/lib/canvas-coords";
 import { subscribeDragGhost, getGlobalDraggedMedia } from "@/lib/drag-store";
-import { evaluateMotionAtTime } from "@/lib/motion-engine";
+import { getPlaybackTime, subscribePlaybackTime } from "@/lib/playback-store";
+import { evaluateMotionAtTime, getCutMotionForClip, isAdjacentCut, isDualClipTransition } from "@/lib/motion-engine";
+import {
+  CAPTION_STYLE_PRESETS,
+  getActiveCaptionAtTime,
+  type CaptionCue,
+  type CaptionStyleId,
+} from "@/lib/captions-engine";
 import type { CoreCreativeElementType, CreativeElement } from "@/lib/elements";
+import {
+  evaluateTextAnimation,
+  EDITOR_FONT_FAMILIES,
+} from "@/lib/text-animations";
+import { evaluateCustomTextEffect } from "@/lib/text-effect-runner";
+import { renderForegroundPersonMask } from "@/lib/subject-segmentation";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { StepperPill } from "@/components/ui/stepper-pill";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs";
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@/components/ui/toggle-group";
+import { SliderRow } from "@/components/ui/slider-row";
+import { StudioColorPicker } from "@/components/ui/studio-color-picker";
 
 interface VideoPlayerProps {
   videoUrl: string | null;
@@ -106,6 +159,13 @@ interface VideoPlayerProps {
   onGroupSelected?: () => void;
   onUngroupElement?: (groupId: string) => void;
   onReorderElement?: (id: string, deltaLayer: number) => void;
+  captionCues?: CaptionCue[];
+  captionStyleId?: CaptionStyleId;
+  onUpdateTextOverlay?: (
+    clipId: string,
+    patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
+  ) => void;
+  onApplyTextStyleToAll?: (clipId: string) => void;
 }
 
 function hexToRgb(hex: string) {
@@ -859,7 +919,7 @@ const StageSlotMedia = memo(function StageSlotMedia({
         ? Math.max(0, effectiveTime - trackStart + (trackOffset || 0))
         : effectiveTime;
 
-    if (Math.abs(el.currentTime - targetTime) > 0.15) {
+    if (el.readyState >= 2 && !el.seeking && Math.abs(el.currentTime - targetTime) > 0.35) {
       el.currentTime = targetTime;
     }
     if (isPlaying && el.paused) {
@@ -948,6 +1008,10 @@ export function VideoPlayer({
   onGroupSelected,
   onUngroupElement,
   onReorderElement,
+  captionCues = [],
+  captionStyleId = "clean",
+  onUpdateTextOverlay,
+  onApplyTextStyleToAll,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -1037,31 +1101,143 @@ export function VideoPlayer({
     return () => window.removeEventListener("color-split-compare-change", handleSplitChange);
   }, []);
 
-  // When hovering on timeline, effective preview time tracks cursor point by point; otherwise tracks playhead
-  const effectiveTime = !isPlaying && skimmerTime !== null && skimmerTime !== undefined ? skimmerTime : currentTime;
+  const [playbackTime, setPlaybackTime] = useState<number>(() => getPlaybackTime());
+  const [editingTextClipId, setEditingTextClipId] = useState<string | null>(null);
+  const editingOpenedAtRef = useRef<number>(0);
+  const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const subjectMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const activeSubjectSourceRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
+  const [subjectSourceEpoch, setSubjectSourceEpoch] = useState(0);
+  useEffect(() => {
+    if (!editingTextClipId) return;
+    const raf = requestAnimationFrame(() => {
+      const el = inlineTextareaRef.current;
+      if (el) {
+        el.focus();
+        el.select();
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editingTextClipId]);
+  useEffect(() => {
+    if (!isPlaying) return;
+    setPlaybackTime(getPlaybackTime());
+    return subscribePlaybackTime(setPlaybackTime);
+  }, [isPlaying]);
 
-  // Multitrack Compositor: Find visual clips active at effectiveTime (ordered base v1 to top overlays)
+  // When hovering on timeline, effective preview time tracks cursor point by point; otherwise tracks playhead
+  const activeTime = isPlaying ? playbackTime : currentTime;
+  const effectiveTime = !isPlaying && skimmerTime !== null && skimmerTime !== undefined ? skimmerTime : activeTime;
+
+  const hasBehindSubjectText = useMemo(
+    () =>
+      clips.some(
+        (c) =>
+          (c.type === "text" || Boolean(c.textOverlay?.text)) &&
+          Boolean(c.textOverlay?.behindSubject) &&
+          effectiveTime >= c.start &&
+          effectiveTime <= c.start + c.duration
+      ),
+    [clips, effectiveTime]
+  );
+
+  useEffect(() => {
+    if (!hasBehindSubjectText) return;
+    const sourceEl = activeSubjectSourceRef.current ?? videoRef.current;
+    const canvasEl = subjectMaskCanvasRef.current;
+    if (!sourceEl || !canvasEl) return;
+
+    // Mirror exact CSS geometry/filters from the active media element so the
+    // foreground cutout aligns 1:1 with panned, scaled, rotated, or graded media.
+    canvasEl.style.transform = sourceEl.style.transform;
+    canvasEl.style.transformOrigin = sourceEl.style.transformOrigin || "center";
+    canvasEl.style.clipPath = sourceEl.style.clipPath;
+    canvasEl.style.borderRadius = sourceEl.style.borderRadius;
+    canvasEl.style.opacity = sourceEl.style.opacity || "1";
+    canvasEl.style.filter = sourceEl.style.filter;
+
+    let cancelled = false;
+    void renderForegroundPersonMask(sourceEl, canvasEl).then((ok) => {
+      if (cancelled || !ok) return;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasBehindSubjectText, effectiveTime, subjectSourceEpoch, videoRef]);
+
+  const activeCaption = useMemo(
+    () => getActiveCaptionAtTime(captionCues, effectiveTime),
+    [captionCues, effectiveTime]
+  );
+
+  const activeCaptionStyle = useMemo(
+    () =>
+      CAPTION_STYLE_PRESETS.find((p) => p.id === captionStyleId) ??
+      CAPTION_STYLE_PRESETS[0],
+    [captionStyleId]
+  );
+
+  // Multitrack Compositor: Find visual clips active at effectiveTime (including dual-clip cross-transitions)
   const activeVisualClips = useMemo(() => {
     if (!clips || clips.length === 0) return [];
-    return clips
-      .filter(
-        (c) =>
-          c.trackId !== "ai1" &&
-          c.type !== "audio" &&
-          c.type !== "adjustment" &&
-          !(
-            !c.url &&
-            (c.id.startsWith("motion_") ||
-              (c.type as string) === "motion" ||
-              Boolean((c as any).motionPresetId))
-          ) &&
-          effectiveTime >= c.start - 0.005 &&
-          effectiveTime < c.start + c.duration
-      )
+    const visualPool = clips.filter(
+      (c) =>
+        c.trackId !== "ai1" &&
+        c.type !== "audio" &&
+        c.type !== "adjustment" &&
+        !(
+          !c.url &&
+          (c.id.startsWith("motion_") ||
+            (c.type as string) === "motion" ||
+            Boolean((c as any).motionPresetId))
+        )
+    );
+    return visualPool
+      .filter((c) => {
+        if (effectiveTime >= c.start && effectiveTime < c.start + c.duration) {
+          return true;
+        }
+        // Keep incoming Clip B mounted across [c.start - span, c.start] during dual-clip transitions
+        const mt = c.motionTransition;
+        if (
+          mt &&
+          (mt.position === undefined || mt.position === "between" || mt.position === "full") &&
+          isDualClipTransition(mt.presetId)
+        ) {
+          const span = Math.min(c.duration / 2, Math.max(0.2, mt.duration || 1.5) / 2);
+          if (effectiveTime >= c.start - span && effectiveTime < c.start) {
+            return true;
+          }
+        }
+        // Keep outgoing Clip A mounted across [clipEnd, clipEnd + span] during dual-clip transitions
+        const clipEnd = c.start + c.duration;
+        const nextDual = visualPool.find(
+          (n) =>
+            n.motionTransition &&
+            (n.motionTransition.position === undefined ||
+              n.motionTransition.position === "between" ||
+              n.motionTransition.position === "full") &&
+            isDualClipTransition(n.motionTransition.presetId) &&
+            isAdjacentCut(c, n)
+        );
+        if (nextDual?.motionTransition) {
+          const span = Math.min(
+            c.duration / 2,
+            Math.max(0.2, nextDual.motionTransition.duration || 1.5) / 2
+          );
+          if (effectiveTime >= clipEnd && effectiveTime <= clipEnd + span) {
+            return true;
+          }
+        }
+        return false;
+      })
       .sort((a, b) => {
         const aTrack = parseInt(a.trackId?.replace(/\D/g, "") || "1", 10);
         const bTrack = parseInt(b.trackId?.replace(/\D/g, "") || "1", 10);
-        return aTrack - bTrack;
+        const aLayer = a.type === "text" ? 100 + aTrack : aTrack;
+        const bLayer = b.type === "text" ? 100 + bTrack : bTrack;
+        if (aLayer !== bLayer) return aLayer - bLayer;
+        return a.start - b.start;
       });
   }, [clips, effectiveTime]);
 
@@ -1113,27 +1289,6 @@ export function VideoPlayer({
       (activeMotionClip as any).motionOptions
     );
   }, [activeMotionClip, effectiveTime]);
-
-  // Hardware Playback Rate & Pitch Synchronization for Video Monitor
-  useEffect(() => {
-    const activeVideoClip = clips.find(
-      (c) =>
-        c.type === "video" &&
-        c.url &&
-        effectiveTime >= c.start - 0.005 &&
-        effectiveTime < c.start + c.duration
-    );
-    if (videoRef.current && activeVideoClip) {
-      const spd = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
-      if (videoRef.current.playbackRate !== spd) {
-        videoRef.current.playbackRate = spd;
-        videoRef.current.defaultPlaybackRate = spd;
-      }
-      if ("preservesPitch" in videoRef.current) {
-        (videoRef.current as any).preservesPitch = true;
-      }
-    }
-  }, [clips, effectiveTime, videoRef]);
 
   // Timecode (MM:SS.FF at 24fps)
   const formatTimecode = useCallback((sec: number) => {
@@ -2873,7 +3028,16 @@ export function VideoPlayer({
             })()
           ) : activeVisualClips.length > 0 ? (
             (() => {
-              const topVideoClip = [...activeVisualClips].reverse().find((c) => c.url && c.type === "video");
+              const topVideoClip =
+                [...activeVisualClips]
+                  .reverse()
+                  .find(
+                    (c) =>
+                      c.url &&
+                      c.type === "video" &&
+                      effectiveTime >= c.start &&
+                      effectiveTime < c.start + c.duration
+                  ) || [...activeVisualClips].reverse().find((c) => c.url && c.type === "video");
 
               return activeVisualClips.map((clip, idx) => {
                 const isSelected = selectedClipId === clip.id;
@@ -2955,38 +3119,8 @@ export function VideoPlayer({
                   effScaleY = curY * (effMirrorV ? -1 : 1) * videoScale;
                 }
 
-                // Real-time Camera Motion Engine evaluation (from clip.motionTransition, clip.motionPresetId, or active motion_ clip)
-                const mt = clip.motionTransition;
-                let mtEval: ReturnType<typeof evaluateMotionAtTime> | null = null;
-                if (mt) {
-                  const mtDur = Math.max(0.1, mt.duration || 1.5);
-                  let mtLocal = 0;
-                  let mtActive = false;
-                  if (mt.position === "out") {
-                    const mtStart = clip.start + Math.max(0, clip.duration - mtDur);
-                    mtLocal = effectiveTime - mtStart;
-                    mtActive = mtLocal >= 0 && mtLocal <= mtDur;
-                  } else if (mt.position === "full") {
-                    mtLocal = effectiveTime - clip.start;
-                    mtActive = mtLocal >= 0 && mtLocal <= clip.duration;
-                  } else {
-                    // "between" or "in": animate across the incoming cut window [clip.start, clip.start + mtDur]
-                    mtLocal = effectiveTime - clip.start;
-                    mtActive = mtLocal >= 0 && mtLocal <= mtDur;
-                  }
-                  if (mtActive) {
-                    mtEval = evaluateMotionAtTime(
-                      mt.presetId,
-                      mtLocal,
-                      mt.position === "full" ? Math.max(0.1, clip.duration) : mtDur,
-                      {
-                        intensity: mt.intensity,
-                        easing: mt.easing as any,
-                        coverClamp: true,
-                      }
-                    );
-                  }
-                }
+                // Real-time Camera Motion Engine evaluation (incoming at clip.start + outgoing at clipEnd)
+                const mtEval = getCutMotionForClip(clip, clips, effectiveTime);
 
                 const ownMotionPresetId = (clip as any).motionPresetId as string | undefined;
                 const appliesGlobalMotion =
@@ -3041,20 +3175,28 @@ export function VideoPlayer({
 
                 const motionTranslateCss =
                   motionOffsetX !== 0 || motionOffsetY !== 0
-                    ? ` translate(${motionOffsetX}%, ${motionOffsetY}%)`
+                    ? ` translate(${(motionOffsetX * 100).toFixed(4)}%, ${(motionOffsetY * 100).toFixed(4)}%)`
                     : "";
 
+                const motionOpacity = motionResult?.opacity ?? 1;
+                const motionClipPath = motionResult?.clipPath;
+
                 const visualStyle: React.CSSProperties = {
-                  transform: `translate(${posX}px, ${posY}px)${motionTranslateCss} scale(${finalScaleX}, ${finalScaleY}) rotate(${finalRot}deg)`,
-                  opacity: effOpacity,
+                  transform: motionResult
+                    ? `translate3d(${posX}px, ${posY}px, 0px) scale(${finalScaleX}, ${finalScaleY}) rotate(${finalRot}deg)${motionTranslateCss}`
+                    : `translate(${posX}px, ${posY}px) scale(${finalScaleX}, ${finalScaleY}) rotate(${finalRot}deg)`,
+                  willChange: motionResult ? "transform" : undefined,
+                  backfaceVisibility: motionResult ? "hidden" : undefined,
+                  opacity: effOpacity * motionOpacity,
                   filter: isImg && curveTables ? (imageFilterCss || filterCss) : filterCss,
                   mixBlendMode: effBlendCss as any,
-                  clipPath: clipPathCss,
+                  clipPath: motionClipPath || clipPathCss,
                   borderRadius: effCornerRadius ? `${effCornerRadius}%` : undefined,
                   zIndex: 10 + idx,
                 };
 
-                const isRegion = clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url);
+                const isTextClip = clip.type === "text" || Boolean(clip.textOverlay?.text);
+                const isRegion = !isTextClip && (clip.name?.toLowerCase().includes("region") || (clip.trackId === "v2" && !clip.url));
 
                 // Gizmo ONLY visible when paused, not fullscreen, explicitly selected, and not cropping
                 const renderGizmo = isSelected && !isRegion && !isFullscreen && !isPlaying && !isCropping && (
@@ -3138,7 +3280,7 @@ export function VideoPlayer({
                 if (isImg && clip.url) {
                   return (
                     <div key={clip.id} className="contents">
-                      {filterId && (
+                      {filterId && Boolean(matrixValues || curveTables) && (
                         <svg
                           style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
                           aria-hidden="true"
@@ -3178,8 +3320,13 @@ export function VideoPlayer({
                         />
                       )}
                       <img
+                        ref={(el) => {
+                          if (el) activeSubjectSourceRef.current = el;
+                        }}
                         src={clip.url}
                         alt={clip.name}
+                        crossOrigin={clip.url.startsWith("http") ? "anonymous" : undefined}
+                        onLoad={() => setSubjectSourceEpoch((n) => n + 1)}
                         onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
                         onMouseDown={(e) => {
                           e.stopPropagation();
@@ -3219,32 +3366,6 @@ export function VideoPlayer({
                 if (clip.url && clip.type === "video") {
                   return (
                     <div key={clip.id} className="contents">
-                      {filterId && (
-                        <svg
-                          style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
-                          aria-hidden="true"
-                        >
-                          <defs>
-                            <filter id={filterId} colorInterpolationFilters="sRGB">
-                              {matrixValues && (
-                                <feColorMatrix
-                                  in="SourceGraphic"
-                                  result={curveTables ? "matrixOut" : undefined}
-                                  type="matrix"
-                                  values={matrixValues}
-                                />
-                              )}
-                              {curveTables && (
-                                <feComponentTransfer in={matrixValues ? "matrixOut" : "SourceGraphic"}>
-                                  <feFuncR type="table" tableValues={curveTables.r} />
-                                  <feFuncG type="table" tableValues={curveTables.g} />
-                                  <feFuncB type="table" tableValues={curveTables.b} />
-                                </feComponentTransfer>
-                              )}
-                            </filter>
-                          </defs>
-                        </svg>
-                      )}
                       {/* Split Comparison Left (Original Un-graded) for Video */}
                       {isColorSplitCompare && isSelected && (
                         <video
@@ -3264,11 +3385,43 @@ export function VideoPlayer({
                           }}
                         />
                       )}
+                      <div
+                        style={
+                          motionClipPath && !(isColorSplitCompare && isSelected)
+                            ? { clipPath: motionClipPath, zIndex: visualStyle.zIndex }
+                            : undefined
+                        }
+                        className={motionClipPath && !(isColorSplitCompare && isSelected) ? "absolute inset-0 overflow-hidden" : "contents"}
+                      >
                       <video
-                        ref={clip.id === topVideoClip?.id ? videoRef : undefined}
+                        ref={(el) => {
+                          if (clip.id === topVideoClip?.id) {
+                            (videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el;
+                            if (el) activeSubjectSourceRef.current = el;
+                          } else if (el) {
+                            const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
+                            const targetT = Math.max(
+                              0,
+                              Math.min(
+                                Math.max(0, clip.duration * clipSpeed + (clip.offset || 0)),
+                                (effectiveTime - clip.start) * clipSpeed + (clip.offset || 0)
+                              )
+                            );
+                            if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.12) {
+                              el.currentTime = targetT;
+                            }
+                            if (isPlaying && effectiveTime >= clip.start && el.paused && el.readyState >= 2) {
+                              el.play().catch(() => {});
+                            } else if ((!isPlaying || effectiveTime < clip.start) && !el.paused) {
+                              el.pause();
+                            }
+                          }
+                        }}
                         src={clip.url}
+                        poster={clip.thumbnailUrl}
+                        preload="auto"
                         playsInline
-                        muted={isMuted}
+                        muted={clip.id === topVideoClip?.id ? isMuted : true}
                         onLoadedMetadata={(e) => {
                           const vid = e.currentTarget;
                           const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
@@ -3282,10 +3435,11 @@ export function VideoPlayer({
                         }}
                         style={{
                           ...visualStyle,
-                          clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : visualStyle.clipPath,
+                          clipPath: isColorSplitCompare && isSelected ? "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)" : undefined,
                         }}
                         className={`absolute inset-0 w-full h-full object-contain pointer-events-auto cursor-pointer origin-center ${isPlaying || motionResult ? "" : "transition-transform duration-75"}`}
                       />
+                      </div>
                       {/* Split Comparison Center Divider */}
                       {isColorSplitCompare && isSelected && (
                         <div
@@ -3307,6 +3461,295 @@ export function VideoPlayer({
                       )}
                       {renderGizmo}
                     </div>
+                  );
+                }
+
+                // Text / Title Card Overlay Clip
+                if (isTextClip && clip.textOverlay) {
+                  const overlay = clip.textOverlay;
+                  const pos = overlay.position ?? "bottom";
+                  const posClass =
+                    pos === "top"
+                      ? "items-start pt-[10%]"
+                      : pos === "center"
+                      ? "items-center"
+                      : "items-end pb-[10%]";
+                  const scaledFontPx = Math.max(
+                    14,
+                    Math.round((overlay.fontSize ?? 48) * 0.48)
+                  );
+                  const animFrame = evaluateTextAnimation(
+                    {
+                      animationIn: overlay.animationIn,
+                      animationOut: overlay.animationOut,
+                      animationDuration: overlay.animationDuration,
+                      outDuration: overlay.outDuration,
+                      easing: overlay.animationEasing,
+                    },
+                    Math.max(0, effectiveTime - clip.start),
+                    Math.max(0.1, clip.duration)
+                  );
+                  const fullText = overlay.text;
+                  const displayText =
+                    animFrame.visibleCharsRatio < 1
+                      ? fullText.slice(
+                          0,
+                          Math.max(
+                            0,
+                            Math.round(fullText.length * animFrame.visibleCharsRatio)
+                          )
+                        )
+                      : fullText;
+                  const shadowColor = overlay.shadowColor || "rgba(0,0,0,0.85)";
+                  const shadowBlur = overlay.shadowBlur ?? 12;
+                  const shadowOffsetX = overlay.shadowOffsetX ?? 0;
+                  const shadowOffsetY = overlay.shadowOffsetY ?? 2;
+                  const baseShadow = `${shadowOffsetX}px ${shadowOffsetY}px ${shadowBlur}px ${shadowColor}`;
+                  const textShadow =
+                    Math.abs(animFrame.glitchOffsetPx) > 0.2
+                      ? `${animFrame.glitchOffsetPx.toFixed(1)}px 0 0 rgba(255,0,80,0.85), ${(-animFrame.glitchOffsetPx).toFixed(1)}px 0 0 rgba(0,220,255,0.85), ${baseShadow}`
+                      : baseShadow;
+                  const currentFontFamily =
+                    overlay.fontFamily || EDITOR_FONT_FAMILIES[0].family;
+                  const currentFontWeight = overlay.fontWeight ?? 700;
+                  const isItalic = Boolean(overlay.italic);
+                  const currentAlign = overlay.textAlign ?? "center";
+                  const currentColor = overlay.color || "#FFFFFF";
+                  const currentOpacity = overlay.opacity ?? 1;
+                  const currentLineHeight = overlay.lineHeight ?? 1.15;
+                  const currentLetterSpacing = overlay.letterSpacing ?? 0;
+                  const currentOutlineWidth = overlay.outlineWidth ?? 0;
+                  const currentOutlineColor = overlay.outlineColor || "#000000";
+                  const currentBgRadius = overlay.backgroundRadius ?? 6;
+                  const currentBlendMode = overlay.blendMode || "normal";
+
+                  const alignClass =
+                    currentAlign === "left"
+                      ? "justify-start"
+                      : currentAlign === "right"
+                      ? "justify-end"
+                      : "justify-center";
+
+                  const isInlineEditing = editingTextClipId === clip.id && !isPlaying;
+                  const matchedFont =
+                    EDITOR_FONT_FAMILIES.find((f) =>
+                      currentFontFamily.toLowerCase().includes(f.name.toLowerCase())
+                    ) ?? EDITOR_FONT_FAMILIES[0];
+
+                  const showTextBox = isSelected && !isPlaying && !isFullscreen;
+
+                  return (
+                    <Fragment key={clip.id}>
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectClip?.(clip.id);
+                      }}
+                      style={{
+                        ...visualStyle,
+                        zIndex: overlay.behindSubject ? 15 : visualStyle.zIndex,
+                        mixBlendMode:
+                          currentBlendMode !== "normal"
+                            ? (currentBlendMode as any)
+                            : undefined,
+                      }}
+                      className={`absolute inset-0 flex ${alignClass} px-6 pointer-events-none ${posClass}`}
+                    >
+                      <div
+                        onMouseDown={(e) => {
+                          if (isInlineEditing) {
+                            e.stopPropagation();
+                            return;
+                          }
+                          e.stopPropagation();
+                          onSelectClip?.(clip.id);
+                          if (!isPlaying) {
+                            startCanvasDrag(e, "move");
+                          }
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectClip?.(clip.id);
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          onSelectClip?.(clip.id);
+                          if (!isPlaying && onUpdateTextOverlay) {
+                            editingOpenedAtRef.current = performance.now();
+                            setEditingTextClipId(clip.id);
+                          }
+                        }}
+                        style={{
+                          fontSize: `${scaledFontPx}px`,
+                          fontFamily: matchedFont.family,
+                          fontWeight: currentFontWeight,
+                          fontStyle: isItalic ? "italic" : "normal",
+                          textAlign: currentAlign,
+                          letterSpacing: `${currentLetterSpacing}em`,
+                          lineHeight: currentLineHeight,
+                          color: currentColor,
+                          opacity: currentOpacity * animFrame.opacity,
+                          transform: `translate(${animFrame.translateX}px, ${animFrame.translateY}px) scale(${animFrame.scale}) rotate(${animFrame.rotation}deg)`,
+                          filter:
+                            animFrame.blurPx > 0.05
+                              ? `blur(${animFrame.blurPx.toFixed(2)}px)`
+                              : undefined,
+                          textShadow,
+                          WebkitTextStroke:
+                            currentOutlineWidth > 0
+                              ? `${currentOutlineWidth}px ${currentOutlineColor}`
+                              : undefined,
+                          paintOrder:
+                            currentOutlineWidth > 0 ? "stroke fill" : undefined,
+                          backgroundColor: overlay.backgroundColor,
+                          borderRadius: `${currentBgRadius}px`,
+                        }}
+                        className={`relative pointer-events-auto max-w-[88%] break-words whitespace-pre-line px-3 py-1 transition-colors ${
+                          showTextBox
+                            ? `border-[1.5px] border-sky-400 ${
+                                isInlineEditing ? "cursor-text bg-black/15" : "cursor-move"
+                              }`
+                            : "select-none cursor-pointer"
+                        }`}
+                      >
+                        {isInlineEditing && onUpdateTextOverlay ? (
+                          <div className="inline-grid w-full">
+                            <span
+                              aria-hidden="true"
+                              className="col-start-1 row-start-1 invisible whitespace-pre-wrap break-words pointer-events-none"
+                            >
+                              {overlay.text
+                                ? overlay.text.endsWith("\n")
+                                  ? `${overlay.text} `
+                                  : overlay.text
+                                : " "}
+                            </span>
+                            <textarea
+                              ref={inlineTextareaRef}
+                              value={overlay.text}
+                              rows={1}
+                              onClick={(e) => e.stopPropagation()}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onChange={(e) =>
+                                onUpdateTextOverlay(clip.id, { text: e.target.value })
+                              }
+                              onBlur={() => {
+                                if (performance.now() - editingOpenedAtRef.current < 150) {
+                                  return;
+                                }
+                                setEditingTextClipId(null);
+                              }}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === "Escape") {
+                                  setEditingTextClipId(null);
+                                }
+                              }}
+                              style={{
+                                fontSize: "inherit",
+                                fontFamily: "inherit",
+                                fontWeight: "inherit",
+                                fontStyle: "inherit",
+                                textAlign: currentAlign,
+                                letterSpacing: "inherit",
+                                lineHeight: "inherit",
+                                color: "inherit",
+                              }}
+                              className="col-start-1 row-start-1 w-full h-full bg-transparent border-none outline-none resize-none overflow-hidden p-0 m-0"
+                            />
+                          </div>
+                        ) : overlay.customEffectCode ? (
+                          (() => {
+                            const { frames } = evaluateCustomTextEffect(
+                              overlay.customEffectCode,
+                              displayText,
+                              Math.max(0, effectiveTime - clip.start),
+                              Math.max(0.1, clip.duration),
+                              overlay.animationDuration ?? 0.65,
+                              overlay.outDuration ?? 0.55
+                            );
+                            const chars = Array.from(displayText);
+                            return (
+                              <>
+                                {chars.map((ch, idx) => {
+                                  if (ch === "\n") return <br key={idx} />;
+                                  const f = frames[idx] ?? {};
+                                  const x = f.x ?? 0;
+                                  const y = f.y ?? 0;
+                                  const sc = f.scale ?? 1;
+                                  const rot = f.rotate ?? 0;
+                                  const op = f.opacity ?? 1;
+                                  const bl = f.blur ?? 0;
+                                  return (
+                                    <span
+                                      key={idx}
+                                      style={{
+                                        display: "inline-block",
+                                        transform: `translate(${x}px, ${y}px) scale(${sc}) rotate(${rot}deg)`,
+                                        opacity: op,
+                                        filter: bl > 0.05 ? `blur(${bl.toFixed(2)}px)` : undefined,
+                                        color: f.color ?? undefined,
+                                        willChange: "transform, opacity",
+                                      }}
+                                    >
+                                      {ch === " " ? "\u00A0" : ch}
+                                    </span>
+                                  );
+                                })}
+                              </>
+                            );
+                          })()
+                        ) : (
+                          displayText
+                        )}
+
+                        {showTextBox && !isInlineEditing && (
+                          <>
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -top-1 -left-1 w-2 h-2 rounded-full bg-white border-[1.5px] border-sky-400 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
+                              title="Resize Text"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-white border-[1.5px] border-sky-400 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
+                              title="Resize Text"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -bottom-1 -left-1 w-2 h-2 rounded-full bg-white border-[1.5px] border-sky-400 cursor-nesw-resize hover:scale-125 transition shadow-sm z-20"
+                              title="Resize Text"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scale")}
+                              className="absolute -bottom-1 -right-1 w-2 h-2 rounded-full bg-white border-[1.5px] border-sky-400 cursor-nwse-resize hover:scale-125 transition shadow-sm z-20"
+                              title="Resize Text"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
+                              className="absolute top-1/2 -left-0.5 -translate-y-1/2 w-1 h-3.5 rounded-full bg-white border border-sky-400 cursor-ew-resize hover:scale-125 transition shadow-xs z-20"
+                              title="Adjust Width"
+                            />
+                            <div
+                              onMouseDown={(e) => startCanvasDrag(e, "scaleX")}
+                              className="absolute top-1/2 -right-0.5 -translate-y-1/2 w-1 h-3.5 rounded-full bg-white border border-sky-400 cursor-ew-resize hover:scale-125 transition shadow-xs z-20"
+                              title="Adjust Width"
+                            />
+                            <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center z-20">
+                              <div className="w-px h-1.5 bg-sky-400/80 pointer-events-none" />
+                              <div
+                                onMouseDown={(e) => startCanvasDrag(e, "rotate")}
+                                className="w-5 h-5 rounded-full bg-white text-zinc-800 border border-sky-400/80 flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-110 transition shadow-sm"
+                                title="Rotate Text"
+                              >
+                                <RotateCw className="w-2.5 h-2.5" />
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    </Fragment>
                   );
                 }
 
@@ -3355,7 +3798,7 @@ export function VideoPlayer({
               const { filterCss: fbFilterCss, imageFilterCss: fbImgFilterCss, matrixValues: fbMatrix, filterId: fbFilterId, curveTables: fbCurveTables } = computeGrading(colorGrade, "fallback");
               return (
                 <>
-                  {fbFilterId && (
+                  {mediaType === "image" && fbFilterId && Boolean(fbMatrix || fbCurveTables) && (
                     <svg
                       style={{ position: "absolute", width: 0, height: 0, pointerEvents: "none" }}
                       aria-hidden="true"
@@ -3383,8 +3826,13 @@ export function VideoPlayer({
                   )}
                   {mediaType === "image" ? (
                     <img
+                      ref={(el) => {
+                        if (el) activeSubjectSourceRef.current = el;
+                      }}
                       src={videoUrl}
                       alt={mediaName || "Image Canvas"}
+                      crossOrigin={videoUrl.startsWith("http") ? "anonymous" : undefined}
+                      onLoad={() => setSubjectSourceEpoch((n) => n + 1)}
                       style={{
                         transform: `translate(${transform.positionX}%, ${transform.positionY}%) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
@@ -3412,6 +3860,71 @@ export function VideoPlayer({
           ) : (
             /* Clean black monitor canvas when no clip is on the timeline or playhead is outside clips */
             <div className="w-full h-full bg-[#000000]" />
+          )}
+
+          {hasBehindSubjectText && (
+            <canvas
+              ref={subjectMaskCanvasRef}
+              className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
+              style={{ zIndex: 22 }}
+            />
+          )}
+
+          {/* Live Styled Captions Overlay */}
+          {activeCaption && (
+            <div
+              className={`absolute inset-x-0 px-6 flex justify-center pointer-events-none z-30 ${
+                activeCaptionStyle.position === "top"
+                  ? "top-6"
+                  : activeCaptionStyle.position === "center"
+                  ? "top-1/2 -translate-y-1/2"
+                  : "bottom-8"
+              }`}
+            >
+              <div
+                style={{
+                  fontFamily: activeCaptionStyle.fontFamily,
+                  fontSize: `${Math.max(14, Math.round(activeCaptionStyle.fontSize * 0.45))}px`,
+                  fontWeight: activeCaptionStyle.fontWeight,
+                  color: activeCaptionStyle.color,
+                  backgroundColor: activeCaptionStyle.backgroundColor,
+                  textTransform: activeCaptionStyle.uppercase ? "uppercase" : "none",
+                  textShadow: `0 2px 8px ${activeCaptionStyle.outlineColor}, 0 0 2px ${activeCaptionStyle.outlineColor}`,
+                }}
+                className="px-3 py-1.5 rounded-lg text-center leading-snug max-w-[88%] select-none"
+              >
+                {activeCaptionStyle.id === "karaoke" &&
+                activeCaption.cue.words &&
+                activeCaption.cue.words.length > 0 ? (
+                  <span className="inline-flex flex-wrap justify-center gap-x-1.5 gap-y-0.5">
+                    {activeCaption.cue.words.map((word, wIdx) => {
+                      const isActiveWord = wIdx === activeCaption.activeWordIndex;
+                      return (
+                        <span
+                          key={`${word.start}-${wIdx}`}
+                          style={{
+                            color: isActiveWord
+                              ? activeCaptionStyle.highlightColor
+                              : activeCaptionStyle.color,
+                          }}
+                          className={
+                            isActiveWord
+                              ? "inline-block scale-105 transition-transform duration-75"
+                              : "inline-block"
+                          }
+                        >
+                          {activeCaptionStyle.uppercase
+                            ? word.text.toUpperCase()
+                            : word.text}
+                        </span>
+                      );
+                    })}
+                  </span>
+                ) : (
+                  activeCaption.cue.text
+                )}
+              </div>
+            </div>
           )}
 
           {/* Action Safe (93%) & Title Safe (90%) Guides */}
@@ -3737,8 +4250,528 @@ export function VideoPlayer({
           </button>
         </div>
       ) : (
-        /* Floating Bottom Transport Bar (Normal mode) */
-        <div className="bg-[#11131c]/95 backdrop-blur-md border border-[#1f2230] px-4 py-1.5 rounded-full flex items-center gap-3.5 text-slate-300 shadow-xl shrink-0 z-30">
+        <div className="flex flex-col items-center gap-2 shrink-0 z-40 max-w-full">
+          {(() => {
+            const activeSelectedTextClip =
+              !isPlaying && selectedClipId && onUpdateTextOverlay
+                ? clips.find(
+                    (c) =>
+                      c.id === selectedClipId &&
+                      (c.type === "text" || Boolean(c.textOverlay?.text)) &&
+                      c.textOverlay &&
+                      effectiveTime >= c.start &&
+                      effectiveTime <= c.start + c.duration
+                  )
+                : null;
+
+            if (!activeSelectedTextClip?.textOverlay || !onUpdateTextOverlay) return null;
+            const updateOverlay = onUpdateTextOverlay;
+            const overlay = activeSelectedTextClip.textOverlay;
+            const clipId = activeSelectedTextClip.id;
+            const currentFontFamily = overlay.fontFamily || EDITOR_FONT_FAMILIES[0].family;
+            const matchedFont =
+              EDITOR_FONT_FAMILIES.find((f) =>
+                currentFontFamily.toLowerCase().includes(f.name.toLowerCase())
+              ) ?? EDITOR_FONT_FAMILIES[0];
+            const isBold = (overlay.fontWeight ?? 700) >= 700;
+            const isItalic = Boolean(overlay.italic);
+            const currentAlign = overlay.textAlign ?? "center";
+            const currentColor = overlay.color || "#FFFFFF";
+            const currentOpacity = overlay.opacity ?? 1;
+            const currentLineHeight = overlay.lineHeight ?? 1.15;
+            const currentLetterSpacing = overlay.letterSpacing ?? 0;
+            const currentOutlineWidth = overlay.outlineWidth ?? 0;
+            const currentOutlineColor = overlay.outlineColor || "#000000";
+            const currentBgRadius = overlay.backgroundRadius ?? 6;
+            const currentBlendMode = overlay.blendMode || "normal";
+            const shadowColor = overlay.shadowColor || "rgba(0,0,0,0.85)";
+            const shadowBlur = overlay.shadowBlur ?? 12;
+            const shadowOffsetX = overlay.shadowOffsetX ?? 0;
+            const shadowOffsetY = overlay.shadowOffsetY ?? 2;
+
+            const ActiveAlignIcon =
+              currentAlign === "left"
+                ? AlignLeft
+                : currentAlign === "right"
+                ? AlignRight
+                : AlignCenter;
+
+            const handleSaveStylePreset = (folderName = "My Presets") => {
+              try {
+                const raw = localStorage.getItem("ai_editor_saved_text_presets");
+                const existing = raw ? JSON.parse(raw) : [];
+                const preset = {
+                  id: `saved_${Date.now()}`,
+                  name: (overlay.text || "Custom Style").slice(0, 18),
+                  folder: folderName.trim() || "My Presets",
+                  category: "title",
+                  defaultText: overlay.text || "Your Title",
+                  defaultDuration: activeSelectedTextClip.duration || 3.5,
+                  fontFamily: currentFontFamily,
+                  fontSize: overlay.fontSize ?? 64,
+                  fontWeight: overlay.fontWeight ?? 700,
+                  color: currentColor,
+                  backgroundColor: overlay.backgroundColor,
+                  animationIn: overlay.animationIn ?? "none",
+                  animationOut: overlay.animationOut ?? "none",
+                  customEffectName: overlay.customEffectName,
+                  customEffectPrompt: overlay.customEffectPrompt,
+                  customEffectCode: overlay.customEffectCode,
+                };
+                const next = [preset, ...existing].slice(0, 24);
+                localStorage.setItem("ai_editor_saved_text_presets", JSON.stringify(next));
+                window.dispatchEvent(new Event("saved-text-presets-updated"));
+              } catch {
+                // ignore storage errors
+              }
+            };
+
+            return (
+              <TooltipProvider delay={200}>
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="bg-[#12141c]/95 backdrop-blur-md border border-[#2b2e40] px-2.5 py-1.5 rounded-full flex items-center gap-1.5 text-slate-300 shadow-2xl max-w-[calc(100%-12px)] flex-nowrap whitespace-nowrap"
+              >
+                <Popover>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          type="button"
+                          className="h-7 w-7 rounded-full flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="top">Edit text</TooltipContent>
+                  </Tooltip>
+                  <PopoverContent side="top" sideOffset={10} className="w-64 bg-[#141624] border-[#2b2e42] text-zinc-200 p-2.5 space-y-1.5">
+                    <span className="text-[11px] font-medium text-zinc-400 block">Edit Text</span>
+                    <textarea
+                      autoFocus
+                      rows={2}
+                      value={overlay.text}
+                      onChange={(e) => updateOverlay(clipId, { text: e.target.value })}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      className="w-full rounded-lg bg-[#0b0c10] border border-white/10 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400 resize-none"
+                    />
+                  </PopoverContent>
+                </Popover>
+
+                <div className="w-[1px] h-4 bg-white/15 shrink-0" />
+
+                <Select
+                  value={matchedFont.family}
+                  onValueChange={(val) => {
+                    if (!val) return;
+                    updateOverlay(clipId, { fontFamily: val });
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-[122px] h-7 bg-white/[0.05] border-white/10 text-xs text-slate-200 rounded-full px-2.5"
+                  >
+                    <SelectValue>{matchedFont.name}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#141624] border-[#2b2e42] text-zinc-200">
+                    {EDITOR_FONT_FAMILIES.map((f) => (
+                      <SelectItem key={f.id} value={f.family} style={{ fontFamily: f.family }}>
+                        {f.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <div className="w-14 shrink-0">
+                  <StepperPill
+                    prefix=""
+                    value={overlay.fontSize ?? 48}
+                    unit=""
+                    min={12}
+                    max={160}
+                    step={2}
+                    className="!h-7 rounded-full"
+                    onChange={(val) => updateOverlay(clipId, { fontSize: val })}
+                  />
+                </div>
+
+                <div className="w-[1px] h-4 bg-white/15 shrink-0" />
+
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={() => updateOverlay(clipId, { fontWeight: isBold ? 400 : 700 })}
+                        className={`h-6 w-6 rounded-full text-[11px] font-bold flex items-center justify-center transition cursor-pointer shrink-0 ${
+                          isBold ? "bg-white text-black shadow-xs" : "text-slate-300 hover:bg-white/[0.08]"
+                        }`}
+                      >
+                        B
+                      </button>
+                    }
+                  />
+                  <TooltipContent side="top">Bold</TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={() => updateOverlay(clipId, { italic: !isItalic })}
+                        className={`h-6 w-6 rounded-full text-[11px] italic font-serif flex items-center justify-center transition cursor-pointer shrink-0 ${
+                          isItalic ? "bg-white text-black shadow-xs" : "text-slate-300 hover:bg-white/[0.08]"
+                        }`}
+                      >
+                        I
+                      </button>
+                    }
+                  />
+                  <TooltipContent side="top">Italic</TooltipContent>
+                </Tooltip>
+
+                <Popover>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          type="button"
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-slate-300 hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <ActiveAlignIcon className="w-3.5 h-3.5" />
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="top">Alignment</TooltipContent>
+                  </Tooltip>
+                  <PopoverContent side="top" sideOffset={10} className="w-auto bg-[#141624] border-[#2b2e42] p-1.5">
+                    <ToggleGroup
+                      value={[currentAlign]}
+                      onValueChange={(vals) => {
+                        const next = vals[0] as "left" | "center" | "right" | undefined;
+                        if (next) updateOverlay(clipId, { textAlign: next });
+                      }}
+                      size="sm"
+                      spacing={1}
+                    >
+                      <ToggleGroupItem value="left" aria-label="Align left" className="h-7 w-7 cursor-pointer">
+                        <AlignLeft className="w-3.5 h-3.5" />
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="center" aria-label="Align center" className="h-7 w-7 cursor-pointer">
+                        <AlignCenter className="w-3.5 h-3.5" />
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="right" aria-label="Align right" className="h-7 w-7 cursor-pointer">
+                        <AlignRight className="w-3.5 h-3.5" />
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+                  </PopoverContent>
+                </Popover>
+
+                <div className="w-[1px] h-4 bg-white/15 shrink-0" />
+
+                <Popover>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          type="button"
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-slate-300 hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <MoveVertical className="w-3.5 h-3.5" />
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="top">Spacing</TooltipContent>
+                  </Tooltip>
+                  <PopoverContent side="top" sideOffset={10} className="w-56 bg-[#141624] border-[#2b2e42] text-zinc-200 p-2.5 space-y-2.5">
+                    <SliderRow
+                      label="Line height"
+                      value={Number(currentLineHeight.toFixed(2))}
+                      min={0.8}
+                      max={2.5}
+                      step={0.05}
+                      defaultValue={1.15}
+                      labelWidth="w-20"
+                      onChange={(val) => updateOverlay(clipId, { lineHeight: val })}
+                    />
+                    <SliderRow
+                      label="Letter spacing"
+                      value={Number((currentLetterSpacing * 10).toFixed(1))}
+                      min={-1}
+                      max={5}
+                      step={0.1}
+                      unit="px"
+                      defaultValue={0}
+                      labelWidth="w-20"
+                      onChange={(val) =>
+                        updateOverlay(clipId, {
+                          letterSpacing: Number((val / 10).toFixed(3)),
+                        })
+                      }
+                    />
+                  </PopoverContent>
+                </Popover>
+
+                <Popover>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          type="button"
+                          className="h-6 w-6 rounded-full flex flex-col items-center justify-center gap-0.5 text-slate-200 hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <span className="text-[11px] font-semibold leading-none">A</span>
+                          <span
+                            className="w-3.5 h-0.5 rounded-full"
+                            style={{ backgroundColor: currentColor }}
+                          />
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="top">Color &amp; background</TooltipContent>
+                  </Tooltip>
+                  <PopoverContent side="top" sideOffset={10} className="w-60 bg-[#121318] border-white/[0.08] text-zinc-200 p-2.5 shadow-2xl">
+                    <Tabs defaultValue="fill" className="w-full gap-2">
+                      <TabsList className="w-full grid grid-cols-3 h-7 bg-[#0b0c10] p-0.5 rounded-lg border border-white/[0.06]">
+                        <TabsTrigger value="fill" className="text-[11px] h-6 rounded-md text-zinc-400 data-active:bg-white/[0.12] data-active:text-white">Fill</TabsTrigger>
+                        <TabsTrigger value="outline" className="text-[11px] h-6 rounded-md text-zinc-400 data-active:bg-white/[0.12] data-active:text-white">Outline</TabsTrigger>
+                        <TabsTrigger value="bg" className="text-[11px] h-6 rounded-md text-zinc-400 data-active:bg-white/[0.12] data-active:text-white">Background</TabsTrigger>
+                      </TabsList>
+
+                      <TabsContent value="fill" className="pt-1">
+                        <StudioColorPicker
+                          value={currentColor}
+                          onChange={(hex) => updateOverlay(clipId, { color: hex })}
+                        />
+                      </TabsContent>
+
+                      <TabsContent value="outline" className="space-y-2.5 pt-1">
+                        <StudioColorPicker
+                          compact
+                          value={currentOutlineColor}
+                          onChange={(hex) => updateOverlay(clipId, { outlineColor: hex })}
+                          onClear={() => updateOverlay(clipId, { outlineWidth: 0 })}
+                        />
+                        <SliderRow
+                          label="Width"
+                          value={currentOutlineWidth}
+                          min={0}
+                          max={6}
+                          step={0.5}
+                          unit="px"
+                          defaultValue={0}
+                          labelWidth="w-12"
+                          onChange={(val) => updateOverlay(clipId, { outlineWidth: val })}
+                        />
+                      </TabsContent>
+
+                      <TabsContent value="bg" className="space-y-2.5 pt-1">
+                        <StudioColorPicker
+                          compact
+                          value={overlay.backgroundColor || "#000000"}
+                          onChange={(hex) => updateOverlay(clipId, { backgroundColor: hex })}
+                          onClear={
+                            overlay.backgroundColor
+                              ? () => updateOverlay(clipId, { backgroundColor: undefined })
+                              : undefined
+                          }
+                        />
+                        <SliderRow
+                          label="Radius"
+                          value={currentBgRadius}
+                          min={0}
+                          max={24}
+                          step={2}
+                          unit="px"
+                          defaultValue={6}
+                          labelWidth="w-12"
+                          onChange={(val) => updateOverlay(clipId, { backgroundRadius: val })}
+                        />
+                      </TabsContent>
+                    </Tabs>
+                  </PopoverContent>
+                </Popover>
+
+                <Popover>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          type="button"
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-slate-300 hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <Contrast className="w-3.5 h-3.5" />
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="top">Shadow</TooltipContent>
+                  </Tooltip>
+                  <PopoverContent side="top" sideOffset={10} className="w-56 bg-[#141624] border-[#2b2e42] text-zinc-200 p-2.5 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-zinc-300">Shadow</span>
+                      <input
+                        type="color"
+                        value={shadowColor.startsWith("#") ? shadowColor : "#000000"}
+                        onChange={(e) =>
+                          updateOverlay(clipId, { shadowColor: e.target.value })
+                        }
+                        className="w-5 h-4 rounded bg-transparent border-0 cursor-pointer"
+                      />
+                    </div>
+                    <SliderRow
+                      label="Blur"
+                      value={shadowBlur}
+                      min={0}
+                      max={32}
+                      step={1}
+                      unit="px"
+                      defaultValue={12}
+                      labelWidth="w-12"
+                      onChange={(val) => updateOverlay(clipId, { shadowBlur: val })}
+                    />
+                    <SliderRow
+                      label="Offset X"
+                      value={shadowOffsetX}
+                      min={-20}
+                      max={20}
+                      step={1}
+                      unit="px"
+                      defaultValue={0}
+                      labelWidth="w-12"
+                      onChange={(val) => updateOverlay(clipId, { shadowOffsetX: val })}
+                    />
+                    <SliderRow
+                      label="Offset Y"
+                      value={shadowOffsetY}
+                      min={-20}
+                      max={20}
+                      step={1}
+                      unit="px"
+                      defaultValue={2}
+                      labelWidth="w-12"
+                      onChange={(val) => updateOverlay(clipId, { shadowOffsetY: val })}
+                    />
+                  </PopoverContent>
+                </Popover>
+
+                <Popover>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          type="button"
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-slate-300 hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <Droplet className="w-3.5 h-3.5" />
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="top">Opacity &amp; blend</TooltipContent>
+                  </Tooltip>
+                  <PopoverContent side="top" sideOffset={10} className="w-56 bg-[#141624] border-[#2b2e42] text-zinc-200 p-2.5 space-y-2.5">
+                    <SliderRow
+                      label="Opacity"
+                      value={Math.round(currentOpacity * 100)}
+                      min={0}
+                      max={100}
+                      step={5}
+                      unit="%"
+                      defaultValue={100}
+                      labelWidth="w-12"
+                      onChange={(val) =>
+                        updateOverlay(clipId, {
+                          opacity: Math.max(0, Math.min(1, val / 100)),
+                        })
+                      }
+                    />
+                    <div className="space-y-1 pt-2 border-t border-white/10">
+                      <span className="text-[11px] font-medium text-zinc-300">Blend Mode</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {[
+                          { id: "normal", label: "Normal" },
+                          { id: "screen", label: "Screen" },
+                          { id: "multiply", label: "Multiply" },
+                          { id: "overlay", label: "Overlay" },
+                          { id: "soft-light", label: "Soft" },
+                          { id: "difference", label: "Diff" },
+                        ].map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => updateOverlay(clipId, { blendMode: b.id })}
+                            className={`px-2 py-1 rounded-md text-[10px] text-left transition cursor-pointer ${
+                              currentBlendMode === b.id
+                                ? "bg-[#24252d] text-white font-medium"
+                                : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.05]"
+                            }`}
+                          >
+                            {b.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+
+                <div className="w-[1px] h-4 bg-white/15 shrink-0" />
+
+                {onApplyTextStyleToAll && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          onClick={() => onApplyTextStyleToAll(clipId)}
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <CopyCheck className="w-3.5 h-3.5" />
+                        </button>
+                      }
+                    />
+                    <TooltipContent side="top">Apply style to all text</TooltipContent>
+                  </Tooltip>
+                )}
+
+                <Popover>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          type="button"
+                          className="h-6 w-6 rounded-full flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="top">Save to folder</TooltipContent>
+                  </Tooltip>
+                  <PopoverContent side="top" sideOffset={10} className="w-52 bg-[#141624] border-[#2b2e42] text-zinc-200 p-2.5 space-y-2">
+                    <span className="text-[11px] font-medium text-zinc-300 block">Save Preset to Folder</span>
+                    <div className="flex flex-wrap gap-1">
+                      {["My Presets", "Hooks", "AI Effects", "Lower Thirds"].map((folder) => (
+                        <button
+                          key={folder}
+                          type="button"
+                          onClick={() => handleSaveStylePreset(folder)}
+                          className="px-2 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.14] text-[10px] text-zinc-200 transition cursor-pointer"
+                        >
+                          {folder}
+                        </button>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+              </TooltipProvider>
+            );
+          })()}
+
+          {/* Floating Bottom Transport Bar (Normal mode) */}
+          <div className="bg-[#11131c]/95 backdrop-blur-md border border-[#1f2230] px-4 py-1.5 rounded-full flex items-center gap-3.5 text-slate-300 shadow-xl shrink-0 z-30">
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -3802,6 +4835,7 @@ export function VideoPlayer({
           >
             {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
+        </div>
         </div>
       )}
     </section>
