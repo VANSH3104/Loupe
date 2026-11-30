@@ -11,6 +11,13 @@ import { SettingsPanel } from "./SettingsPanel";
 import { ClipInspectorPanel } from "./ClipInspectorPanel";
 import { ElementInspectorPanel } from "./ElementInspectorPanel";
 import type { CreativeElement } from "@/lib/elements";
+import type {
+  CaptionCue,
+  CaptionStyleId,
+  TimeRange,
+  TitleCardPreset,
+  TranscriptWord,
+} from "@/lib/captions-engine";
 import type { ClipTransform } from "@/types/models";
 import { X, Maximize2, Minimize2 } from "lucide-react";
 import type {
@@ -74,6 +81,23 @@ interface SidebarContainerProps {
   onUngroupElement?: (groupId: string) => void;
   onReparentElement?: (elementId: string, newParentId: string | null) => void;
   onReorderElement?: (elementId: string, deltaLayer: number) => void;
+  activeVisualClip?: TimelineClip | null;
+  selectedTextClip?: TimelineClip | null;
+  captionCues?: CaptionCue[];
+  transcriptWords?: TranscriptWord[];
+  captionStyleId?: CaptionStyleId;
+  onChangeCaptionStyle?: (styleId: CaptionStyleId) => void;
+  onSetTranscriptData?: (words: TranscriptWord[], cues: CaptionCue[]) => void;
+  onAddTextClip?: (preset: TitleCardPreset) => void;
+  onUpdateTextOverlay?: (
+    clipId: string,
+    patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
+  ) => void;
+  onPreviewTextClip?: (startTime: number) => void;
+  onApplyTranscriptKeepRanges?: (keepRanges: TimeRange[], reTimedCues: CaptionCue[]) => void;
+  onSeekToTime?: (timeSec: number) => void;
+  onConvertCaptionsToTextClips?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
+  onApplyTextStyleToAll?: (sourceClipId: string) => void;
 }
 
 export function SidebarContainer({
@@ -126,6 +150,20 @@ export function SidebarContainer({
   onUngroupElement,
   onReparentElement,
   onReorderElement,
+  activeVisualClip,
+  selectedTextClip,
+  captionCues,
+  transcriptWords,
+  captionStyleId,
+  onChangeCaptionStyle,
+  onSetTranscriptData,
+  onAddTextClip,
+  onUpdateTextOverlay,
+  onPreviewTextClip,
+  onApplyTranscriptKeepRanges,
+  onSeekToTime,
+  onConvertCaptionsToTextClips,
+  onApplyTextStyleToAll,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
@@ -239,7 +277,7 @@ export function SidebarContainer({
         )}
         {activeTab === "inspector" && (
           selectedElement &&
-          (["shape", "text", "group", "composition"] as string[]).includes(selectedElement.type) &&
+          (["shape", "group", "composition"] as string[]).includes(selectedElement.type) &&
           !(selectedElement.metadata as Record<string, unknown> | undefined)?.stagePresetId &&
           selectedClip?.type !== "stage" &&
           !selectedClip?.stageSlots &&
@@ -277,8 +315,40 @@ export function SidebarContainer({
           <TemplatesPanel currentAspect={aspectRatio} onSelectAspect={setAspectRatio} />
         )}
         {activeTab === "audio" && <AudioPanel />}
-        {activeTab === "subtitles" && <SubtitlesPanel />}
-        {activeTab === "text" && <TextPanel />}
+        {activeTab === "subtitles" && (
+          <SubtitlesPanel
+            activeClip={
+              (activeVisualClip?.filePath ? activeVisualClip : null) ??
+              (selectedClip?.filePath ? selectedClip : null) ??
+              timelineClips?.find(
+                (c) => Boolean(c.filePath) && (c.type === "video" || c.type === "audio")
+              ) ??
+              activeVisualClip ??
+              selectedClip ??
+              timelineClips?.find((c) => c.type === "video" || c.type === "audio") ??
+              null
+            }
+            currentTime={currentTime}
+            captionCues={captionCues}
+            transcriptWords={transcriptWords}
+            captionStyleId={captionStyleId}
+            onChangeCaptionStyle={onChangeCaptionStyle}
+            onSetTranscriptData={onSetTranscriptData}
+            onApplyTranscriptKeepRanges={onApplyTranscriptKeepRanges}
+            onSeekToTime={onSeekToTime}
+            onConvertCaptionsToTextClips={onConvertCaptionsToTextClips}
+          />
+        )}
+        {activeTab === "text" && (
+          <TextPanel
+            currentTime={currentTime}
+            selectedTextClip={selectedTextClip}
+            onAddTextClip={onAddTextClip}
+            onUpdateTextOverlay={onUpdateTextOverlay}
+            onPreviewTextClip={onPreviewTextClip}
+            onApplyTextStyleToAll={onApplyTextStyleToAll}
+          />
+        )}
         {activeTab === "connectors" && <ConnectorsPanel />}
         {activeTab === "settings" && <SettingsPanel />}
       </div>
