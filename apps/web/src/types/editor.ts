@@ -1,3 +1,7 @@
+import type { TextAnimationId } from "../lib/text-animations";
+
+export type { TextAnimationId };
+
 export type AspectRatio = "16:9" | "9:16" | "1:1" | "21:9";
 
 export type SidebarTab =
@@ -97,7 +101,7 @@ export interface UploadedMedia {
 export interface TimelineTrack {
   id: string;
   name: string;
-  type: "video" | "audio";
+  type: "video" | "audio" | "text";
   index?: number;
   muted?: boolean;
   solo?: boolean;
@@ -106,15 +110,29 @@ export interface TimelineTrack {
   volume?: number;
 }
 
+export interface ClipMotionKeyframe {
+  t: number;
+  scale?: number;
+  offsetX?: number;
+  offsetY?: number;
+  rotation?: number;
+  easing?: "linear" | "ease-in" | "ease-out" | "ease-in-out" | "cubic-bezier";
+  bezier?: [number, number, number, number];
+}
+
 export interface ClipMotionTransition {
   presetId: string;
   name: string;
   shortLabel: string;
   duration: number;
   easing?: string;
+  bezier?: [number, number, number, number];
   intensity?: number;
   direction?: "left" | "right" | "up" | "down";
   position: "between" | "in" | "out" | "full";
+  customKeyframes?: ClipMotionKeyframe[];
+  outgoingKeyframes?: ClipMotionKeyframe[];
+  incomingKeyframes?: ClipMotionKeyframe[];
 }
 
 export interface TimelineClip {
@@ -149,6 +167,31 @@ export interface TimelineClip {
     fontSize?: number;
     color?: string;
     position?: string;
+    fontFamily?: string;
+    fontWeight?: number;
+    italic?: boolean;
+    textAlign?: "left" | "center" | "right";
+    letterSpacing?: number;
+    lineHeight?: number;
+    opacity?: number;
+    backgroundColor?: string;
+    backgroundRadius?: number;
+    outlineColor?: string;
+    outlineWidth?: number;
+    shadowColor?: string;
+    shadowBlur?: number;
+    shadowOffsetX?: number;
+    shadowOffsetY?: number;
+    blendMode?: string;
+    animationIn?: TextAnimationId;
+    animationOut?: TextAnimationId;
+    animationDuration?: number;
+    outDuration?: number;
+    animationEasing?: string;
+    customEffectName?: string;
+    customEffectPrompt?: string;
+    customEffectCode?: string;
+    behindSubject?: boolean;
   };
   stagePresetId?: string;
   stagePresetName?: string;
