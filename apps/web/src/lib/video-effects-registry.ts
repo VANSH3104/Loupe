@@ -1,0 +1,463 @@
+/**
+ * Dynamic Video Effects Registry
+ *
+ * Non-hardcoded registry of trackable Video Effects organized into categories:
+ * Light & Film, Stylize, Distort, Backgrounds, and Custom (AI / User).
+ * Each effect defines dynamic Parameters, editable internal Code, and live
+ * CSS/Canvas filter evaluation for VideoPlayer.
+ */
+
+import type { ClipColorGrade } from "@/types/models";
+
+export type VideoEffectCategory =
+  | "light-film"
+  | "stylize"
+  | "distort"
+  | "backgrounds"
+  | "custom";
+
+export const VIDEO_EFFECT_CATEGORIES: ReadonlyArray<{
+  id: "all" | VideoEffectCategory;
+  label: string;
+}> = [
+  { id: "all", label: "All" },
+  { id: "light-film", label: "Light & Film" },
+  { id: "stylize", label: "Stylize" },
+  { id: "distort", label: "Distort" },
+  { id: "backgrounds", label: "Backgrounds" },
+  { id: "custom", label: "Custom" },
+];
+
+export interface VideoEffectParamSchema {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  defaultValue: number;
+}
+
+export interface VideoEffectPreset {
+  id: string;
+  name: string;
+  category: VideoEffectCategory;
+  description: string;
+  accentColor: string;
+  defaultDuration: number;
+  previewFilter: string;
+  previewGradient?: string;
+  params: VideoEffectParamSchema[];
+  grade: Partial<ClipColorGrade>;
+  code: string;
+  isCustom?: boolean;
+  source?: "builtin" | "ai" | "user" | "imported";
+}
+
+export const CUSTOM_VIDEO_EFFECTS_KEY = "ai_editor_custom_video_effects";
+
+export const BUILTIN_VIDEO_EFFECTS: readonly VideoEffectPreset[] = [
+  // Light & Film
+  {
+    id: "vfx_halation",
+    name: "Halation",
+    category: "light-film",
+    description: "Warm film highlight bloom and soft rolloff.",
+    accentColor: "#f97316",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.08) saturate(1.22) brightness(1.04) sepia(0.18)",
+    params: [
+      { key: "bloom", label: "Bloom", min: 0, max: 100, unit: "%", defaultValue: 65 },
+      { key: "warmth", label: "Warmth", min: 0, max: 100, unit: "%", defaultValue: 45 },
+    ],
+    grade: { contrast: 108, saturation: 120, brightness: 104 },
+    code: `vec4 applyHalation(vec2 uv, float bloom, float warmth) {
+  vec4 base = texture(u_input, uv);
+  vec2 texel = 1.0 / u_resolution;
+  vec4 blur = (texture(u_input, uv + vec2(texel.x * 4.0, 0.0)) + texture(u_input, uv - vec2(texel.x * 4.0, 0.0))) * 0.5;
+  float hi = smoothstep(0.65, 1.0, dot(blur.rgb, vec3(0.299, 0.587, 0.114)));
+  vec3 halo = vec3(1.0, 0.42 + warmth * 0.25, 0.18) * hi * bloom;
+  return vec4(clamp(base.rgb + halo, 0.0, 1.0), base.a);
+}
+
+void main() {
+  fragColor = applyHalation(v_uv, u_bloom, u_warmth);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_paper_cutout",
+    name: "Paper Cutout",
+    category: "light-film",
+    description: "Tactile layered paper grid & rough edges.",
+    accentColor: "#fde68a",
+    defaultDuration: 1.4,
+    previewFilter: "contrast(1.18) saturate(1.12)",
+    params: [
+      { key: "roughness", label: "Edge Roughness", min: 0, max: 100, unit: "%", defaultValue: 82 },
+      { key: "tiles", label: "Tiles", min: 1, max: 12, step: 1, unit: "", defaultValue: 4 },
+      { key: "shift", label: "Tile Shift", min: 0, max: 50, unit: "%", defaultValue: 7 },
+    ],
+    grade: { contrast: 118, saturation: 112, sharpen: 20 },
+    code: `vec2 tileDistort(vec2 uv, float aspect) {
+  vec2 tiles = aspect > 1.0 ? vec2(u_tiles, u_tiles / aspect) : vec2(u_tiles * aspect, u_tiles);
+  vec2 fromCenter = fract(uv * tiles) - 0.5;
+  float edge = sin(uv.x * 32.0) * sin(uv.y * 32.0) * (u_roughness * 0.004);
+  return uv + fromCenter * (u_shift * 0.02) + edge;
+}
+
+void main() {
+  float aspect = u_resolution.x / u_resolution.y;
+  vec2 q = clamp(tileDistort(vec2(v_uv.x, 1.0 - v_uv.y), aspect), 0.0, 1.0);
+  fragColor = texture(u_input, vec2(q.x, 1.0 - q.y));
+}`,
+    source: "builtin",
+  },
+
+  // Stylize
+  {
+    id: "vfx_duotone",
+    name: "Duotone",
+    category: "stylize",
+    description: "Two-tone indigo & magenta tonal map.",
+    accentColor: "#a855f7",
+    defaultDuration: 2.0,
+    previewFilter: "grayscale(1) contrast(1.25) sepia(0.6) hue-rotate(225deg) saturate(2.2)",
+    params: [
+      { key: "hue", label: "Hue Shift", min: 0, max: 360, unit: "°", defaultValue: 225 },
+      { key: "contrast", label: "Contrast", min: 50, max: 200, unit: "%", defaultValue: 125 },
+    ],
+    grade: { contrast: 125, saturation: 145 },
+    code: `// Duotone tonal remap\nuniform float u_hue;\nuniform float u_contrast;`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_tritone",
+    name: "Tritone",
+    category: "stylize",
+    description: "Warm shadow-mid-highlight cinema split.",
+    accentColor: "#fb7185",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.2) sepia(0.45) hue-rotate(315deg) saturate(1.8)",
+    params: [
+      { key: "hue", label: "Hue Shift", min: 0, max: 360, unit: "°", defaultValue: 315 },
+      { key: "saturation", label: "Saturation", min: 50, max: 250, unit: "%", defaultValue: 180 },
+    ],
+    grade: { contrast: 120, saturation: 160 },
+    code: `// Tritone color split\nuniform float u_hue;\nuniform float u_saturation;`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_gradient_map",
+    name: "Gradient Map",
+    category: "stylize",
+    description: "Luminance-mapped sunset gradient.",
+    accentColor: "#f43f5e",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.22) sepia(0.55) hue-rotate(330deg) saturate(2.0)",
+    params: [
+      { key: "hue", label: "Palette Hue", min: 0, max: 360, unit: "°", defaultValue: 330 },
+      { key: "intensity", label: "Map Strength", min: 0, max: 100, unit: "%", defaultValue: 85 },
+    ],
+    grade: { contrast: 122, saturation: 150 },
+    code: `// Gradient map LUT\nuniform float u_hue;\nuniform float u_intensity;`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_posterize",
+    name: "Posterize",
+    category: "stylize",
+    description: "Crisp stepped color bands.",
+    accentColor: "#c084fc",
+    defaultDuration: 1.8,
+    previewFilter: "contrast(1.65) saturate(1.55)",
+    params: [
+      { key: "levels", label: "Levels", min: 2, max: 16, step: 1, unit: "", defaultValue: 5 },
+      { key: "contrast", label: "Contrast", min: 80, max: 220, unit: "%", defaultValue: 165 },
+    ],
+    grade: { contrast: 165, saturation: 155 },
+    code: `// Posterize quantization\nuniform float u_levels;`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_solarize",
+    name: "Solarize",
+    category: "stylize",
+    description: "Inverted highlight curve with electric pop.",
+    accentColor: "#38bdf8",
+    defaultDuration: 1.8,
+    previewFilter: "invert(0.18) contrast(1.4) saturate(1.6)",
+    params: [
+      { key: "threshold", label: "Threshold", min: 0, max: 100, unit: "%", defaultValue: 50 },
+      { key: "invert", label: "Invert Mix", min: 0, max: 100, unit: "%", defaultValue: 25 },
+    ],
+    grade: { contrast: 140, saturation: 160 },
+    code: `// Solarize curve\nuniform float u_threshold;`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_halftone",
+    name: "Halftone",
+    category: "stylize",
+    description: "Graphic print dot-screen contrast.",
+    accentColor: "#e4e4e7",
+    defaultDuration: 2.0,
+    previewFilter: "grayscale(0.35) contrast(1.45)",
+    params: [
+      { key: "dotSize", label: "Dot Size", min: 2, max: 24, unit: "px", defaultValue: 6 },
+      { key: "contrast", label: "Contrast", min: 80, max: 200, unit: "%", defaultValue: 145 },
+    ],
+    grade: { contrast: 145, saturation: 70 },
+    code: `// Halftone dot screen\nuniform float u_dotSize;`,
+    source: "builtin",
+  },
+
+  // Distort
+  {
+    id: "vfx_twirl",
+    name: "Twirl",
+    category: "distort",
+    description: "Vortex radial warp centered on frame.",
+    accentColor: "#818cf8",
+    defaultDuration: 1.6,
+    previewFilter: "contrast(1.1) saturate(1.15)",
+    params: [
+      { key: "angle", label: "Swirl Angle", min: -180, max: 180, unit: "°", defaultValue: 45 },
+      { key: "radius", label: "Radius", min: 10, max: 100, unit: "%", defaultValue: 60 },
+    ],
+    grade: { contrast: 110, saturation: 115 },
+    code: `vec2 twirlUV(vec2 uv, float angleDeg, float radiusNorm) {
+  vec2 p = uv - 0.5;
+  float dist = length(p);
+  float factor = max(0.0, 1.0 - dist / max(0.05, radiusNorm));
+  float a = radians(angleDeg) * factor * factor;
+  float s = sin(a), c = cos(a);
+  return vec2(p.x * c - p.y * s, p.x * s + p.y * c) + 0.5;
+}
+
+void main() {
+  vec2 q = clamp(twirlUV(v_uv, u_angle, u_radius), 0.0, 1.0);
+  fragColor = texture(u_input, q);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_wave",
+    name: "Wave",
+    category: "distort",
+    description: "Fluid sinusoidal ripple across the frame.",
+    accentColor: "#38bdf8",
+    defaultDuration: 2.0,
+    previewFilter: "saturate(1.2) contrast(1.06)",
+    params: [
+      { key: "amplitude", label: "Amplitude", min: 0, max: 100, unit: "%", defaultValue: 35 },
+      { key: "frequency", label: "Frequency", min: 1, max: 20, unit: "Hz", defaultValue: 6 },
+    ],
+    grade: { saturation: 120, contrast: 106 },
+    code: `vec2 waveUV(vec2 uv, float amp, float freq) {
+  float offset = sin(uv.y * freq * 6.28318 + u_time * 3.0) * (amp * 0.0005);
+  return vec2(uv.x + offset, uv.y);
+}
+
+void main() {
+  vec2 q = clamp(waveUV(v_uv, u_amplitude, u_frequency), 0.0, 1.0);
+  fragColor = texture(u_input, q);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_kaleidoscope",
+    name: "Kaleidoscope",
+    category: "distort",
+    description: "Mirrored geometric prism symmetry.",
+    accentColor: "#ec4899",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.15) saturate(1.3)",
+    params: [
+      { key: "segments", label: "Segments", min: 3, max: 16, step: 1, unit: "", defaultValue: 6 },
+      { key: "rotation", label: "Rotation", min: 0, max: 360, unit: "°", defaultValue: 30 },
+    ],
+    grade: { contrast: 115, saturation: 130 },
+    code: `// Kaleidoscope polar symmetry\nuniform float u_segments;`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_fluted_glass",
+    name: "Fluted Glass",
+    category: "distort",
+    description: "Architectural ribbed glass refraction.",
+    accentColor: "#cbd5e1",
+    defaultDuration: 2.0,
+    previewFilter: "blur(1.2px) contrast(1.08) brightness(1.04)",
+    params: [
+      { key: "ribs", label: "Rib Count", min: 4, max: 48, step: 1, unit: "", defaultValue: 18 },
+      { key: "blur", label: "Frost Blur", min: 0, max: 12, unit: "px", defaultValue: 2 },
+    ],
+    grade: { blur: 2, contrast: 108, brightness: 104 },
+    code: `// Fluted glass ribs\nuniform float u_ribs;\nuniform float u_blur;`,
+    source: "builtin",
+  },
+
+  // Backgrounds
+  {
+    id: "vfx_aurora",
+    name: "Aurora",
+    category: "backgrounds",
+    description: "Northern lights emerald & violet ambient wash.",
+    accentColor: "#34d399",
+    defaultDuration: 3.0,
+    previewFilter: "saturate(1.3)",
+    previewGradient: "radial-gradient(circle at 70% 30%, rgba(52,211,153,0.45), rgba(139,92,246,0.35), #090a0f)",
+    params: [
+      { key: "speed", label: "Flow Speed", min: 0, max: 100, unit: "%", defaultValue: 50 },
+      { key: "intensity", label: "Glow", min: 0, max: 100, unit: "%", defaultValue: 75 },
+    ],
+    grade: { saturation: 125 },
+    code: `// Aurora procedural backdrop\nuniform float u_speed;`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_mesh_gradient",
+    name: "Mesh Gradient",
+    category: "backgrounds",
+    description: "Smooth multi-point studio color mesh.",
+    accentColor: "#fb923c",
+    defaultDuration: 3.0,
+    previewFilter: "saturate(1.25)",
+    previewGradient: "radial-gradient(circle at 25% 30%, rgba(168,85,247,0.55), rgba(251,146,60,0.45), #18181b)",
+    params: [
+      { key: "softness", label: "Softness", min: 10, max: 100, unit: "%", defaultValue: 70 },
+    ],
+    grade: { saturation: 120 },
+    code: `// Mesh gradient backdrop\nuniform float u_softness;`,
+    source: "builtin",
+  },
+];
+
+/**
+ * Computes a live CSS filter string for an active effect clip on the timeline.
+ */
+export function computeEffectClipCssFilter(
+  effectConfig: NonNullable<import("@/types/editor").TimelineClip["effectConfig"]>,
+  progressRatio = 1
+): string {
+  const preset = listVideoEffects().find((e) => e.id === effectConfig.effectId);
+  const amount = Math.max(0, Math.min(1, (effectConfig.amount / 100) * progressRatio));
+  if (amount <= 0.01 || !preset) return "";
+
+  const params = effectConfig.params ?? {};
+  switch (preset.id) {
+    case "vfx_halation":
+      return `contrast(${(1 + 0.08 * amount).toFixed(2)}) saturate(${(1 + 0.25 * amount).toFixed(2)}) sepia(${(0.22 * amount).toFixed(2)})`;
+    case "vfx_duotone":
+      return `grayscale(${(amount * 0.9).toFixed(2)}) contrast(${(1 + (((Number(params.contrast ?? 125) - 100) / 100) * amount)).toFixed(2)}) sepia(${(0.55 * amount).toFixed(2)}) hue-rotate(${Math.round(Number(params.hue ?? 225))}deg) saturate(${(1 + 1.1 * amount).toFixed(2)})`;
+    case "vfx_tritone":
+    case "vfx_gradient_map":
+      return `contrast(${(1 + 0.22 * amount).toFixed(2)}) sepia(${(0.5 * amount).toFixed(2)}) hue-rotate(${Math.round(Number(params.hue ?? 320))}deg) saturate(${(1 + 0.9 * amount).toFixed(2)})`;
+    case "vfx_posterize":
+      return `contrast(${(1 + (((Number(params.contrast ?? 165) - 100) / 100) * amount)).toFixed(2)}) saturate(${(1 + 0.5 * amount).toFixed(2)})`;
+    case "vfx_solarize":
+      return `invert(${((Number(params.invert ?? 25) / 100) * amount).toFixed(2)}) contrast(${(1 + 0.4 * amount).toFixed(2)})`;
+    case "vfx_halftone":
+      return `grayscale(${(0.55 * amount).toFixed(2)}) contrast(${(1 + 0.45 * amount).toFixed(2)})`;
+    case "vfx_fluted_glass":
+      return `blur(${(Number(params.blur ?? 2) * amount).toFixed(1)}px) contrast(${(1 + 0.08 * amount).toFixed(2)})`;
+    default:
+      return preset.previewFilter;
+  }
+}
+
+function readCustomVideoEffects(): VideoEffectPreset[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(CUSTOM_VIDEO_EFFECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function listVideoEffects(): VideoEffectPreset[] {
+  const custom = readCustomVideoEffects();
+  const map = new Map<string, VideoEffectPreset>();
+  for (const fx of BUILTIN_VIDEO_EFFECTS) map.set(fx.id, fx);
+  for (const fx of custom) map.set(fx.id, fx);
+  return Array.from(map.values());
+}
+
+export function registerCustomVideoEffect(input: {
+  id?: string;
+  name: string;
+  category?: VideoEffectCategory;
+  description?: string;
+  accentColor?: string;
+  defaultDuration?: number;
+  previewFilter?: string;
+  params?: VideoEffectParamSchema[];
+  grade?: Partial<ClipColorGrade>;
+  code?: string;
+  source?: "ai" | "user" | "imported";
+}): VideoEffectPreset {
+  const id =
+    input.id?.trim() ||
+    `custom_vfx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const entry: VideoEffectPreset = {
+    id,
+    name: input.name.trim() || "Custom Effect",
+    category: input.category ?? "custom",
+    description: input.description ?? "Custom track effect.",
+    accentColor: input.accentColor ?? "#a855f7",
+    defaultDuration: input.defaultDuration ?? 2.0,
+    previewFilter: input.previewFilter ?? "contrast(1.12) saturate(1.2)",
+    params: input.params ?? [
+      { key: "intensity", label: "Intensity", min: 0, max: 100, unit: "%", defaultValue: 80 },
+    ],
+    grade: input.grade ?? {},
+    code: input.code ?? `// Custom Effect: ${input.name}\nuniform float u_amount;`,
+    isCustom: true,
+    source: input.source ?? "user",
+  };
+  const existing = readCustomVideoEffects().filter((e) => e.id !== entry.id);
+  const next = [...existing, entry];
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(CUSTOM_VIDEO_EFFECTS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("custom-video-effects-updated", { detail: entry }));
+  }
+  return entry;
+}
+
+export function exportVideoEffectsJson(): string {
+  return JSON.stringify(readCustomVideoEffects(), null, 2);
+}
+
+export function importVideoEffectsJson(rawJson: string): VideoEffectPreset[] {
+  const parsed = JSON.parse(rawJson);
+  const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  const imported: VideoEffectPreset[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") continue;
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.name !== "string") continue;
+    imported.push(
+      registerCustomVideoEffect({
+        id: typeof obj.id === "string" ? obj.id : undefined,
+        name: obj.name,
+        category: typeof obj.category === "string" ? (obj.category as VideoEffectCategory) : "custom",
+        description: typeof obj.description === "string" ? obj.description : undefined,
+        accentColor: typeof obj.accentColor === "string" ? obj.accentColor : undefined,
+        grade: (obj.grade as Partial<ClipColorGrade>) ?? {},
+        code: typeof obj.code === "string" ? obj.code : undefined,
+        source: "imported",
+      })
+    );
+  }
+  return imported;
+}
