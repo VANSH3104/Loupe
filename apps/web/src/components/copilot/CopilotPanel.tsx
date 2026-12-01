@@ -33,6 +33,7 @@ import type {
   ChatSession,
   TimelineClip,
 } from "@/types/editor";
+import { getRecentAgentRunLogs } from "@/lib/ai-service";
 import type { ClipTransform } from "@/types/models";
 import {
   getStoredUserSettings,
@@ -147,6 +148,7 @@ function AgentStepsTrace({
   mcpActivity?: McpActivityEvent[];
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [showRawTrace, setShowRawTrace] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
@@ -232,6 +234,22 @@ function AgentStepsTrace({
                 <span className="truncate">{evt.action}</span>
               </div>
             ))}
+          </div>
+        )}
+        {!isLive && getRecentAgentRunLogs().length > 0 && (
+          <div className="pt-1 mt-1 border-t border-white/[0.05]">
+            <button
+              type="button"
+              onClick={() => setShowRawTrace((v) => !v)}
+              className="text-[10px] font-mono text-zinc-500 hover:text-zinc-300 transition-colors"
+            >
+              {showRawTrace ? "Hide raw tool trace" : "Show raw tool trace"}
+            </button>
+            {showRawTrace && (
+              <pre className="mt-1 p-1.5 rounded bg-black/40 text-[9px] font-mono text-zinc-400 overflow-x-auto max-h-36">
+                {JSON.stringify(getRecentAgentRunLogs().slice(-1)[0]?.toolTrace ?? [], null, 2)}
+              </pre>
+            )}
           </div>
         )}
       </CollapsibleContent>

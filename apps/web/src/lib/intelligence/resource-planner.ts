@@ -36,7 +36,7 @@ export interface PlanResourcesInput {
  * safe, independent read-only analyses (such as waveform silence detection)
  * before deciding whether an LLM is needed.
  */
-async function extractBrowserWaveformPeaks(url: string, bins = 200): Promise<number[] | null> {
+export async function extractBrowserWaveformPeaks(url: string, bins = 200): Promise<number[] | null> {
   if (typeof window === "undefined" || !url) return null;
   try {
     const res = await fetch(url);

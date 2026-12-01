@@ -35,6 +35,8 @@ const SUPPORTED_COMMAND_TYPES = new Set<string>([
   "REORDER_CLIPS",
   "APPLY_STAGE_GRID",
   "ADD_TEXT",
+  "UPDATE_TEXT",
+  "APPLY_CAMERA_MOTION",
 ]);
 
 function isFiniteNum(v: unknown): v is number {

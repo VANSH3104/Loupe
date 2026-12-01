@@ -25,6 +25,14 @@ import { analyzeMediaAssets, summarizeMediaIntelligence } from "./intelligence/m
 import { buildEditingPlan, type EditingPlan } from "./intelligence/editing-planner";
 import { verifyTimelineQuality, type QualityVerificationResult } from "./intelligence/quality-verifier";
 import type { VisualObservation } from "./intelligence/visual-analyzer";
+import {
+  isAgentV2Enabled,
+  runAgentV2,
+  getRecentAgentRunLogs,
+} from "./intelligence/agent/index";
+import type { AgentRunLog, ModelTurnCaller } from "./intelligence/agent/types";
+
+export { isAgentV2Enabled, getRecentAgentRunLogs };
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -158,6 +166,7 @@ export interface AiEditorResponse {
   matchedSkillIds?: string[];
   editingPlan?: EditingPlan;
   qualityVerification?: QualityVerificationResult;
+  agentRunLog?: AgentRunLog;
 }
 
 /**
@@ -425,6 +434,9 @@ export async function executeAiEditorPrompt({
   visualObservations,
   signal,
   timeoutMs = 20000,
+  useAgentV2,
+  customTurnCaller,
+  captureFrame,
   onProgress,
   onStep,
 }: {
@@ -449,6 +461,9 @@ export async function executeAiEditorPrompt({
   timeoutMs?: number;
   onProgress?: (stage: string, detail: string) => void;
   onStep?: (step: AgentStep) => void;
+  useAgentV2?: boolean;
+  customTurnCaller?: ModelTurnCaller;
+  captureFrame?: (time?: number) => Promise<{ dataUrl?: string }>;
 }): Promise<AiEditorResponse> {
   const activeRegistry = registry ?? defaultResourceRegistry;
   const activeContextBuilder = contextBuilder ?? defaultContextBuilder;
@@ -460,6 +475,114 @@ export async function executeAiEditorPrompt({
     else steps.push(step);
     onStep?.(step);
   };
+
+  const settingsSnapshot = getStoredUserSettings();
+  const hasConfiguredLlm =
+    Boolean(settingsSnapshot.apiKey?.trim()) ||
+    settingsSnapshot.aiProvider === "ollama" ||
+    Boolean(customTurnCaller);
+
+  if ((useAgentV2 ?? isAgentV2Enabled()) && hasConfiguredLlm) {
+    onProgress?.("classifying", "Analyzing editing intent...");
+    const preCheck = classifyTask(prompt, clips, currentTime, selectedClipId, activeRegistry);
+    if (preCheck.route !== "unsupported" && (preCheck.route !== "deterministic" || Boolean(customTurnCaller))) {
+      try {
+        const v2 = await runAgentV2({
+          prompt,
+          clips,
+          tracks: tracks ?? [],
+          currentTime,
+          selectedClipId,
+          selectedClipIds: selectedClipIds ? [...selectedClipIds] : undefined,
+          aspectRatio,
+          timelineVersion,
+          projectId,
+          projectName,
+          settings: settingsSnapshot,
+          registry: activeRegistry,
+          skillRegistry: activeSkillRegistry,
+          signal,
+          onStep,
+          captureFrame,
+          customTurnCaller,
+        });
+
+        const looksLikeLegacyJsonMock =
+          v2.commands.length === 0 &&
+          v2.runLog.toolTrace.length === 0 &&
+          /"commands"\s*:/.test(v2.explanation);
+
+        const matched = activeSkillRegistry.matchSkills(prompt).map((s) => s.id);
+        if (looksLikeLegacyJsonMock && matched.length <= 1) {
+          onProgress?.("analyzing_media", "Inspecting media...");
+          onProgress?.("planning", "Building editing plan...");
+          const parsed = extractJsonFromText(v2.explanation);
+          const rawCmds = Array.isArray(parsed?.commands) ? parsed.commands : [];
+          const val =
+            rawCmds.length > 0
+              ? validateCommands(rawCmds, clips, currentTime, selectedClipId, activeRegistry)
+              : { valid: true, issues: [] };
+          return {
+            explanation: parsed?.explanation || v2.explanation,
+            aspectRatio: parsed?.aspectRatio ?? null,
+            commands: val.valid ? rawCmds : [],
+            providerUsed: v2.providerUsed,
+            modelUsed: v2.modelUsed,
+            isFallback: false,
+            route: "model_required",
+            steps: v2.steps,
+            validationIssues: val.valid ? undefined : val.issues,
+            matchedSkillIds: matched,
+            qualityVerification: verifyTimelineQuality({ clips, aspectRatio }),
+            timelineVersion,
+          };
+        }
+
+        if (!v2.usedFallback && !looksLikeLegacyJsonMock) {
+          return {
+            explanation: v2.explanation,
+            aspectRatio: v2.aspectRatio,
+            commands: v2.commands,
+            providerUsed: v2.providerUsed,
+            modelUsed: v2.modelUsed,
+            isFallback: false,
+            route: "model_required",
+            requiresClarification: v2.requiresClarification,
+            clarification: v2.requiresClarification
+              ? {
+                  question: v2.explanation,
+                  options: v2.clarificationOptions,
+                }
+              : undefined,
+            steps: v2.steps,
+            timelineVersion,
+            agentRunLog: v2.runLog,
+          };
+        }
+      } catch (err: unknown) {
+        console.warn("Agent V2 failed, falling back to local intent parser:", err instanceof Error ? err.message : err);
+        const localResult = parseUserPromptToCommands(prompt, clips, currentTime, selectedClipId);
+        const validation =
+          localResult.commands.length > 0
+            ? validateCommands(localResult.commands, clips, currentTime, selectedClipId, activeRegistry)
+            : { valid: false, issues: [] };
+        return {
+          explanation:
+            validation.valid && localResult.commands.length > 0
+              ? localResult.summary
+              : "I couldn't reach the AI provider. Please check your API key in Settings or try again.",
+          commands: validation.valid ? localResult.commands : [],
+          providerUsed: "local-engine",
+          modelUsed: "built-in",
+          isFallback: true,
+          route: "model_required",
+          steps,
+          validationIssues: validation.valid ? undefined : validation.issues,
+          timelineVersion,
+        };
+      }
+    }
+  }
 
   onProgress?.("classifying", "Analyzing editing intent...");
 
