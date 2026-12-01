@@ -80,6 +80,8 @@ import {
   type TranscriptWord,
 } from "@/lib/captions-engine";
 import type { TextAnimationId } from "@/lib/text-animations";
+import { getCaptionPresetById } from "@/lib/caption-presets-registry";
+import type { VideoEffectPreset } from "@/lib/video-effects-registry";
 
 export const Route = createFileRoute("/editor")({ component: StudioEditorPage });
 
@@ -143,6 +145,8 @@ function StudioEditorPage() {
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const selectedClipId = selectedClipIds[selectedClipIds.length - 1] || null;
   const getSidebarTabForClip = useCallback((clip: TimelineClip) => {
+    if (clip.type === "caption" || clip.trackId.startsWith("caption")) return "subtitles" as const;
+    if (clip.type === "effect" || clip.type === "adjustment" || clip.trackId.startsWith("fx")) return "effects" as const;
     if (clip.type === "stage" || Boolean(clip.stageSlots)) return "stage" as const;
     if (clip.type === "text" || Boolean(clip.textOverlay?.text)) return "text" as const;
     if (Boolean((clip as any).motionPresetId) || clip.id.startsWith("motion_")) return "motion" as const;
@@ -1963,6 +1967,26 @@ function StudioEditorPage() {
 
   const handleUpdateClip = (id: string, updates: Partial<TimelineClip>) => {
     recordHistory("Update Clip");
+    const targetClip = clips.find((c) => c.id === id);
+    if (
+      targetClip?.type === "caption" &&
+      targetClip.captionCueId &&
+      (updates.start !== undefined || updates.duration !== undefined)
+    ) {
+      const nextStart = updates.start ?? targetClip.start;
+      const nextDur = updates.duration ?? targetClip.duration;
+      setCaptionCues((prev) =>
+        prev.map((cue) =>
+          cue.id === targetClip.captionCueId
+            ? {
+                ...cue,
+                start: Number(nextStart.toFixed(2)),
+                end: Number((nextStart + nextDur).toFixed(2)),
+              }
+            : cue
+        )
+      );
+    }
 
     // Immediately push hardware playback rate to video and audio elements if speed changed
     if (updates.speed !== undefined && updates.speed > 0) {
@@ -2278,7 +2302,32 @@ function StudioEditorPage() {
         type: "text" as const,
       }));
 
-    return [...textTracks, ...gridTracks, ...vTracks, ...aTracks];
+    const captionTrackIds = trackIds.filter((id) => id.startsWith("caption"));
+    if (clips.some((c) => c.type === "caption") && !captionTrackIds.includes("captions1")) {
+      captionTrackIds.unshift("captions1");
+    }
+    const captionTracks: TimelineTrack[] = captionTrackIds
+      .sort((a, b) => parseInt(b.replace(/\D/g, "") || "1", 10) - parseInt(a.replace(/\D/g, "") || "1", 10))
+      .map((id) => ({
+        id,
+        name: id === "captions1" ? "Captions" : `Captions ${id.replace(/\D/g, "")}`,
+        type: "caption" as const,
+      }));
+
+    const effectTrackIds = trackIds.filter((id) => id.startsWith("fx"));
+    if (
+      clips.some((c) => c.type === "effect" || c.type === "adjustment") &&
+      !effectTrackIds.includes("fx1")
+    ) {
+      effectTrackIds.unshift("fx1");
+    }
+    const effectTracks: TimelineTrack[] = effectTrackIds.map((id) => ({
+      id,
+      name: id === "fx1" ? "Effects" : `Effects ${id.replace(/\D/g, "")}`,
+      type: "effect" as const,
+    }));
+
+    return [...captionTracks, ...textTracks, ...effectTracks, ...gridTracks, ...vTracks, ...aTracks];
   }, [clips]);
 
   // Active Stage Compositor Clip & Selected Composition Object IDs
@@ -3137,6 +3186,96 @@ function StudioEditorPage() {
     [currentTime, recordHistory, timelineTracks]
   );
 
+  const buildCaptionTextOverlay = useCallback(
+    (cueText: string, styleId: string): NonNullable<TimelineClip["textOverlay"]> => {
+      const preset = getCaptionPresetById(styleId);
+      return {
+        text: preset.uppercase ? cueText.toUpperCase() : cueText,
+        fontSize: preset.fontSize,
+        color: preset.color,
+        position: preset.position,
+        fontFamily: preset.fontFamily,
+        fontWeight: preset.fontWeight,
+        textAlign: "center",
+        backgroundColor:
+          preset.backgroundColor !== "rgba(0, 0, 0, 0)" ? preset.backgroundColor : undefined,
+        outlineColor: preset.outlineColor,
+        behindSubject: Boolean(preset.behindSubject),
+        animationIn:
+          preset.animation === "pop"
+            ? "pop-in"
+            : preset.animation === "fade"
+            ? "fade"
+            : preset.animation === "slide-up"
+            ? "rise-up"
+            : "none",
+        animationOut: "none",
+        animationDuration: 0.35,
+        outDuration: 0.25,
+      };
+    },
+    []
+  );
+
+  const handleChangeCaptionStyle = useCallback(
+    (nextStyleId: CaptionStyleId) => {
+      setCaptionStyleId(nextStyleId);
+      setClips((prev) =>
+        prev.map((c) => {
+          if (c.type !== "caption") return c;
+          const rawText =
+            captionCues.find((cue) => cue.id === c.captionCueId)?.text ??
+            c.textOverlay?.text ??
+            c.name;
+          return {
+            ...c,
+            captionStyleId: nextStyleId,
+            textOverlay: {
+              ...c.textOverlay,
+              ...buildCaptionTextOverlay(rawText, nextStyleId),
+            },
+          };
+        })
+      );
+    },
+    [buildCaptionTextOverlay, captionCues]
+  );
+
+  const handleAddEffectClip = useCallback(
+    (preset: VideoEffectPreset) => {
+      recordHistory(`Add Effect: ${preset.name}`);
+      const params: Record<string, number | boolean> = {};
+      for (const p of preset.params) {
+        params[p.key] = p.defaultValue;
+      }
+      const newClip: TimelineClip = {
+        id: `fx_${Date.now()}`,
+        name: preset.name,
+        type: "effect",
+        trackId: "fx1",
+        start: Number(currentTime.toFixed(2)),
+        duration: preset.defaultDuration || 2.0,
+        color: "bg-violet-950/70 border-violet-400/50",
+        effectConfig: {
+          effectId: preset.id,
+          name: preset.name,
+          amount: 100,
+          fadeIn: 0,
+          fadeOut: 0,
+          applyTo: "all",
+          params,
+          animateInOut: false,
+          entryDuration: 0.8,
+          exitDuration: 0.6,
+          code: preset.code,
+        },
+      };
+      setClips((prev) => [...prev, newClip]);
+      setSelectedClipId(newClip.id);
+    },
+    [currentTime, recordHistory, setSelectedClipId]
+  );
+
   const handleApplyTranscriptKeepRanges = useCallback(
     (keepRanges: TimeRange[], reTimedCues: CaptionCue[]) => {
       setCaptionCues(reTimedCues);
@@ -3491,40 +3630,96 @@ function StudioEditorPage() {
           handleApplyStageNode(preset, assigned, duration);
           applied.push(`apply_stage_grid(preset="${preset.id}", duration=${duration})`);
         } else if (cmd.type === "ADD_TEXT") {
+          const anyCmd = cmd as Record<string, any>;
           const textValue =
-            typeof cmd.text === "string" && cmd.text.trim() ? cmd.text.trim() : "Title";
-          const style = typeof cmd.style === "string" ? cmd.style : undefined;
+            typeof anyCmd.text === "string" && anyCmd.text.trim() ? anyCmd.text.trim() : "Title";
+          const style = typeof anyCmd.style === "string" ? anyCmd.style : undefined;
           const start =
-            typeof cmd.startTime === "number" && Number.isFinite(cmd.startTime)
-              ? Math.max(0, cmd.startTime)
+            typeof anyCmd.startTime === "number" && Number.isFinite(anyCmd.startTime)
+              ? Math.max(0, anyCmd.startTime)
               : currentTime;
           const duration =
-            typeof cmd.duration === "number" && Number.isFinite(cmd.duration) && cmd.duration > 0
-              ? cmd.duration
+            typeof anyCmd.duration === "number" && Number.isFinite(anyCmd.duration) && anyCmd.duration > 0
+              ? anyCmd.duration
               : 3;
           const fontSize =
-            typeof cmd.fontSize === "number" && Number.isFinite(cmd.fontSize) && cmd.fontSize > 0
-              ? cmd.fontSize
+            typeof anyCmd.fontSize === "number" && Number.isFinite(anyCmd.fontSize) && anyCmd.fontSize > 0
+              ? anyCmd.fontSize
               : style === "hook"
                 ? 64
                 : 42;
           const color =
-            typeof cmd.color === "string" && cmd.color.trim() ? cmd.color : "#ffffff";
+            typeof anyCmd.color === "string" && anyCmd.color.trim() ? anyCmd.color : "#ffffff";
           const name =
-            typeof cmd.name === "string" && cmd.name.trim()
-              ? cmd.name
+            typeof anyCmd.name === "string" && anyCmd.name.trim()
+              ? anyCmd.name
               : style === "hook"
                 ? "Hook Title"
-                : `Text: ${textValue.slice(0, 18)}`;
-          handleCreateElement("text", {
+                : textValue.slice(0, 24);
+          const existingTextTrack = timelineTracks.find((t) => t.type === "text" || t.id.startsWith("text"));
+          const textTrackId = existingTextTrack?.id || "text1";
+          const newTextClip: TimelineClip = {
+            id: `txt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             name,
-            text: textValue,
-            start,
-            duration,
-            fontSize,
-            color,
-          });
+            type: "text",
+            trackId: textTrackId,
+            start: Number(start.toFixed(2)),
+            duration: Number(duration.toFixed(2)),
+            offset: 0,
+            color: "bg-orange-950/60 border-orange-500/50",
+            textOverlay: {
+              text: textValue,
+              fontSize,
+              color,
+              position: (anyCmd.position as "top" | "center" | "bottom") || (style === "hook" ? "center" : "bottom"),
+              fontFamily: anyCmd.fontFamily || "'Inter', system-ui, sans-serif",
+              fontWeight: typeof anyCmd.fontWeight === "number" ? anyCmd.fontWeight : 700,
+              italic: Boolean(anyCmd.italic),
+              textAlign: (anyCmd.textAlign as "left" | "center" | "right") || "center",
+              backgroundColor: anyCmd.backgroundColor,
+              outlineColor: anyCmd.outlineColor,
+              animationIn: (anyCmd.animationIn as TextAnimationId) || "none",
+              animationOut: (anyCmd.animationOut as TextAnimationId) || "none",
+              animationDuration: 0.4,
+              outDuration: 0.3,
+              behindSubject: Boolean(anyCmd.behindSubject),
+            },
+          };
+          setClips((prev) => [...prev, newTextClip]);
+          setSelectedClipId(newTextClip.id);
           applied.push(`add_text(text="${textValue.slice(0, 24)}", start=${start})`);
+        } else if (cmd.type === "UPDATE_TEXT") {
+          const anyCmd = cmd as Record<string, any>;
+          const applyToAll = Boolean(anyCmd.applyToAll);
+          const targetId = anyCmd.clipId;
+          const patch: Partial<NonNullable<TimelineClip["textOverlay"]>> = {};
+          if (anyCmd.fontFamily !== undefined) patch.fontFamily = anyCmd.fontFamily;
+          if (anyCmd.fontSize !== undefined) patch.fontSize = anyCmd.fontSize;
+          if (anyCmd.fontWeight !== undefined) patch.fontWeight = anyCmd.fontWeight;
+          if (anyCmd.italic !== undefined) patch.italic = anyCmd.italic;
+          if (anyCmd.color !== undefined) patch.color = anyCmd.color;
+          if (anyCmd.backgroundColor !== undefined) patch.backgroundColor = anyCmd.backgroundColor;
+          if (anyCmd.outlineColor !== undefined) patch.outlineColor = anyCmd.outlineColor;
+          if (anyCmd.position !== undefined) patch.position = anyCmd.position;
+          if (anyCmd.textAlign !== undefined) patch.textAlign = anyCmd.textAlign;
+          if (anyCmd.animationIn !== undefined) patch.animationIn = anyCmd.animationIn;
+          if (anyCmd.animationOut !== undefined) patch.animationOut = anyCmd.animationOut;
+          if (anyCmd.behindSubject !== undefined) patch.behindSubject = anyCmd.behindSubject;
+          setClips((prev) =>
+            prev.map((c) => {
+              if (!(c.type === "text" || Boolean(c.textOverlay?.text)) || !c.textOverlay) return c;
+              if (!applyToAll && targetId && c.id !== targetId) return c;
+              return {
+                ...c,
+                textOverlay: {
+                  ...c.textOverlay,
+                  ...patch,
+                  ...(!applyToAll && anyCmd.text !== undefined ? { text: anyCmd.text } : {}),
+                },
+              };
+            })
+          );
+          applied.push(`update_text(${applyToAll ? "all" : targetId || "selected"})`);
         } else if (cmd.type === "APPLY_CAMERA_MOTION") {
           const PRESET_ALIAS_MAP: Record<string, string> = {
             "dynamic-zoom": "motion-zoom-in",
@@ -3823,6 +4018,7 @@ function StudioEditorPage() {
           (c) =>
             c.type !== "APPLY_STAGE_GRID" &&
             c.type !== "ADD_TEXT" &&
+            c.type !== "UPDATE_TEXT" &&
             c.type !== "APPLY_CAMERA_MOTION"
         );
 
@@ -3952,6 +4148,7 @@ function StudioEditorPage() {
         (c) =>
           c.type !== "APPLY_STAGE_GRID" &&
           c.type !== "ADD_TEXT" &&
+          c.type !== "UPDATE_TEXT" &&
           c.type !== "APPLY_CAMERA_MOTION"
       );
 
@@ -4033,7 +4230,12 @@ function StudioEditorPage() {
       setClips((prev) =>
         prev.map((c) =>
           (c.type === "text" || Boolean(c.textOverlay?.text)) && c.textOverlay && c.id !== sourceClipId
-            ? { ...c, textOverlay: { ...c.textOverlay, ...stylePatch } }
+            ? {
+                ...c,
+                textOverlay: { ...c.textOverlay, ...stylePatch },
+                ...(source.transform ? { transform: { ...source.transform } } : {}),
+                ...(source.motionTransition ? { motionTransition: { ...source.motionTransition } } : {}),
+              }
             : c
         )
       );
@@ -4084,7 +4286,6 @@ function StudioEditorPage() {
       }));
 
       setClips((prev) => [...prev, ...newClips]);
-      setCaptionCues([]);
       setSelectedClipId(newClips[0].id);
       setActiveSidebarTab("text");
     },
@@ -4204,12 +4405,31 @@ function StudioEditorPage() {
             captionCues={captionCues}
             transcriptWords={transcriptWords}
             captionStyleId={captionStyleId}
-            onChangeCaptionStyle={setCaptionStyleId}
+            onChangeCaptionStyle={handleChangeCaptionStyle}
             onSetTranscriptData={(words, cues) => {
               setTranscriptWords(words);
               setCaptionCues(cues);
+              // Sync Caption Nodes onto dedicated Captions track with full textOverlay behavior
+              setClips((prev) => {
+                const nonCap = prev.filter((c) => c.type !== "caption" && !c.id.startsWith("cap_node_"));
+                if (cues.length === 0) return nonCap;
+                const capNodes: TimelineClip[] = cues.map((cue, idx) => ({
+                  id: `cap_node_${cue.id || idx}`,
+                  name: cue.text.slice(0, 28) || `Caption ${idx + 1}`,
+                  type: "caption",
+                  trackId: "captions1",
+                  start: Number(cue.start.toFixed(2)),
+                  duration: Number(Math.max(0.25, cue.end - cue.start).toFixed(2)),
+                  color: "bg-indigo-950/70 border-indigo-400/50",
+                  captionCueId: cue.id,
+                  captionStyleId,
+                  textOverlay: buildCaptionTextOverlay(cue.text, captionStyleId),
+                }));
+                return [...nonCap, ...capNodes];
+              });
             }}
             onAddTextClip={handleAddTextClip}
+            onAddEffectClip={handleAddEffectClip}
             onUpdateTextOverlay={handleUpdateTextOverlay}
             onPreviewTextClip={(startTime: number) => {
               setCurrentTime(startTime);

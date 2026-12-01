@@ -43,7 +43,6 @@ import {
   MoveVertical,
   Contrast,
   Droplet,
-  BookmarkPlus,
   CopyCheck,
   Pencil,
 } from "lucide-react";
@@ -75,6 +74,8 @@ import {
   type CaptionCue,
   type CaptionStyleId,
 } from "@/lib/captions-engine";
+import { getCaptionPresetById } from "@/lib/caption-presets-registry";
+import { computeEffectClipCssFilter } from "@/lib/video-effects-registry";
 import type { CoreCreativeElementType, CreativeElement } from "@/lib/elements";
 import {
   evaluateTextAnimation,
@@ -1165,17 +1166,40 @@ export function VideoPlayer({
     };
   }, [hasBehindSubjectText, effectiveTime, subjectSourceEpoch, videoRef]);
 
+  const hasCaptionNodes = useMemo(
+    () => (clips ?? []).some((c) => c.type === "caption"),
+    [clips]
+  );
+
   const activeCaption = useMemo(
-    () => getActiveCaptionAtTime(captionCues, effectiveTime),
-    [captionCues, effectiveTime]
+    () => (hasCaptionNodes ? null : getActiveCaptionAtTime(captionCues, effectiveTime)),
+    [hasCaptionNodes, captionCues, effectiveTime]
   );
 
   const activeCaptionStyle = useMemo(
-    () =>
-      CAPTION_STYLE_PRESETS.find((p) => p.id === captionStyleId) ??
-      CAPTION_STYLE_PRESETS[0],
+    () => getCaptionPresetById(captionStyleId) ?? CAPTION_STYLE_PRESETS[0],
     [captionStyleId]
   );
+
+  const activeTrackEffectFilter = useMemo(() => {
+    if (!clips || clips.length === 0) return "";
+    const parts: string[] = [];
+    for (const c of clips) {
+      if (c.type !== "effect" || !c.effectConfig) continue;
+      if (effectiveTime < c.start || effectiveTime >= c.start + c.duration) continue;
+      const localT = effectiveTime - c.start;
+      const fadeIn = Math.max(0, c.effectConfig.fadeIn ?? 0);
+      const fadeOut = Math.max(0, c.effectConfig.fadeOut ?? 0);
+      let env = 1;
+      if (fadeIn > 0 && localT < fadeIn) env = Math.min(env, localT / fadeIn);
+      if (fadeOut > 0 && c.duration - localT < fadeOut) {
+        env = Math.min(env, (c.duration - localT) / fadeOut);
+      }
+      const css = computeEffectClipCssFilter(c.effectConfig, Math.max(0, Math.min(1, env)));
+      if (css) parts.push(css);
+    }
+    return parts.join(" ");
+  }, [clips, effectiveTime]);
 
   // Multitrack Compositor: Find visual clips active at effectiveTime (including dual-clip cross-transitions)
   const activeVisualClips = useMemo(() => {
@@ -1184,6 +1208,7 @@ export function VideoPlayer({
       (c) =>
         c.trackId !== "ai1" &&
         c.type !== "audio" &&
+        c.type !== "effect" &&
         c.type !== "adjustment" &&
         !(
           !c.url &&
@@ -3188,7 +3213,12 @@ export function VideoPlayer({
                   willChange: motionResult ? "transform" : undefined,
                   backfaceVisibility: motionResult ? "hidden" : undefined,
                   opacity: effOpacity * motionOpacity,
-                  filter: isImg && curveTables ? (imageFilterCss || filterCss) : filterCss,
+                  filter: [
+                    isImg && curveTables ? imageFilterCss || filterCss : filterCss,
+                    activeTrackEffectFilter,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined,
                   mixBlendMode: effBlendCss as any,
                   clipPath: motionClipPath || clipPathCss,
                   borderRadius: effCornerRadius ? `${effCornerRadius}%` : undefined,
@@ -3868,63 +3898,6 @@ export function VideoPlayer({
               className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
               style={{ zIndex: 22 }}
             />
-          )}
-
-          {/* Live Styled Captions Overlay */}
-          {activeCaption && (
-            <div
-              className={`absolute inset-x-0 px-6 flex justify-center pointer-events-none z-30 ${
-                activeCaptionStyle.position === "top"
-                  ? "top-6"
-                  : activeCaptionStyle.position === "center"
-                  ? "top-1/2 -translate-y-1/2"
-                  : "bottom-8"
-              }`}
-            >
-              <div
-                style={{
-                  fontFamily: activeCaptionStyle.fontFamily,
-                  fontSize: `${Math.max(14, Math.round(activeCaptionStyle.fontSize * 0.45))}px`,
-                  fontWeight: activeCaptionStyle.fontWeight,
-                  color: activeCaptionStyle.color,
-                  backgroundColor: activeCaptionStyle.backgroundColor,
-                  textTransform: activeCaptionStyle.uppercase ? "uppercase" : "none",
-                  textShadow: `0 2px 8px ${activeCaptionStyle.outlineColor}, 0 0 2px ${activeCaptionStyle.outlineColor}`,
-                }}
-                className="px-3 py-1.5 rounded-lg text-center leading-snug max-w-[88%] select-none"
-              >
-                {activeCaptionStyle.id === "karaoke" &&
-                activeCaption.cue.words &&
-                activeCaption.cue.words.length > 0 ? (
-                  <span className="inline-flex flex-wrap justify-center gap-x-1.5 gap-y-0.5">
-                    {activeCaption.cue.words.map((word, wIdx) => {
-                      const isActiveWord = wIdx === activeCaption.activeWordIndex;
-                      return (
-                        <span
-                          key={`${word.start}-${wIdx}`}
-                          style={{
-                            color: isActiveWord
-                              ? activeCaptionStyle.highlightColor
-                              : activeCaptionStyle.color,
-                          }}
-                          className={
-                            isActiveWord
-                              ? "inline-block scale-105 transition-transform duration-75"
-                              : "inline-block"
-                          }
-                        >
-                          {activeCaptionStyle.uppercase
-                            ? word.text.toUpperCase()
-                            : word.text}
-                        </span>
-                      );
-                    })}
-                  </span>
-                ) : (
-                  activeCaption.cue.text
-                )}
-              </div>
-            </div>
           )}
 
           {/* Action Safe (93%) & Title Safe (90%) Guides */}
@@ -4734,37 +4707,6 @@ export function VideoPlayer({
                     <TooltipContent side="top">Apply style to all text</TooltipContent>
                   </Tooltip>
                 )}
-
-                <Popover>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <PopoverTrigger
-                          type="button"
-                          className="h-6 w-6 rounded-full flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.08] transition cursor-pointer shrink-0"
-                        >
-                          <BookmarkPlus className="w-3.5 h-3.5" />
-                        </PopoverTrigger>
-                      }
-                    />
-                    <TooltipContent side="top">Save to folder</TooltipContent>
-                  </Tooltip>
-                  <PopoverContent side="top" sideOffset={10} className="w-52 bg-[#141624] border-[#2b2e42] text-zinc-200 p-2.5 space-y-2">
-                    <span className="text-[11px] font-medium text-zinc-300 block">Save Preset to Folder</span>
-                    <div className="flex flex-wrap gap-1">
-                      {["My Presets", "Hooks", "AI Effects", "Lower Thirds"].map((folder) => (
-                        <button
-                          key={folder}
-                          type="button"
-                          onClick={() => handleSaveStylePreset(folder)}
-                          className="px-2 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.14] text-[10px] text-zinc-200 transition cursor-pointer"
-                        >
-                          {folder}
-                        </button>
-                      ))}
-                    </div>
-                  </PopoverContent>
-                </Popover>
               </div>
               </TooltipProvider>
             );

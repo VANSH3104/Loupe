@@ -23,6 +23,7 @@ import {
   SkipForward,
   Grid2x2,
   Palette,
+  Sparkles,
   FastForward,
   MessageSquare,
   Paperclip,
@@ -290,6 +291,23 @@ export const Timeline = memo(function Timeline({
       initialTracks.push({ id: "grid", name: "Grid", type: "video" });
     }
 
+    // Caption tracks: placed above text & video tracks
+    const captionIds = Array.from(existingTrackIds)
+      .filter((id) => id.startsWith("caption"))
+      .sort((a, b) => {
+        const numA = parseInt(a.replace(/\D/g, ""), 10) || 1;
+        const numB = parseInt(b.replace(/\D/g, ""), 10) || 1;
+        return numB - numA;
+      });
+    for (const id of captionIds) {
+      const num = parseInt(id.replace(/\D/g, ""), 10) || 1;
+      initialTracks.push({
+        id,
+        name: num === 1 ? "Captions" : `Captions ${num}`,
+        type: "caption",
+      });
+    }
+
     // Text tracks: placed above video tracks (e.g. text, text1, text2)
     const textIds = Array.from(existingTrackIds)
       .filter((id) => id.startsWith("text"))
@@ -325,14 +343,22 @@ export const Timeline = memo(function Timeline({
     return initialTracks;
   });
 
-  // Dynamically ensure a track exists and preserve proper order (grid, text, v2, v1, a1, a2)
-  const ensureTrackExists = useCallback((trackId: string, trackType: "video" | "audio" | "text") => {
+  // Dynamically ensure a track exists and preserve proper order (grid, captions, text, effects, v2, v1, a1, a2)
+  const ensureTrackExists = useCallback((trackId: string, trackType: "video" | "audio" | "text" | "caption" | "effect") => {
     setTracks((prev) => {
       if (prev.some((t) => t.id === trackId)) return prev;
       const isGrid = trackId === "grid" || trackId === "layout" || trackId === "stage";
-      const isText = trackType === "text" || trackId.startsWith("text");
-      const isVideo = !isText && (trackType === "video" || isGrid);
-      const trackNum = isText
+      const isCaption = trackType === "caption" || trackId.startsWith("caption");
+      const isEffect = trackType === "effect" || trackId.startsWith("fx");
+      const isText = !isCaption && !isEffect && (trackType === "text" || trackId.startsWith("text"));
+      const isVideo = !isCaption && !isEffect && !isText && (trackType === "video" || isGrid);
+      const trackNum = isCaption
+        ? parseInt(trackId.replace(/\D/g, ""), 10) ||
+          prev.filter((t) => t.type === "caption" || t.id.startsWith("caption")).length + 1
+        : isEffect
+        ? parseInt(trackId.replace(/\D/g, ""), 10) ||
+          prev.filter((t) => t.type === "effect" || t.id.startsWith("fx")).length + 1
+        : isText
         ? parseInt(trackId.replace("text", ""), 10) ||
           prev.filter((t) => t.type === "text" || t.id.startsWith("text")).length + 1
         : parseInt(trackId.replace(/^[va]/, ""), 10) ||
@@ -341,6 +367,14 @@ export const Timeline = memo(function Timeline({
             : prev.filter((t) => t.type === "audio").length + 1);
       const trackName = isGrid
         ? "Grid"
+        : isCaption
+        ? trackNum === 1
+          ? "Captions"
+          : `Captions ${trackNum}`
+        : isEffect
+        ? trackNum === 1
+          ? "Effects"
+          : `Effects ${trackNum}`
         : isText
         ? trackId === "text"
           ? "Text"
@@ -351,13 +385,21 @@ export const Timeline = memo(function Timeline({
       const newTrack: TimelineTrack = {
         id: trackId,
         name: trackName,
-        type: isText ? "text" : isVideo ? "video" : "audio",
+        type: isCaption ? "caption" : isEffect ? "effect" : isText ? "text" : isVideo ? "video" : "audio",
       };
 
       const gridTracks = prev.filter((t) => t.id === "grid" || t.id === "layout" || t.id === "stage");
+      const captionTracks = [
+        ...prev.filter((t) => t.type === "caption" || t.id.startsWith("caption")),
+        ...(isCaption ? [newTrack] : []),
+      ];
       const textTracks = [
         ...prev.filter((t) => t.type === "text" || t.id.startsWith("text")),
         ...(isText ? [newTrack] : []),
+      ];
+      const effectTracks = [
+        ...prev.filter((t) => t.type === "effect" || t.id.startsWith("fx")),
+        ...(isEffect ? [newTrack] : []),
       ];
       const allVideos = [
         ...prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage"),
@@ -366,8 +408,14 @@ export const Timeline = memo(function Timeline({
       if (isGrid) gridTracks.push(newTrack);
       const allAudios = [
         ...prev.filter((t) => t.type === "audio"),
-        ...(!isVideo && !isText ? [newTrack] : []),
+        ...(!isVideo && !isText && !isCaption && !isEffect ? [newTrack] : []),
       ];
+
+      captionTracks.sort((a, b) => {
+        const numA = parseInt(a.id.replace(/\D/g, ""), 10) || 0;
+        const numB = parseInt(b.id.replace(/\D/g, ""), 10) || 0;
+        return numB - numA;
+      });
 
       // Sort text tracks descending (text2, text1, text)
       textTracks.sort((a, b) => {
@@ -390,7 +438,7 @@ export const Timeline = memo(function Timeline({
         return numA - numB;
       });
 
-      return [...gridTracks, ...textTracks, ...allVideos, ...allAudios];
+      return [...gridTracks, ...captionTracks, ...textTracks, ...effectTracks, ...allVideos, ...allAudios];
     });
   }, []);
 
@@ -407,10 +455,15 @@ export const Timeline = memo(function Timeline({
     for (const tId of existingTrackIds) {
       if (deletedTrackIdsRef.current.has(tId)) continue;
       if (!tracks.some((t) => t.id === tId)) {
-        const isText = tId.startsWith("text");
+        const isCaption = tId.startsWith("caption");
+        const isEffect = tId.startsWith("fx");
+        const isText = !isCaption && !isEffect && tId.startsWith("text");
         const isLayout = tId === "layout" || tId === "stage" || tId === "grid";
         const isVideo = isLayout || tId.startsWith("v");
-        ensureTrackExists(tId, isText ? "text" : isVideo ? "video" : "audio");
+        ensureTrackExists(
+          tId,
+          isCaption ? "caption" : isEffect ? "effect" : isText ? "text" : isVideo ? "video" : "audio"
+        );
       }
     }
   }, [clips, tracks, ensureTrackExists]);
@@ -642,17 +695,34 @@ export const Timeline = memo(function Timeline({
 
   // Resolve which track lane pointer is hovering over, or auto-allocate a new track if hovered at boundary
   const resolveTrackAndHover = useCallback(
-    (clientY: number, mediaType: "video" | "audio" | "image" = "video") => {
+    (clientY: number, mediaType: "video" | "audio" | "image" | "caption" | "text" | "effect" = "video") => {
       if (!lanesContainerRef.current) {
         return {
-          trackId: mediaType === "audio" ? "a1" : "v1",
+          trackId: mediaType === "audio" ? "a1" : mediaType === "caption" ? "captions1" : "v1",
           isNew: false,
-          label: mediaType === "audio" ? "Audio 1" : "Track 1",
+          label: mediaType === "audio" ? "Audio 1" : mediaType === "caption" ? "Captions" : "Track 1",
         };
       }
       const containerRect = lanesContainerRef.current.getBoundingClientRect();
       const relativeY = clientY - containerRect.top;
       const isAudio = mediaType === "audio";
+
+      if (mediaType === "caption") {
+        const captionTracks = tracks.filter((t) => t.type === "caption" || t.id.startsWith("caption"));
+        const captionTotalHeight = captionTracks.length * VIDEO_LANE_HEIGHT;
+        if (relativeY < 6 || relativeY >= captionTotalHeight) {
+          const nextNum = captionTracks.length + 1;
+          return { trackId: "new-caption", isNew: true, label: `Captions ${nextNum}` };
+        }
+        const idx = Math.min(
+          Math.max(0, captionTracks.length - 1),
+          Math.floor(relativeY / VIDEO_LANE_HEIGHT)
+        );
+        const target = captionTracks[idx];
+        return target
+          ? { trackId: target.id, isNew: false, label: target.name }
+          : { trackId: "captions1", isNew: false, label: "Captions" };
+      }
 
       const visualTracks = tracks.filter((t) => t.type === "video" || t.type === "text");
       const audioTracks = tracks.filter((t) => t.type === "audio");
@@ -1019,11 +1089,13 @@ export const Timeline = memo(function Timeline({
       setSnapGuideTime(currentSnapGuide);
 
       // Resolve hover track lane with boundary awareness (drag to create new track)
-      const res = resolveTrackAndHover(ev.clientY, clipType);
+      const res = resolveTrackAndHover(ev.clientY, (clip.type ?? clipType) as any);
       setHoverDropTrackId(res.trackId);
 
       const resolvedTrackId = res.isNew
-        ? clipType === "audio"
+        ? res.trackId === "new-caption"
+          ? `captions${tracks.filter((t) => t.type === "caption" || t.id.startsWith("caption")).length + 1}`
+          : clipType === "audio"
           ? `a${tracks.filter((t) => t.type === "audio").length + 1}`
           : `v${tracks.filter((t) => t.type === "video").length + 1}`
         : res.trackId;
@@ -1319,11 +1391,17 @@ export const Timeline = memo(function Timeline({
     }
     const hasV2 = tracks.some((t) => t.id === "v2");
     const defaultTextTrack = tracks.find((t) => t.type === "text" || t.id.startsWith("text"));
+    const defaultCaptionTrack = tracks.find((t) => t.type === "caption" || t.id.startsWith("caption"));
+    const defaultEffectTrack = tracks.find((t) => t.type === "effect" || t.id.startsWith("fx"));
     for (const c of clips) {
       let targetTrackId: string | undefined;
       if (c.trackId) {
         if (map.has(c.trackId)) {
           targetTrackId = c.trackId;
+        } else if (c.type === "caption" && defaultCaptionTrack && map.has(defaultCaptionTrack.id)) {
+          targetTrackId = defaultCaptionTrack.id;
+        } else if (c.type === "effect" && defaultEffectTrack && map.has(defaultEffectTrack.id)) {
+          targetTrackId = defaultEffectTrack.id;
         } else if (c.type === "text" && defaultTextTrack && map.has(defaultTextTrack.id)) {
           targetTrackId = defaultTextTrack.id;
         } else if (
@@ -1334,7 +1412,11 @@ export const Timeline = memo(function Timeline({
           targetTrackId = "v1";
         }
       } else {
-        if (c.type === "text" && defaultTextTrack) {
+        if (c.type === "caption" && defaultCaptionTrack) {
+          targetTrackId = defaultCaptionTrack.id;
+        } else if (c.type === "effect" && defaultEffectTrack) {
+          targetTrackId = defaultEffectTrack.id;
+        } else if (c.type === "text" && defaultTextTrack) {
           targetTrackId = defaultTextTrack.id;
         } else {
           targetTrackId = c.type === "audio" ? "a1" : "v1";
@@ -1778,7 +1860,9 @@ export const Timeline = memo(function Timeline({
           {tracks.map((track) => {
             const isVideo = track.type === "video";
             const isText = track.type === "text" || track.id.startsWith("text");
-            const isVisualTrack = isVideo || isText;
+            const isCaption = track.type === "caption" || track.id.startsWith("caption");
+            const isEffect = track.type === "effect" || track.id.startsWith("fx");
+            const isVisualTrack = isVideo || isText || isCaption || isEffect;
             const height = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
 
             return (
@@ -1806,7 +1890,11 @@ export const Timeline = memo(function Timeline({
               >
                 {/* Track Icon & Full Clean Name (No truncation) */}
                 <div className="flex items-center gap-2 min-w-0 flex-1">
-                  {isText ? (
+                  {isCaption ? (
+                    <Type className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                  ) : isEffect ? (
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                  ) : isText ? (
                     <Type className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                   ) : isVideo ? (
                     <Film className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
@@ -2173,6 +2261,8 @@ export const Timeline = memo(function Timeline({
                     {trackClips.map((clip) => {
                       const isSelected = selectedClipIds.length > 0 ? selectedClipIds.includes(clip.id) : selectedClipId === clip.id;
                       const isTextClip = clip.type === "text";
+                      const isCaptionClip = clip.type === "caption";
+                      const isEffectClip = clip.type === "effect";
                       const clipLeft = clip.start * pixelsPerSecond;
                       const clipWidth = Math.max(32, clip.duration * pixelsPerSecond);
                       const isDragging = activeDragClipId === clip.id;
@@ -2230,7 +2320,15 @@ export const Timeline = memo(function Timeline({
                               ? "opacity-95 shadow-2xl scale-[1.01] transition-none z-40"
                               : "transition-[border-color,background-color,box-shadow,opacity] duration-150"
                           } ${
-                            isTextClip
+                            isCaptionClip
+                              ? isSelected
+                                ? "bg-gradient-to-b from-[#494394] to-[#373274] border-sky-400 ring-1 ring-sky-400/90 shadow-md z-30"
+                                : "bg-gradient-to-b from-[#3f3a82] to-[#2e2a63] border-[#5c56a8]/60 hover:border-sky-400/75 z-10"
+                              : isEffectClip
+                              ? isSelected
+                                ? "bg-[#2e1a4a] border-violet-400 ring-1 ring-violet-400/85 shadow-md z-30"
+                                : "bg-[#211336] border-violet-500/45 hover:border-violet-400/75 z-10"
+                              : isTextClip
                               ? isSelected
                                 ? "bg-[#3b220e] border-orange-400/85 ring-1 ring-orange-400/80 shadow-md z-30"
                                 : "bg-[#2b1a0c] border-orange-500/45 hover:border-orange-400/75 z-10"
@@ -2270,6 +2368,19 @@ export const Timeline = memo(function Timeline({
                             <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-blue-600/95 via-blue-500/90 to-indigo-600/95 border border-blue-400/60 rounded-md shadow-sm">
                               <span className="text-[11px] font-sans font-semibold text-white truncate drop-shadow-xs">
                                 {clip.name}
+                              </span>
+                            </div>
+                          ) : isCaptionClip ? (
+                            <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none">
+                              <span className="text-[11px] font-sans font-medium text-indigo-100 truncate">
+                                {clip.textOverlay?.text || clip.name || "Caption"}
+                              </span>
+                            </div>
+                          ) : isEffectClip ? (
+                            <div className="w-full h-full relative flex items-center gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
+                              <Sparkles className="w-3 h-3 text-violet-300 shrink-0" />
+                              <span className="text-[11px] font-sans font-medium text-violet-100 truncate">
+                                {clip.effectConfig?.name || clip.name || "Effect"}
                               </span>
                             </div>
                           ) : isTextClip ? (
