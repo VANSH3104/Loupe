@@ -179,6 +179,9 @@ fn test_real_media_export_and_ffprobe_validation() {
         }),
         fade_in: Some(0.3),
         fade_out: None,
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
 
     tl.add_clip(TimelineClip {
@@ -201,6 +204,9 @@ fn test_real_media_export_and_ffprobe_validation() {
         text_overlay: None,
         fade_in: None,
         fade_out: Some(0.3),
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
 
     tl.add_clip(TimelineClip {
@@ -223,6 +229,9 @@ fn test_real_media_export_and_ffprobe_validation() {
         text_overlay: None,
         fade_in: Some(0.2),
         fade_out: Some(0.2),
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
 
     // 3. Execute real export job
@@ -317,6 +326,9 @@ fn test_concurrent_exports_and_isolated_cancellation() {
         text_overlay: None,
         fade_in: None,
         fade_out: None,
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
 
     let out_cancel = work_dir.join("out_cancel.mp4");
@@ -412,6 +424,9 @@ fn test_concurrent_exports_and_isolated_cancellation() {
         text_overlay: None,
         fade_in: None,
         fade_out: None,
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
     let out_bad = work_dir.join("out_bad.mp4");
     let bad_res = render_timeline_job(
@@ -660,6 +675,9 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         text_overlay: None,
         fade_in: None,
         fade_out: None,
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
     tl.add_clip(TimelineClip {
         id: "vc2".to_string(),
@@ -681,6 +699,9 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         text_overlay: None,
         fade_in: None,
         fade_out: None,
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
     tl.add_clip(TimelineClip {
         id: "ac1".to_string(),
@@ -702,6 +723,9 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         text_overlay: None,
         fade_in: Some(0.2),
         fade_out: Some(0.2),
+        resolved_composition: None,
+        slot_placement: None,
+        stage_slots: None,
     });
 
     // Rotated rectangle (+30 deg) & ellipse (-45 deg) + transparent PNG + standalone text
