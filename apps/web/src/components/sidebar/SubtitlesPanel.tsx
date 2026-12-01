@@ -1,49 +1,57 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Captions,
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Code2,
+  Copy,
   Download,
-  FileText,
   Keyboard,
   Languages,
+  List,
   Loader2,
-  Palette,
   Play,
   Plus,
   Replace,
-  Scissors,
   Sparkles,
   Trash2,
-  Type,
   Upload,
-  X,
+  User,
 } from "lucide-react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  CAPTION_PRESET_CATEGORIES,
+  exportCaptionPresetsJson,
+  importCaptionPresetsJson,
+  listCaptionPresets,
+  registerCustomCaptionPreset,
+  type CaptionBackgroundMode,
+  type CaptionEntranceMode,
+  type CaptionExitMode,
+  type CaptionHighlightMode,
+  type CaptionPresetCategory,
+  type ExtendedCaptionPreset,
+} from "@/lib/caption-presets-registry";
+import { EDITOR_FONT_FAMILIES } from "@/lib/text-animations";
 import { isDesktopApp } from "@/lib/platform";
 import { transcribeMediaInBrowser } from "@/lib/browser-whisper";
 import { getStoredUserSettings } from "@/lib/ai-service";
 import {
-  CAPTION_STYLE_PRESETS,
-  DEFAULT_CUSTOM_CAPTION_STYLE_CODE,
   exportCuesToAss,
   exportCuesToSrt,
   exportCuesToVtt,
   groupWordsIntoCues,
   isFillerWord,
   parseSrtToCues,
-  planTranscriptEdit,
   translateCaptionCues,
   type CaptionCue,
   type CaptionStyleId,
-  type CustomCaptionStyle,
   type TimeRange,
   type TranscriptWord,
 } from "@/lib/captions-engine";
 import type { TimelineClip } from "@/types/editor";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-
-type SubtitlesSubTab = "captions" | "script" | "styles";
 
 export interface SubtitlesPanelProps {
   activeClip?: TimelineClip | null;
@@ -114,77 +122,81 @@ function triggerFileDownload(filename: string, content: string, mimeType: string
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const CUSTOM_STYLES_KEY = "ai_editor_custom_caption_styles";
-
 export function SubtitlesPanel({
   activeClip = null,
   currentTime = 0,
   captionCues = [],
-  transcriptWords = [],
   captionStyleId = "clean",
   onChangeCaptionStyle,
   onSetTranscriptData,
-  onApplyTranscriptKeepRanges,
   onSeekToTime,
-  onConvertCaptionsToTextClips,
 }: SubtitlesPanelProps) {
-  const [subTab, setSubTab] = useState<SubtitlesSubTab>("captions");
+  const [capTab, setCapTab] = useState<"presets" | "transcript">("presets");
+  const [allPresets, setAllPresets] = useState<ExtendedCaptionPreset[]>(() =>
+    listCaptionPresets()
+  );
+  const [presetSearch, setPresetSearch] = useState("");
+  const [activePresetCategoryPage, setActivePresetCategoryPage] =
+    useState<CaptionPresetCategory | null>(null);
+  const [showPresetAdvanced, setShowPresetAdvanced] = useState(false);
+  const [optEntrance, setOptEntrance] = useState<CaptionEntranceMode>("pop");
+  const [optHighlight, setOptHighlight] = useState<CaptionHighlightMode>("current-word");
+  const [optUppercase, setOptUppercase] = useState(false);
+  const [optFont, setOptFont] = useState<string>(EDITOR_FONT_FAMILIES[0].family);
+  const [optBackground, setOptBackground] = useState<CaptionBackgroundMode>("none");
+  const [optExit, setOptExit] = useState<CaptionExitMode>("fade");
+  const [presetJsonDraft, setPresetJsonDraft] = useState("");
+  const [copiedPresetJson, setCopiedPresetJson] = useState(false);
+  const [savedPresetToast, setSavedPresetToast] = useState(false);
+  const presetImportRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const sync = () => setAllPresets(listCaptionPresets());
+    window.addEventListener("custom-caption-presets-updated", sync);
+    return () => window.removeEventListener("custom-caption-presets-updated", sync);
+  }, []);
+
+  const activePresetObj = useMemo(
+    () => allPresets.find((p) => p.id === captionStyleId) ?? allPresets[0],
+    [allPresets, captionStyleId]
+  );
+
+  useEffect(() => {
+    if (activePresetObj) {
+      setOptEntrance(activePresetObj.entrance ?? "pop");
+      setOptHighlight(activePresetObj.highlightMode ?? "none");
+      setOptUppercase(Boolean(activePresetObj.uppercase));
+      setOptFont(activePresetObj.fontFamily || EDITOR_FONT_FAMILIES[0].family);
+      setOptBackground(activePresetObj.backgroundMode ?? "none");
+      setOptExit(activePresetObj.exitMode ?? "fade");
+      setPresetJsonDraft(
+        activePresetObj.code ||
+          `function renderCaption(ctx) {
+  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.5));
+  return {
+    color: "${activePresetObj.color}",
+    highlight: "${activePresetObj.highlightColor}",
+    scale: ${activePresetObj.animation === "pop" ? "0.92 + 0.08 * p" : "1.0"},
+    opacity: p,
+    behindSubject: ${Boolean(activePresetObj.behindSubject)},
+  };
+}`
+      );
+    }
+  }, [activePresetObj]);
+
   const [manualText, setManualText] = useState("");
   const [showManualLoader, setShowManualLoader] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcribeStatus, setTranscribeStatus] = useState<string | null>(null);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
-  const [removeFillers, setRemoveFillers] = useState(true);
-  const [removePauses, setRemovePauses] = useState(true);
 
   const [translateLang, setTranslateLang] = useState("Hindi");
   const [isTranslating, setIsTranslating] = useState(false);
   const [findText, setFindText] = useState("");
   const [replaceText, setReplaceText] = useState("");
-
-  const [customStyles, setCustomStyles] = useState<CustomCaptionStyle[]>(() => {
-    try {
-      const raw = localStorage.getItem(CUSTOM_STYLES_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [editingStyleId, setEditingStyleId] = useState<string | null>(null);
-  const [styleCodeError, setStyleCodeError] = useState<string | null>(null);
+  const [bottomDrawer, setBottomDrawer] = useState<"export" | "translate" | "replace" | null>(null);
   const srtInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    const sync = () => {
-      try {
-        const raw = localStorage.getItem(CUSTOM_STYLES_KEY);
-        setCustomStyles(raw ? JSON.parse(raw) : []);
-      } catch {
-        // ignore
-      }
-    };
-    window.addEventListener("custom-caption-styles-updated", sync);
-    return () => window.removeEventListener("custom-caption-styles-updated", sync);
-  }, []);
-
-  const persistCustomStyles = (next: CustomCaptionStyle[]) => {
-    setCustomStyles(next);
-    try {
-      localStorage.setItem(CUSTOM_STYLES_KEY, JSON.stringify(next));
-      window.dispatchEvent(new Event("custom-caption-styles-updated"));
-    } catch {
-      // ignore
-    }
-  };
-
-  const editPreview = useMemo(() => {
-    if (transcriptWords.length === 0) return null;
-    return planTranscriptEdit(transcriptWords, {
-      removeFillers,
-      minPauseSec: removePauses ? 0.65 : 9999,
-      totalDurationSec: activeClip?.duration,
-    });
-  }, [transcriptWords, removeFillers, removePauses, activeClip?.duration]);
 
   const syncWordsFromCues = (cues: CaptionCue[]) => {
     const nextWords: TranscriptWord[] = cues.flatMap((c) => {
@@ -376,93 +388,427 @@ export function SubtitlesPanel({
     syncWordsFromCues(nextCues);
   };
 
-  const handleApplyCuts = () => {
-    if (!editPreview) return;
-    const reTimedWords = editPreview.cues.flatMap((c) => c.words ?? []);
-    onSetTranscriptData?.(reTimedWords, editPreview.cues);
-    onApplyTranscriptKeepRanges?.(editPreview.keepRanges, editPreview.cues);
-  };
-
-  const handleCreateCustomStyle = () => {
-    const id = `custom_${Date.now()}`;
-    const parsed = JSON.parse(DEFAULT_CUSTOM_CAPTION_STYLE_CODE);
-    const created: CustomCaptionStyle = {
-      id,
-      name: `Custom Style ${customStyles.length + 1}`,
-      code: DEFAULT_CUSTOM_CAPTION_STYLE_CODE,
-      ...parsed,
-    };
-    persistCustomStyles([created, ...customStyles]);
-    setEditingStyleId(id);
-    setStyleCodeError(null);
-  };
-
-  const handleUpdateStyleCode = (styleId: string, nextCode: string) => {
-    try {
-      const parsed = JSON.parse(nextCode);
-      setStyleCodeError(null);
-      persistCustomStyles(
-        customStyles.map((s) =>
-          s.id === styleId
-            ? {
-                ...s,
-                code: nextCode,
-                fontFamily: parsed.fontFamily ?? s.fontFamily,
-                fontSize: Number(parsed.fontSize ?? s.fontSize),
-                fontWeight: Number(parsed.fontWeight ?? s.fontWeight),
-                color: parsed.color ?? s.color,
-                highlightColor: parsed.highlightColor ?? s.highlightColor,
-                backgroundColor: parsed.backgroundColor ?? s.backgroundColor,
-                outlineColor: parsed.outlineColor ?? s.outlineColor,
-                position: parsed.position ?? s.position,
-                uppercase: Boolean(parsed.uppercase),
-              }
-            : s
-        )
-      );
-    } catch (err) {
-      setStyleCodeError(err instanceof Error ? err.message : "Invalid JSON");
-      setCustomStyles((prev) =>
-        prev.map((s) => (s.id === styleId ? { ...s, code: nextCode } : s))
-      );
-    }
-  };
-
-  const samplePreviewText = captionCues[0]?.text || "Your Story Starts Here";
-
   return (
     <TooltipProvider delay={200}>
-      <div className="w-full h-full flex flex-col bg-[#0e0f13] overflow-hidden select-none">
-        {/* Sub-tabs: Captions | Script | Styles */}
-        <div className="p-2.5 border-b border-[#24252d] shrink-0">
-          <Tabs value={subTab} onValueChange={(v) => setSubTab(v as SubtitlesSubTab)}>
-            <TabsList className="w-full grid grid-cols-3 bg-[#14151a] p-1 rounded-lg border border-[#24252d] h-auto">
-              {(
-                [
-                  { id: "captions", label: "Captions", icon: Captions },
-                  { id: "script", label: "Script", icon: FileText },
-                  { id: "styles", label: "Styles", icon: Palette },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => (
-                <TabsTrigger
-                  key={id}
-                  value={id}
-                  className="flex items-center justify-center gap-1 py-1 px-1.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-[#24252d] data-active:text-white data-active:border-transparent cursor-pointer"
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{label}</span>
-                </TabsTrigger>
-              ))}
+      <div className="flex-1 flex flex-col min-h-0 bg-[#0e0f13]">
+        {/* Top Switcher: Presets | Transcript */}
+        <div className="p-2.5 border-b border-[#24252d] bg-[#14151a] shrink-0">
+          <Tabs
+            value={capTab}
+            onValueChange={(v) => setCapTab(v as "presets" | "transcript")}
+          >
+            <TabsList className="grid grid-cols-2 w-full h-8 p-0.5 rounded-lg bg-[#0e0f13] border border-[#24252d]">
+              <TabsTrigger
+                value="presets"
+                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-violet-600/25 data-active:text-violet-100 data-active:border-violet-500/40 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Presets</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="transcript"
+                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-violet-600/25 data-active:text-violet-100 data-active:border-violet-500/40 cursor-pointer"
+              >
+                <List className="w-3.5 h-3.5 shrink-0" />
+                <span>Transcript</span>
+              </TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
 
-        {/* CAPTIONS TAB */}
-        {subTab === "captions" && (
-          <div className="flex-1 flex flex-col min-h-0">
-            {/* Top Action Strip */}
+        {capTab === "presets" ? (
+          <div className="flex-1 overflow-y-auto p-3 space-y-4 custom-scrollbar">
+            {/* Search + Import/Export JSON */}
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={presetSearch}
+                onChange={(e) => setPresetSearch(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                placeholder="Search caption presets..."
+                className="flex-1 h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
+              />
+              <input
+                ref={presetImportRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  try {
+                    importCaptionPresetsJson(await file.text());
+                    setAllPresets(listCaptionPresets());
+                  } catch {
+                    // ignore invalid JSON
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => presetImportRef.current?.click()}
+                title="Import Caption Presets JSON"
+                className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerFileDownload(
+                    "loupe-caption-presets.json",
+                    exportCaptionPresetsJson(),
+                    "application/json;charset=utf-8"
+                  );
+                }}
+                title="Export Custom Caption Presets JSON"
+                className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+              </button>
+            </div>
+
+            {activePresetCategoryPage && (
+              <div className="flex items-center justify-between pb-1 border-b border-[#24252d]">
+                <button
+                  type="button"
+                  onClick={() => setActivePresetCategoryPage(null)}
+                  className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>
+                    {CAPTION_PRESET_CATEGORIES.find((c) => c.id === activePresetCategoryPage)?.label}
+                  </span>
+                </button>
+                <span className="text-[10px] text-zinc-500">All Presets</span>
+              </div>
+            )}
+
+            {CAPTION_PRESET_CATEGORIES.filter(
+              (cat) => !activePresetCategoryPage || cat.id === activePresetCategoryPage
+            ).map((cat) => {
+              const q = presetSearch.trim().toLowerCase();
+              const items = allPresets.filter(
+                (p) =>
+                  p.category === cat.id &&
+                  (!q || p.name.toLowerCase().includes(q))
+              );
+              if (items.length === 0) return null;
+              const isDrilldown = activePresetCategoryPage === cat.id;
+              const visibleItems = isDrilldown || q ? items : items.slice(0, 6);
+
+              return (
+                <div key={cat.id} className="space-y-2">
+                  {!isDrilldown && (
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-zinc-200">
+                          {cat.label}
+                        </span>
+                        {cat.badge && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#1f212b] border border-[#2d303d] text-[9px] font-mono text-zinc-300">
+                            {cat.badge}
+                          </span>
+                        )}
+                      </div>
+                      {items.length > 6 && !q && (
+                        <button
+                          type="button"
+                          onClick={() => setActivePresetCategoryPage(cat.id)}
+                          className="text-[10px] font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
+                        >
+                          Show More ({items.length}) →
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {visibleItems.map((preset) => {
+                      const isActive = captionStyleId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => onChangeCaptionStyle?.(preset.id)}
+                          className={`group relative flex flex-col overflow-hidden rounded-xl border transition cursor-pointer text-left ${
+                            isActive
+                              ? "border-violet-500 bg-violet-600/10"
+                              : "border-[#24252d] bg-[#14151a] hover:border-zinc-500"
+                          }`}
+                        >
+                          {isActive && (
+                            <span className="absolute top-1.5 right-1.5 z-20 w-4 h-4 rounded-full bg-white text-black flex items-center justify-center shadow">
+                              <Check className="w-2.5 h-2.5 stroke-[3]" />
+                            </span>
+                          )}
+
+                          {cat.id === "behind-subject" ? (
+                            <div
+                              className="aspect-[3/4] w-full relative overflow-hidden flex items-center justify-center p-1.5"
+                              style={{
+                                background:
+                                  preset.previewBg ||
+                                  "linear-gradient(135deg, #27272a, #09090b)",
+                              }}
+                            >
+                              {/* Background Caption Text */}
+                              <span
+                                className={`whitespace-pre-line text-center leading-[0.95] font-extrabold select-none z-0 ${
+                                  preset.uppercase ? "uppercase" : ""
+                                }`}
+                                style={{
+                                  fontFamily: preset.fontFamily,
+                                  color: preset.color,
+                                  backgroundColor:
+                                    preset.backgroundColor !== "rgba(0, 0, 0, 0)"
+                                      ? preset.backgroundColor
+                                      : undefined,
+                                  padding:
+                                    preset.backgroundColor !== "rgba(0, 0, 0, 0)"
+                                      ? "2px 4px"
+                                      : undefined,
+                                  borderRadius: "4px",
+                                  fontSize: "13px",
+                                  textShadow: `0 1px 6px ${preset.outlineColor}`,
+                                }}
+                              >
+                                {preset.previewText || "CAPTION"}
+                              </span>
+                              {/* Foreground Subject Silhouette */}
+                              <div className="absolute inset-x-0 bottom-0 h-[56%] flex items-end justify-center pointer-events-none z-10">
+                                <User className="w-10 h-10 text-zinc-900/90 fill-zinc-800/95 drop-shadow-[0_-2px_6px_rgba(0,0,0,0.65)]" />
+                              </div>
+                              <div className="absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-black/80 to-transparent z-10" />
+                              <span className="absolute bottom-1 left-1.5 right-1.5 z-20 text-[10px] font-medium text-white truncate">
+                                {preset.name}
+                              </span>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="h-16 w-full bg-[#191a22] flex items-center justify-center p-1.5 overflow-hidden">
+                                <span
+                                  className={`whitespace-pre-line text-center leading-tight line-clamp-2 ${
+                                    preset.uppercase ? "uppercase" : ""
+                                  }`}
+                                  style={{
+                                    fontFamily: preset.fontFamily,
+                                    fontWeight: preset.fontWeight,
+                                    color: preset.color,
+                                    backgroundColor:
+                                      preset.backgroundColor !== "rgba(0, 0, 0, 0)"
+                                        ? preset.backgroundColor
+                                        : undefined,
+                                    padding:
+                                      preset.backgroundColor !== "rgba(0, 0, 0, 0)"
+                                        ? "2px 5px"
+                                        : undefined,
+                                    borderRadius: "4px",
+                                    fontSize: "11px",
+                                    textShadow: `0 1px 3px ${preset.outlineColor}`,
+                                  }}
+                                >
+                                  {preset.previewText || "Quick brown fox"}
+                                </span>
+                              </div>
+                              <div className="w-full px-1.5 py-1 border-t border-[#24252d] bg-[#14151a] text-left">
+                                <span className="text-[10px] font-medium text-zinc-200 truncate block">
+                                  {preset.name}
+                                </span>
+                              </div>
+                            </>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Collapsible Advanced Options (Editable Caption Preset JSON/Config) */}
+            <div className="rounded-xl bg-[#14151a] border border-[#24252d] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowPresetAdvanced((v) => !v)}
+                className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  {showPresetAdvanced ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                  Advanced Options
+                </span>
+                <Code2 className="w-3.5 h-3.5 text-zinc-500" />
+              </button>
+              {showPresetAdvanced && (
+                <div className="px-3 pb-3 pt-2 border-t border-[#24252d] space-y-2.5">
+                  {/* Independent Composable Options */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="space-y-1">
+                      <span className="text-[10px] text-zinc-400 block">Entrance</span>
+                      <select
+                        value={optEntrance}
+                        onChange={(e) => setOptEntrance(e.target.value as CaptionEntranceMode)}
+                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
+                      >
+                        <option value="fade">Fade</option>
+                        <option value="slide">Slide</option>
+                        <option value="pop">Pop</option>
+                        <option value="blur">Blur</option>
+                        <option value="typewriter">Typewriter</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[10px] text-zinc-400 block">Highlight Mode</span>
+                      <select
+                        value={optHighlight}
+                        onChange={(e) => setOptHighlight(e.target.value as CaptionHighlightMode)}
+                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
+                      >
+                        <option value="none">None</option>
+                        <option value="current-word">Current Word</option>
+                        <option value="keywords">Keywords (AI)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[10px] text-zinc-400 block">Background</span>
+                      <select
+                        value={optBackground}
+                        onChange={(e) => setOptBackground(e.target.value as CaptionBackgroundMode)}
+                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
+                      >
+                        <option value="none">None</option>
+                        <option value="box">Box</option>
+                        <option value="highlighter">Highlighter</option>
+                        <option value="outline">Outline</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[10px] text-zinc-400 block">Exit</span>
+                      <select
+                        value={optExit}
+                        onChange={(e) => setOptExit(e.target.value as CaptionExitMode)}
+                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
+                      >
+                        <option value="fade">Fade</option>
+                        <option value="cut">Cut</option>
+                        <option value="slide">Slide</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={optFont}
+                      onChange={(e) => setOptFont(e.target.value)}
+                      className="flex-1 h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
+                    >
+                      {EDITOR_FONT_FAMILIES.map((f) => (
+                        <option key={f.id} value={f.family}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setOptUppercase((u) => !u)}
+                      className={`h-7 px-2 rounded-md border text-[10px] font-semibold cursor-pointer ${
+                        optUppercase
+                          ? "bg-violet-600/25 border-violet-500/60 text-violet-100"
+                          : "bg-[#0e0f13] border-[#24252d] text-zinc-400"
+                      }`}
+                    >
+                      AA
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono text-zinc-400 truncate">
+                      {activePresetObj?.name || "Preset"} (Editable Function)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!activePresetObj) return;
+                          const saved = registerCustomCaptionPreset({
+                            ...activePresetObj,
+                            id: undefined,
+                            name: `${activePresetObj.name} (Custom)`,
+                            category: "custom",
+                            entrance: optEntrance,
+                            highlightMode: optHighlight,
+                            uppercase: optUppercase,
+                            fontFamily: optFont,
+                            backgroundMode: optBackground,
+                            backgroundColor:
+                              optBackground === "box"
+                                ? "rgba(15, 23, 42, 0.85)"
+                                : optBackground === "highlighter"
+                                ? "#A3E635"
+                                : "rgba(0, 0, 0, 0)",
+                            exitMode: optExit,
+                            animation:
+                              optEntrance === "pop"
+                                ? "pop"
+                                : optEntrance === "slide"
+                                ? "slide-up"
+                                : "fade",
+                            code: presetJsonDraft,
+                            source: "user",
+                          });
+                          setAllPresets(listCaptionPresets());
+                          onChangeCaptionStyle?.(saved.id);
+                          setSavedPresetToast(true);
+                          setTimeout(() => setSavedPresetToast(false), 1400);
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 cursor-pointer"
+                      >
+                        {savedPresetToast ? "Saved" : "Save Custom"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(presetJsonDraft);
+                            setCopiedPresetJson(true);
+                            setTimeout(() => setCopiedPresetJson(false), 1200);
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-[#0e0f13] border border-[#24252d] text-[10px] text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedPresetJson ? (
+                          <Check className="w-2.5 h-2.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-2.5 h-2.5" />
+                        )}
+                        {copiedPresetJson ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={7}
+                    value={presetJsonDraft}
+                    spellCheck={false}
+                    onChange={(e) => setPresetJsonDraft(e.target.value)}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="w-full rounded-md bg-[#090a0e] border border-[#262730] p-2 font-mono text-[10px] leading-relaxed text-zinc-100 focus:outline-none focus:border-violet-500/60 resize-y"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* TRANSCRIPT TAB (No "To Text" button — captions stay Caption nodes) */}
             <div className="p-3 border-b border-[#24252d] space-y-2 shrink-0">
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -470,7 +816,7 @@ export function SubtitlesPanel({
                         type="button"
                         disabled={isTranscribing}
                         onClick={handleAutoTranscribe}
-                        className="h-9 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 flex flex-col items-center justify-center gap-0.5 transition cursor-pointer"
+                        className="h-9 rounded-lg bg-[#1a1c24] hover:bg-[#24252d] border border-white/15 hover:border-zinc-400 disabled:opacity-50 text-zinc-100 flex flex-col items-center justify-center gap-0.5 transition cursor-pointer"
                       >
                         {isTranscribing ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -518,23 +864,6 @@ export function SubtitlesPanel({
                     }
                   />
                   <TooltipContent side="bottom">Upload .SRT or .VTT</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        disabled={captionCues.length === 0}
-                        onClick={() => onConvertCaptionsToTextClips?.(captionCues, captionStyleId)}
-                        className="h-9 rounded-lg bg-[#14151a] border border-[#24252d] text-orange-300 hover:text-orange-200 hover:border-orange-400/60 disabled:opacity-40 flex flex-col items-center justify-center gap-0.5 transition cursor-pointer"
-                      >
-                        <Type className="w-3.5 h-3.5" />
-                        <span className="text-[9px] font-medium leading-none">To Text</span>
-                      </button>
-                    }
-                  />
-                  <TooltipContent side="bottom">Convert captions into editable Text clips</TooltipContent>
                 </Tooltip>
               </div>
 
@@ -665,326 +994,218 @@ export function SubtitlesPanel({
               </button>
             </div>
 
-            {/* Bottom Bar: Download | Translate | Search & Replace */}
-            <div className="p-2.5 border-t border-[#24252d] bg-[#0b0c10] flex items-center justify-end gap-1.5 shrink-0">
-              <Popover>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <PopoverTrigger
-                        type="button"
-                        disabled={captionCues.length === 0}
-                        className="h-8 w-8 rounded-lg bg-[#14151a] border border-[#24252d] text-zinc-300 hover:text-white disabled:opacity-40 flex items-center justify-center transition cursor-pointer"
-                      >
-                        <Download className="w-4 h-4" />
-                      </PopoverTrigger>
-                    }
-                  />
-                  <TooltipContent side="top">Download captions</TooltipContent>
-                </Tooltip>
-                <PopoverContent side="top" sideOffset={8} className="w-40 bg-[#141624] border-[#2b2e42] p-1.5 space-y-1">
+            {/* Full-Width Bottom Slider Drawer (Export / Translate / Find & Replace) */}
+            {bottomDrawer && (
+              <div className="w-full border-t border-[#24252d] bg-[#14151a] p-3 space-y-2.5 shrink-0 animate-in slide-in-from-bottom-2 duration-150">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-zinc-200">
+                    {bottomDrawer === "export"
+                      ? "Export captions"
+                      : bottomDrawer === "translate"
+                      ? "Translate captions"
+                      : "Find and replace"}
+                  </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      triggerFileDownload("captions.srt", exportCuesToSrt(captionCues), "text/plain;charset=utf-8")
-                    }
-                    className="w-full px-2.5 py-1.5 rounded text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                    onClick={() => setBottomDrawer(null)}
+                    className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 cursor-pointer"
                   >
-                    Export .SRT
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerFileDownload("captions.vtt", exportCuesToVtt(captionCues), "text/vtt;charset=utf-8")
-                    }
-                    className="w-full px-2.5 py-1.5 rounded text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
-                  >
-                    Export .VTT
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerFileDownload(
-                        "captions.ass",
-                        exportCuesToAss(captionCues, captionStyleId),
-                        "text/plain;charset=utf-8"
-                      )
-                    }
-                    className="w-full px-2.5 py-1.5 rounded text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
-                  >
-                    Export .ASS
-                  </button>
-                </PopoverContent>
-              </Popover>
-
-              <Popover>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <PopoverTrigger
-                        type="button"
-                        disabled={captionCues.length === 0}
-                        className="h-8 w-8 rounded-lg bg-[#14151a] border border-[#24252d] text-zinc-300 hover:text-white disabled:opacity-40 flex items-center justify-center transition cursor-pointer"
-                      >
-                        <Languages className="w-4 h-4" />
-                      </PopoverTrigger>
-                    }
-                  />
-                  <TooltipContent side="top">Translate captions</TooltipContent>
-                </Tooltip>
-                <PopoverContent side="top" sideOffset={8} className="w-56 bg-[#141624] border-[#2b2e42] p-2.5 space-y-2 text-zinc-200">
-                  <span className="text-[11px] font-medium text-zinc-300 block">Translate to</span>
-                  <div className="flex flex-wrap gap-1">
-                    {["Hindi", "Spanish", "Japanese", "French", "Arabic", "German"].map((lang) => (
-                      <button
-                        key={lang}
-                        type="button"
-                        onClick={() => setTranslateLang(lang)}
-                        className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer ${
-                          translateLang === lang
-                            ? "bg-white/[0.14] border-zinc-400 text-white"
-                            : "bg-[#0b0c10] border-white/10 text-zinc-400"
-                        }`}
-                      >
-                        {lang}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isTranslating}
-                    onClick={handleTranslateAll}
-                    className="w-full py-1.5 rounded-md bg-white text-black text-xs font-semibold hover:bg-zinc-200 disabled:opacity-50 transition cursor-pointer"
-                  >
-                    {isTranslating ? "Translating..." : `Translate to ${translateLang}`}
-                  </button>
-                </PopoverContent>
-              </Popover>
-
-              <Popover>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <PopoverTrigger
-                        type="button"
-                        disabled={captionCues.length === 0}
-                        className="h-8 w-8 rounded-lg bg-[#14151a] border border-[#24252d] text-zinc-300 hover:text-white disabled:opacity-40 flex items-center justify-center transition cursor-pointer"
-                      >
-                        <Replace className="w-4 h-4" />
-                      </PopoverTrigger>
-                    }
-                  />
-                  <TooltipContent side="top">Search &amp; replace</TooltipContent>
-                </Tooltip>
-                <PopoverContent side="top" sideOffset={8} className="w-56 bg-[#141624] border-[#2b2e42] p-2.5 space-y-2 text-zinc-200">
-                  <span className="text-[11px] font-medium text-zinc-300 block">Search &amp; Replace</span>
-                  <input
-                    type="text"
-                    value={findText}
-                    onChange={(e) => setFindText(e.target.value)}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    placeholder="Find..."
-                    className="w-full h-7 rounded bg-[#0b0c10] border border-white/10 px-2 text-xs text-white focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={replaceText}
-                    onChange={(e) => setReplaceText(e.target.value)}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    placeholder="Replace with..."
-                    className="w-full h-7 rounded bg-[#0b0c10] border border-white/10 px-2 text-xs text-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleReplaceAll}
-                    className="w-full py-1.5 rounded-md bg-white/[0.14] hover:bg-white/[0.2] text-xs font-medium text-white transition cursor-pointer"
-                  >
-                    Replace All
-                  </button>
-                </PopoverContent>
-              </Popover>
-            </div>
-          </div>
-        )}
-
-        {/* SCRIPT TAB */}
-        {subTab === "script" && (
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 custom-scrollbar">
-            <div className="p-3 rounded-lg bg-[#14151a] border border-[#24252d] space-y-2">
-              <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider block">
-                Transcript Script
-              </span>
-              {transcriptWords.length === 0 ? (
-                <p className="text-xs text-zinc-500">
-                  Generate captions first to edit your video by script.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5 leading-relaxed">
-                  {transcriptWords.map((w, idx) => (
-                    <button
-                      key={`${w.start}-${idx}`}
-                      type="button"
-                      onClick={() => onSeekToTime?.(w.start)}
-                      className={`px-1.5 py-0.5 rounded text-xs transition cursor-pointer ${
-                        w.isFiller
-                          ? "bg-amber-500/20 text-amber-200 border border-amber-500/40 line-through"
-                          : "bg-white/[0.04] text-zinc-200 hover:bg-white/[0.1]"
-                      }`}
-                    >
-                      {w.text}
-                    </button>
-                  ))}
                 </div>
-              )}
-            </div>
 
-            {transcriptWords.length > 0 && (
-              <div className="p-3 rounded-lg bg-[#14151a] border border-[#24252d] space-y-2.5">
-                <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider block">
-                  Smart Cuts
-                </span>
-                <label className="flex items-center justify-between text-xs text-zinc-300 cursor-pointer">
-                  <span>Remove Filler Words</span>
-                  <input
-                    type="checkbox"
-                    checked={removeFillers}
-                    onChange={(e) => setRemoveFillers(e.target.checked)}
-                    className="accent-white"
-                  />
-                </label>
-                <label className="flex items-center justify-between text-xs text-zinc-300 cursor-pointer">
-                  <span>Remove Long Pauses (&gt;0.65s)</span>
-                  <input
-                    type="checkbox"
-                    checked={removePauses}
-                    onChange={(e) => setRemovePauses(e.target.checked)}
-                    className="accent-white"
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={handleApplyCuts}
-                  className="w-full py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
-                >
-                  <Scissors className="w-3.5 h-3.5" />
-                  Apply Script Cuts
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* STYLES TAB (Separate Panel for Caption Styles & Custom Style Code) */}
-        {subTab === "styles" && (
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 custom-scrollbar">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider">
-                Caption Styles
-              </span>
-              <button
-                type="button"
-                onClick={handleCreateCustomStyle}
-                className="px-2 py-1 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-[10px] font-medium text-zinc-200 flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-                New Style Code
-              </button>
-            </div>
-
-            {/* Custom Code Styles */}
-            {customStyles.map((cs) => (
-              <div
-                key={cs.id}
-                className="p-2.5 rounded-lg bg-[#14151a] border border-orange-500/35 space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-orange-200 truncate">{cs.name}</span>
-                  <div className="flex items-center gap-1">
+                {bottomDrawer === "export" && (
+                  <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       onClick={() =>
-                        setEditingStyleId((cur) => (cur === cs.id ? null : cs.id))
+                        triggerFileDownload("captions.srt", exportCuesToSrt(captionCues), "text/plain;charset=utf-8")
                       }
-                      className="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] text-zinc-200 flex items-center gap-1 cursor-pointer"
+                      className="py-1.5 rounded-md bg-[#0e0f13] border border-[#24252d] hover:border-zinc-500 text-xs font-medium text-zinc-200 cursor-pointer"
                     >
-                      <Code2 className="w-3 h-3" />
-                      Code
+                      .SRT
                     </button>
                     <button
                       type="button"
                       onClick={() =>
-                        persistCustomStyles(customStyles.filter((s) => s.id !== cs.id))
+                        triggerFileDownload("captions.vtt", exportCuesToVtt(captionCues), "text/vtt;charset=utf-8")
                       }
-                      className="p-0.5 rounded text-zinc-500 hover:text-red-400 cursor-pointer"
+                      className="py-1.5 rounded-md bg-[#0e0f13] border border-[#24252d] hover:border-zinc-500 text-xs font-medium text-zinc-200 cursor-pointer"
                     >
-                      <X className="w-3 h-3" />
+                      .VTT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerFileDownload(
+                          "captions.ass",
+                          exportCuesToAss(captionCues, captionStyleId),
+                          "text/plain;charset=utf-8"
+                        )
+                      }
+                      className="py-1.5 rounded-md bg-[#0e0f13] border border-[#24252d] hover:border-zinc-500 text-xs font-medium text-zinc-200 cursor-pointer"
+                    >
+                      .ASS
                     </button>
                   </div>
-                </div>
-                <div
-                  className="p-2 rounded bg-[#090a0e] text-center truncate"
-                  style={{
-                    fontFamily: cs.fontFamily,
-                    color: cs.color,
-                    backgroundColor: cs.backgroundColor,
-                    fontWeight: cs.fontWeight,
-                  }}
-                >
-                  {cs.uppercase ? samplePreviewText.toUpperCase() : samplePreviewText}
-                </div>
-                {editingStyleId === cs.id && (
-                  <div className="space-y-1">
-                    <textarea
-                      rows={7}
-                      value={cs.code}
-                      spellCheck={false}
-                      onChange={(e) => handleUpdateStyleCode(cs.id, e.target.value)}
+                )}
+
+                {bottomDrawer === "translate" && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5 custom-scrollbar">
+                      {[
+                        "Hindi",
+                        "Marathi",
+                        "Tamil",
+                        "Telugu",
+                        "Kannada",
+                        "Malayalam",
+                        "Bengali",
+                        "Gujarati",
+                        "Punjabi",
+                        "Urdu",
+                        "Odia",
+                        "Assamese",
+                        "Spanish",
+                        "French",
+                        "German",
+                        "Portuguese",
+                        "Arabic",
+                        "Japanese",
+                        "Korean",
+                        "Mandarin",
+                        "Indonesian",
+                        "Turkish",
+                        "Russian",
+                      ].map((lang) => (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => setTranslateLang(lang)}
+                          className={`py-1 rounded-md text-[10.5px] border transition cursor-pointer ${
+                            translateLang === lang
+                              ? "bg-[#24252d] border-zinc-400 text-white font-medium"
+                              : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {lang}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isTranslating}
+                      onClick={handleTranslateAll}
+                      className="w-full py-1.5 rounded-md bg-[#24252d] hover:bg-[#2e303b] border border-white/15 text-zinc-100 text-xs font-semibold disabled:opacity-50 transition cursor-pointer"
+                    >
+                      {isTranslating ? "Translating..." : `Translate to ${translateLang}`}
+                    </button>
+                  </div>
+                )}
+
+                {bottomDrawer === "replace" && (
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={findText}
+                        onChange={(e) => setFindText(e.target.value)}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        placeholder="Find..."
+                        className="w-full h-8 rounded-md bg-[#0e0f13] border border-[#24252d] px-2.5 pr-12 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-zinc-500">
+                        {findText.trim()
+                          ? `${captionCues.filter((c) => c.text.toLowerCase().includes(findText.trim().toLowerCase())).length} cues`
+                          : "0/0"}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={replaceText}
+                      onChange={(e) => setReplaceText(e.target.value)}
                       onKeyDown={(e) => e.stopPropagation()}
-                      className="w-full rounded bg-[#090a0e] border border-[#262730] p-2 font-mono text-[10px] text-zinc-100 focus:outline-none"
+                      placeholder="Replace with..."
+                      className="w-full h-8 rounded-md bg-[#0e0f13] border border-[#24252d] px-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
                     />
-                    {styleCodeError && (
-                      <div className="text-[10px] font-mono text-red-400">{styleCodeError}</div>
-                    )}
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!findText.trim()}
+                        onClick={handleReplaceAll}
+                        className="px-3 py-1.5 rounded-md bg-[#24252d] hover:bg-[#2e303b] border border-white/15 disabled:opacity-40 text-xs font-medium text-zinc-100 transition cursor-pointer"
+                      >
+                        Replace all
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
-            ))}
+            )}
 
-            {/* Built-in Presets (Previewing Real Caption Text) */}
-            <div className="space-y-2">
-              {CAPTION_STYLE_PRESETS.map((preset) => {
-                const isSelected = captionStyleId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onChangeCaptionStyle?.(preset.id)}
-                    className={`w-full p-2.5 rounded-lg border text-left transition cursor-pointer space-y-1.5 ${
-                      isSelected
-                        ? "bg-[#1a1c24] border-zinc-400"
-                        : "bg-[#14151a] border-[#24252d] hover:border-zinc-500"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-zinc-100">{preset.name}</span>
-                      <span className="text-[10px] text-zinc-400 font-mono">{preset.position}</span>
-                    </div>
-                    <div
-                      className="px-2 py-1 rounded bg-[#090a0e] text-center text-xs truncate"
-                      style={{
-                        fontFamily: preset.fontFamily,
-                        fontWeight: preset.fontWeight,
-                        color: preset.color,
-                        backgroundColor: preset.backgroundColor,
-                      }}
+            {/* Bottom Bar: Download | Translate | Search & Replace */}
+            <div className="p-2.5 border-t border-[#24252d] bg-[#0b0c10] flex items-center justify-end gap-1.5 shrink-0">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      disabled={captionCues.length === 0}
+                      onClick={() => setBottomDrawer((d) => (d === "export" ? null : "export"))}
+                      className={`h-8 w-8 rounded-lg border flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
+                        bottomDrawer === "export"
+                          ? "bg-[#24252d] border-zinc-400 text-white"
+                          : "bg-[#14151a] border-[#24252d] text-zinc-300 hover:text-white"
+                      }`}
                     >
-                      {preset.uppercase ? samplePreviewText.toUpperCase() : samplePreviewText}
-                    </div>
-                  </button>
-                );
-              })}
+                      <Download className="w-4 h-4" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top">Download captions</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      disabled={captionCues.length === 0}
+                      onClick={() => setBottomDrawer((d) => (d === "translate" ? null : "translate"))}
+                      className={`h-8 w-8 rounded-lg border flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
+                        bottomDrawer === "translate"
+                          ? "bg-[#24252d] border-zinc-400 text-white"
+                          : "bg-[#14151a] border-[#24252d] text-zinc-300 hover:text-white"
+                      }`}
+                    >
+                      <Languages className="w-4 h-4" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top">Translate captions</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      disabled={captionCues.length === 0}
+                      onClick={() => setBottomDrawer((d) => (d === "replace" ? null : "replace"))}
+                      className={`h-8 w-8 rounded-lg border flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
+                        bottomDrawer === "replace"
+                          ? "bg-[#24252d] border-zinc-400 text-white"
+                          : "bg-[#14151a] border-[#24252d] text-zinc-300 hover:text-white"
+                      }`}
+                    >
+                      <Replace className="w-4 h-4" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top">Search &amp; replace</TooltipContent>
+              </Tooltip>
             </div>
-          </div>
+          </>
         )}
       </div>
     </TooltipProvider>
