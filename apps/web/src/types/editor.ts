@@ -10,6 +10,7 @@ export type SidebarTab =
   | "motion"
   | "inspector"
   | "templates"
+  | "effects"
   | "audio"
   | "subtitles"
   | "text"
@@ -101,7 +102,7 @@ export interface UploadedMedia {
 export interface TimelineTrack {
   id: string;
   name: string;
-  type: "video" | "audio" | "text";
+  type: "video" | "audio" | "text" | "caption" | "effect";
   index?: number;
   muted?: boolean;
   solo?: boolean;
@@ -143,7 +144,22 @@ export interface TimelineClip {
   trackId: string;
   color: string;
   url?: string;
-  type?: "video" | "audio" | "image" | "text" | "adjustment" | "stage";
+  type?: "video" | "audio" | "image" | "text" | "caption" | "effect" | "adjustment" | "stage";
+  captionCueId?: string;
+  captionStyleId?: string;
+  effectConfig?: {
+    effectId: string;
+    name: string;
+    amount: number; // 0-100
+    fadeIn: number; // sec
+    fadeOut: number; // sec
+    applyTo: "all" | "subject" | "background";
+    params: Record<string, number | boolean>;
+    animateInOut?: boolean;
+    entryDuration?: number;
+    exitDuration?: number;
+    code?: string;
+  };
   offset?: number; // sourceIn
   filePath?: string;
   thumbnailUrl?: string;
