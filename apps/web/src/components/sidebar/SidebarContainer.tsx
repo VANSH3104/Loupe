@@ -3,6 +3,7 @@ import { StagePanel } from "./StagePanel";
 import { MotionPanel } from "./MotionPanel";
 import { MotionInspectorPanel } from "./MotionInspectorPanel";
 import { TemplatesPanel } from "./TemplatesPanel";
+import { EffectsPanel } from "./EffectsPanel";
 import { AudioPanel } from "./AudioPanel";
 import { SubtitlesPanel } from "./SubtitlesPanel";
 import { TextPanel } from "./TextPanel";
@@ -18,6 +19,7 @@ import type {
   TitleCardPreset,
   TranscriptWord,
 } from "@/lib/captions-engine";
+import type { VideoEffectPreset } from "@/lib/video-effects-registry";
 import type { ClipTransform } from "@/types/models";
 import { X, Maximize2, Minimize2 } from "lucide-react";
 import type {
@@ -89,6 +91,7 @@ interface SidebarContainerProps {
   onChangeCaptionStyle?: (styleId: CaptionStyleId) => void;
   onSetTranscriptData?: (words: TranscriptWord[], cues: CaptionCue[]) => void;
   onAddTextClip?: (preset: TitleCardPreset) => void;
+  onAddEffectClip?: (preset: VideoEffectPreset) => void;
   onUpdateTextOverlay?: (
     clipId: string,
     patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
@@ -158,6 +161,7 @@ export function SidebarContainer({
   onChangeCaptionStyle,
   onSetTranscriptData,
   onAddTextClip,
+  onAddEffectClip,
   onUpdateTextOverlay,
   onPreviewTextClip,
   onApplyTranscriptKeepRanges,
@@ -171,6 +175,7 @@ export function SidebarContainer({
     motion: "Camera Motion",
     inspector: "Clip Inspector",
     templates: "Timeline Presets",
+    effects: "Effects",
     color: "Color Grading & Wheels",
     audio: "Fairlight Audio",
     subtitles: "Subtitles & Captions",
@@ -313,6 +318,18 @@ export function SidebarContainer({
         )}
         {activeTab === "templates" && (
           <TemplatesPanel currentAspect={aspectRatio} onSelectAspect={setAspectRatio} />
+        )}
+        {activeTab === "effects" && (
+          <EffectsPanel
+            selectedTextClip={selectedTextClip}
+            selectedVisualClip={activeVisualClip || selectedClip || null}
+            selectedEffectClip={selectedClip?.type === "effect" ? selectedClip : null}
+            onAddEffectClip={onAddEffectClip}
+            onSelectClip={onSelectClip}
+            onUpdateTextOverlay={onUpdateTextOverlay}
+            onUpdateClip={onUpdateClip}
+            onPreviewTextClip={onPreviewTextClip}
+          />
         )}
         {activeTab === "audio" && <AudioPanel />}
         {activeTab === "subtitles" && (

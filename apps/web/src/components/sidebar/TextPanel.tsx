@@ -1,48 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookmarkPlus, Code2, Layers, Play, Sparkles, Type, Wand2, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Italic,
+  Layers,
+  RotateCcw,
+  Type,
+} from "lucide-react";
 import {
   TITLE_CARD_PRESETS,
   type TitleCardPreset,
 } from "@/lib/captions-engine";
 import {
-  TEXT_ANIMATION_PRESETS,
-  type TextAnimationCategory,
+  EDITOR_FONT_FAMILIES,
   type TextAnimationId,
 } from "@/lib/text-animations";
-import {
-  compileTextEffectCode,
-} from "@/lib/text-effect-runner";
 import type { TimelineClip } from "@/types/editor";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SliderRow } from "@/components/ui/slider-row";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
-type TextPanelSubTab = "titles" | "animations";
-
-const ANIMATION_CATEGORIES: readonly {
-  id: TextAnimationCategory;
-  label: string;
-}[] = [
-  { id: "basics", label: "Basics" },
-  { id: "reveal", label: "Reveal" },
-  { id: "move", label: "Move" },
-  { id: "scale-spin", label: "Scale & Spin" },
-];
-
-const EASING_OPTIONS: readonly { value: string; label: string }[] = [
-  { value: "ease-out", label: "Ease Out" },
-  { value: "ease-in", label: "Ease In" },
-  { value: "ease-in-out", label: "Ease In Out" },
-  { value: "linear", label: "Linear" },
-  { value: "back-out", label: "Back Out" },
-  { value: "spring", label: "Spring" },
-];
+export type TextPanelSubTab = "titles";
+type TitleCategoryFilter = "all" | "title" | "lower-third" | "callout";
 
 export interface TextPanelProps {
   currentTime?: number;
@@ -61,24 +37,11 @@ export function TextPanel({
   selectedTextClip = null,
   onAddTextClip,
   onUpdateTextOverlay,
-  onPreviewTextClip,
   onApplyTextStyleToAll,
 }: TextPanelProps) {
-  const [titleCategory, setTitleCategory] = useState<
-    "all" | "title" | "lower-third" | "callout"
-  >("all");
+  const [titleCategory, setTitleCategory] = useState<TitleCategoryFilter>("all");
   const [titleSearch, setTitleSearch] = useState("");
-  const [showCodeEditor, setShowCodeEditor] = useState(false);
-  const [savedCustomEffects, setSavedCustomEffects] = useState<
-    Array<{ id: string; name: string; prompt?: string; code: string }>
-  >(() => {
-    try {
-      const raw = localStorage.getItem("ai_editor_custom_text_effects");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [showBgLayout, setShowBgLayout] = useState(false);
 
   const [savedStylePresets, setSavedStylePresets] = useState<
     Array<TitleCardPreset & { folder?: string }>
@@ -105,32 +68,6 @@ export function TextPanel({
     return () => window.removeEventListener("saved-text-presets-updated", sync);
   }, []);
 
-  const customEffectCode = selectedTextClip?.textOverlay?.customEffectCode;
-  const customEffectError = useMemo(() => {
-    if (!customEffectCode) return null;
-    return compileTextEffectCode(customEffectCode).error;
-  }, [customEffectCode]);
-
-  const handleSaveCustomEffectPreset = () => {
-    if (!selectedTextClip?.textOverlay?.customEffectCode) return;
-    const entry = {
-      id: `ce_${Date.now()}`,
-      name: selectedTextClip.textOverlay.customEffectName || "AI Effect",
-      prompt: selectedTextClip.textOverlay.customEffectPrompt,
-      code: selectedTextClip.textOverlay.customEffectCode,
-    };
-    setSavedCustomEffects((prev) => {
-      const next = [entry, ...prev.filter((p) => p.code !== entry.code)].slice(0, 12);
-      try {
-        localStorage.setItem("ai_editor_custom_text_effects", JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
-      return next;
-    });
-  };
-  const [subTab, setSubTab] = useState<TextPanelSubTab>("titles");
-
   const filteredTitlePresets = useMemo(() => {
     const q = titleSearch.trim().toLowerCase();
     return TITLE_CARD_PRESETS.filter((p) => {
@@ -144,38 +81,71 @@ export function TextPanel({
     });
   }, [titleCategory, titleSearch]);
 
+  const handleSelectTitlePreset = (preset: TitleCardPreset) => {
+    if (selectedTextClip?.textOverlay && onUpdateTextOverlay) {
+      onUpdateTextOverlay(selectedTextClip.id, {
+        fontFamily: preset.fontFamily,
+        fontSize: preset.fontSize,
+        fontWeight: typeof preset.fontWeight === "number" ? preset.fontWeight : 700,
+        italic: preset.italic,
+        color: preset.color,
+        backgroundColor: preset.backgroundColor,
+        position: preset.position,
+        ...(preset.defaultAnimation
+          ? { animationIn: preset.defaultAnimation as TextAnimationId }
+          : {}),
+        text: preset.uppercase
+          ? selectedTextClip.textOverlay.text.toUpperCase()
+          : selectedTextClip.textOverlay.text,
+      });
+      return;
+    }
+    onAddTextClip?.(preset);
+  };
+
+  const handleResetSelectedText = () => {
+    if (!selectedTextClip) return;
+    onUpdateTextOverlay?.(selectedTextClip.id, {
+      behindSubject: false,
+      backgroundColor: undefined,
+      italic: false,
+    });
+  };
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden select-none text-xs bg-[#0e0f13]">
-      {/* Segmented Switcher: Titles | Motion */}
-      <div className="p-2.5 border-b border-[#24252d] bg-[#14151a]">
-        <Tabs
-          value={subTab}
-          onValueChange={(v) => setSubTab(v as TextPanelSubTab)}
-        >
-          <TabsList className="grid grid-cols-2 w-full h-8 p-0.5 rounded-lg bg-[#0e0f13] border border-[#24252d]">
-            {(
-              [
-                { id: "titles", label: "Titles", icon: Type },
-                { id: "animations", label: "Motion", icon: Wand2 },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => (
-              <TabsTrigger
-                key={id}
-                value={id}
-                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-[#24252d] data-active:text-white data-active:border-transparent cursor-pointer"
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{label}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+      {/* Header */}
+      <div className="p-2.5 border-b border-[#24252d] bg-[#14151a] flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Type className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold text-zinc-100 leading-tight">
+              Text &amp; Titles
+            </h3>
+            <p className="text-[10px] text-zinc-500 truncate">
+              {selectedTextClip?.textOverlay
+                ? `"${selectedTextClip.textOverlay.text.slice(0, 26)}"`
+                : "Select or add a text clip"}
+            </p>
+          </div>
+        </div>
+        {selectedTextClip && (
+          <button
+            type="button"
+            onClick={handleResetSelectedText}
+            title="Reset text styling"
+            className="px-2 py-1 rounded-md bg-[#0e0f13] border border-[#24252d] hover:border-zinc-500 text-[10px] text-zinc-400 hover:text-zinc-100 flex items-center gap-1 transition cursor-pointer"
+          >
+            <RotateCcw className="w-2.5 h-2.5" />
+            Reset
+          </button>
+        )}
       </div>
 
-      {/* Sub-tab Content */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      {/* Scrollable Content */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3 custom-scrollbar">
         {selectedTextClip?.textOverlay && onUpdateTextOverlay && (
-          <div className="p-2.5 rounded-lg bg-[#14151a] border border-[#24252d] space-y-1.5">
+          <div className="p-2.5 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider">
                 Selected Text
@@ -185,7 +155,7 @@ export function TextPanel({
                   <button
                     type="button"
                     onClick={() => onApplyTextStyleToAll(selectedTextClip.id)}
-                    className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.14] text-[9.5px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
+                    className="px-2 py-0.5 rounded bg-violet-600/20 hover:bg-violet-600/35 border border-violet-500/40 text-[10px] font-medium text-violet-200 transition cursor-pointer"
                   >
                     Apply to All
                   </button>
@@ -195,6 +165,7 @@ export function TextPanel({
                 </span>
               </div>
             </div>
+
             <textarea
               rows={2}
               value={selectedTextClip.textOverlay.text}
@@ -202,469 +173,357 @@ export function TextPanel({
                 onUpdateTextOverlay(selectedTextClip.id, { text: e.target.value })
               }
               onKeyDown={(e) => e.stopPropagation()}
-              className="w-full rounded-md bg-[#0e0f13] border border-[#24252d] px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500 resize-none"
+              className="w-full rounded-lg bg-[#0e0f13] border border-[#24252d] px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-violet-500/60 resize-none"
               placeholder="Type title text..."
             />
+
+            {/* Typography Controls */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={
+                  selectedTextClip.textOverlay.fontFamily ||
+                  EDITOR_FONT_FAMILIES[0].family
+                }
+                onChange={(e) =>
+                  onUpdateTextOverlay(selectedTextClip.id, {
+                    fontFamily: e.target.value,
+                  })
+                }
+                className="h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-2 text-[11px] text-zinc-200 focus:outline-none"
+              >
+                {EDITOR_FONT_FAMILIES.map((f) => (
+                  <option key={f.id} value={f.family}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center gap-1">
+                <select
+                  value={selectedTextClip.textOverlay.fontWeight ?? 700}
+                  onChange={(e) =>
+                    onUpdateTextOverlay(selectedTextClip.id, {
+                      fontWeight: Number(e.target.value),
+                    })
+                  }
+                  className="h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none flex-1"
+                >
+                  <option value={400}>400</option>
+                  <option value={500}>500</option>
+                  <option value={600}>600</option>
+                  <option value={700}>700</option>
+                  <option value={800}>800</option>
+                </select>
+                <input
+                  type="number"
+                  min={12}
+                  max={180}
+                  value={selectedTextClip.textOverlay.fontSize ?? 48}
+                  onChange={(e) =>
+                    onUpdateTextOverlay(selectedTextClip.id, {
+                      fontSize: Math.max(12, Number(e.target.value) || 48),
+                    })
+                  }
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="w-12 h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[11px] text-zinc-200 focus:outline-none"
+                />
+                <input
+                  type="color"
+                  value={selectedTextClip.textOverlay.color || "#ffffff"}
+                  onChange={(e) =>
+                    onUpdateTextOverlay(selectedTextClip.id, {
+                      color: e.target.value,
+                    })
+                  }
+                  className="w-7 h-7 rounded-md bg-transparent border border-[#24252d] cursor-pointer shrink-0"
+                  title="Text Color"
+                />
+              </div>
+            </div>
+
+            {/* Italic, Alignment & Position */}
+            <div className="flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateTextOverlay(selectedTextClip.id, {
+                    italic: !selectedTextClip.textOverlay?.italic,
+                  })
+                }
+                title="Italic"
+                className={`h-6 w-6 rounded border flex items-center justify-center cursor-pointer ${
+                  selectedTextClip.textOverlay.italic
+                    ? "bg-violet-600/30 border-violet-500/60 text-violet-100"
+                    : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Italic className="w-3 h-3" />
+              </button>
+
+              <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-md border border-[#24252d]">
+                {(["left", "center", "right"] as const).map((align) => (
+                  <button
+                    key={align}
+                    type="button"
+                    onClick={() =>
+                      onUpdateTextOverlay(selectedTextClip.id, {
+                        textAlign: align,
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] capitalize cursor-pointer ${
+                      (selectedTextClip.textOverlay?.textAlign ?? "center") ===
+                      align
+                        ? "bg-violet-600/30 text-violet-100"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {align}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-md border border-[#24252d]">
+                {(["top", "center", "bottom"] as const).map((pos) => (
+                  <button
+                    key={pos}
+                    type="button"
+                    onClick={() =>
+                      onUpdateTextOverlay(selectedTextClip.id, {
+                        position: pos,
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] capitalize cursor-pointer ${
+                      (selectedTextClip.textOverlay?.position ?? "bottom") ===
+                      pos
+                        ? "bg-violet-600/30 text-violet-100"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {pos}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Collapsed Background & Layout + Behind Person */}
+            <div className="rounded-lg bg-[#0e0f13] border border-[#24252d] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowBgLayout((v) => !v)}
+                className="w-full px-2.5 py-1.5 flex items-center justify-between text-[10.5px] font-medium text-zinc-300 hover:text-white cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  {showBgLayout ? (
+                    <ChevronDown className="w-3 h-3" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3" />
+                  )}
+                  Background &amp; Layout
+                </span>
+              </button>
+              {showBgLayout && (
+                <div className="px-2.5 pb-2.5 pt-2 border-t border-[#24252d] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] text-zinc-400">
+                      Background Color
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={
+                          selectedTextClip.textOverlay.backgroundColor ||
+                          "#000000"
+                        }
+                        onChange={(e) =>
+                          onUpdateTextOverlay(selectedTextClip.id, {
+                            backgroundColor: e.target.value,
+                          })
+                        }
+                        className="w-6 h-6 rounded border border-[#24252d] bg-transparent cursor-pointer"
+                      />
+                      {selectedTextClip.textOverlay.backgroundColor && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateTextOverlay(selectedTextClip.id, {
+                              backgroundColor: undefined,
+                            })
+                          }
+                          className="px-1.5 py-0.5 rounded bg-[#14151a] text-[10px] text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] text-zinc-400 flex items-center gap-1">
+                      <Layers className="w-3 h-3 text-sky-400" />
+                      Behind Person (AI Mask)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateTextOverlay(selectedTextClip.id, {
+                          behindSubject:
+                            !selectedTextClip.textOverlay?.behindSubject,
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                        selectedTextClip.textOverlay.behindSubject
+                          ? "bg-sky-500/20 border-sky-400/70 text-sky-200"
+                          : "bg-[#14151a] border-[#24252d] text-zinc-400"
+                      }`}
+                    >
+                      {selectedTextClip.textOverlay.behindSubject ? "On" : "Off"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {subTab === "titles" && (
-          <div className="space-y-2.5">
-            {savedStylePresets.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase font-semibold text-orange-300/80 font-mono tracking-wider">
-                    Saved Presets ({savedStylePresets.length})
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 flex-wrap">
-                  {[
-                    "All",
-                    ...Array.from(
-                      new Set(savedStylePresets.map((p) => p.folder || "My Presets"))
-                    ),
-                  ].map((folder) => (
-                    <button
-                      key={folder}
-                      type="button"
-                      onClick={() => setSelectedPresetFolder(folder)}
-                      className={`px-1.5 py-0.5 rounded text-[9.5px] border transition cursor-pointer ${
-                        selectedPresetFolder === folder
-                          ? "bg-orange-950/60 border-orange-400/70 text-orange-200"
-                          : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      {folder}
-                    </button>
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {savedStylePresets
-                    .filter(
-                      (p) =>
-                        selectedPresetFolder === "All" ||
-                        (p.folder || "My Presets") === selectedPresetFolder
-                    )
-                    .map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => onAddTextClip?.(preset)}
-                        className="px-2 py-1.5 rounded-lg bg-[#14151a] border border-orange-500/30 hover:border-orange-400/70 text-left transition cursor-pointer"
-                      >
-                        <span
-                          className="text-[11px] font-semibold block truncate"
-                          style={{ color: preset.color, fontFamily: preset.fontFamily }}
-                        >
-                          {preset.name}
-                        </span>
-                        <span className="text-[9px] text-zinc-500 block truncate">
-                          {preset.folder || "My Presets"}
-                        </span>
-                      </button>
-                    ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider">
-                Title Presets ({filteredTitlePresets.length})
-              </span>
-              <span className="text-[10px] font-mono text-zinc-500">
-                @{currentTime.toFixed(1)}s
-              </span>
-            </div>
-
-            <input
-              type="text"
-              value={titleSearch}
-              onChange={(e) => setTitleSearch(e.target.value)}
-              placeholder="Search titles, hooks, lower thirds..."
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#14151a] border border-[#24252d] text-[11px] text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition"
-            />
-
+        {savedStylePresets.length > 0 && (
+          <div className="space-y-1.5">
+            <span className="text-[10px] uppercase font-semibold text-violet-300/80 font-mono tracking-wider block">
+              Saved Presets ({savedStylePresets.length})
+            </span>
             <div className="flex items-center gap-1 flex-wrap">
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "title", label: "Titles" },
-                  { id: "lower-third", label: "Lower Thirds" },
-                  { id: "callout", label: "Callouts" },
-                ] as const
-              ).map((cat) => (
+              {[
+                "All",
+                ...Array.from(
+                  new Set(savedStylePresets.map((p) => p.folder || "My Presets"))
+                ),
+              ].map((folder) => (
                 <button
-                  key={cat.id}
+                  key={folder}
                   type="button"
-                  onClick={() => setTitleCategory(cat.id)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-medium border transition cursor-pointer ${
-                    titleCategory === cat.id
-                      ? "bg-[#24252d] border-zinc-400 text-white"
+                  onClick={() => setSelectedPresetFolder(folder)}
+                  className={`px-1.5 py-0.5 rounded text-[9.5px] border transition cursor-pointer ${
+                    selectedPresetFolder === folder
+                      ? "bg-violet-600/25 border-violet-500/60 text-violet-200"
                       : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
-                  {cat.label}
+                  {folder}
                 </button>
               ))}
             </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {filteredTitlePresets.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => onAddTextClip?.(preset)}
-                  className="group flex flex-col overflow-hidden rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 transition cursor-pointer text-left"
-                >
-                  <div className="aspect-[4/3] w-full bg-[#1b1c22] flex items-center justify-center p-2.5 overflow-hidden relative">
+            <div className="grid grid-cols-2 gap-1.5">
+              {savedStylePresets
+                .filter(
+                  (p) =>
+                    selectedPresetFolder === "All" ||
+                    (p.folder || "My Presets") === selectedPresetFolder
+                )
+                .map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectTitlePreset(preset)}
+                    className="px-2 py-1.5 rounded-lg bg-[#14151a] border border-violet-500/30 hover:border-violet-400/70 text-left transition cursor-pointer"
+                  >
                     <span
-                      className={`whitespace-pre-line text-center leading-tight line-clamp-3 transition-transform duration-200 group-hover:scale-105 ${
-                        preset.backgroundColor ? "px-2 py-1 rounded-md" : ""
-                      } ${preset.uppercase ? "uppercase tracking-wide" : ""}`}
+                      className="text-[11px] font-semibold block truncate"
                       style={{
-                        fontFamily:
-                          preset.fontFamily || "'Inter', system-ui, sans-serif",
-                        fontWeight: preset.fontWeight ?? 700,
-                        fontStyle: preset.italic ? "italic" : "normal",
                         color: preset.color,
-                        backgroundColor: preset.backgroundColor,
-                        border: preset.borderColor
-                          ? `1px solid ${preset.borderColor}`
-                          : undefined,
-                        textShadow: preset.shadow,
-                        fontSize: Math.max(
-                          11,
-                          Math.min(19, Math.round(preset.fontSize * 0.28))
-                        ),
+                        fontFamily: preset.fontFamily,
                       }}
                     >
-                      {preset.previewText || preset.defaultText}
-                    </span>
-                  </div>
-                  <div className="w-full px-2 py-1.5 border-t border-[#24252d] flex items-center justify-between gap-1 bg-[#14151a]">
-                    <span className="text-[11px] font-medium text-zinc-200 truncate">
                       {preset.name}
                     </span>
-                    <span className="text-[9px] font-mono text-zinc-500 shrink-0">
-                      {preset.defaultDuration.toFixed(1)}s
-                    </span>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                ))}
             </div>
           </div>
         )}
 
-        {subTab === "animations" && (
-          <div className="space-y-4">
-            {!selectedTextClip && (
-              <div className="px-2.5 py-2 rounded-lg bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-400">
-                Select a text clip on the timeline or canvas to apply animations &amp; AI effects.
-              </div>
-            )}
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider">
+            Title Presets ({filteredTitlePresets.length})
+          </span>
+          <span className="text-[10px] font-mono text-zinc-500">
+            @{currentTime.toFixed(1)}s
+          </span>
+        </div>
 
-            {/* Active AI-Created Custom Effect & Code Editor (shown ONLY for AI-created effects) */}
-            {customEffectCode && selectedTextClip && (
-              <div className="p-2.5 rounded-lg bg-[#14151a] border border-orange-500/35 space-y-2">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-medium text-orange-200 flex items-center gap-1.5 truncate">
-                    <Sparkles className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                    {selectedTextClip.textOverlay?.customEffectName || "AI Effect"}
-                  </span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      title="Save to presets"
-                      onClick={handleSaveCustomEffectPreset}
-                      className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[10px] text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer"
-                    >
-                      <BookmarkPlus className="w-3 h-3" />
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowCodeEditor((v) => !v)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition cursor-pointer ${
-                        showCodeEditor
-                          ? "bg-white/[0.14] text-white"
-                          : "bg-white/[0.06] text-zinc-300 hover:text-white"
-                      }`}
-                    >
-                      <Code2 className="w-3 h-3" />
-                      Code
-                    </button>
-                    <button
-                      type="button"
-                      title="Remove custom AI effect"
-                      onClick={() => {
-                        onUpdateTextOverlay?.(selectedTextClip.id, {
-                          customEffectCode: undefined,
-                          customEffectName: undefined,
-                          customEffectPrompt: undefined,
-                        });
-                        setShowCodeEditor(false);
-                      }}
-                      className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
+        <input
+          type="text"
+          value={titleSearch}
+          onChange={(e) => setTitleSearch(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+          placeholder="Search titles, hooks, lower thirds..."
+          className="w-full h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
+        />
 
-                {showCodeEditor && (
-                  <div className="pt-2 border-t border-[#24252d] space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-mono text-zinc-400 truncate">
-                        Sucrase TS Effect
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onPreviewTextClip?.(selectedTextClip.start)}
-                        className="px-1.5 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.15] text-[10px] text-zinc-200 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Play className="w-2.5 h-2.5 fill-current" />
-                        Preview
-                      </button>
-                    </div>
-                    <textarea
-                      rows={8}
-                      value={customEffectCode}
-                      spellCheck={false}
-                      onChange={(e) =>
-                        onUpdateTextOverlay?.(selectedTextClip.id, {
-                          customEffectCode: e.target.value,
-                        })
-                      }
-                      onKeyDown={(e) => e.stopPropagation()}
-                      className="w-full rounded-md bg-[#090a0e] border border-[#262730] p-2 font-mono text-[10.5px] leading-relaxed text-zinc-100 focus:outline-none focus:border-zinc-500 resize-y"
-                    />
-                    {customEffectError && (
-                      <div className="px-2 py-1 rounded bg-red-950/50 border border-red-500/40 text-[10px] font-mono text-red-300 break-words">
-                        {customEffectError}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+        <div className="flex items-center gap-1 flex-wrap">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "title", label: "Titles" },
+              { id: "lower-third", label: "Lower Thirds" },
+              { id: "callout", label: "Callouts" },
+            ] as const
+          ).map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setTitleCategory(cat.id)}
+              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border transition cursor-pointer ${
+                titleCategory === cat.id
+                  ? "bg-violet-600/25 border-violet-500/60 text-violet-100"
+                  : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
 
-            {/* Behind Person (AI Subject Segmentation) + Paired Effects */}
-            <div className="p-2.5 rounded-lg bg-[#14151a] border border-[#24252d] flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                  <span className="text-[11px] font-medium text-zinc-200 truncate">
-                    Behind Person (AI Mask)
-                  </span>
-                </div>
-                <p className="text-[10px] text-zinc-500 leading-tight mt-0.5">
-                  Pairs with any motion or AI effect
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={!selectedTextClip}
-                onClick={() => {
-                  if (!selectedTextClip) return;
-                  onUpdateTextOverlay?.(selectedTextClip.id, {
-                    behindSubject: !selectedTextClip.textOverlay?.behindSubject,
-                  });
-                }}
-                className={`px-2.5 py-1 rounded-md text-[10px] font-semibold border transition shrink-0 ${
-                  !selectedTextClip
-                    ? "opacity-50 cursor-not-allowed border-[#24252d] text-zinc-500"
-                    : selectedTextClip.textOverlay?.behindSubject
-                    ? "bg-sky-500/20 border-sky-400/70 text-sky-200 cursor-pointer"
-                    : "bg-[#1b1c22] border-[#292a34] text-zinc-300 hover:border-zinc-500 cursor-pointer"
-                }`}
-              >
-                {selectedTextClip?.textOverlay?.behindSubject ? "On" : "Off"}
-              </button>
-            </div>
-
-            {/* Saved Custom AI Presets (always show code toggle when applied) */}
-            {savedCustomEffects.length > 0 && (
-              <div className="space-y-2">
-                <span className="text-[10px] uppercase font-semibold text-orange-300/80 font-mono tracking-wider block">
-                  AI Custom Presets
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  {savedCustomEffects.map((preset) => {
-                    const isActive = customEffectCode === preset.code;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          if (!selectedTextClip) return;
-                          onUpdateTextOverlay?.(selectedTextClip.id, {
-                            customEffectName: preset.name,
-                            customEffectPrompt: preset.prompt,
-                            customEffectCode: preset.code,
-                          });
-                          setShowCodeEditor(true);
-                          onPreviewTextClip?.(selectedTextClip.start);
-                        }}
-                        className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg border text-left transition ${
-                          selectedTextClip ? "cursor-pointer" : "opacity-60 cursor-not-allowed"
-                        } ${
-                          isActive
-                            ? "bg-[#2b1a0c] border-orange-400/70 text-orange-100"
-                            : "bg-[#14151a] border-[#24252d] text-zinc-200 hover:border-zinc-500"
-                        }`}
-                      >
-                        <span className="text-[11px] font-medium truncate">{preset.name}</span>
-                        <Code2 className="w-3 h-3 text-orange-400 shrink-0" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {ANIMATION_CATEGORIES.map((category) => {
-              const items = TEXT_ANIMATION_PRESETS.filter(
-                (p) => p.category === category.id
-              );
-              const activeAnim: TextAnimationId =
-                selectedTextClip?.textOverlay?.animationIn ?? "none";
-
-              return (
-                <div key={category.id} className="space-y-2">
-                  <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider block">
-                    {category.label}
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {items.map((anim) => {
-                      const isActive = activeAnim === anim.id;
-                      return (
-                        <button
-                          key={anim.id}
-                          type="button"
-                          onClick={() => {
-                            if (!selectedTextClip) return;
-                            onUpdateTextOverlay?.(selectedTextClip.id, {
-                              animationIn: anim.id,
-                            });
-                            if (anim.id !== "none") {
-                              onPreviewTextClip?.(selectedTextClip.start);
-                            }
-                          }}
-                          className={`group flex flex-col overflow-hidden rounded-lg border transition text-left ${
-                            selectedTextClip
-                              ? "cursor-pointer"
-                              : "opacity-60 cursor-not-allowed"
-                          } ${
-                            isActive
-                              ? "bg-[#1a1c24] border-zinc-400"
-                              : "bg-[#14151a] border-[#24252d] hover:border-zinc-500"
-                          }`}
-                        >
-                          <div className="h-14 w-full bg-[#1b1c22] flex items-center justify-center px-2 overflow-hidden">
-                            <span
-                              className="text-[11px] font-extrabold tracking-wide text-white uppercase truncate transition-transform duration-200 group-hover:scale-105"
-                              style={{
-                                filter:
-                                  anim.id === "blur-in"
-                                    ? "blur(1.2px)"
-                                    : undefined,
-                                opacity: anim.id === "fade" ? 0.72 : 1,
-                                transform:
-                                  anim.id === "rotate-in"
-                                    ? "rotate(-4deg)"
-                                    : undefined,
-                                textShadow:
-                                  anim.id === "glitch"
-                                    ? "1.5px 0 0 rgba(255,0,80,0.85), -1.5px 0 0 rgba(0,220,255,0.85)"
-                                    : undefined,
-                              }}
-                            >
-                              THE ADVENTURE BEGI
-                            </span>
-                          </div>
-                          <div className="w-full px-2 py-1.5 border-t border-[#24252d] bg-[#14151a] flex items-center justify-between gap-1">
-                            <span className="text-[11px] font-medium text-zinc-200 truncate">
-                              {anim.name}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Timing Controls */}
-            <div className="p-3 rounded-lg bg-[#14151a] border border-[#24252d] space-y-2.5">
-              <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider block">
-                Timing
-              </span>
-
-              <SliderRow
-                label="In Dur"
-                value={selectedTextClip?.textOverlay?.animationDuration ?? 0.5}
-                min={0}
-                max={2}
-                step={0.05}
-                decimals={2}
-                unit="s"
-                defaultValue={0.5}
-                labelWidth="w-14"
-                onChange={(val) => {
-                  if (!selectedTextClip) return;
-                  onUpdateTextOverlay?.(selectedTextClip.id, {
-                    animationDuration: val,
-                  });
-                }}
-              />
-
-              <SliderRow
-                label="Out Dur"
-                value={selectedTextClip?.textOverlay?.outDuration ?? 0.4}
-                min={0}
-                max={2}
-                step={0.05}
-                decimals={2}
-                unit="s"
-                defaultValue={0.4}
-                labelWidth="w-14"
-                onChange={(val) => {
-                  if (!selectedTextClip) return;
-                  onUpdateTextOverlay?.(selectedTextClip.id, {
-                    outDuration: val,
-                  });
-                }}
-              />
-
-              <div className="flex items-center justify-between gap-3 pt-0.5">
-                <span className="text-xs text-zinc-300 font-medium w-14 shrink-0">
-                  Easing
-                </span>
-                <Select
-                  value={selectedTextClip?.textOverlay?.animationEasing ?? "ease-out"}
-                  onValueChange={(val) => {
-                    if (!selectedTextClip || !val) return;
-                    onUpdateTextOverlay?.(selectedTextClip.id, {
-                      animationEasing: val,
-                    });
+        <div className="grid grid-cols-2 gap-2">
+          {filteredTitlePresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => handleSelectTitlePreset(preset)}
+              className="group flex flex-col overflow-hidden rounded-xl bg-[#14151a] border border-[#24252d] hover:border-violet-500/60 transition cursor-pointer text-left"
+            >
+              <div className="aspect-[4/3] w-full bg-[#1b1c22] flex items-center justify-center p-2.5 overflow-hidden">
+                <span
+                  className={`whitespace-pre-line text-center leading-tight line-clamp-3 transition-transform duration-200 group-hover:scale-105 ${
+                    preset.backgroundColor ? "px-2 py-1 rounded-md" : ""
+                  } ${preset.uppercase ? "uppercase tracking-wide" : ""}`}
+                  style={{
+                    fontFamily:
+                      preset.fontFamily || "'Inter', system-ui, sans-serif",
+                    fontWeight: preset.fontWeight ?? 700,
+                    fontStyle: preset.italic ? "italic" : "normal",
+                    color: preset.color,
+                    backgroundColor: preset.backgroundColor,
+                    border: preset.borderColor
+                      ? `1px solid ${preset.borderColor}`
+                      : undefined,
+                    textShadow: preset.shadow,
+                    fontSize: Math.max(
+                      11,
+                      Math.min(19, Math.round(preset.fontSize * 0.28))
+                    ),
                   }}
                 >
-                  <SelectTrigger className="flex-1 h-7 bg-[#1a1b22] border-[#292a34] text-xs text-zinc-200">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-[#181920] border-[#292a34] text-zinc-200">
-                    {EASING_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  {preset.previewText || preset.defaultText}
+                </span>
               </div>
-            </div>
-          </div>
-        )}
+              <div className="w-full px-2 py-1.5 border-t border-[#24252d] flex items-center justify-between gap-1 bg-[#14151a]">
+                <span className="text-[11px] font-medium text-zinc-200 truncate">
+                  {preset.name}
+                </span>
+                <span className="text-[9px] font-mono text-zinc-500 shrink-0">
+                  {preset.defaultDuration.toFixed(1)}s
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
