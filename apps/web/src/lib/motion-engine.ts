@@ -456,27 +456,69 @@ export interface CustomAiMotionPreset {
   defaultIntensity?: number;
 }
 
+const CUSTOM_MOTIONS_STORAGE_KEY = "ai_editor_custom_motions";
 const customAiPresetRegistry = new Map<string, CustomAiMotionPreset>();
 
+function hydrateCustomMotionPresets(): void {
+  if (customAiPresetRegistry.size > 0 || typeof localStorage === "undefined") return;
+  try {
+    const raw = localStorage.getItem(CUSTOM_MOTIONS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const p of parsed) {
+        if (p && typeof p.id === "string" && typeof p.name === "string") {
+          customAiPresetRegistry.set(p.id, p as CustomAiMotionPreset);
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function persistCustomMotionPresets(): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(
+      CUSTOM_MOTIONS_STORAGE_KEY,
+      JSON.stringify(Array.from(customAiPresetRegistry.values()))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 /**
- * Registers or updates a custom AI-generated motion preset at runtime so
- * both evaluateMotionAtTime and evaluateCutTransition can evaluate it by ID.
+ * Registers or updates a custom AI-generated motion preset at runtime and persists
+ * it so both evaluateMotionAtTime/evaluateCutTransition and AI Playground can use it.
  */
 export function registerCustomMotionPreset(preset: CustomAiMotionPreset): CustomAiMotionPreset {
+  hydrateCustomMotionPresets();
   customAiPresetRegistry.set(preset.id, preset);
+  persistCustomMotionPresets();
   return preset;
 }
 
 export function getCustomMotionPreset(presetId: string): CustomAiMotionPreset | undefined {
+  hydrateCustomMotionPresets();
   return customAiPresetRegistry.get(presetId);
 }
 
 export function listCustomMotionPresets(): CustomAiMotionPreset[] {
+  hydrateCustomMotionPresets();
   return Array.from(customAiPresetRegistry.values());
 }
 
 export function clearCustomMotionPresets(): void {
   customAiPresetRegistry.clear();
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.removeItem(CUSTOM_MOTIONS_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
 }
 
 export const CUT_ADJACENCY_TOLERANCE_SEC = 0.25;

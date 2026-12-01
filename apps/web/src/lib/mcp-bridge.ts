@@ -8,6 +8,11 @@ import type { TimelineClip, ClipColorGrade, AspectRatio, EngineCommand } from "@
 import type { ClipTransform } from "@/types/models";
 import { defaultResourceRegistry, type ResourceRegistry } from "./intelligence/resource-registry";
 import { validateCommands } from "./intelligence/command-validator";
+import { defaultSkillRegistry } from "./intelligence/skills/skill-registry";
+import { createInitialAgentState } from "./intelligence/agent/context-manager";
+import { createAgentToolRegistry } from "./intelligence/agent/tools";
+import { createMacroTools } from "./intelligence/agent/macro-tools";
+import { AGENT_CORE_SYSTEM_PROMPT } from "./intelligence/agent/prompts";
 
 export interface McpBridgeState {
   currentTime: number;
@@ -523,6 +528,85 @@ class McpBridgeClient {
             response.success = false;
             response.error = "Add clip handler not available";
           }
+          break;
+        }
+
+        case "GET_AGENT_GUIDE": {
+          response.data = {
+            guide: AGENT_CORE_SYSTEM_PROMPT,
+            version: "2.0",
+          };
+          response.message = "Returned Agent V2 editing workflow guide";
+          break;
+        }
+
+        case "LIST_AGENT_TOOLS": {
+          const allTools = [...createAgentToolRegistry(), ...createMacroTools()];
+          response.data = {
+            tools: allTools.map((t) => ({
+              name: t.name,
+              category: t.category,
+              description: t.description,
+              inputSchema: t.jsonSchema,
+            })),
+          };
+          response.message = `Listed ${allTools.length} Agent V2 tools`;
+          break;
+        }
+
+        case "CALL_AGENT_TOOL": {
+          const expectedToken =
+            typeof localStorage !== "undefined" ? localStorage.getItem("loupe_mcp_token") : null;
+          if (expectedToken && payload?.authToken !== expectedToken) {
+            response.success = false;
+            response.error = "Unauthorized: invalid MCP authToken";
+            break;
+          }
+          const toolName = String(payload?.name || "");
+          const allTools = [...createAgentToolRegistry(), ...createMacroTools()];
+          const tool = allTools.find((t) => t.name === toolName);
+          if (!tool) {
+            response.success = false;
+            response.error = `Unknown agent tool: ${toolName}`;
+            break;
+          }
+          const parsed = tool.parseArgs(payload?.args ?? {});
+          if (!parsed.ok) {
+            response.success = false;
+            response.error = parsed.error;
+            break;
+          }
+          if (!this.handlers) {
+            response.success = false;
+            response.error = "MCP bridge handlers not initialized";
+            break;
+          }
+          const handlers = this.handlers;
+          const stateSnapshot = handlers.getState();
+          const agentState = createInitialAgentState({
+            aspectRatio: stateSnapshot.aspectRatio,
+            currentTime: stateSnapshot.currentTime,
+            selectedClipId: stateSnapshot.selectedClipId,
+            tracks: [],
+            clips: stateSnapshot.clips,
+            timelineVersion: stateSnapshot.timelineVersion ?? 1,
+            registry: defaultResourceRegistry,
+            skillRegistry: defaultSkillRegistry,
+            captureFrame: (t) => handlers.onCaptureFrame(t),
+          });
+          const res = await tool.execute(parsed.data, agentState);
+          response.success = res.ok;
+          response.message = res.text;
+          response.data = {
+            ...(res.data || {}),
+            images: res.images?.map((img) => ({
+              type: "image",
+              mimeType: img.mimeType,
+              data: img.dataUrl.split(",")[1] || img.dataUrl,
+              label: img.label,
+            })),
+            appliedCommands: agentState.appliedCommands,
+          };
           break;
         }
 

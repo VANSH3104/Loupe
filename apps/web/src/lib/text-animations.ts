@@ -382,6 +382,9 @@ function evaluatePresetAtVisibility(
         opacity: v,
         scale: 0.92 + 0.08 * v,
       };
+
+    default:
+      return { ...IDENTITY_FRAME };
   }
 }
 

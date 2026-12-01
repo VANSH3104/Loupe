@@ -412,3 +412,74 @@ Rules:
 
   return { ...buildFallbackEffectFromPrompt(cleanPrompt), source: "local" };
 }
+
+export interface StoredTextEffectEntry {
+  id: string;
+  name: string;
+  category?: string;
+  prompt?: string;
+  code: string;
+}
+
+export const CUSTOM_TEXT_EFFECTS_KEY = "ai_editor_custom_text_effects";
+
+export function listCustomTextEffects(): StoredTextEffectEntry[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(CUSTOM_TEXT_EFFECTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function registerCustomTextEffect(entry: Omit<StoredTextEffectEntry, "id"> & { id?: string }): StoredTextEffectEntry {
+  const compiled = compileTextEffectCode(entry.code);
+  if (!compiled.fn) {
+    throw new Error(compiled.error || "Invalid text effect code");
+  }
+  const saved: StoredTextEffectEntry = {
+    id: entry.id || `ce_${Date.now()}`,
+    name: entry.name,
+    category: entry.category || "custom",
+    prompt: entry.prompt,
+    code: entry.code,
+  };
+  const next = [saved, ...listCustomTextEffects().filter((e) => e.id !== saved.id && e.code !== saved.code)].slice(0, 50);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(CUSTOM_TEXT_EFFECTS_KEY, JSON.stringify(next));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("custom-text-effects-updated"));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return saved;
+}
+
+export function exportTextEffectsJson(): string {
+  return JSON.stringify(listCustomTextEffects(), null, 2);
+}
+
+export function importTextEffectsJson(rawJson: string): StoredTextEffectEntry[] {
+  const parsed = JSON.parse(rawJson);
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  const imported: StoredTextEffectEntry[] = [];
+  for (const item of items) {
+    if (item && typeof item.name === "string" && typeof item.code === "string") {
+      imported.push(
+        registerCustomTextEffect({
+          id: typeof item.id === "string" ? item.id : undefined,
+          name: item.name,
+          category: typeof item.category === "string" ? item.category : "imported",
+          prompt: typeof item.prompt === "string" ? item.prompt : undefined,
+          code: item.code,
+        })
+      );
+    }
+  }
+  return imported;
+}
