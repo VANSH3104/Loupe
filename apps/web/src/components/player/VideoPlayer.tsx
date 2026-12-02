@@ -167,6 +167,15 @@ interface VideoPlayerProps {
     patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
   ) => void;
   onApplyTextStyleToAll?: (clipId: string) => void;
+  isCircleFrameActive?: boolean;
+  onCircleFrameRegion?: (region: {
+    xPct: number;
+    yPct: number;
+    wPct: number;
+    hPct: number;
+    timeSec: number;
+    frameImageDataUrl?: string;
+  }) => void;
 }
 
 function hexToRgb(hex: string) {
@@ -1013,6 +1022,8 @@ export function VideoPlayer({
   captionStyleId = "clean",
   onUpdateTextOverlay,
   onApplyTextStyleToAll,
+  isCircleFrameActive = false,
+  onCircleFrameRegion,
 }: VideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -1030,6 +1041,13 @@ export function VideoPlayer({
   const slotRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const moveableRef = useRef<Moveable | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set());
+  const [drawPoints, setDrawPoints] = useState<Array<{ x: number; y: number }> | null>(null);
+
+  useEffect(() => {
+    if (!isCircleFrameActive) {
+      setDrawPoints(null);
+    }
+  }, [isCircleFrameActive]);
 
   useEffect(() => {
     if (relinkRevision !== undefined && relinkRevision > 0) {
@@ -4055,6 +4073,170 @@ export function VideoPlayer({
                 </div>
               );
             })()}
+
+          {isCircleFrameActive && (
+            <div
+              className="absolute inset-0 z-[9999] cursor-crosshair select-none bg-black/15 touch-none"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setDrawPoints([{ x, y }]);
+              }}
+              onPointerMove={(e) => {
+                if (!drawPoints) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const curX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const curY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                setDrawPoints((prev) => {
+                  if (!prev || prev.length === 0) return [{ x: curX, y: curY }];
+                  const last = prev[prev.length - 1];
+                  if (Math.hypot(curX - last.x, curY - last.y) < 0.004) return prev;
+                  return [...prev, { x: curX, y: curY }];
+                });
+              }}
+              onPointerUp={(e) => {
+                if (!drawPoints || drawPoints.length === 0) return;
+                e.stopPropagation();
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {}
+                const rect = e.currentTarget.getBoundingClientRect();
+                const curX = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : drawPoints[drawPoints.length - 1].x;
+                const curY = rect.height > 0 ? Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)) : drawPoints[drawPoints.length - 1].y;
+                const allPts = [...drawPoints, { x: curX, y: curY }];
+
+                let minX = 1;
+                let minY = 1;
+                let maxX = 0;
+                let maxY = 0;
+                for (const pt of allPts) {
+                  if (pt.x < minX) minX = pt.x;
+                  if (pt.y < minY) minY = pt.y;
+                  if (pt.x > maxX) maxX = pt.x;
+                  if (pt.y > maxY) maxY = pt.y;
+                }
+                const rawW = maxX - minX;
+                const rawH = maxY - minY;
+                const isClick = rawW < 0.015 && rawH < 0.015;
+                const wPct = isClick ? 14 : Math.round(rawW * 1000) / 10;
+                const hPct = isClick ? 14 : Math.round(rawH * 1000) / 10;
+                const xPct = isClick
+                  ? Math.max(0, Math.min(100 - wPct, Math.round((curX * 100 - wPct / 2) * 10) / 10))
+                  : Math.round(minX * 1000) / 10;
+                const yPct = isClick
+                  ? Math.max(0, Math.min(100 - hPct, Math.round((curY * 100 - hPct / 2) * 10) / 10))
+                  : Math.round(minY * 1000) / 10;
+
+                let frameImageDataUrl: string | undefined;
+                try {
+                  const stageEl = canvasStageRef.current;
+                  const mediaEl =
+                    (stageEl?.querySelector("video") as HTMLVideoElement | null) ||
+                    videoRef?.current ||
+                    (stageEl?.querySelector("img") as HTMLImageElement | null);
+                  const srcW =
+                    mediaEl instanceof HTMLVideoElement
+                      ? mediaEl.videoWidth
+                      : mediaEl instanceof HTMLImageElement
+                        ? mediaEl.naturalWidth
+                        : 0;
+                  const srcH =
+                    mediaEl instanceof HTMLVideoElement
+                      ? mediaEl.videoHeight
+                      : mediaEl instanceof HTMLImageElement
+                        ? mediaEl.naturalHeight
+                        : 0;
+                  if (mediaEl && srcW > 0 && srcH > 0) {
+                    const maxW = 960;
+                    const scale = srcW > maxW ? maxW / srcW : 1;
+                    const cw = Math.max(1, Math.round(srcW * scale));
+                    const ch = Math.max(1, Math.round(srcH * scale));
+                    const offscreen = document.createElement("canvas");
+                    offscreen.width = cw;
+                    offscreen.height = ch;
+                    const ctx = offscreen.getContext("2d");
+                    if (ctx) {
+                      ctx.drawImage(mediaEl, 0, 0, cw, ch);
+                      if (allPts.length > 1) {
+                        ctx.save();
+                        ctx.strokeStyle = "#fbbf24";
+                        ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
+                        ctx.lineWidth = Math.max(3, Math.round(cw * 0.005));
+                        ctx.lineCap = "round";
+                        ctx.lineJoin = "round";
+                        ctx.beginPath();
+                        allPts.forEach((pt, idx) => {
+                          const px = pt.x * cw;
+                          const py = pt.y * ch;
+                          if (idx === 0) ctx.moveTo(px, py);
+                          else ctx.lineTo(px, py);
+                        });
+                        ctx.stroke();
+                        ctx.restore();
+                      } else {
+                        ctx.save();
+                        ctx.strokeStyle = "#fbbf24";
+                        ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
+                        ctx.lineWidth = Math.max(3, Math.round(cw * 0.005));
+                        ctx.strokeRect(
+                          (xPct / 100) * cw,
+                          (yPct / 100) * ch,
+                          (wPct / 100) * cw,
+                          (hPct / 100) * ch
+                        );
+                        ctx.restore();
+                      }
+                      frameImageDataUrl = offscreen.toDataURL("image/jpeg", 0.82);
+                    }
+                  }
+                } catch {
+                  // Ignore CORS-tainted canvas capture errors
+                }
+
+                setDrawPoints(null);
+                onCircleFrameRegion?.({
+                  xPct,
+                  yPct,
+                  wPct,
+                  hPct,
+                  timeSec: currentTime,
+                  frameImageDataUrl,
+                });
+              }}
+              onPointerCancel={() => {
+                setDrawPoints(null);
+              }}
+            >
+              <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full border border-amber-400/40 bg-zinc-950/85 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur-sm">
+                Draw freely on the frame to mark an area for AI
+              </div>
+              {drawPoints && drawPoints.length > 0 && (
+                <svg
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                >
+                  <path
+                    d={drawPoints
+                      .map((pt, i) => `${i === 0 ? "M" : "L"} ${(pt.x * 100).toFixed(2)} ${(pt.y * 100).toFixed(2)}`)
+                      .join(" ")}
+                    fill="rgba(251, 191, 36, 0.14)"
+                    stroke="#fbbf24"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

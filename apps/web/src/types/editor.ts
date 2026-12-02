@@ -424,6 +424,7 @@ export interface ChatContextAttachment {
   endTime: number;
   duration: number;
   clips: ChatAttachmentClip[];
+  frameImageDataUrl?: string;
 }
 
 export type AgentExecutionMode = "auto" | "manual" | "mixed";
