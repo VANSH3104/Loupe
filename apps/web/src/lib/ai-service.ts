@@ -482,13 +482,33 @@ export async function executeAiEditorPrompt({
     settingsSnapshot.aiProvider === "ollama" ||
     Boolean(customTurnCaller);
 
+  const attachmentImages = (attachments ?? [])
+    .filter((a) => Boolean(a.frameImageDataUrl))
+    .map((a) => ({ label: a.label, dataUrl: a.frameImageDataUrl! }));
+
+  const attachmentContextLines = (attachments ?? []).map((a) => {
+    const clipDesc =
+      a.clips.length > 0
+        ? `clips: ${a.clips.map((c) => `${c.name} (${c.type}, ${c.startTime}s+${c.duration}s)`).join(", ")}`
+        : "no clips";
+    return `- ${a.label} (${clipDesc})`;
+  });
+
+  const enrichedPrompt =
+    attachmentContextLines.length > 0
+      ? `${prompt}\n\n[Attached frame/timeline context${attachmentImages.length > 0 ? " — annotated frame image(s) with amber drawing attached" : ""}:\n${attachmentContextLines.join("\n")}]`
+      : prompt;
+
   if ((useAgentV2 ?? isAgentV2Enabled()) && hasConfiguredLlm) {
     onProgress?.("classifying", "Analyzing editing intent...");
     const preCheck = classifyTask(prompt, clips, currentTime, selectedClipId, activeRegistry);
-    if (preCheck.route !== "unsupported" && (preCheck.route !== "deterministic" || Boolean(customTurnCaller))) {
+    if (
+      (preCheck.route !== "unsupported" && (preCheck.route !== "deterministic" || Boolean(customTurnCaller))) ||
+      attachmentImages.length > 0
+    ) {
       try {
         const v2 = await runAgentV2({
-          prompt,
+          prompt: enrichedPrompt,
           clips,
           tracks: tracks ?? [],
           currentTime,
@@ -504,6 +524,7 @@ export async function executeAiEditorPrompt({
           signal,
           onStep,
           captureFrame,
+          images: attachmentImages.length > 0 ? attachmentImages : undefined,
           customTurnCaller,
         });
 

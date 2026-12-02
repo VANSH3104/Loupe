@@ -102,6 +102,8 @@ interface CopilotPanelProps {
   onAnswerClarification?: (messageId: string, answer: string) => void;
   onApplyProposedPlan?: (messageId: string) => void;
   onDiscardProposedPlan?: (messageId: string) => void;
+  isCircleFrameActive?: boolean;
+  onToggleCircleFrame?: () => void;
 }
 
 const QUICK_ACTIONS = [
@@ -223,6 +225,11 @@ function AgentStepsTrace({
             )}
           </div>
         ))}
+        {isLive && elapsedSec >= 30 && (
+          <div className="pt-1 text-[10.5px] text-amber-300/90 font-mono">
+            Taking longer than usual — still working...
+          </div>
+        )}
         {isLive && mcpConnected && mcpActivity.length > 0 && (
           <div className="pt-1 mt-1 border-t border-white/[0.05] space-y-1">
             {mcpActivity.slice(-3).map((evt) => (
@@ -282,6 +289,8 @@ export function CopilotPanel({
   onAnswerClarification,
   onApplyProposedPlan,
   onDiscardProposedPlan,
+  isCircleFrameActive = false,
+  onToggleCircleFrame,
 }: CopilotPanelProps) {
   const [promptInput, setPromptInput] = useState("");
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -912,7 +921,7 @@ export function CopilotPanel({
                 <div className="py-0.5 text-zinc-400 text-xs">
                   <AgentStepsTrace
                     steps={liveSteps}
-                    defaultOpen={false}
+                    defaultOpen={true}
                     isLive={true}
                     mcpConnected={mcpConnected}
                     mcpActivity={mcpActivity}
@@ -987,6 +996,29 @@ export function CopilotPanel({
                     </TooltipTrigger>
                     <TooltipContent side="top" className="text-[11px]">
                       Attach selected timeline range or clips
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => onToggleCircleFrame?.()}
+                          className={`cursor-pointer ${
+                            isCircleFrameActive
+                              ? "bg-amber-500/20 text-amber-300 border border-amber-400/50"
+                              : "text-slate-400 hover:text-[#f2f2f4] hover:bg-[#181c28]"
+                          }`}
+                        />
+                      }
+                    >
+                      <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="text-[11px]">
+                      Pause &amp; draw on video frame for AI
                     </TooltipContent>
                   </Tooltip>
 
