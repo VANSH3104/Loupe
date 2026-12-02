@@ -666,6 +666,7 @@ function StudioEditorPage() {
 
   const chatMessages = activeChatSession?.messages ?? [DEFAULT_GREETING_MESSAGE];
   const draftAttachments = activeChatSession?.draftAttachments ?? [];
+  const [isCircleFrameActive, setIsCircleFrameActive] = useState(false);
 
   const setChatMessages = useCallback(
     (updater: SetStateAction<ChatMessage[]>) => {
@@ -3613,6 +3614,59 @@ function StudioEditorPage() {
     handleAddToChatFromTimeline({ range: selectedRange, clips: selClips });
   }, [clips, handleAddToChatFromTimeline, selectedClipIds, selectedRange]);
 
+  const handleToggleCircleFrame = useCallback(() => {
+    setIsCircleFrameActive((prev) => {
+      const next = !prev;
+      if (next) {
+        setIsPlaying(false);
+      }
+      return next;
+    });
+  }, [setIsPlaying]);
+
+  const handleCircleFrameRegion = useCallback(
+    (region: {
+      xPct: number;
+      yPct: number;
+      wPct: number;
+      hPct: number;
+      timeSec: number;
+      frameImageDataUrl?: string;
+    }) => {
+      const activeAtTime = clips.filter(
+        (c) => region.timeSec >= c.start && region.timeSec <= c.start + c.duration
+      );
+      const trackIdxMap = new Map<string, number>();
+      timelineTracks.forEach((t, idx) => trackIdxMap.set(t.id, t.index ?? idx));
+
+      const label = `Frame ${formatAttachmentTime(region.timeSec)} (${Math.round(region.xPct)}%,${Math.round(region.yPct)}% · ${Math.round(region.wPct)}×${Math.round(region.hPct)}%)`;
+      const attachment: ChatContextAttachment = {
+        id: `att_frame_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: activeAtTime.length > 0 ? "clips" : "range",
+        label,
+        startTime: Number(region.timeSec.toFixed(3)),
+        endTime: Number(region.timeSec.toFixed(3)),
+        duration: 0,
+        frameImageDataUrl: region.frameImageDataUrl,
+        clips: activeAtTime.map((c) => ({
+          id: c.id,
+          name: c.name,
+          type: c.type ?? "unknown",
+          trackId: c.trackId,
+          trackIndex: trackIdxMap.get(c.trackId) ?? 0,
+          startTime: Number(c.start.toFixed(3)),
+          duration: Number(c.duration.toFixed(3)),
+        })),
+      };
+
+      setDraftAttachments((prev) => [...prev, attachment]);
+      setIsCircleFrameActive(false);
+      setIsRightCollapsed(false);
+      setCopilotFocusSignal((n) => n + 1);
+    },
+    [clips, setDraftAttachments, timelineTracks]
+  );
+
   const applyStageAndTextCommands = useCallback(
     (commands: EngineCommand[]): string[] => {
       const applied: string[] = [];
@@ -4420,7 +4474,7 @@ function StudioEditorPage() {
                   trackId: "captions1",
                   start: Number(cue.start.toFixed(2)),
                   duration: Number(Math.max(0.25, cue.end - cue.start).toFixed(2)),
-                  color: "bg-indigo-950/70 border-indigo-400/50",
+                  color: "bg-orange-500/85 border-orange-300/60",
                   captionCueId: cue.id,
                   captionStyleId,
                   textOverlay: buildCaptionTextOverlay(cue.text, captionStyleId),
@@ -4438,6 +4492,12 @@ function StudioEditorPage() {
             onSeekToTime={(t: number) => setCurrentTime(t)}
             onConvertCaptionsToTextClips={handleConvertCaptionsToTextClips}
             onApplyTextStyleToAll={handleApplyTextStyleToAll}
+            onDeleteTextClip={(clipId: string) => {
+              recordHistory("Delete Text Clip");
+              setClips((prev) => prev.filter((c) => c.id !== clipId));
+              setSelectedClipIds((prev) => prev.filter((id) => id !== clipId));
+              if (selectedClipId === clipId) setSelectedClipId(null);
+            }}
           />
         }
         centerCanvas={
@@ -4490,6 +4550,8 @@ function StudioEditorPage() {
             captionStyleId={captionStyleId}
             onUpdateTextOverlay={handleUpdateTextOverlay}
             onApplyTextStyleToAll={handleApplyTextStyleToAll}
+            isCircleFrameActive={isCircleFrameActive}
+            onCircleFrameRegion={handleCircleFrameRegion}
           />
         }
         rightPanel={
@@ -4524,6 +4586,8 @@ function StudioEditorPage() {
             onAnswerClarification={handleAnswerClarification}
             onApplyProposedPlan={handleApplyProposedPlan}
             onDiscardProposedPlan={handleDiscardProposedPlan}
+            isCircleFrameActive={isCircleFrameActive}
+            onToggleCircleFrame={handleToggleCircleFrame}
           />
         }
         timeline={
@@ -4537,6 +4601,8 @@ function StudioEditorPage() {
             selectedRange={selectedRange}
             onSelectRange={setSelectedRange}
             onAddToChat={handleAddToChatFromTimeline}
+            isCircleFrameActive={isCircleFrameActive}
+            onToggleCircleFrame={handleToggleCircleFrame}
             timelineComments={timelineComments}
             onAddComment={(c) => {
               setTimelineComments((prev) => [

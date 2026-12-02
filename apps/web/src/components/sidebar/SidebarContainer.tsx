@@ -101,6 +101,7 @@ interface SidebarContainerProps {
   onSeekToTime?: (timeSec: number) => void;
   onConvertCaptionsToTextClips?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
+  onDeleteTextClip?: (clipId: string) => void;
 }
 
 export function SidebarContainer({
@@ -168,6 +169,7 @@ export function SidebarContainer({
   onSeekToTime,
   onConvertCaptionsToTextClips,
   onApplyTextStyleToAll,
+  onDeleteTextClip,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
@@ -364,6 +366,7 @@ export function SidebarContainer({
             onUpdateTextOverlay={onUpdateTextOverlay}
             onPreviewTextClip={onPreviewTextClip}
             onApplyTextStyleToAll={onApplyTextStyleToAll}
+            onDeleteTextClip={onDeleteTextClip}
           />
         )}
         {activeTab === "connectors" && <ConnectorsPanel />}

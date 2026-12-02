@@ -27,6 +27,7 @@ import {
   FastForward,
   MessageSquare,
   Paperclip,
+  Pencil,
   Type,
   X,
 } from "lucide-react";
@@ -110,6 +111,8 @@ export interface TimelineProps {
   onAddToChat?: (payload: { range: TimelineRangeSelection | null; clips: TimelineClip[] }) => void;
   onAddComment?: (comment: { time: number; endTime?: number; text: string }) => void;
   timelineComments?: TimelineComment[];
+  isCircleFrameActive?: boolean;
+  onToggleCircleFrame?: () => void;
 }
 
 // Accessible, dark-themed hover action tooltip powered by shadcn Tooltip
@@ -235,6 +238,8 @@ export const Timeline = memo(function Timeline({
   onAddToChat,
   onAddComment,
   timelineComments = [],
+  isCircleFrameActive = false,
+  onToggleCircleFrame,
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 45px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(45);
@@ -709,19 +714,21 @@ export const Timeline = memo(function Timeline({
 
       if (mediaType === "caption") {
         const captionTracks = tracks.filter((t) => t.type === "caption" || t.id.startsWith("caption"));
-        const captionTotalHeight = captionTracks.length * VIDEO_LANE_HEIGHT;
-        if (relativeY < 6 || relativeY >= captionTotalHeight) {
-          const nextNum = captionTracks.length + 1;
-          return { trackId: "new-caption", isNew: true, label: `Captions ${nextNum}` };
+        if (captionTracks.length === 0) {
+          return { trackId: "captions1", isNew: false, label: "Captions" };
         }
+        const firstCapIdx = tracks.findIndex((t) => t.type === "caption" || t.id.startsWith("caption"));
+        let topOffset = 0;
+        for (let i = 0; i < firstCapIdx; i++) {
+          topOffset += tracks[i].type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
+        }
+        const relCapY = relativeY - topOffset;
         const idx = Math.min(
-          Math.max(0, captionTracks.length - 1),
-          Math.floor(relativeY / VIDEO_LANE_HEIGHT)
+          captionTracks.length - 1,
+          Math.max(0, Math.floor(relCapY / AUDIO_LANE_HEIGHT))
         );
         const target = captionTracks[idx];
-        return target
-          ? { trackId: target.id, isNew: false, label: target.name }
-          : { trackId: "captions1", isNew: false, label: "Captions" };
+        return { trackId: target.id, isNew: false, label: target.name };
       }
 
       const visualTracks = tracks.filter((t) => t.type === "video" || t.type === "text");
@@ -881,8 +888,9 @@ export const Timeline = memo(function Timeline({
       const target = tracks.find((t) => t.id === trackId);
       if (!target) return;
 
+      const isOverlayTrack = target.type === "text" || target.type === "caption" || target.type === "effect";
       const sameTypeTracks = tracks.filter((t) => t.type === target.type);
-      if (sameTypeTracks.length <= 1) {
+      if (!isOverlayTrack && sameTypeTracks.length <= 1) {
         toast.info(`Cannot delete the only ${target.type} track`);
         return;
       }
@@ -1012,7 +1020,7 @@ export const Timeline = memo(function Timeline({
     const startX = e.clientX;
     const initialStart = clip.start;
     const initialScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
-    const clipType = clip.type === "audio" ? "audio" : "video";
+    const clipType = clip.type === "caption" ? "caption" : clip.type === "text" ? "text" : clip.type === "audio" ? "audio" : "video";
     let rafId: number | null = null;
     let hasMoved = false;
     let pendingUpdates: Array<{ id: string; updates: Partial<TimelineClip> }> | null = null;
@@ -1600,6 +1608,27 @@ export const Timeline = memo(function Timeline({
                 <Trash2 className="w-3.5 h-3.5" />
               </Button>
             </ActionTooltip>
+
+            {onToggleCircleFrame && (
+              <>
+                <Separator orientation="vertical" className="h-4 bg-white/10 mx-1" />
+                <ActionTooltip title={isCircleFrameActive ? "Cancel Draw on Frame" : "Draw on Frame for AI"}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onToggleCircleFrame}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 border-white/10 text-xs font-medium transition shadow-xs active:scale-95 cursor-pointer ${
+                      isCircleFrameActive
+                        ? "bg-amber-500/20 border-amber-400/50 text-amber-300 hover:bg-amber-500/30"
+                        : "bg-[#161824] hover:bg-[#1e2234] text-slate-200 hover:text-white"
+                    }`}
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Draw</span>
+                  </Button>
+                </ActionTooltip>
+              </>
+            )}
           </div>
 
           {/* Center-Right Transport Controls (|< [▶] >|) */}
@@ -1891,7 +1920,7 @@ export const Timeline = memo(function Timeline({
                 {/* Track Icon & Full Clean Name (No truncation) */}
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   {isCaption ? (
-                    <Type className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                    <Type className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                   ) : isEffect ? (
                     <Sparkles className="w-3.5 h-3.5 text-violet-400 shrink-0" />
                   ) : isText ? (
@@ -1950,8 +1979,8 @@ export const Timeline = memo(function Timeline({
                     </Button>
                   </ActionTooltip>
 
-                  {/* Delete Track Option (Available when more than 1 track of this type exists) */}
-                  {tracks.filter((t) => t.type === track.type).length > 1 && (
+                  {/* Delete Track Option (Always available for overlay tracks, or when > 1 track of this type exists) */}
+                  {(isText || isCaption || isEffect || tracks.filter((t) => t.type === track.type).length > 1) && (
                     <ActionTooltip title={`Delete ${track.name}`}>
                       <Button
                         variant="ghost"
@@ -2261,7 +2290,7 @@ export const Timeline = memo(function Timeline({
                     {trackClips.map((clip) => {
                       const isSelected = selectedClipIds.length > 0 ? selectedClipIds.includes(clip.id) : selectedClipId === clip.id;
                       const isTextClip = clip.type === "text";
-                      const isCaptionClip = clip.type === "caption";
+                      const isCaptionClip = clip.type === "caption" || track.type === "caption" || track.id.startsWith("caption");
                       const isEffectClip = clip.type === "effect";
                       const clipLeft = clip.start * pixelsPerSecond;
                       const clipWidth = Math.max(32, clip.duration * pixelsPerSecond);
@@ -2322,8 +2351,8 @@ export const Timeline = memo(function Timeline({
                           } ${
                             isCaptionClip
                               ? isSelected
-                                ? "bg-gradient-to-b from-[#494394] to-[#373274] border-sky-400 ring-1 ring-sky-400/90 shadow-md z-30"
-                                : "bg-gradient-to-b from-[#3f3a82] to-[#2e2a63] border-[#5c56a8]/60 hover:border-sky-400/75 z-10"
+                                ? "bg-gradient-to-b from-orange-500 to-orange-600 border-white ring-1 ring-white/90 shadow-md z-30"
+                                : "bg-gradient-to-b from-orange-500/85 to-orange-600/85 border-orange-300/60 hover:from-orange-400/95 hover:to-orange-500/95 hover:border-orange-200 z-10"
                               : isEffectClip
                               ? isSelected
                                 ? "bg-[#2e1a4a] border-violet-400 ring-1 ring-violet-400/85 shadow-md z-30"
@@ -2372,7 +2401,7 @@ export const Timeline = memo(function Timeline({
                             </div>
                           ) : isCaptionClip ? (
                             <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none">
-                              <span className="text-[11px] font-sans font-medium text-indigo-100 truncate">
+                              <span className="text-[11px] font-sans font-semibold text-white truncate drop-shadow-xs">
                                 {clip.textOverlay?.text || clip.name || "Caption"}
                               </span>
                             </div>
