@@ -8,7 +8,7 @@ import { createAgentToolRegistry } from "./tools";
 import { createMacroTools } from "./macro-tools";
 import { runAgentLoop, getRecentAgentRunLogs } from "./loop";
 import { runSubagent, type SubagentRole } from "./subagents";
-import { resolveAgentTier, type AgentRunLog, type ModelTurnCaller } from "./types";
+import { resolveAgentTier, type AgentRunLog, type AgentToolImage, type ModelTurnCaller } from "./types";
 
 /**
  * Feature flag for Agent V2 (default ON; set localStorage "loupe_ai_agent_v2" = "false" to disable).
@@ -42,6 +42,7 @@ export interface RunAgentV2Input {
   signal?: AbortSignal;
   onStep?: (step: AgentStep) => void;
   captureFrame?: (time?: number) => Promise<{ dataUrl?: string }>;
+  images?: AgentToolImage[];
   customTurnCaller?: ModelTurnCaller;
 }
 
@@ -109,6 +110,7 @@ export async function runAgentV2(input: RunAgentV2Input): Promise<RunAgentV2Resu
       customEndpoint: input.settings.customEndpoint,
       signal: input.signal,
       onStep: input.onStep,
+      images: input.images,
       customTurnCaller: input.customTurnCaller,
     },
     tools

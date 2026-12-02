@@ -116,6 +116,7 @@ export interface AgentLoopConfig {
   maxWallMs?: number;
   maxTokens?: number;
   maxImagesPerTurn?: number;
+  images?: AgentToolImage[];
   signal?: AbortSignal;
   onStep?: (step: AgentStep) => void;
   /** Optional custom model turn caller for testing or multi-tier escalation */

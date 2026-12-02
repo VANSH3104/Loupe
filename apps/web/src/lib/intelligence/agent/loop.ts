@@ -64,6 +64,62 @@ function mapStepKind(toolName: string): AgentStep["kind"] {
   return "apply";
 }
 
+function describeToolExecution(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  status: "running" | "done" | "error",
+  resultText?: string
+): string {
+  const clipHint = typeof args?.clipId === "string" ? ` (${args.clipId})` : "";
+  const firstLine = resultText ? resultText.split("\n")[0].slice(0, 72) : "";
+  if (status === "done" && firstLine) {
+    return firstLine;
+  }
+  if (status === "error") {
+    return `${toolName} failed${firstLine ? `: ${firstLine}` : ""}`;
+  }
+  switch (toolName) {
+    case "timeline_snapshot":
+    case "get_clip_details":
+      return `Inspecting timeline${clipHint}`;
+    case "get_frames":
+    case "get_storyboard":
+    case "inspect_preview":
+      return `Looking at video frames${clipHint}`;
+    case "transcribe":
+      return `Transcribing speech${clipHint}`;
+    case "split":
+      return `Splitting clip on timeline${clipHint}`;
+    case "trim":
+      return `Trimming clip${clipHint}`;
+    case "delete_range":
+      return `Cutting range from timeline${clipHint}`;
+    case "move":
+      return `Moving clip on timeline${clipHint}`;
+    case "add_text":
+    case "update_text":
+      return `${toolName === "add_text" ? "Adding" : "Updating"} text on Text track`;
+    case "add_captions":
+    case "set_caption_style":
+    case "create_custom_caption_preset":
+      return "Updating Captions track & preset";
+    case "add_effect_clip":
+    case "update_effect_clip":
+    case "create_custom_video_effect":
+      return `Updating Effects track${clipHint}`;
+    case "set_color_grade":
+      return `Applying color grade${clipHint}`;
+    case "set_motion_preset":
+    case "create_custom_text_motion":
+      return `Updating motion on timeline${clipHint}`;
+    case "qc_report":
+    case "validate":
+      return "Verifying timeline & QC checks";
+    default:
+      return `Running ${toolName}${clipHint}`;
+  }
+}
+
 function createProviderTurnCaller(config: AgentLoopConfig): {
   caller: ModelTurnCaller;
   usesTextProtocol: boolean;
@@ -581,7 +637,11 @@ export async function runAgentLoop(
 
   const messages: ModelMessage[] = [
     { role: "system", content: systemPrompt },
-    { role: "user", content: config.prompt },
+    {
+      role: "user",
+      content: config.prompt,
+      ...(config.images && config.images.length > 0 ? { images: config.images } : {}),
+    },
   ];
 
   let lastCallSignature = "";
@@ -701,7 +761,7 @@ export async function runAgentLoop(
       emitStep({
         id: stepId,
         kind: mapStepKind(tc.name),
-        label: `Running ${tc.name}`,
+        label: describeToolExecution(tc.name, tc.args as Record<string, unknown>, "running"),
         status: "running",
         path: `tool://${tc.name}`,
       });
@@ -731,7 +791,12 @@ export async function runAgentLoop(
       emitStep({
         id: stepId,
         kind: mapStepKind(tc.name),
-        label: ok ? `${tc.name}: ${resultText.split("\n")[0].slice(0, 64)}` : `${tc.name} failed`,
+        label: describeToolExecution(
+          tc.name,
+          tc.args as Record<string, unknown>,
+          ok ? "done" : "error",
+          resultText
+        ),
         status: ok ? "done" : "error",
         path: `tool://${tc.name}`,
       });
