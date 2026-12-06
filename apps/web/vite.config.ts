@@ -23,6 +23,7 @@ const onnxCommonDir = resolveOnnxCommon()
 const config = defineConfig({
   resolve: {
     tsconfigPaths: true,
+    dedupe: ['react', 'react-dom'],
     alias: onnxCommonDir ? { 'onnxruntime-common': onnxCommonDir } : undefined,
   },
   plugins: [
