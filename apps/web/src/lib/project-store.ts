@@ -1,5 +1,12 @@
-import type { TimelineClip, UploadedMedia, AspectRatio } from "@/types/editor";
+import type {
+  TimelineClip,
+  UploadedMedia,
+  AspectRatio,
+  TimelineComment,
+} from "@/types/editor";
+import type { CaptionCue, TranscriptWord, CaptionStyleId } from "./captions-engine";
 import { normalizeStageSlot } from "./stage-presets";
+import { buildLoupeBundle } from "./loupe-bundle";
 
 import type { CreativeElement } from "./elements/element-types";
 import { deserializeProject } from "./elements/project-serialization";
@@ -7,12 +14,17 @@ import { persistAssetBinary } from "./media-storage";
 
 export interface StudioProject {
   schemaVersion?: number;
+  revision?: number;
   id: string;
   name: string;
   aspectRatio: AspectRatio;
   clips: TimelineClip[];
   elements?: CreativeElement[];
   uploadedMedia: UploadedMedia[];
+  captionCues?: CaptionCue[];
+  transcriptWords?: TranscriptWord[];
+  captionStyleId?: CaptionStyleId;
+  timelineComments?: TimelineComment[];
   duration: number;
   updatedAt: string;
   createdAt: string;
@@ -223,7 +235,7 @@ export function createNewProject(
     duration: 30.0,
     createdAt: new Date().toISOString(),
     updatedAt: "Just now",
-    location: `${baseDir}/${id}.json`,
+    location: `${baseDir}/${id}.loupe`,
   };
 
   const updated = [newProject, ...projects];
@@ -263,9 +275,10 @@ export function saveProject(project: StudioProject) {
   saveProjectToTauriDisk(updatedProject);
 }
 
-// Delete Project
-export function deleteProject(id: string) {
+// Delete Project (UI + .loupe bundle on disk)
+export async function deleteProject(id: string, locationHint?: string): Promise<void> {
   const projects = getSavedProjects();
+  const target = projects.find((p) => p.id === id);
   const filtered = projects.filter((p) => p.id !== id);
   saveProjectsList(filtered);
   const activeId = localStorage.getItem(ACTIVE_PROJECT_KEY);
@@ -276,6 +289,26 @@ export function deleteProject(id: string) {
       localStorage.removeItem(ACTIVE_PROJECT_KEY);
     }
   }
+  if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+    const loc = locationHint || target?.location;
+    const customDir = loc ? loc.replace(/\/[^/]+$/, "") : getCustomSaveDirectory();
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const removed = await invoke<boolean>("delete_project_from_disk", {
+        projectId: id,
+        customDir,
+      });
+      if (!removed) {
+        // Also clean up from default Tauri app storage dir if stored there
+        await invoke<boolean>("delete_project_from_disk", {
+          projectId: id,
+          customDir: null,
+        });
+      }
+    } catch (e) {
+      console.warn("Tauri disk delete notice:", e);
+    }
+  }
 }
 
 // Import Project from JSON file
@@ -283,6 +316,10 @@ export async function importProjectFromFile(file: File): Promise<StudioProject> 
   const text = await file.text();
   const parsed = JSON.parse(text);
   const id = parsed.id || `proj_${Date.now()}`;
+  const nativeFilePath = (file as any).path as string | undefined;
+  const nativeBundleLoc = nativeFilePath?.endsWith("project.json")
+    ? nativeFilePath.replace(/\/project\.json$/, "")
+    : undefined;
   const importedProject: StudioProject = {
     id,
     name: parsed.name || file.name.replace(/\.[^/.]+$/, ""),
@@ -292,7 +329,7 @@ export async function importProjectFromFile(file: File): Promise<StudioProject> 
     duration: parsed.duration || 30.0,
     createdAt: parsed.createdAt || new Date().toISOString(),
     updatedAt: "Imported just now",
-    location: `${DEFAULT_DISK_PATH}/${id}.json`,
+    location: nativeBundleLoc || parsed.location || `${getCustomSaveDirectory()}/${id}.loupe`,
   };
 
   const projects = getSavedProjects();
@@ -309,18 +346,67 @@ export async function importProjectFromFile(file: File): Promise<StudioProject> 
   return importedProject;
 }
 
-// Native Tauri disk persistence helper
+// Native Tauri disk persistence helper (.loupe folder bundle)
 function saveProjectToTauriDisk(project: StudioProject) {
   if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
     const customDir = project.location
       ? project.location.replace(/\/[^/]+$/, "")
       : getCustomSaveDirectory();
+    const bundle = buildLoupeBundle(project, { revision: project.revision });
     import("@tauri-apps/api/core").then(({ invoke }) => {
       invoke("save_project_to_disk", {
         projectId: project.id,
-        data: project,
+        data: {
+          format: "loupe-project",
+          version: 1,
+          ...project,
+        },
         customDir,
+        directories: bundle.directories,
+        files: bundle.files,
       }).catch((e) => console.warn("Tauri disk save notice:", e));
     });
+  }
+}
+
+export async function listProjectsFromTauriDisk(): Promise<StudioProject[]> {
+  if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) {
+    return [];
+  }
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const res = await invoke<any[]>("list_saved_projects", {
+      customDir: getCustomSaveDirectory(),
+    });
+    if (!Array.isArray(res)) return [];
+    return res
+      .filter((d) => d && typeof d === "object" && typeof d.id === "string")
+      .map((d) => {
+        const parsed = deserializeProject(d);
+        return parsed.errors.length === 0 ? parsed.project : (d as StudioProject);
+      });
+  } catch {
+    return [];
+  }
+}
+
+export async function loadProjectFromTauriDisk(
+  projectId: string,
+  customDir?: string
+): Promise<StudioProject | null> {
+  if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) {
+    return null;
+  }
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const data = await invoke<any>("load_project_from_disk", {
+      projectId,
+      customDir: customDir || getCustomSaveDirectory(),
+    });
+    if (!data || typeof data !== "object") return null;
+    const result = deserializeProject(data);
+    return result.errors.length === 0 ? result.project : (data as StudioProject);
+  } catch {
+    return null;
   }
 }

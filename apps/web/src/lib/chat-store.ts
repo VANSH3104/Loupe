@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatSession } from "@/types/editor";
+import { persistChatSessionToLoupe, readLoupeText, writeLoupeText } from "./loupe-bundle-fs";
 
 const CHAT_SESSIONS_KEY = "loupe_copilot_chats_v1";
 const ACTIVE_CHAT_KEY = "loupe_copilot_active_chat_v1";
@@ -40,11 +41,38 @@ export function loadChatSessions(projectId?: string): ChatSession[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     const all = parsed as ChatSession[];
-    if (!projectId) return all;
-    return all.filter((s) => !s.projectId || s.projectId === projectId);
+    if (!projectId) return [];
+    return all.filter((s) => s.projectId === projectId);
   } catch {
     return [];
   }
+}
+
+export async function loadProjectChatSessionsFromLoupe(projectId: string): Promise<ChatSession[]> {
+  if (!projectId) return [];
+  try {
+    const indexRaw = await readLoupeText("agent/chats.json", { projectId });
+    if (indexRaw) {
+      const index = JSON.parse(indexRaw);
+      if (Array.isArray(index) && index.length > 0) {
+        const loaded: ChatSession[] = [];
+        for (const entry of index) {
+          if (!entry?.id) continue;
+          const sessionRaw = await readLoupeText(`agent/chats/${entry.id}.json`, { projectId });
+          if (sessionRaw) {
+            const parsed = JSON.parse(sessionRaw) as ChatSession;
+            if (parsed?.id) {
+              loaded.push({ ...parsed, projectId });
+            }
+          }
+        }
+        if (loaded.length > 0) return loaded;
+      }
+    }
+  } catch {
+    // Fall back to localStorage per-project sessions
+  }
+  return loadChatSessions(projectId);
 }
 
 export function saveChatSessions(sessions: ChatSession[], projectId?: string): void {
@@ -56,6 +84,12 @@ export function saveChatSessions(sessions: ChatSession[], projectId?: string): v
       : [];
     const merged = [...sessions, ...others].slice(0, 50);
     localStorage.setItem(CHAT_SESSIONS_KEY, JSON.stringify(merged));
+    // Persist chat index & individual session files into .loupe/agent/
+    const index = sessions.map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }));
+    void writeLoupeText("agent/chats.json", JSON.stringify(index, null, 2), projectId ? { projectId } : undefined);
+    for (const s of sessions) {
+      void persistChatSessionToLoupe(s as unknown as { id: string; [key: string]: unknown }, projectId);
+    }
   } catch {
     // Ignore storage quota errors
   }
