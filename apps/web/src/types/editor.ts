@@ -95,6 +95,7 @@ export interface UploadedMedia {
   sampleRate?: number;
   channels?: number;
   isVfr?: boolean;
+  hasAudio?: boolean;
   extractedAudioUrl?: string;
   extractedAudioPath?: string;
 }
@@ -144,9 +145,19 @@ export interface TimelineClip {
   trackId: string;
   color: string;
   url?: string;
-  type?: "video" | "audio" | "image" | "text" | "caption" | "effect" | "adjustment" | "stage";
+  type?: "video" | "audio" | "image" | "text" | "caption" | "effect" | "adjustment" | "stage" | "code" | "shader";
   captionCueId?: string;
   captionStyleId?: string;
+  codeConfig?: {
+    code: string;
+    composition?: string;
+    params?: Record<string, number | string | boolean>;
+  };
+  shaderConfig?: {
+    fragmentSource: string;
+    composition?: string;
+    uniforms?: Record<string, number | number[]>;
+  };
   effectConfig?: {
     effectId: string;
     name: string;
@@ -461,6 +472,22 @@ export interface AgentProposedPlan {
   timelineVersion: number;
 }
 
+export interface EditSessionSummary {
+  editSessionId: string;
+  clientName: string;
+  approvalMode: "manual" | "auto";
+  status: "drafting" | "awaiting_review" | "applied" | "rejected" | "cancelled" | "stale" | "failed";
+  operationCount: number;
+  baseRevision: string;
+}
+
+export interface RunRecoverySummary {
+  runId: string;
+  status: "running" | "paused" | "awaiting_reconcile" | "completed" | "failed";
+  attemptCount: number;
+  lastError?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -470,6 +497,8 @@ export interface ChatMessage {
   steps?: AgentStep[];
   clarification?: AgentClarification;
   proposedPlan?: AgentProposedPlan;
+  editSession?: EditSessionSummary;
+  runRecovery?: RunRecoverySummary;
   timestamp: string;
   isFallback?: boolean; // true when executed via local engine (no cloud provider)
 }
