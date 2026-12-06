@@ -370,36 +370,31 @@ export function createMacroTools(): AgentToolDefinition<any>[] {
       for (let i = 0; i < visuals.length; i++) {
         const c = visuals[i];
         const scenes = detectScenesFromClip(c);
-        // Build breaking points from scenes, or ~3.5s pacing intervals on long single clips
+        // Pick intentional scene boundaries (up to 3 cohesive segments, no spamming)
         const breakPoints: number[] = [];
         if (scenes.length > 1) {
-          scenes.forEach((s) => breakPoints.push(s.start));
-        } else if (c.duration >= 6) {
-          const step = Math.max(3, Number((c.duration / Math.min(4, Math.ceil(c.duration / 3.5))).toFixed(2)));
-          for (let t = c.start; t < c.start + c.duration - 0.8; t += step) {
-            breakPoints.push(Number(t.toFixed(2)));
-          }
+          scenes.slice(0, 3).forEach((s) => breakPoints.push(s.start));
         } else {
           breakPoints.push(c.start);
         }
 
+        const primaryPreset = motionPresets[i % Math.max(1, motionPresets.length)] ?? CAMERA_MOTION_PRESETS[0];
         breakPoints.forEach((bp, idx) => {
-          const preset = motionPresets[(i + idx) % Math.max(1, motionPresets.length)] ?? CAMERA_MOTION_PRESETS[0];
           const nextEnd = idx + 1 < breakPoints.length ? breakPoints[idx + 1] : c.start + c.duration;
-          const dur = Math.max(0.8, Math.min(3.0, Number((nextEnd - bp).toFixed(2))));
-          if (preset) {
+          const dur = Math.max(1.0, Math.min(3.5, Number((nextEnd - bp).toFixed(2))));
+          if (primaryPreset) {
             cmds.push({
               type: "APPLY_CAMERA_MOTION",
-              presetId: preset.id,
+              presetId: primaryPreset.id,
               startTime: bp,
               duration: dur,
               trackId: c.trackId,
             });
-            appliedLabels.push(`${preset.name}@${bp.toFixed(1)}s`);
+            appliedLabels.push(`${primaryPreset.name}@${bp.toFixed(1)}s`);
           }
-          // Add a platform transition at cut seams / breaking points after the first segment
-          if (idx > 0 && transitionPresets.length > 0) {
-            const tr = transitionPresets[(i + idx) % transitionPresets.length];
+          // Only add a transition at actual multi-clip/scene cuts, not arbitrary timestamps
+          if (idx > 0 && scenes.length > 1 && transitionPresets.length > 0) {
+            const tr = transitionPresets[0];
             cmds.push({
               type: "APPLY_CAMERA_MOTION",
               presetId: tr.id,

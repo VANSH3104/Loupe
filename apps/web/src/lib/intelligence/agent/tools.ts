@@ -27,7 +27,14 @@ import { sampleRepresentativeFrames } from "../media/frame-sampler";
 import { validateCommands } from "../command-validator";
 import { executeValidatedBatch } from "../timeline-transaction";
 import { reviewTimeline } from "../auto-director";
-import { verifyTimelineQuality } from "../quality-verifier";
+import { verifyTimeline, verifyTimelineQuality } from "../quality-verifier";
+import { parseTimelineTsx, serializeTimelineToTsx } from "@/lib/timeline-jsx";
+import { generateAgentsMd, generateTimelineDts, getBundleDirectories } from "@/lib/loupe-bundle";
+import {
+  persistLookFrameToLoupe,
+  persistTranscriptToLoupe,
+  readLoupeBundleFromDisk,
+} from "@/lib/loupe-bundle-fs";
 import { extractBrowserWaveformPeaks } from "../resource-planner";
 import type {
   AgentContextState,
@@ -433,6 +440,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
           return { ok: true, text: `No speech detected in ${shortId}.` };
         }
         const annotated = formatTranscriptAnnotated(words);
+        void persistTranscriptToLoupe(clip.id, { words, ...annotated });
         return {
           ok: true,
           text: `Transcript for ${shortId} (${words.length} words, ${annotated.fillers.length} fillers, ${annotated.pauses.length} pauses >=0.8s, ${annotated.flubs.length} possible flubs):\n${annotated.lines.slice(0, 20).join("\n")}`,
@@ -2022,6 +2030,235 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
   };
 
+  const verifyTimelineTool: AgentToolDefinition<{ targetDuration?: number }> = {
+    name: "verify_timeline",
+    description: "Lints the current timeline for overlaps, primary-track gaps, missing media, off-screen text/captions, and export compatibility.",
+    category: "check",
+    jsonSchema: {
+      type: "object",
+      properties: { targetDuration: { type: "number" } },
+    },
+    parseArgs: makeParser(z.object({ targetDuration: z.number().min(0).optional() })),
+    execute: async (args, state) => {
+      const res = verifyTimeline({
+        clips: state.clips,
+        aspectRatio: state.aspectRatio,
+        targetDuration: args.targetDuration,
+      });
+      const allIssues = [
+        ...res.structural.issues,
+        ...res.playback.issues,
+        ...res.exportCompatibility.issues,
+      ];
+      const unique = allIssues.filter(
+        (item, idx, arr) => arr.findIndex((x) => x.code === item.code && x.clipId === item.clipId && x.message === item.message) === idx
+      );
+      return {
+        ok: res.passed && res.playback.passed,
+        text: `${res.summary} Playback issues: ${res.playback.issues.length}. Export issues: ${res.exportCompatibility.issues.length}. ${
+          unique.length > 0 ? unique.slice(0, 6).map((i) => `[${i.code}] ${i.message}`).join("; ") : "No issues found."
+        }`,
+        data: res,
+      };
+    },
+  };
+
+  const inspectFrameTool: AgentToolDefinition<{
+    time?: number;
+    times?: number[];
+    range?: { start: number; end: number; count?: number };
+  }> = {
+    name: "inspect_frame",
+    description:
+      "Renders and attaches composited preview frames (single `time`, `times[]`, or `range` contact sheet, max 6) plus active clip/overlay context for multimodal visual verification.",
+    category: "check",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        time: { type: "number" },
+        times: { type: "array", items: { type: "number" } },
+        range: {
+          type: "object",
+          properties: {
+            start: { type: "number" },
+            end: { type: "number" },
+            count: { type: "number" },
+          },
+          required: ["start", "end"],
+        },
+      },
+    },
+    parseArgs: makeParser(
+      z.object({
+        time: z.number().min(0).optional(),
+        times: z.array(z.number().min(0)).min(1).max(6).optional(),
+        range: z
+          .object({
+            start: z.number().min(0),
+            end: z.number().min(0),
+            count: z.number().int().min(1).max(6).optional(),
+          })
+          .optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const timestamps: number[] = [];
+      if (typeof args.time === "number") timestamps.push(args.time);
+      if (args.times?.length) timestamps.push(...args.times);
+      if (args.range) {
+        const count = Math.min(6, Math.max(1, args.range.count ?? 4));
+        const span = Math.max(0, args.range.end - args.range.start);
+        for (let i = 0; i < count; i++) {
+          const t = count === 1 ? args.range.start : args.range.start + (span * i) / (count - 1);
+          timestamps.push(Number(t.toFixed(2)));
+        }
+      }
+      if (timestamps.length === 0) timestamps.push(Math.max(0, state.currentTime));
+
+      const uniqueTimes = Array.from(new Set(timestamps.map((t) => Number(t.toFixed(2))))).slice(0, 6);
+      const images: AgentToolImage[] = [];
+      const frameMetadata: Array<{ time: number; activeClips: Array<{ id: string; name: string; type: string; text?: string }> }> = [];
+
+      for (const t of uniqueTimes) {
+        const activeClips = state.clips
+          .filter((c) => t >= c.start && t <= c.start + c.duration)
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            type: c.type || "video",
+            ...(c.textOverlay?.text ? { text: c.textOverlay.text } : {}),
+          }));
+        frameMetadata.push({ time: t, activeClips });
+
+        if (state.captureFrame) {
+          const cap = await state.captureFrame(t);
+          if (cap.dataUrl?.startsWith("data:image/")) {
+            void persistLookFrameToLoupe(t, cap.dataUrl);
+            images.push({ dataUrl: cap.dataUrl, mimeType: "image/jpeg", label: `frame@${t.toFixed(2)}s` });
+            continue;
+          }
+        }
+        const clip = state.clips.find((c) => c.type !== "audio" && c.type !== "text" && c.type !== "caption" && t >= c.start && t <= c.start + c.duration);
+        if (clip) {
+          const sampled = await sampleRepresentativeFrames(clip, { count: 1 });
+          const firstUrl = sampled[0]?.thumbnailUrl;
+          if (typeof firstUrl === "string" && firstUrl.startsWith("data:image/")) {
+            void persistLookFrameToLoupe(t, firstUrl);
+            images.push({ dataUrl: firstUrl, mimeType: "image/jpeg", label: `frame@${t.toFixed(2)}s` });
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        text: `Inspected ${uniqueTimes.length} frame(s) (${images.length} image(s) attached).`,
+        images,
+        data: { aspectRatio: state.aspectRatio, frames: frameMetadata },
+      };
+    },
+  };
+
+  const inspectBundleTool: AgentToolDefinition<{ includeDts?: boolean }> = {
+    name: "inspect_bundle",
+    description: "Returns the full `.loupe` project bundle contents (`timeline.tsx`, `project.json` summary, `AGENTS.md`, media/proxy inventory, and optional `timeline.d.ts`) so the AI has complete internal access to the project.",
+    category: "read",
+    jsonSchema: {
+      type: "object",
+      properties: { includeDts: { type: "boolean" } },
+    },
+    parseArgs: makeParser(z.object({ includeDts: z.boolean().optional() })),
+    execute: async (args, state) => {
+      const timelineTsx = serializeTimelineToTsx({
+        aspectRatio: state.aspectRatio,
+        revision: state.timelineVersion,
+        tracks: state.tracks.map((t) => ({
+          id: t.id,
+          name: t.name,
+          type: t.type,
+          muted: t.muted,
+          hidden: t.hidden,
+        })),
+        clips: state.clips,
+      });
+      const media = Array.from(
+        new Set(state.clips.map((c) => c.filePath || c.url).filter((v): v is string => Boolean(v)))
+      );
+      const diskBundle = await readLoupeBundleFromDisk();
+      return {
+        ok: true,
+        text: `Bundle snapshot (rev=${state.timelineVersion}, ${state.clips.length} clips, ${media.length} media refs${diskBundle ? `, disk=${diskBundle.bundlePath}` : ""}):\n\n${timelineTsx}`,
+        data: {
+          format: "loupe-project",
+          revision: state.timelineVersion,
+          aspectRatio: state.aspectRatio,
+          directories: getBundleDirectories(),
+          timelineTsx,
+          agentsMd: generateAgentsMd(),
+          ...(args.includeDts ? { timelineDts: generateTimelineDts() } : {}),
+          media,
+          clips: state.clips,
+          ...(diskBundle ? { disk: diskBundle } : {}),
+        },
+      };
+    },
+  };
+
+  const sourcePrintTool: AgentToolDefinition<Record<string, never>> = {
+    name: "source_print",
+    description: "Serializes the current timeline into declarative `timeline.tsx` JSX source.",
+    category: "read",
+    jsonSchema: { type: "object", properties: {} },
+    parseArgs: makeParser(z.object({})),
+    execute: async (_args, state) => {
+      const tsx = serializeTimelineToTsx({
+        aspectRatio: state.aspectRatio,
+        revision: state.timelineVersion,
+        tracks: state.tracks.map((t) => ({
+          id: t.id,
+          name: t.name,
+          type: t.type,
+          muted: t.muted,
+          hidden: t.hidden,
+        })),
+        clips: state.clips,
+      });
+      return {
+        ok: true,
+        text: tsx,
+        data: { tsx, revision: state.timelineVersion },
+      };
+    },
+  };
+
+  const sourceApplyTool: AgentToolDefinition<{ tsx: string }> = {
+    name: "source_apply",
+    description: "Parses declarative `timeline.tsx` JSX source and updates the timeline clips (including `<code>` and `<shader>` clips).",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: { tsx: { type: "string" } },
+      required: ["tsx"],
+    },
+    parseArgs: makeParser(z.object({ tsx: z.string().min(1) })),
+    execute: async (args, state) => {
+      const parsed = parseTimelineTsx(args.tsx, state.clips);
+      if (parsed.revision !== undefined && parsed.revision !== state.timelineVersion) {
+        return {
+          ok: false,
+          text: `Revision mismatch: expected rev=${state.timelineVersion}, got rev=${parsed.revision}`,
+        };
+      }
+      state.clips = parsed.clips;
+      state.aspectRatio = parsed.aspectRatio;
+      state.timelineVersion += 1;
+      return {
+        ok: true,
+        text: `Applied timeline.tsx (${parsed.clips.length} clip(s), rev=${state.timelineVersion}).`,
+        data: { clipCount: parsed.clips.length, revision: state.timelineVersion },
+      };
+    },
+  };
+
   const inspectPreviewTool: AgentToolDefinition<{ times: number[] }> = {
     name: "inspect_preview",
     description: "Captures/samples preview frames at specific timeline timestamps (max 6) for visual inspection.",
@@ -2038,6 +2275,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         if (state.captureFrame) {
           const cap = await state.captureFrame(t);
           if (cap.dataUrl?.startsWith("data:image/")) {
+            void persistLookFrameToLoupe(t, cap.dataUrl);
             images.push({ dataUrl: cap.dataUrl, mimeType: "image/jpeg", label: `preview@${t.toFixed(1)}s` });
             continue;
           }
@@ -2047,6 +2285,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
           const sampled = await sampleRepresentativeFrames(clip, { count: 1 });
           const firstUrl = sampled[0]?.thumbnailUrl;
           if (typeof firstUrl === "string" && firstUrl.startsWith("data:image/")) {
+            void persistLookFrameToLoupe(t, firstUrl);
             images.push({ dataUrl: firstUrl, mimeType: "image/jpeg", label: `preview@${t.toFixed(1)}s` });
           }
         }
@@ -2243,9 +2482,14 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     listResourcesTool,
     searchResourcesTool,
     validateTool,
+    verifyTimelineTool,
+    inspectBundleTool,
+    sourcePrintTool,
+    sourceApplyTool,
     qcReportTool,
     renderPreviewTool,
     inspectPreviewTool,
+    inspectFrameTool,
   ];
 
   if (includeControl) {

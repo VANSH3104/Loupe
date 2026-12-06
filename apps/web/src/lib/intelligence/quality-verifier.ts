@@ -7,6 +7,10 @@ export interface QualityIssue {
     | "NEGATIVE_OR_ZERO_DURATION"
     | "INVALID_TRIM_OFFSET"
     | "TRACK_OVERLAP"
+    | "TIMELINE_GAP"
+    | "OFFSCREEN_OVERLAY"
+    | "EMPTY_OVERLAY_TEXT"
+    | "SHORT_OVERLAY_DURATION"
     | "AV_SYNC_DRIFT"
     | "TARGET_DURATION_MISMATCH"
     | "EMPTY_TIMELINE"
@@ -81,8 +85,11 @@ export function verifyTimelineQuality(args: {
     if (
       clip.offline ||
       (clip.type !== "text" &&
+        clip.type !== "caption" &&
         clip.type !== "adjustment" &&
         clip.type !== "stage" &&
+        clip.type !== "code" &&
+        clip.type !== "shader" &&
         !clip.url &&
         !clip.filePath)
     ) {
@@ -171,6 +178,36 @@ export function verifyTimelineQuality(args: {
       });
     }
 
+    if (clip.type === "text" || clip.type === "caption") {
+      const textVal = clip.textOverlay?.text ?? "";
+      if (!textVal.trim()) {
+        playbackIssues.push({
+          code: "EMPTY_OVERLAY_TEXT",
+          message: `${clip.type === "caption" ? "Caption" : "Text"} clip "${clip.name}" (${clip.id}) has empty text.`,
+          clipId: clip.id,
+        });
+      }
+      if (Number.isFinite(clip.duration) && clip.duration > 0 && clip.duration < 0.2) {
+        playbackIssues.push({
+          code: "SHORT_OVERLAY_DURATION",
+          message: `${clip.type === "caption" ? "Caption" : "Text"} clip "${clip.name}" (${clip.id}) is very short (${clip.duration.toFixed(2)}s < 0.20s).`,
+          clipId: clip.id,
+        });
+      }
+      const xp = clip.textOverlay?.xPercent;
+      const yp = clip.textOverlay?.yPercent;
+      if (
+        (typeof xp === "number" && (xp < 2 || xp > 98)) ||
+        (typeof yp === "number" && (yp < 2 || yp > 98))
+      ) {
+        playbackIssues.push({
+          code: "OFFSCREEN_OVERLAY",
+          message: `${clip.type === "caption" ? "Caption" : "Text"} clip "${clip.name}" (${clip.id}) is positioned near/outside frame bounds (x=${xp ?? "auto"}%, y=${yp ?? "auto"}%).`,
+          clipId: clip.id,
+        });
+      }
+    }
+
     const arr = byTrack.get(clip.trackId) || [];
     arr.push(clip);
     byTrack.set(clip.trackId, arr);
@@ -186,6 +223,12 @@ export function verifyTimelineQuality(args: {
         structuralIssues.push({
           code: "TRACK_OVERLAP",
           message: `Clips "${prev.id}" and "${curr.id}" overlap on track "${trackId}" (${prevEnd.toFixed(2)}s > ${curr.start.toFixed(2)}s).`,
+          clipId: curr.id,
+        });
+      } else if (trackId === "v1" && curr.start - prevEnd > 0.05) {
+        playbackIssues.push({
+          code: "TIMELINE_GAP",
+          message: `Gap of ${(curr.start - prevEnd).toFixed(2)}s between "${prev.id}" and "${curr.id}" on primary track "${trackId}".`,
           clipId: curr.id,
         });
       }
@@ -236,4 +279,18 @@ export function verifyTimelineQuality(args: {
     },
     aestheticNote: "Deterministic verification checks structure, playback, and export parity only; aesthetic quality requires human or separate model review.",
   };
+}
+
+/**
+ * Timeline structural, playback, and overlay verification.
+ */
+export function verifyTimeline(args: {
+  clips: TimelineClip[];
+  aspectRatio?: AspectRatio;
+  targetDuration?: number;
+  durationToleranceSec?: number;
+  mediaAnalyses?: MediaAnalysis[];
+  ffmpegAvailable?: boolean;
+}): QualityVerificationResult {
+  return verifyTimelineQuality(args);
 }
