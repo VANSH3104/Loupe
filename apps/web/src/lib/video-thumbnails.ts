@@ -24,7 +24,11 @@ export async function getVideoThumbnail(url?: string, time = 0.5): Promise<strin
 
   const promise = new Promise<string>((resolve) => {
     const video = document.createElement("video");
-    video.crossOrigin = "anonymous";
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      if (!url.startsWith("http://asset.localhost")) {
+        video.crossOrigin = "anonymous";
+      }
+    }
     video.preload = "auto";
     video.muted = true;
     video.playsInline = true;

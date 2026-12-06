@@ -1,4 +1,15 @@
 import { isDesktopApp } from "./platform";
+import {
+  copyFileToLoupe,
+  persistWaveformToLoupe,
+  sanitizeBundleFilename,
+} from "./loupe-bundle-fs";
+
+function mediaKeyFromPath(filePath: string, mediaId?: string): string {
+  if (mediaId) return sanitizeBundleFilename(mediaId, "media");
+  const base = filePath.split(/[/\\]/).pop() || "media";
+  return sanitizeBundleFilename(base.replace(/\.[^.]+$/, ""), "media");
+}
 
 export interface ExportSettings {
   output_path: string;
@@ -17,7 +28,8 @@ export interface ExportSettings {
  */
 export async function getAudioWaveform(
   filePath: string,
-  pointsPerSecond = 50
+  pointsPerSecond = 50,
+  mediaId?: string
 ): Promise<number[]> {
   if (isDesktopApp() && filePath) {
     try {
@@ -27,6 +39,7 @@ export async function getAudioWaveform(
         pointsPerSecond,
       });
       if (peaks && peaks.length > 0) {
+        void persistWaveformToLoupe(mediaKeyFromPath(filePath, mediaId), peaks);
         return peaks;
       }
     } catch (err) {
@@ -44,7 +57,8 @@ export async function getFilmstripThumbnails(
   filePath: string,
   count = 10,
   width = 160,
-  height = 90
+  height = 90,
+  mediaId?: string
 ): Promise<string[]> {
   if (isDesktopApp() && filePath) {
     try {
@@ -55,7 +69,14 @@ export async function getFilmstripThumbnails(
         width,
         height,
       });
-      return paths.map((p) => convertFileSrc(p));
+      const key = mediaKeyFromPath(filePath, mediaId);
+      const bundlePaths = await Promise.all(
+        paths.map(async (p, idx) => {
+          const copied = await copyFileToLoupe(p, `cache/thumbnails/${key}/frame-${idx}.jpg`);
+          return convertFileSrc(copied || p);
+        })
+      );
+      return bundlePaths;
     } catch (err) {
       console.warn("Filmstrip thumbnail generation failed:", err);
     }
@@ -68,7 +89,8 @@ export async function getFilmstripThumbnails(
  */
 export async function generateProxyMedia(
   filePath: string,
-  targetHeight = 720
+  targetHeight = 720,
+  mediaId?: string
 ): Promise<string | null> {
   if (isDesktopApp() && filePath) {
     try {
@@ -77,7 +99,9 @@ export async function generateProxyMedia(
         filePath,
         targetHeight,
       });
-      return convertFileSrc(proxyPath);
+      const key = mediaKeyFromPath(filePath, mediaId);
+      const copied = await copyFileToLoupe(proxyPath, `proxies/${key}.mp4`);
+      return convertFileSrc(copied || proxyPath);
     } catch (err) {
       console.error("Proxy media generation failed:", err);
     }
