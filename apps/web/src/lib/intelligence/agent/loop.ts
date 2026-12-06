@@ -59,7 +59,7 @@ function mapStepKind(toolName: string): AgentStep["kind"] {
     return "read_timeline";
   }
   if (toolName.includes("skill")) return "skill";
-  if (toolName.includes("validate") || toolName.includes("qc")) return "validate";
+  if (toolName.includes("validate") || toolName.includes("verify") || toolName.includes("qc")) return "validate";
   if (toolName === "plan" || toolName === "update_plan") return "plan";
   return "apply";
 }
@@ -72,19 +72,30 @@ function describeToolExecution(
 ): string {
   const clipHint = typeof args?.clipId === "string" ? ` (${args.clipId})` : "";
   const firstLine = resultText ? resultText.split("\n")[0].slice(0, 72) : "";
-  if (status === "done" && firstLine) {
-    return firstLine;
+  if (status === "done") {
+    if (toolName === "inspect_bundle") return "Read .loupe bundle (timeline.tsx, project.json, assets)";
+    if (toolName === "source_print") return "Read timeline.tsx";
+    if (toolName === "source_apply") return "Updated timeline.tsx";
+    if (toolName === "verify_timeline") return firstLine ? `Verified timeline.tsx: ${firstLine}` : "Verified timeline.tsx";
+    if (firstLine) return firstLine;
   }
   if (status === "error") {
     return `${toolName} failed${firstLine ? `: ${firstLine}` : ""}`;
   }
   switch (toolName) {
+    case "inspect_bundle":
+      return "Accessing .loupe bundle (timeline.tsx, project.json, assets)";
+    case "source_print":
+      return "Reading timeline.tsx";
+    case "source_apply":
+      return "Updating timeline.tsx";
     case "timeline_snapshot":
     case "get_clip_details":
       return `Inspecting timeline${clipHint}`;
     case "get_frames":
     case "get_storyboard":
     case "inspect_preview":
+    case "inspect_frame":
       return `Looking at video frames${clipHint}`;
     case "transcribe":
       return `Transcribing speech${clipHint}`;
@@ -114,6 +125,7 @@ function describeToolExecution(
       return `Updating motion on timeline${clipHint}`;
     case "qc_report":
     case "validate":
+    case "verify_timeline":
       return "Verifying timeline & QC checks";
     default:
       return `Running ${toolName}${clipHint}`;
@@ -438,12 +450,13 @@ async function runWeakGuidedStateMachine(args: {
     };
   }
 
-  // 2. GATHER (deterministic: timeline + scenes + audio + frames + platform capabilities)
-  const tlRes = await byName.get("get_timeline")!.execute({}, state);
-  emitStep({ id: "guided_gather", kind: "read_timeline", label: "Read timeline", status: "done" });
+  // 2. GATHER (deterministic: .loupe bundle + timeline.tsx + scenes + audio + frames)
+  const bundleTool = byName.get("inspect_bundle") ?? byName.get("get_timeline")!;
+  const tlRes = await bundleTool.execute({}, state);
+  emitStep({ id: "guided_gather", kind: "read_timeline", label: bundleTool.name === "inspect_bundle" ? "Read .loupe bundle & timeline.tsx" : "Read timeline", status: "done" });
   toolTrace.push({
     stepIndex: 0,
-    toolName: "get_timeline",
+    toolName: bundleTool.name,
     args: {},
     ok: tlRes.ok,
     summary: tlRes.text.slice(0, 120),
@@ -504,6 +517,13 @@ async function runWeakGuidedStateMachine(args: {
       outcome: "fallback",
     };
   }
+
+  emitStep({
+    id: "guided_think",
+    kind: "plan",
+    label: `Thinking: ${plannedSteps.map((s) => s.tool).join(" -> ")}`,
+    status: "done",
+  });
 
   // 4. EXECUTE one step at a time
   const execLogs: string[] = [];
@@ -735,6 +755,17 @@ export async function runAgentLoop(
       content: turn.text,
       toolCalls: turn.toolCalls,
     });
+
+    const thoughtText = turn.text.replace(/<tool>[\s\S]*?<\/tool>/gi, "").trim();
+    if (thoughtText) {
+      const thoughtLine = thoughtText.split("\n")[0].slice(0, 120);
+      emitStep({
+        id: `think_${stepIdx}`,
+        kind: "plan",
+        label: `Thinking: ${thoughtLine}`,
+        status: "done",
+      });
+    }
 
     for (const tc of turn.toolCalls) {
       const sig = `${tc.name}:${JSON.stringify(tc.args)}`;
