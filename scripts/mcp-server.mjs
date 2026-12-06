@@ -547,6 +547,118 @@ const MCP_TOOLS = [
       required: ["filePath"],
     },
   },
+  {
+    name: "inspect_bundle",
+    description: "Inspect the self-contained .loupe project bundle structure, registered directories, timeline.tsx, timeline.d.ts, and AGENTS.md.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includeSource: { type: "boolean", description: "Include timeline.tsx source in response" },
+      },
+    },
+  },
+  {
+    name: "source_print",
+    description: "Serialize the live editor timeline into declarative JSX/TSX (timeline.tsx) for inspection and direct editing.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "source_apply",
+    description: "Parse and apply an edited timeline.tsx JSX/TSX document back onto the live editor timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", description: "Full timeline.tsx JSX/TSX source" },
+      },
+      required: ["source"],
+    },
+  },
+  {
+    name: "verify_timeline",
+    description: "Run structural quality verification (gaps, offscreen overlays, empty text, short durations) on the live timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "inspect_frame",
+    description: "Capture a live video frame from the editor preview at the given timestamp (or current playhead) for visual inspection.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        time: { type: "number", description: "Timestamp in seconds (defaults to current playhead)" },
+      },
+    },
+  },
+  {
+    name: "list_agent_tools",
+    description: "List all internal Loupe agent tools (including macro tools and registries) available via call_agent_tool.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "call_agent_tool",
+    description: "Execute any internal Loupe agent tool by name with JSON arguments against the live editor state.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Tool name from list_agent_tools" },
+        arguments: { type: "object", description: "Tool arguments object" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "begin_edit_session",
+    description: "Start an isolated OpenChatCut-style edit session (manual or auto approvalMode) and return its editSessionId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clientName: { type: "string", description: "Caller client name" },
+        approvalMode: { type: "string", enum: ["manual", "auto"], description: "Approval policy for review_edit_session" },
+      },
+    },
+  },
+  {
+    name: "review_edit_session",
+    description: "Finalize and review an edit session. Auto mode applies immediately if not stale; manual mode marks awaiting_review.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        editSessionId: { type: "string", description: "Session ID from begin_edit_session" },
+      },
+      required: ["editSessionId"],
+    },
+  },
+  {
+    name: "get_edit_session",
+    description: "Poll status (drafting, awaiting_review, applied, rejected, stale) of an edit session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        editSessionId: { type: "string", description: "Session ID from begin_edit_session" },
+      },
+      required: ["editSessionId"],
+    },
+  },
+  {
+    name: "ToolSearch",
+    description: "Search and activate Loupe internal editor tools on demand by keyword.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search query for matching tools" },
+        limit: { type: "number", description: "Max tools to return (default 10)" },
+      },
+      required: ["query"],
+    },
+  },
 ];
 
 // 3. Headless Analysis, NLE Export & Media QC Helpers
@@ -1163,6 +1275,47 @@ rl.on("line", async (line) => {
         const qcResult = await runMediaQc(args.filePath, args.targetLufs ?? -14);
         sendMcpResponse(id, {
           content: [{ type: "text", text: JSON.stringify(qcResult, null, 2) }],
+        });
+        return;
+      }
+
+      const bridgeToolMap = {
+        inspect_bundle: "INSPECT_BUNDLE",
+        source_print: "SOURCE_PRINT",
+        source_apply: "SOURCE_APPLY",
+        verify_timeline: "VERIFY_TIMELINE",
+        inspect_frame: "INSPECT_FRAME",
+        list_agent_tools: "LIST_AGENT_TOOLS",
+        call_agent_tool: "CALL_AGENT_TOOL",
+        begin_edit_session: "BEGIN_EDIT_SESSION",
+        review_edit_session: "REVIEW_EDIT_SESSION",
+        get_edit_session: "GET_EDIT_SESSION",
+        ToolSearch: "TOOL_SEARCH",
+      };
+
+      const bridgeAction = bridgeToolMap[toolName];
+      if (bridgeAction) {
+        const res = await sendToEditor(bridgeAction, args);
+        if (toolName === "inspect_frame" && res?.success && res?.data?.dataUrl) {
+          const match = String(res.data.dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+          if (match) {
+            sendMcpResponse(id, {
+              content: [
+                { type: "image", data: match[2], mimeType: match[1] },
+                { type: "text", text: JSON.stringify({ currentTime: res.data.currentTime, aspectRatio: res.data.aspectRatio, activeClipName: res.data.activeClipName }) },
+              ],
+            });
+            return;
+          }
+        }
+        sendMcpResponse(id, {
+          content: [
+            {
+              type: "text",
+              text: res?.success ? JSON.stringify(res.data ?? res, null, 2) : `Failed: ${res?.error || "Unknown error"}`,
+            },
+          ],
+          isError: !res?.success,
         });
         return;
       }

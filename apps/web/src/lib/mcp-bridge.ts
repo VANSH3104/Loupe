@@ -8,11 +8,16 @@ import type { TimelineClip, ClipColorGrade, AspectRatio, EngineCommand } from "@
 import type { ClipTransform } from "@/types/models";
 import { defaultResourceRegistry, type ResourceRegistry } from "./intelligence/resource-registry";
 import { validateCommands } from "./intelligence/command-validator";
+import { verifyTimeline } from "./intelligence/quality-verifier";
+import { parseTimelineTsx, serializeTimelineToTsx } from "./timeline-jsx";
+import { generateAgentsMd, generateTimelineDts, getBundleDirectories } from "./loupe-bundle";
 import { defaultSkillRegistry } from "./intelligence/skills/skill-registry";
 import { createInitialAgentState } from "./intelligence/agent/context-manager";
 import { createAgentToolRegistry } from "./intelligence/agent/tools";
 import { createMacroTools } from "./intelligence/agent/macro-tools";
 import { AGENT_CORE_SYSTEM_PROMPT } from "./intelligence/agent/prompts";
+import { defaultEditSessionStore } from "./ai/edit-session";
+import { searchToolsByQuery } from "./ai/tool-activation";
 
 export interface McpBridgeState {
   currentTime: number;
@@ -531,12 +536,167 @@ class McpBridgeClient {
           break;
         }
 
+        case "INSPECT_BUNDLE": {
+          const state = this.handlers.getState();
+          const timelineTsx = serializeTimelineToTsx({
+            aspectRatio: state.aspectRatio,
+            revision: state.timelineVersion,
+            clips: state.clips,
+          });
+          response.data = {
+            format: "loupe-project",
+            aspectRatio: state.aspectRatio,
+            revision: state.timelineVersion,
+            directories: getBundleDirectories(),
+            timelineTsx,
+            timelineDts: generateTimelineDts(),
+            agentsMd: generateAgentsMd(),
+            clips: state.clips,
+          };
+          response.message = `Returned .loupe bundle (${state.clips.length} clips)`;
+          break;
+        }
+
+        case "SOURCE_PRINT": {
+          const state = this.handlers.getState();
+          const tsx = serializeTimelineToTsx({
+            aspectRatio: state.aspectRatio,
+            revision: state.timelineVersion,
+            clips: state.clips,
+          });
+          response.data = { tsx, revision: state.timelineVersion };
+          response.message = "Serialized timeline to TSX";
+          break;
+        }
+
+        case "SOURCE_APPLY": {
+          const state = this.handlers.getState();
+          const tsx = String(payload?.tsx ?? payload?.source ?? "");
+          if (!tsx.trim()) {
+            response.success = false;
+            response.error = "SOURCE_APPLY requires non-empty `tsx` or `source`";
+            break;
+          }
+          const parsed = parseTimelineTsx(tsx, state.clips);
+          if (typeof (this.handlers as any).applyClips === "function") {
+            (this.handlers as any).applyClips(parsed.clips);
+          }
+          response.data = parsed;
+          response.message = `Applied ${parsed.clips.length} clip(s) from TSX`;
+          break;
+        }
+
+        case "VERIFY_TIMELINE": {
+          const state = this.handlers.getState();
+          const verification = verifyTimeline({
+            clips: state.clips,
+            aspectRatio: state.aspectRatio,
+            targetDuration: typeof payload?.targetDuration === "number" ? payload.targetDuration : undefined,
+          });
+          response.success = verification.passed && verification.playback.passed;
+          response.data = verification;
+          response.message = verification.summary;
+          break;
+        }
+
+        case "INSPECT_FRAME": {
+          const state = this.handlers.getState();
+          const targetTime = typeof payload?.time === "number" ? payload.time : state.currentTime;
+          const cap = await this.handlers.onCaptureFrame(targetTime);
+          const activeClips = state.clips
+            .filter((c) => targetTime >= c.start && targetTime <= c.start + c.duration)
+            .map((c) => ({
+              id: c.id,
+              name: c.name,
+              type: c.type || "video",
+              ...(c.textOverlay?.text ? { text: c.textOverlay.text } : {}),
+            }));
+          response.data = {
+            ...cap,
+            activeClips,
+          };
+          response.message = `Captured frame at ${cap.currentTime.toFixed(2)}s (${activeClips.length} active clip(s))`;
+          break;
+        }
+
         case "GET_AGENT_GUIDE": {
           response.data = {
             guide: AGENT_CORE_SYSTEM_PROMPT,
             version: "2.0",
           };
           response.message = "Returned Agent V2 editing workflow guide";
+          break;
+        }
+
+        case "BEGIN_EDIT_SESSION": {
+          const state = this.handlers.getState();
+          const session = defaultEditSessionStore.beginSession({
+            clientName: payload?.clientName,
+            approvalMode: payload?.approvalMode === "auto" ? "auto" : "manual",
+            clips: state.clips,
+            aspectRatio: state.aspectRatio,
+            version: state.timelineVersion ?? 1,
+          });
+          response.data = defaultEditSessionStore.toSummary(session);
+          response.message = `Started edit session ${session.id} (${session.approvalMode})`;
+          break;
+        }
+
+        case "REVIEW_EDIT_SESSION": {
+          const state = this.handlers.getState();
+          const sessionId = String(payload?.editSessionId || "");
+          const reviewed = defaultEditSessionStore.reviewSession(
+            sessionId,
+            state.clips,
+            state.aspectRatio,
+            state.timelineVersion ?? 1
+          );
+          if (reviewed.shouldApplyImmediately) {
+            for (const op of reviewed.session.operations) {
+              if (op.command.type === "set_aspect_ratio") {
+                this.handlers.onSetAspectRatio(op.command.aspectRatio);
+              } else if (op.command.type === "split_at_playhead") {
+                this.handlers.onSplitClip(op.command.time);
+              } else if (op.command.type === "ripple_delete_range") {
+                this.handlers.onRippleDelete(op.command.start, op.command.end);
+              }
+            }
+          }
+          response.data = {
+            ...defaultEditSessionStore.toSummary(reviewed.session),
+            stale: reviewed.stale,
+          };
+          response.message = `Reviewed edit session ${sessionId}: ${reviewed.session.status}`;
+          break;
+        }
+
+        case "GET_EDIT_SESSION": {
+          const sessionId = String(payload?.editSessionId || "");
+          const session = defaultEditSessionStore.get(sessionId);
+          if (!session) {
+            response.success = false;
+            response.error = `Edit session "${sessionId}" not found.`;
+            break;
+          }
+          response.data = defaultEditSessionStore.toSummary(session);
+          response.message = `Edit session ${sessionId}: ${session.status}`;
+          break;
+        }
+
+        case "TOOL_SEARCH": {
+          const query = String(payload?.query || "");
+          const allTools = [...createAgentToolRegistry(), ...createMacroTools()];
+          const matches = searchToolsByQuery(query, allTools, Number(payload?.limit) || 10);
+          response.data = {
+            activatedTools: matches.map((m) => m.name),
+            tools: matches.map((m) => ({
+              name: m.name,
+              category: m.category,
+              description: m.description,
+              inputSchema: m.jsonSchema,
+            })),
+          };
+          response.message = `Matched ${matches.length} tool(s) for "${query}"`;
           break;
         }
 
