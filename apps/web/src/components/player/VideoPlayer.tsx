@@ -82,6 +82,7 @@ import {
   EDITOR_FONT_FAMILIES,
 } from "@/lib/text-animations";
 import { evaluateCustomTextEffect } from "@/lib/text-effect-runner";
+import { CodeShaderOverlay } from "./CodeShaderOverlay";
 import { renderForegroundPersonMask } from "@/lib/subject-segmentation";
 import {
   Select,
@@ -1176,7 +1177,26 @@ export function VideoPlayer({
     canvasEl.style.filter = sourceEl.style.filter;
 
     let cancelled = false;
-    void renderForegroundPersonMask(sourceEl, canvasEl).then((ok) => {
+    const activeVisualClip = clips.find(
+      (c) =>
+        (c.type === "video" || c.type === "image") &&
+        effectiveTime >= c.start &&
+        effectiveTime <= c.start + c.duration
+    );
+    const maskCacheKey = activeVisualClip?.id || activeVisualClip?.name || "subject";
+    const clipSpeed = activeVisualClip?.speed && activeVisualClip.speed > 0 ? activeVisualClip.speed : 1.0;
+    const clipLocalTime = activeVisualClip
+      ? Math.max(0, (effectiveTime - activeVisualClip.start) * clipSpeed + (activeVisualClip.offset || 0))
+      : 0;
+    const nativeFallback = activeVisualClip?.filePath
+      ? {
+          filePath: activeVisualClip.filePath,
+          timeSec: clipLocalTime,
+          isPlaying,
+          quality: "preview" as const,
+        }
+      : { filePath: "", timeSec: clipLocalTime, isPlaying, quality: "preview" as const };
+    void renderForegroundPersonMask(sourceEl, canvasEl, maskCacheKey, nativeFallback).then((ok) => {
       if (cancelled || !ok) return;
     });
     return () => {
@@ -1228,6 +1248,8 @@ export function VideoPlayer({
         c.type !== "audio" &&
         c.type !== "effect" &&
         c.type !== "adjustment" &&
+        c.type !== "code" &&
+        c.type !== "shader" &&
         !(
           !c.url &&
           (c.id.startsWith("motion_") ||
@@ -3469,11 +3491,15 @@ export function VideoPlayer({
                         poster={clip.thumbnailUrl}
                         preload="auto"
                         playsInline
-                        muted={clip.id === topVideoClip?.id ? isMuted : true}
+                        muted={clip.id === topVideoClip?.id ? (isMuted || Boolean(clip.muted)) : true}
                         onLoadedMetadata={(e) => {
                           const vid = e.currentTarget;
                           const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
                           vid.playbackRate = clipSpeed;
+                        }}
+                        onLoadedData={() => setSubjectSourceEpoch((n) => n + 1)}
+                        onSeeked={() => {
+                          if (!isPlaying) setSubjectSourceEpoch((n) => n + 1);
                         }}
                         onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
                         onMouseDown={(e) => {
@@ -3893,7 +3919,20 @@ export function VideoPlayer({
                       ref={videoRef}
                       src={videoUrl}
                       playsInline
-                      muted={isMuted}
+                      onLoadedData={() => setSubjectSourceEpoch((n) => n + 1)}
+                      onSeeked={() => setSubjectSourceEpoch((n) => n + 1)}
+                      muted={
+                        isMuted ||
+                        Boolean(
+                          clips.find(
+                            (c) =>
+                              c.type === "video" &&
+                              c.url === videoUrl &&
+                              effectiveTime >= c.start &&
+                              effectiveTime <= c.start + c.duration
+                          )?.muted
+                        )
+                      }
                       style={{
                         transform: `translate(${transform.positionX}%, ${transform.positionY}%) scale(${(transform.scaleX ?? transform.scale ?? 1.0) * videoScale}, ${(transform.scaleY ?? transform.scale ?? 1.0) * videoScale}) rotate(${transform.rotation}deg)`,
                         opacity: transform.opacity ?? 1,
@@ -3948,6 +3987,12 @@ export function VideoPlayer({
               <div />
             </div>
           )}
+          <CodeShaderOverlay
+            clips={clips}
+            effectiveTime={effectiveTime}
+            width={stageSize.width}
+            height={stageSize.height}
+          />
           {/* On-Canvas Interactive Crop Overlay matching user screenshot */}
           {isCropping && (
             <div className="absolute inset-0 z-40 pointer-events-none select-none">
