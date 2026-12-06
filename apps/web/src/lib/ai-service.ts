@@ -5,6 +5,7 @@ import type {
   AspectRatio,
   ChatContextAttachment,
   EngineCommand,
+  RunRecoverySummary,
   TimelineClip,
   TimelineTrack,
 } from "@/types/editor";
@@ -31,8 +32,11 @@ import {
   getRecentAgentRunLogs,
 } from "./intelligence/agent/index";
 import type { AgentRunLog, ModelTurnCaller } from "./intelligence/agent/types";
+import { executeUnifiedAgentRun } from "./ai/executor";
+import { defaultRunRecoveryStore } from "./ai/run-recovery";
+import { defaultEditSessionStore } from "./ai/edit-session";
 
-export { isAgentV2Enabled, getRecentAgentRunLogs };
+export { isAgentV2Enabled, getRecentAgentRunLogs, defaultRunRecoveryStore, defaultEditSessionStore };
 
 const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DISCOVERED_MODELS_STORAGE_KEY = "studio_discovered_models_v1";
@@ -154,6 +158,7 @@ export interface AiEditorResponse {
   creativeThinking?: string;
   aspectRatio?: AspectRatio | null;
   commands: EngineCommand[];
+  updatedClips?: TimelineClip[];
   providerUsed: string;
   modelUsed: string;
   isFallback?: boolean;
@@ -167,6 +172,7 @@ export interface AiEditorResponse {
   editingPlan?: EditingPlan;
   qualityVerification?: QualityVerificationResult;
   agentRunLog?: AgentRunLog;
+  runRecovery?: RunRecoverySummary;
 }
 
 /**
@@ -205,6 +211,8 @@ export function getStoredUserSettings(): UserSettings {
   return {
     modelProvider: "openai",
     aiProvider: "openai",
+    executionBackend: "builtin",
+    autonomousAcceptance: false,
     apiKey: "",
     modelName: "gpt-4o",
     customEndpoint: "https://api.openai.com/v1",
@@ -416,6 +424,7 @@ async function callAnthropic(
  */
 export async function executeAiEditorPrompt({
   prompt,
+  chatHistory,
   clips,
   elements,
   currentTime,
@@ -441,6 +450,7 @@ export async function executeAiEditorPrompt({
   onStep,
 }: {
   prompt: string;
+  chatHistory?: Array<{ role: "user" | "assistant"; text: string }>;
   clips: TimelineClip[];
   currentTime: number;
   selectedClipId?: string | null;
@@ -498,6 +508,50 @@ export async function executeAiEditorPrompt({
     attachmentContextLines.length > 0
       ? `${prompt}\n\n[Attached frame/timeline context${attachmentImages.length > 0 ? " — annotated frame image(s) with amber drawing attached" : ""}:\n${attachmentContextLines.join("\n")}]`
       : prompt;
+
+  if (!customTurnCaller && hasConfiguredLlm) {
+    const activeRecovery = defaultRunRecoveryStore.getActiveRunForProject(projectId || "default_project");
+    onProgress?.("ai_sdk", `Running ${settingsSnapshot.aiProvider || "openai"} via Vercel AI SDK...`);
+
+    const unified = await executeUnifiedAgentRun({
+      prompt: enrichedPrompt,
+      chatHistory,
+      continueRunId: activeRecovery?.runId,
+      clips,
+      tracks: tracks ?? [],
+      currentTime,
+      selectedClipId,
+      selectedClipIds,
+      aspectRatio,
+      timelineVersion,
+      projectId,
+      projectName,
+      settings: settingsSnapshot,
+      registry: activeRegistry,
+      skillRegistry: activeSkillRegistry,
+      signal,
+      onStep: emitStep,
+      captureFrame,
+      images: attachmentImages.length > 0 ? attachmentImages : undefined,
+    });
+
+    return {
+      explanation: unified.explanation,
+      aspectRatio: unified.aspectRatio,
+      commands: unified.commands,
+      ...(unified.updatedClips ? { updatedClips: unified.updatedClips } : {}),
+      providerUsed: unified.providerUsed,
+      modelUsed: unified.modelUsed,
+      isFallback: unified.isFallback,
+      route: "model_required",
+      steps: unified.steps,
+      requiresClarification: unified.requiresClarification,
+      clarification: unified.clarification,
+      runRecovery: unified.runRecovery,
+      qualityVerification: verifyTimelineQuality({ clips, aspectRatio }),
+      timelineVersion,
+    };
+  }
 
   if ((useAgentV2 ?? isAgentV2Enabled()) && hasConfiguredLlm) {
     onProgress?.("classifying", "Analyzing editing intent...");
