@@ -60,6 +60,8 @@ pub fn find_ffmpeg_path() -> Option<PathBuf> {
 
     let candidates = [
         "/opt/homebrew/bin/ffmpeg",
+        "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg",
+        "/usr/local/opt/ffmpeg-full/bin/ffmpeg",
         "/usr/local/bin/ffmpeg",
         "/usr/bin/ffmpeg",
         "C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe",
