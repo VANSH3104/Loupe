@@ -33,6 +33,7 @@ import {
   deriveChatTitle,
   getActiveChatSessionId,
   loadChatSessions,
+  loadProjectChatSessionsFromLoupe,
   saveChatSessions,
   setActiveChatSessionId,
 } from "@/lib/chat-store";
@@ -44,7 +45,21 @@ import {
   removeAssetBinary,
 } from "@/lib/media-storage";
 import { clearMediaAnalysisCache } from "@/lib/intelligence/media/media-analyzer";
-import { getActiveProject, createNewProject, saveProject, type StudioProject } from "@/lib/project-store";
+import {
+  getActiveProject,
+  createNewProject,
+  saveProject,
+  loadProjectFromTauriDisk,
+  type StudioProject,
+} from "@/lib/project-store";
+import {
+  readLoupeText,
+  persistContextImageToLoupe,
+  copyFileToLoupe,
+  writeLoupeText,
+  sanitizeBundleFilename,
+} from "@/lib/loupe-bundle-fs";
+import { parseTimelineTsx } from "@/lib/timeline-jsx";
 import {
   applyTimelineClipUpdater,
   createElementOp,
@@ -648,13 +663,15 @@ function StudioEditorPage() {
   }, [executionMode]);
 
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(() => {
-    const loaded = loadChatSessions();
+    const initialProjectId = getActiveProject()?.id;
+    const loaded = loadChatSessions(initialProjectId);
     if (loaded.length > 0) return loaded;
-    return [createChatSession(undefined, [DEFAULT_GREETING_MESSAGE])];
+    return [createChatSession(initialProjectId, [DEFAULT_GREETING_MESSAGE])];
   });
 
   const [activeChatId, setActiveChatId] = useState<string>(() => {
-    const savedId = getActiveChatSessionId();
+    const initialProjectId = getActiveProject()?.id;
+    const savedId = getActiveChatSessionId(initialProjectId);
     if (savedId && chatSessions.some((s) => s.id === savedId)) return savedId;
     return chatSessions[0]?.id || "";
   });
@@ -702,19 +719,46 @@ function StudioEditorPage() {
     [activeChatSession?.id]
   );
 
-  useEffect(() => {
-    saveChatSessions(chatSessions);
-  }, [chatSessions]);
-
-  useEffect(() => {
-    if (activeChatId) {
-      setActiveChatSessionId(activeChatId);
-    }
-  }, [activeChatId]);
-
   // Active Project State
   const [currentProject, setCurrentProject] = useState<StudioProject | null>(null);
   const [projectName, setProjectName] = useState("New Project");
+
+  useEffect(() => {
+    const pid = currentProject?.id;
+    if (!pid) return;
+    let cancelled = false;
+    void loadProjectChatSessionsFromLoupe(pid).then((sessions) => {
+      if (cancelled) return;
+      const nextSessions =
+        sessions.length > 0
+          ? sessions
+          : [createChatSession(pid, [DEFAULT_GREETING_MESSAGE])];
+      setChatSessions(nextSessions);
+      const savedId = getActiveChatSessionId(pid);
+      setActiveChatId(
+        savedId && nextSessions.some((s) => s.id === savedId)
+          ? savedId
+          : nextSessions[0]?.id || ""
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProject?.id]);
+
+  useEffect(() => {
+    const pid = currentProject?.id;
+    if (!pid) return;
+    const scoped = chatSessions.map((s) => (s.projectId ? s : { ...s, projectId: pid }));
+    saveChatSessions(scoped, pid);
+  }, [chatSessions, currentProject?.id]);
+
+  useEffect(() => {
+    const pid = currentProject?.id;
+    if (activeChatId && pid) {
+      setActiveChatSessionId(activeChatId, pid);
+    }
+  }, [activeChatId, currentProject?.id]);
 
   const handleNewChat = useCallback(() => {
     const next = createChatSession(currentProject?.id, [DEFAULT_GREETING_MESSAGE]);
@@ -760,6 +804,10 @@ function StudioEditorPage() {
       setCurrentProject(active);
       setProjectName(active.name);
       setAspectRatio(active.aspectRatio || "16:9");
+      if (active.captionCues) setCaptionCues(active.captionCues);
+      if (active.transcriptWords) setTranscriptWords(active.transcriptWords);
+      if (active.captionStyleId) setCaptionStyleId(active.captionStyleId);
+      if (active.timelineComments) setTimelineComments(active.timelineComments);
       let initialElements: CreativeElement[] = [];
       if (active.elements && active.elements.length > 0) {
         initialElements = active.elements;
@@ -768,6 +816,36 @@ function StudioEditorPage() {
         initialElements = timelineClipsToElements(active.clips);
         setElements(initialElements);
       }
+
+      // Hydrate from .loupe/project.json on disk as source of truth when in Tauri
+      const activeId = active.id;
+      const activeDir = active.location ? active.location.replace(/\/[^/]+$/, "") : undefined;
+      void loadProjectFromTauriDisk(activeId, activeDir).then((diskProj) => {
+        if (!diskProj || diskProj.id !== activeId) return;
+        setCurrentProject(diskProj);
+        setProjectName(diskProj.name);
+        setAspectRatio(diskProj.aspectRatio || "16:9");
+        if (diskProj.captionCues) setCaptionCues(diskProj.captionCues);
+        if (diskProj.transcriptWords) setTranscriptWords(diskProj.transcriptWords);
+        if (diskProj.captionStyleId) setCaptionStyleId(diskProj.captionStyleId);
+        if (diskProj.timelineComments) setTimelineComments(diskProj.timelineComments);
+        if (diskProj.elements && diskProj.elements.length > 0) {
+          setElements(diskProj.elements);
+        } else if (diskProj.clips && diskProj.clips.length > 0) {
+          setElements(timelineClipsToElements(diskProj.clips));
+        }
+        if (diskProj.uploadedMedia && diskProj.uploadedMedia.length > 0) {
+          void restoreProjectMediaAssets(diskProj.uploadedMedia).then((restored) => {
+            setUploadedMedia(restored);
+            setElements((prevEls) => synchronizeElementsWithRestoredMedia(prevEls, restored));
+            const firstVisual = restored.find((m) => (m.type === "video" || m.type === "image") && !m.offline);
+            if (firstVisual) {
+              setActiveVideoUrl(firstVisual.url);
+              setActiveMediaItem(firstVisual);
+            }
+          });
+        }
+      });
 
       if (active.uploadedMedia && active.uploadedMedia.length > 0) {
         // Strip out any legacy hardcoded dummy sample media
@@ -819,11 +897,16 @@ function StudioEditorPage() {
         const updatedProject: StudioProject = {
           ...proj,
           schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
+          revision: (proj.revision ?? 0) + 1,
           name: projectName,
           aspectRatio,
           elements,
           clips,
           uploadedMedia,
+          captionCues,
+          transcriptWords,
+          captionStyleId,
+          timelineComments,
           duration: totalDuration,
         };
         if (!currentProject) {
@@ -836,7 +919,43 @@ function StudioEditorPage() {
     }, 400);
 
     return () => clearTimeout(timer);
-  }, [elements, clips, uploadedMedia, aspectRatio, projectName, totalDuration, currentProject]);
+  }, [
+    elements,
+    clips,
+    uploadedMedia,
+    aspectRatio,
+    projectName,
+    totalDuration,
+    currentProject,
+    captionCues,
+    transcriptWords,
+    captionStyleId,
+    timelineComments,
+  ]);
+
+  // Reload external edits to .loupe/timeline.tsx on window focus
+  useEffect(() => {
+    if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) return;
+    const onFocus = () => {
+      const pid = currentProject?.id;
+      if (!pid) return;
+      void readLoupeText("timeline.tsx", { projectId: pid }).then((tsx) => {
+        if (!tsx) return;
+        const parsed = parseTimelineTsx(tsx, clips);
+        if (
+          typeof parsed.revision === "number" &&
+          parsed.revision > (currentProject?.revision ?? 0) &&
+          parsed.clips.length > 0
+        ) {
+          setElements(timelineClipsToElements(parsed.clips));
+          setAspectRatio(parsed.aspectRatio);
+          setCurrentProject((prev) => (prev ? { ...prev, revision: parsed.revision } : prev));
+        }
+      });
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [currentProject?.id, currentProject?.revision, clips]);
 
   // Listen to native macOS / OS menu actions
   useEffect(() => {
@@ -1388,24 +1507,30 @@ function StudioEditorPage() {
 
     if (isVideo) {
       const vidId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const audId = `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const audioUrl = m.extractedAudioUrl || m.url;
-      const audioPath = m.extractedAudioPath || m.filePath;
+      const shouldSeparateAudio = m.hasAudio !== false;
+      const audId = shouldSeparateAudio
+        ? `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
+        : undefined;
 
-      createdClips.push(
-        {
-          id: vidId,
-          name: m.name,
-          start: insertTime,
-          duration: clipDuration,
-          trackId: targetVTrack,
-          color: "#3b82f6",
-          url: m.url,
-          thumbnailUrl: m.thumbnailUrl,
-          filePath: m.filePath,
-          type: "video",
-        },
-        {
+      createdClips.push({
+        id: vidId,
+        name: m.name,
+        start: insertTime,
+        duration: clipDuration,
+        trackId: targetVTrack,
+        color: "#3b82f6",
+        url: m.url,
+        thumbnailUrl: m.thumbnailUrl,
+        filePath: m.filePath,
+        muted: shouldSeparateAudio,
+        ...(audId ? { linkedClipId: audId } : {}),
+        type: "video",
+      });
+
+      if (shouldSeparateAudio && audId) {
+        const audioUrl = m.extractedAudioUrl || m.url;
+        const audioPath = m.extractedAudioPath || m.filePath;
+        createdClips.push({
           id: audId,
           name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
           start: insertTime,
@@ -1414,18 +1539,44 @@ function StudioEditorPage() {
           color: "#10b981",
           url: audioUrl,
           filePath: audioPath,
+          linkedClipId: vidId,
           type: "audio",
-        }
-      );
+        });
+      }
 
-      if (m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+      if (shouldSeparateAudio && audId && m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
         import("@tauri-apps/api/core").then(async ({ invoke, convertFileSrc }) => {
           try {
             const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: m.filePath });
             if (mp3Path) {
-              const mp3Url = convertFileSrc(mp3Path);
+              const audioKey = sanitizeBundleFilename(m.id, "audio");
+              const copied = await copyFileToLoupe(mp3Path, `cache/audio/${audioKey}/track.mp3`);
+              void writeLoupeText(
+                `cache/audio/${audioKey}/track.json`,
+                JSON.stringify(
+                  {
+                    file: "track.mp3",
+                    duration: m.duration || 0,
+                    sampleRate: m.sampleRate || 44100,
+                    channels: m.channels || 2,
+                    version: 2,
+                    createdAt: new Date().toISOString(),
+                  },
+                  null,
+                  2
+                )
+              );
+              const finalPath = copied || mp3Path;
+              const mp3Url = convertFileSrc(finalPath);
               setClips((prev) =>
-                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: mp3Path } : c))
+                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: finalPath } : c))
+              );
+              setUploadedMedia((prev) =>
+                prev.map((u) =>
+                  u.id === m.id
+                    ? { ...u, extractedAudioUrl: mp3Url, extractedAudioPath: finalPath }
+                    : u
+                )
               );
             }
           } catch (err) {
@@ -1493,25 +1644,30 @@ function StudioEditorPage() {
       const vNum = vTrack.replace("v", "") || "1";
       const aTrack = `a${vNum}`;
       const vidId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const audId = `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const shouldSeparateAudio = m.hasAudio !== false;
+      const audId = shouldSeparateAudio
+        ? `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
+        : undefined;
 
-      const audioUrl = m.extractedAudioUrl || m.url;
-      const audioPath = m.extractedAudioPath || m.filePath;
+      createdClips.push({
+        id: vidId,
+        name: m.name,
+        start: validTime,
+        duration: clipDuration,
+        trackId: vTrack,
+        color: "#3b82f6",
+        url: m.url,
+        thumbnailUrl: m.thumbnailUrl,
+        filePath: m.filePath,
+        muted: shouldSeparateAudio,
+        ...(audId ? { linkedClipId: audId } : {}),
+        type: "video",
+      });
 
-      createdClips.push(
-        {
-          id: vidId,
-          name: m.name,
-          start: validTime,
-          duration: clipDuration,
-          trackId: vTrack,
-          color: "#3b82f6",
-          url: m.url,
-          thumbnailUrl: m.thumbnailUrl,
-          filePath: m.filePath,
-          type: "video",
-        },
-        {
+      if (shouldSeparateAudio && audId) {
+        const audioUrl = m.extractedAudioUrl || m.url;
+        const audioPath = m.extractedAudioPath || m.filePath;
+        createdClips.push({
           id: audId,
           name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
           start: validTime,
@@ -1520,19 +1676,45 @@ function StudioEditorPage() {
           color: "#10b981",
           url: audioUrl,
           filePath: audioPath,
+          linkedClipId: vidId,
           type: "audio",
-        }
-      );
+        });
+      }
 
       // Extract MP3 in background if not already extracted
-      if (m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+      if (shouldSeparateAudio && audId && m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
         import("@tauri-apps/api/core").then(async ({ invoke, convertFileSrc }) => {
           try {
             const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: m.filePath });
             if (mp3Path) {
-              const mp3Url = convertFileSrc(mp3Path);
+              const audioKey = sanitizeBundleFilename(m.id, "audio");
+              const copied = await copyFileToLoupe(mp3Path, `cache/audio/${audioKey}/track.mp3`);
+              void writeLoupeText(
+                `cache/audio/${audioKey}/track.json`,
+                JSON.stringify(
+                  {
+                    file: "track.mp3",
+                    duration: m.duration || 0,
+                    sampleRate: m.sampleRate || 44100,
+                    channels: m.channels || 2,
+                    version: 2,
+                    createdAt: new Date().toISOString(),
+                  },
+                  null,
+                  2
+                )
+              );
+              const finalPath = copied || mp3Path;
+              const mp3Url = convertFileSrc(finalPath);
               setClips((prev) =>
-                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: mp3Path } : c))
+                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: finalPath } : c))
+              );
+              setUploadedMedia((prev) =>
+                prev.map((u) =>
+                  u.id === m.id
+                    ? { ...u, extractedAudioUrl: mp3Url, extractedAudioPath: finalPath }
+                    : u
+                )
               );
             }
           } catch (err) {
@@ -1882,7 +2064,34 @@ function StudioEditorPage() {
 
   const handleRelinkFolder = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const fileList = Array.from(files);
+    const neededNames = new Set<string>();
+    for (const m of uploadedMedia) {
+      if (m.offline || !m.url) {
+        neededNames.add(m.name.toLowerCase());
+        neededNames.add(m.name.replace(/\.[^/.]+$/, "").toLowerCase());
+      }
+    }
+    for (const c of clips) {
+      if (c.offline || (!c.url && (c.type === "video" || c.type === "audio" || c.type === "image"))) {
+        const clean = c.name
+          .replace(/\s*\(Audio MP3\)|\s*\(Audio\)|\s*\(Split\s*\d*\)/gi, "")
+          .trim()
+          .toLowerCase();
+        neededNames.add(c.name.toLowerCase());
+        neededNames.add(clean);
+        neededNames.add(c.name.replace(/\.[^/.]+$/, "").toLowerCase());
+      }
+    }
+    const fileList = Array.from(files).filter((file) => {
+      if (neededNames.size === 0) return false;
+      const lower = file.name.toLowerCase();
+      const base = file.name.replace(/\.[^/.]+$/, "").toLowerCase();
+      return neededNames.has(lower) || neededNames.has(base);
+    });
+    if (fileList.length === 0) {
+      toast.info("No matching offline media files found in that folder");
+      return;
+    }
 
     const relinkPromises = fileList.map(async (file) => {
       try {
@@ -2750,8 +2959,11 @@ function StudioEditorPage() {
           locked: false,
         };
 
+        const newVidId = `slot_media_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        const shouldSeparateAudio = !isImage && media.hasAudio !== false;
+        const newAudId = shouldSeparateAudio ? `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}` : undefined;
         const newMediaClip: TimelineClip = {
-          id: `slot_media_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          id: newVidId,
           name: media.name,
           start: stageStart,
           duration: stageDuration,
@@ -2760,6 +2972,9 @@ function StudioEditorPage() {
           type: isImage ? "image" : "video",
           url: media.url,
           thumbnailUrl: media.thumbnailUrl || media.url,
+          filePath: media.filePath,
+          ...(shouldSeparateAudio ? { muted: true } : {}),
+          ...(newAudId ? { linkedClipId: newAudId } : {}),
         };
 
         const newStageClip: TimelineClip = {
@@ -2775,7 +2990,22 @@ function StudioEditorPage() {
           stageSlots: [baseSlot],
         };
 
-        setClips((prev) => [...prev, newMediaClip, newStageClip]);
+        const extraClips: TimelineClip[] = [newMediaClip, newStageClip];
+        if (!isImage && newAudId) {
+          extraClips.push({
+            id: newAudId,
+            name: `${media.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
+            start: stageStart,
+            duration: stageDuration,
+            trackId: "a1",
+            color: "#10b981",
+            url: media.extractedAudioUrl || media.url,
+            filePath: media.extractedAudioPath || media.filePath,
+            linkedClipId: newVidId,
+            type: "audio",
+          });
+        }
+        setClips((prev) => [...prev, ...extraClips]);
         setSelectedClipId(stageClipId);
         setSelectedSlotIds([slotId]);
         setActiveSidebarTab("stage");
@@ -3587,6 +3817,9 @@ function StudioEditorPage() {
         })),
       };
 
+      if (attachment.frameImageDataUrl) {
+        void persistContextImageToLoupe(attachment.id, attachment.frameImageDataUrl);
+      }
       setDraftAttachments((prev) => [...prev, attachment]);
       setIsRightCollapsed(false);
       setCopilotFocusSignal((n) => n + 1);
@@ -3659,6 +3892,9 @@ function StudioEditorPage() {
         })),
       };
 
+      if (attachment.frameImageDataUrl) {
+        void persistContextImageToLoupe(attachment.id, attachment.frameImageDataUrl);
+      }
       setDraftAttachments((prev) => [...prev, attachment]);
       setIsCircleFrameActive(false);
       setIsRightCollapsed(false);
@@ -3976,8 +4212,13 @@ function StudioEditorPage() {
       }
 
       const capturedVersion = timelineVersionRef.current;
+      const chatHistory = (activeChatSession?.messages ?? [])
+        .filter((m) => m.text && m.text.trim().length > 0)
+        .slice(-16)
+        .map((m) => ({ role: m.role, text: m.text }));
       const response = await executeAiEditorPrompt({
         prompt: queryPrompt,
+        chatHistory,
         clips,
         elements,
         currentTime,
@@ -4003,21 +4244,7 @@ function StudioEditorPage() {
         },
       });
 
-      // Reject stale AI plans if timeline changed during async inference
-      const planVersion = response.timelineVersion ?? capturedVersion;
-      if (planVersion !== timelineVersionRef.current) {
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `a_${Date.now()}`,
-            role: "assistant",
-            text: `Ignored stale AI plan (generated for timeline v${planVersion}, current timeline is v${timelineVersionRef.current}). Please retry.`,
-            steps: response.steps,
-            timestamp: "Now",
-          },
-        ]);
-        return;
-      }
+      const planVersion = timelineVersionRef.current;
 
       if (response.requiresClarification || response.clarification) {
         setChatMessages((prev) => [
@@ -4066,6 +4293,17 @@ function StudioEditorPage() {
       const executedCmdStrings: string[] = [];
       let assistantText = response.explanation;
       const finalSteps: AgentStep[] = [...(response.steps ?? [])];
+
+      if (response.updatedClips && response.updatedClips.length > 0) {
+        setClips(response.updatedClips);
+        executedCmdStrings.push("Updated timeline.tsx");
+        finalSteps.push({
+          id: `apply_tsx_${Date.now()}`,
+          kind: "apply",
+          label: `Synced ${response.updatedClips.length} clip(s) to timeline.tsx`,
+          status: "done",
+        });
+      }
 
       if (response.commands && response.commands.length > 0) {
         const timelineCommands = response.commands.filter(
@@ -4139,7 +4377,7 @@ function StudioEditorPage() {
         finalSteps.push({
           id: "step_apply",
           kind: "apply",
-          label: `Applied ${executedCmdStrings.length} edit${executedCmdStrings.length === 1 ? "" : "s"} to timeline`,
+          label: `Updated timeline.tsx (${executedCmdStrings.length} edit${executedCmdStrings.length === 1 ? "" : "s"} in .loupe)`,
           status: "done",
         });
       } else if (response.aspectRatio) {
@@ -4161,6 +4399,7 @@ function StudioEditorPage() {
           text: assistantText,
           commands: executedCmdStrings.length > 0 ? executedCmdStrings : undefined,
           steps: finalSteps.length > 0 ? finalSteps : undefined,
+          runRecovery: response.runRecovery,
           timestamp: "Now",
           isFallback: response.isFallback,
         },
