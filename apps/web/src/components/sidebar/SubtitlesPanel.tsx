@@ -20,6 +20,7 @@ import {
   User,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { persistTranscriptToLoupe } from "@/lib/loupe-bundle-fs";
 import {
   CAPTION_PRESET_CATEGORIES,
   exportCaptionPresetsJson,
@@ -285,6 +286,10 @@ export function SubtitlesPanel({
                 }))
               : groupWordsIntoCues(normalizedWords);
           onSetTranscriptData?.(normalizedWords, cues);
+          void persistTranscriptToLoupe(
+            activeClip?.id || "timeline",
+            { words: normalizedWords, cues }
+          );
           setTranscribeStatus(null);
           return;
         }
@@ -303,6 +308,10 @@ export function SubtitlesPanel({
         if (words.length > 0) {
           const cues = groupWordsIntoCues(words);
           onSetTranscriptData?.(words, cues);
+          void persistTranscriptToLoupe(
+            activeClip?.id || "timeline",
+            { words, cues }
+          );
           setTranscribeStatus(null);
           return;
         }

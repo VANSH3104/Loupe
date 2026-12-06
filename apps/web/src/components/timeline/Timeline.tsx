@@ -2291,6 +2291,7 @@ export const Timeline = memo(function Timeline({
                       const isSelected = selectedClipIds.length > 0 ? selectedClipIds.includes(clip.id) : selectedClipId === clip.id;
                       const isTextClip = clip.type === "text";
                       const isCaptionClip = clip.type === "caption" || track.type === "caption" || track.id.startsWith("caption");
+                      const isCodeOrShaderClip = clip.type === "code" || clip.type === "shader";
                       const isEffectClip = clip.type === "effect";
                       const clipLeft = clip.start * pixelsPerSecond;
                       const clipWidth = Math.max(32, clip.duration * pixelsPerSecond);
@@ -2353,6 +2354,10 @@ export const Timeline = memo(function Timeline({
                               ? isSelected
                                 ? "bg-gradient-to-b from-orange-500 to-orange-600 border-white ring-1 ring-white/90 shadow-md z-30"
                                 : "bg-gradient-to-b from-orange-500/85 to-orange-600/85 border-orange-300/60 hover:from-orange-400/95 hover:to-orange-500/95 hover:border-orange-200 z-10"
+                              : isCodeOrShaderClip
+                              ? isSelected
+                                ? "bg-[#192842] border-cyan-400 ring-1 ring-cyan-400/85 shadow-md z-30"
+                                : "bg-[#111b2e] border-cyan-500/45 hover:border-cyan-400/75 z-10"
                               : isEffectClip
                               ? isSelected
                                 ? "bg-[#2e1a4a] border-violet-400 ring-1 ring-violet-400/85 shadow-md z-30"
@@ -2403,6 +2408,15 @@ export const Timeline = memo(function Timeline({
                             <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none">
                               <span className="text-[11px] font-sans font-semibold text-white truncate drop-shadow-xs">
                                 {clip.textOverlay?.text || clip.name || "Caption"}
+                              </span>
+                            </div>
+                          ) : isCodeOrShaderClip ? (
+                            <div className="w-full h-full relative flex items-center gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
+                              <span className="px-1 py-0.2 rounded bg-cyan-500/20 text-[9px] font-mono font-bold text-cyan-300 uppercase shrink-0">
+                                {clip.type === "shader" ? "GLSL" : "TSX"}
+                              </span>
+                              <span className="text-[11px] font-sans font-medium text-cyan-100 truncate">
+                                {clip.name || (clip.type === "shader" ? "Shader" : "Code")}
                               </span>
                             </div>
                           ) : isEffectClip ? (

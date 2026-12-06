@@ -206,6 +206,12 @@ export function timelineClipToElement(
 
     case "video":
     default:
+      if (clipType !== "video") {
+        (common.metadata as Record<string, unknown>).extraClipProps = {
+          ...(extraClipProps ?? {}),
+          preservedType: clipType,
+        };
+      }
       return registry.create<VideoElement>("video", {
         ...common,
         src: clip.filePath ?? clip.url,
@@ -278,6 +284,9 @@ export function elementToTimelineClip(element: CreativeElement): TimelineClip | 
 
   if (element.type === "video") {
     const v = element as VideoElement;
+    const extra = (meta.extraClipProps ?? {}) as Record<string, unknown>;
+    const restoredType =
+      typeof extra.preservedType === "string" ? (extra.preservedType as TimelineClip["type"]) : "video";
     const base: TimelineClip = {
       id: v.id,
       name: v.name,
@@ -285,7 +294,7 @@ export function elementToTimelineClip(element: CreativeElement): TimelineClip | 
       duration: v.duration,
       trackId,
       color: legacyColor,
-      type: "video",
+      type: restoredType,
       url: (meta.url as string | undefined) ?? v.src,
       filePath: (meta.filePath as string | undefined) ?? v.src,
       offset: (meta.offset as number | undefined) ?? v.sourceStart,
