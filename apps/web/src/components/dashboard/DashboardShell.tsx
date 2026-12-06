@@ -15,9 +15,13 @@ import {
   getSavedProjects,
   createNewProject,
   setActiveProjectId,
+  saveProject,
   deleteProject,
   importProjectFromFile,
   getCustomSaveDirectory,
+  setCustomSaveDirectory,
+  listProjectsFromTauriDisk,
+  loadProjectFromTauriDisk,
   DEFAULT_DISK_PATH,
   type StudioProject,
 } from "@/lib/project-store";
@@ -33,10 +37,22 @@ export function DashboardShell() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Load real saved projects
+  // Load real saved projects (localStorage + .loupe disk bundles)
   const refreshProjects = () => {
     const list = getSavedProjects();
     setProjects(list);
+    void listProjectsFromTauriDisk().then((diskList) => {
+      if (diskList.length === 0) return;
+      setProjects((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        for (const dp of diskList) {
+          if (!byId.has(dp.id)) {
+            byId.set(dp.id, dp);
+          }
+        }
+        return Array.from(byId.values());
+      });
+    });
   };
 
   useEffect(() => {
@@ -73,7 +89,11 @@ export function DashboardShell() {
     e.preventDefault();
     if (!newProjectName.trim()) return;
 
-    createNewProject(newProjectName.trim(), newProjectAspect, projectLocation.trim());
+    const chosenLoc = projectLocation.trim();
+    if (chosenLoc) {
+      setCustomSaveDirectory(chosenLoc);
+    }
+    createNewProject(newProjectName.trim(), newProjectAspect, chosenLoc);
     refreshProjects();
     setIsCreateModalOpen(false);
     setNewProjectName("");
@@ -81,14 +101,51 @@ export function DashboardShell() {
   };
 
   const handleOpenExistingProject = (proj: StudioProject) => {
+    if (!getSavedProjects().some((p) => p.id === proj.id)) {
+      saveProject(proj);
+    }
     setActiveProjectId(proj.id);
     navigate({ to: "/editor" });
   };
 
-  const handleDeleteProject = (e: React.MouseEvent, id: string) => {
+  const handleDeleteProject = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    deleteProject(id);
+    const target = projects.find((p) => p.id === id);
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    await deleteProject(id, target?.location);
     refreshProjects();
+  };
+
+  const handlePickLibraryFolder = async () => {
+    if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) {
+      fileInputRef.current?.click();
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const chosen = await invoke<string | null>("pick_directory", {
+        defaultPath: projectLocation,
+      });
+      if (!chosen) return;
+      if (chosen.endsWith(".loupe")) {
+        const parts = chosen.split("/");
+        const folderName = parts.pop() || "";
+        const parentDir = parts.join("/") || "/";
+        const projId = folderName.replace(/\.loupe$/, "");
+        const loaded = await loadProjectFromTauriDisk(projId, parentDir);
+        if (loaded) {
+          saveProject({ ...loaded, location: chosen });
+          setActiveProjectId(loaded.id);
+          navigate({ to: "/editor" });
+          return;
+        }
+      }
+      setCustomSaveDirectory(chosen);
+      setProjectLocation(chosen);
+      refreshProjects();
+    } catch (err) {
+      console.warn("Folder picker failed:", err);
+    }
   };
 
   const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -122,9 +179,14 @@ export function DashboardShell() {
             <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-400 font-mono">
               <HardDrive className="w-3 h-3 text-indigo-400" />
               <span>Storage location:</span>
-              <span className="text-slate-300 bg-[#141622] px-1.5 py-0.5 rounded border border-white/5">
-                {DEFAULT_DISK_PATH}
-              </span>
+              <button
+                type="button"
+                onClick={handlePickLibraryFolder}
+                className="text-slate-300 bg-[#141622] hover:bg-[#1a1e2b] px-1.5 py-0.5 rounded border border-white/5 transition cursor-pointer"
+                title="Click to choose your projects folder or a .loupe bundle"
+              >
+                {projectLocation}
+              </button>
             </div>
           </div>
 
@@ -141,14 +203,14 @@ export function DashboardShell() {
               />
             </div>
 
-            {/* Open Project from Disk */}
+            {/* Open Project or .loupe Folder from Disk */}
             <button
-              onClick={() => fileInputRef.current?.click()}
+              onClick={handlePickLibraryFolder}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141620] hover:bg-[#1a1e2b] border border-[#222637] text-slate-300 hover:text-white font-medium text-xs transition cursor-pointer"
-              title="Open project from disk (.json)"
+              title="Open a .loupe project folder or scan a projects directory"
             >
               <FolderOpen className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Open Project...</span>
+              <span>Open Folder...</span>
             </button>
 
             {/* New Project Button */}
@@ -336,6 +398,28 @@ export function DashboardShell() {
                         className="w-full bg-transparent text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none"
                       />
                     </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+                          try {
+                            const { invoke } = await import("@tauri-apps/api/core");
+                            const chosen = await invoke<string | null>("pick_directory", {
+                              defaultPath: projectLocation,
+                            });
+                            if (chosen) {
+                              setProjectLocation(chosen);
+                              setCustomSaveDirectory(chosen);
+                            }
+                          } catch (err) {
+                            console.warn("Folder picker failed:", err);
+                          }
+                        }
+                      }}
+                      className="bg-[#151722] hover:bg-[#1a1d2c] border border-[#262c3e] text-slate-200 text-xs rounded-lg px-2.5 py-2 transition cursor-pointer shrink-0"
+                    >
+                      Browse...
+                    </button>
                     <select
                       value={projectLocation}
                       onChange={(e) => setProjectLocation(e.target.value)}

@@ -25,6 +25,8 @@ const SETTINGS_STORAGE_KEY = "studio_user_settings_v1";
 const DEFAULT_SETTINGS: UserSettings = {
   modelProvider: "openai",
   aiProvider: "openai",
+  executionBackend: "builtin",
+  autonomousAcceptance: false,
   apiKey: "",
   modelName: "gpt-4o",
   customEndpoint: "https://api.openai.com/v1",
@@ -313,6 +315,31 @@ export function SettingsShell() {
         {/* AI SETUP TAB */}
         {activeTab === "ai" && (
           <div className="space-y-4">
+            {/* 0. Autonomous Acceptance Verification (OpenChatCut AI SDK) */}
+            <div className="p-4 rounded-lg bg-[#0e1017] border border-[#1b1f2e] space-y-2">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <h3 className="font-semibold text-xs text-slate-200">
+                    Autonomous Acceptance Verification
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Powered by Vercel AI SDK. Automatically verifies timeline edits before completing a task.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autonomousAcceptance ?? true}
+                  onChange={(e) =>
+                    setSettings((s) => ({
+                      ...s,
+                      autonomousAcceptance: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 accent-indigo-500 cursor-pointer"
+                />
+              </label>
+            </div>
+
             {/* 1. Provider Segmented Selection */}
             <div className="p-4 rounded-lg bg-[#0e1017] border border-[#1b1f2e] space-y-3">
               <div>

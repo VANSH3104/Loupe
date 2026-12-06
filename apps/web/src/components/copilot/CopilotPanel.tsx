@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   Send,
   X,
@@ -40,6 +42,7 @@ import {
   getDiscoveredModels,
   updateActiveModel,
   fetchAvailableModels,
+  defaultRunRecoveryStore,
 } from "@/lib/ai-service";
 import { mcpBridge, type McpActivityEvent } from "@/lib/mcp-bridge";
 import { groupChatSessionsByDate } from "@/lib/chat-store";
@@ -760,7 +763,11 @@ export function CopilotPanel({
                         />
                       )}
 
-                      <p className="whitespace-pre-wrap break-words leading-relaxed">{msg.text}</p>
+                      <div className="prose prose-invert prose-xs max-w-none break-words leading-relaxed text-[13px] prose-p:my-1.5 prose-headings:my-2 prose-headings:text-zinc-100 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-pre:bg-[#111216] prose-pre:border prose-pre:border-white/[0.08] prose-pre:rounded-lg prose-pre:p-2.5 prose-code:text-indigo-300 prose-code:before:content-none prose-code:after:content-none prose-a:text-indigo-400 prose-table:text-xs">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {msg.text}
+                        </ReactMarkdown>
+                      </div>
 
                       {msg.isFallback && (
                         <div className="flex items-center gap-2.5 pt-0.5">
@@ -779,6 +786,32 @@ export function CopilotPanel({
                           )}
                         </div>
                       )}
+
+                      {msg.runRecovery &&
+                        (msg.runRecovery.status === "paused" ||
+                          msg.runRecovery.status === "awaiting_reconcile") && (
+                          <div className="flex items-center gap-2 pt-1 text-[11px]">
+                            <span className="text-amber-300/90 font-mono">
+                              Run {msg.runRecovery.status} (attempt {msg.runRecovery.attemptCount})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onSendMessage("Continue")}
+                              className="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 cursor-pointer"
+                            >
+                              Recheck
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                defaultRunRecoveryStore.endRun(msg.runRecovery!.runId);
+                              }}
+                              className="px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.1] cursor-pointer"
+                            >
+                              End task
+                            </button>
+                          </div>
+                        )}
 
                       {/* Interactive Clarifying Question & User Input */}
                       {msg.clarification && (
@@ -1097,7 +1130,7 @@ export function CopilotPanel({
                   >
                     <SelectTrigger
                       size="sm"
-                      className="h-6 border-0 bg-transparent dark:bg-transparent hover:bg-[#181c28] text-[11px] font-mono text-slate-300 px-1.5 max-w-[96px] cursor-pointer"
+                      className="h-6 border-0 bg-transparent dark:bg-transparent hover:bg-[#181c28] text-[11px] font-mono text-slate-300 px-1.5 max-w-[120px] cursor-pointer"
                       title="Switch Active AI Model"
                     >
                       <SelectValue />
