@@ -259,13 +259,8 @@ fn get_app_storage_dir() -> PathBuf {
     dir
 }
 
-#[tauri::command]
-fn save_project_to_disk(
-    project_id: String,
-    data: Value,
-    custom_dir: Option<String>,
-) -> Result<String, String> {
-    let dir = if let Some(custom) = custom_dir {
+fn resolve_project_root_dir(custom_dir: Option<String>) -> PathBuf {
+    if let Some(custom) = custom_dir {
         let expanded = if custom.starts_with("~/") {
             let home = std::env::var("HOME")
                 .or_else(|_| std::env::var("USERPROFILE"))
@@ -278,43 +273,362 @@ fn save_project_to_disk(
         expanded
     } else {
         get_app_storage_dir()
-    };
-    let mut path = dir;
-    path.push(format!("{}.json", project_id));
-    let content = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    fs::write(&path, content).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().to_string())
+    }
+}
+
+fn resolve_loupe_bundle_dir(project_id: &str, custom_dir: Option<String>) -> PathBuf {
+    let safe_id: String = project_id
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let dir = resolve_project_root_dir(custom_dir);
+    let exact = dir.join(format!("{}.loupe", project_id));
+    if exact.exists() || safe_id == project_id {
+        exact
+    } else {
+        dir.join(format!("{}.loupe", safe_id))
+    }
+}
+
+fn resolve_loupe_subpath(bundle_dir: &PathBuf, rel_path: &str) -> Result<PathBuf, String> {
+    let clean = rel_path.trim_start_matches('/');
+    if clean.is_empty() || clean.contains("..") {
+        return Err(format!("Invalid relative bundle path: {}", rel_path));
+    }
+    Ok(bundle_dir.join(clean))
 }
 
 #[tauri::command]
-fn load_project_from_disk(project_id: String) -> Result<Value, String> {
-    let mut path = get_app_storage_dir();
-    path.push(format!("{}.json", project_id));
-    if !path.exists() {
-        return Err("Project file not found".to_string());
+fn save_project_to_disk(
+    project_id: String,
+    data: Value,
+    custom_dir: Option<String>,
+    directories: Option<Vec<String>>,
+    files: Option<std::collections::HashMap<String, String>>,
+) -> Result<String, String> {
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    fs::create_dir_all(&bundle_dir).map_err(|e| e.to_string())?;
+
+    if let Some(dirs) = directories {
+        for sub in dirs {
+            let clean = sub.trim_start_matches('/');
+            if !clean.is_empty() && !clean.contains("..") {
+                fs::create_dir_all(bundle_dir.join(clean)).map_err(|e| e.to_string())?;
+            }
+        }
     }
+
+    let content = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
+    fs::write(bundle_dir.join("project.json"), &content).map_err(|e| e.to_string())?;
+
+    if let Some(file_map) = files {
+        for (rel_path, body) in file_map {
+            let clean = rel_path.trim_start_matches('/');
+            if clean.is_empty() || clean.contains("..") || clean == "project.json" {
+                continue;
+            }
+            let target = bundle_dir.join(clean);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::write(target, body).map_err(|e| e.to_string())?;
+        }
+    }
+
+    // Write rolling revision snapshot (keep latest 20)
+    let revs_dir = bundle_dir.join(".revs");
+    fs::create_dir_all(&revs_dir).map_err(|e| e.to_string())?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let _ = fs::write(revs_dir.join(format!("rev-{}.json", ts)), &content);
+    if let Ok(entries) = fs::read_dir(&revs_dir) {
+        let mut rev_files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        rev_files.sort();
+        if rev_files.len() > 20 {
+            for old in &rev_files[..rev_files.len() - 20] {
+                let _ = fs::remove_file(old);
+            }
+        }
+    }
+
+    Ok(bundle_dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn load_project_from_disk(project_id: String, custom_dir: Option<String>) -> Result<Value, String> {
+    let dir = resolve_project_root_dir(custom_dir);
+    let bundle_json = dir.join(format!("{}.loupe", project_id)).join("project.json");
+    let legacy_json = dir.join(format!("{}.json", project_id));
+    let path = if bundle_json.exists() {
+        bundle_json
+    } else if legacy_json.exists() {
+        legacy_json
+    } else {
+        return Err("Project bundle not found".to_string());
+    };
     let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let data: Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
     Ok(data)
 }
 
 #[tauri::command]
-fn list_saved_projects() -> Result<Value, String> {
-    let dir = get_app_storage_dir();
+fn delete_project_from_disk(project_id: String, custom_dir: Option<String>) -> Result<bool, String> {
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir.clone());
+    let mut removed = false;
+    if bundle_dir.is_dir() {
+        fs::remove_dir_all(&bundle_dir).map_err(|e| e.to_string())?;
+        removed = true;
+    }
+    let dir = resolve_project_root_dir(custom_dir);
+    let legacy_json = dir.join(format!("{}.json", project_id));
+    if legacy_json.is_file() {
+        fs::remove_file(&legacy_json).map_err(|e| e.to_string())?;
+        removed = true;
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+fn pick_directory(default_path: Option<String>) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let script = if let Some(ref def) = default_path {
+            let expanded = if def.starts_with("~/") {
+                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+                format!("{}/{}", home, &def[2..])
+            } else {
+                def.clone()
+            };
+            if PathBuf::from(&expanded).is_dir() {
+                format!(
+                    "POSIX path of (choose folder with prompt \"Choose project save folder\" default location (POSIX file \"{}\"))",
+                    expanded.replace('"', "\\\"")
+                )
+            } else {
+                "POSIX path of (choose folder with prompt \"Choose project save folder\")".to_string()
+            }
+        } else {
+            "POSIX path of (choose folder with prompt \"Choose project save folder\")".to_string()
+        };
+        let output = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().trim_end_matches('/').to_string();
+        return Ok(if path.is_empty() { None } else { Some(path) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = default_path;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+fn list_saved_projects(custom_dir: Option<String>) -> Result<Value, String> {
+    let mut dirs = Vec::new();
+    let mut seen_dirs = std::collections::HashSet::new();
+    let mut push_dir = |d: PathBuf| {
+        if seen_dirs.insert(d.clone()) {
+            dirs.push(d);
+        }
+    };
+
+    if let Some(ref c) = custom_dir {
+        push_dir(resolve_project_root_dir(Some(c.clone())));
+    }
+    push_dir(get_app_storage_dir());
+    for preset in [
+        "~/.ai-editor/projects",
+        "~/Movies/Projects",
+        "~/Documents/Projects",
+        "~/Desktop/Projects",
+        "~/Movies",
+        "~/Documents",
+        "~/Desktop",
+        "~/Downloads",
+    ] {
+        let p = resolve_project_root_dir(Some(preset.to_string()));
+        if p.is_dir() {
+            push_dir(p);
+        }
+    }
+
     let mut list = Vec::new();
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "json") {
-                if let Ok(content) = fs::read_to_string(&path) {
-                    if let Ok(val) = serde_json::from_str::<Value>(&content) {
-                        list.push(val);
+    let mut seen_ids = std::collections::HashSet::new();
+    for dir in dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() && path.extension().is_some_and(|ext| ext == "loupe") {
+                    let project_json = path.join("project.json");
+                    if let Ok(content) = fs::read_to_string(&project_json) {
+                        if let Ok(mut val) = serde_json::from_str::<Value>(&content) {
+                            let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if id.is_empty() || seen_ids.insert(id) {
+                                if let Some(obj) = val.as_object_mut() {
+                                    obj.insert(
+                                        "location".to_string(),
+                                        Value::String(path.to_string_lossy().to_string()),
+                                    );
+                                }
+                                list.push(val);
+                            }
+                        }
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "json") {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        if let Ok(val) = serde_json::from_str::<Value>(&content) {
+                            let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if id.is_empty() || seen_ids.insert(id) {
+                                list.push(val);
+                            }
+                        }
                     }
                 }
             }
         }
     }
     Ok(Value::Array(list))
+}
+
+#[tauri::command]
+fn read_loupe_bundle(project_id: String, custom_dir: Option<String>) -> Result<Value, String> {
+    let dir = resolve_project_root_dir(custom_dir);
+    let bundle_dir = dir.join(format!("{}.loupe", project_id));
+    if !bundle_dir.exists() {
+        return Err(format!("Bundle '{}' does not exist", bundle_dir.display()));
+    }
+    let read_opt = |rel: &str| fs::read_to_string(bundle_dir.join(rel)).ok();
+    let list_dir = |rel: &str| -> Vec<String> {
+        fs::read_dir(bundle_dir.join(rel))
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    };
+
+    Ok(serde_json::json!({
+        "bundlePath": bundle_dir.to_string_lossy().to_string(),
+        "projectJson": read_opt("project.json"),
+        "timelineTsx": read_opt("timeline.tsx"),
+        "timelineDts": read_opt("timeline.d.ts"),
+        "agentsMd": read_opt("AGENTS.md"),
+        "mediaFiles": list_dir("media"),
+        "proxyFiles": list_dir("proxies"),
+        "lookFiles": list_dir("look"),
+        "cacheMeta": list_dir("cache/meta"),
+        "cacheAudio": list_dir("cache/audio"),
+        "cacheMattes": list_dir("cache/mattes"),
+        "cacheWaveforms": list_dir("cache/waveforms"),
+        "cacheThumbnails": list_dir("cache/thumbnails"),
+        "cacheTranscripts": list_dir("cache/transcripts"),
+        "agentChats": list_dir("agent/chats"),
+        "contextFiles": list_dir(".context"),
+        "scratchFiles": list_dir(".scratch"),
+        "revisions": list_dir(".revs"),
+    }))
+}
+
+#[tauri::command]
+fn write_loupe_file(
+    project_id: String,
+    custom_dir: Option<String>,
+    rel_path: String,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, &rel_path)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn write_loupe_text(
+    project_id: String,
+    custom_dir: Option<String>,
+    rel_path: String,
+    content: String,
+) -> Result<String, String> {
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, &rel_path)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn copy_file_to_loupe(
+    project_id: String,
+    custom_dir: Option<String>,
+    source_path: String,
+    rel_path: String,
+) -> Result<String, String> {
+    let src = PathBuf::from(&source_path);
+    if !src.is_file() {
+        return Err(format!("Source file does not exist: {}", source_path));
+    }
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, &rel_path)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if src != target {
+        fs::copy(&src, &target).map_err(|e| e.to_string())?;
+    }
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn read_loupe_text(
+    project_id: String,
+    custom_dir: Option<String>,
+    rel_path: String,
+) -> Result<Option<String>, String> {
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, &rel_path)?;
+    if !target.is_file() {
+        return Ok(None);
+    }
+    fs::read_to_string(&target).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_loupe_dir(
+    project_id: String,
+    custom_dir: Option<String>,
+    rel_dir: String,
+) -> Result<Vec<String>, String> {
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, &rel_dir)?;
+    if !target.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&target).map_err(|e| e.to_string())?.flatten() {
+        if let Some(name) = entry.file_name().to_str() {
+            entries.push(name.to_string());
+        }
+    }
+    entries.sort();
+    Ok(entries)
 }
 
 #[tauri::command]
@@ -551,6 +865,281 @@ fn delete_provider_credential(provider: String) -> Result<bool, String> {
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CliAgentProbe {
+    id: String,
+    binary: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliAgentProbeResult {
+    id: String,
+    binary: String,
+    installed: bool,
+    resolved_path: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliWorkspacePaths {
+    project_dir: String,
+    mcp_server_path: String,
+    mcp_config_path: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliTurnOutput {
+    exit_code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct CliStreamPayload {
+    run_id: String,
+    stream: String,
+    line: String,
+}
+
+fn extended_path_env() -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Ok(existing) = std::env::var("PATH") {
+        for p in existing.split(':') {
+            if !p.is_empty() {
+                parts.push(p.to_string());
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        for rel in [".local/bin", ".opencode/bin", ".npm-global/bin", ".cargo/bin"] {
+            let candidate = format!("{}/{}", home, rel);
+            if !parts.contains(&candidate) {
+                parts.push(candidate);
+            }
+        }
+    }
+    for sys in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        let s = sys.to_string();
+        if !parts.contains(&s) {
+            parts.push(s);
+        }
+    }
+    parts.join(":")
+}
+
+fn resolve_cli_binary(binary: &str) -> Option<PathBuf> {
+    let trimmed = binary.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let direct = PathBuf::from(trimmed);
+    if direct.is_absolute() && direct.is_file() {
+        return Some(direct);
+    }
+    for dir in extended_path_env().split(':') {
+        if dir.is_empty() {
+            continue;
+        }
+        let candidate = PathBuf::from(dir).join(trimmed);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_mcp_server_script() -> Result<PathBuf, String> {
+    if let Ok(explicit) = std::env::var("LOUPE_MCP_SERVER_PATH") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    let mut search_roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        search_roots.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            search_roots.push(parent.to_path_buf());
+        }
+    }
+    for root in search_roots {
+        let mut cursor = Some(root.as_path());
+        for _ in 0..8 {
+            if let Some(dir) = cursor {
+                let candidate = dir.join("scripts").join("mcp-server.mjs");
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+                let bundled = dir.join("mcp-server.mjs");
+                if bundled.is_file() {
+                    return Ok(bundled);
+                }
+                cursor = dir.parent();
+            }
+        }
+    }
+    Err("Could not locate scripts/mcp-server.mjs. Set LOUPE_MCP_SERVER_PATH if running from a packaged build.".to_string())
+}
+
+#[tauri::command]
+fn detect_cli_agents(agents: Vec<CliAgentProbe>) -> Result<Vec<CliAgentProbeResult>, String> {
+    Ok(agents
+        .into_iter()
+        .map(|a| {
+            let resolved = resolve_cli_binary(&a.binary);
+            CliAgentProbeResult {
+                id: a.id,
+                binary: a.binary,
+                installed: resolved.is_some(),
+                resolved_path: resolved.map(|p| p.to_string_lossy().to_string()),
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn prepare_cli_agent_workspace(
+    project_id: String,
+    custom_dir: Option<String>,
+    mcp_config_relative_path: String,
+    mcp_config_content: String,
+) -> Result<CliWorkspacePaths, String> {
+    let project_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    fs::create_dir_all(&project_dir).map_err(|e| format!("Failed to create .loupe dir: {}", e))?;
+
+    let mcp_server = resolve_mcp_server_script()?;
+    let mcp_server_str = mcp_server.to_string_lossy().to_string();
+
+    let rel = mcp_config_relative_path.trim_start_matches('/');
+    let config_path = project_dir.join(rel);
+    if !mcp_config_content.trim().is_empty() {
+        if let Some(parent) = config_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create MCP config parent dir: {}", e))?;
+        }
+        let rendered = mcp_config_content.replace("{{MCP_SERVER_PATH}}", &mcp_server_str);
+        fs::write(&config_path, rendered).map_err(|e| format!("Failed to write MCP config: {}", e))?;
+    }
+
+    Ok(CliWorkspacePaths {
+        project_dir: project_dir.to_string_lossy().to_string(),
+        mcp_server_path: mcp_server_str,
+        mcp_config_path: config_path.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn run_cli_agent_turn(
+    app: tauri::AppHandle,
+    run_id: String,
+    binary: String,
+    args: Vec<String>,
+    cwd: String,
+) -> Result<CliTurnOutput, String> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let resolved = resolve_cli_binary(&binary)
+        .ok_or_else(|| format!("CLI binary '{}' was not found on PATH.", binary))?;
+
+    let mut child = Command::new(&resolved)
+        .args(&args)
+        .current_dir(&cwd)
+        .env("PATH", extended_path_env())
+        .env("LOUPE_MCP_ALLOW_LEGACY_LOCALHOST", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn '{}': {}", resolved.display(), e))?;
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let app_out = app.clone();
+    let run_out = run_id.clone();
+    let out_handle = std::thread::spawn(move || {
+        let mut collected = String::new();
+        if let Some(pipe) = stdout_pipe {
+            let reader = BufReader::new(pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                let _ = app_out.emit(
+                    "cli-agent-event",
+                    CliStreamPayload {
+                        run_id: run_out.clone(),
+                        stream: "stdout".to_string(),
+                        line: line.clone(),
+                    },
+                );
+                if !collected.is_empty() {
+                    collected.push('\n');
+                }
+                collected.push_str(&line);
+            }
+        }
+        collected
+    });
+
+    let app_err = app.clone();
+    let run_err = run_id.clone();
+    let err_handle = std::thread::spawn(move || {
+        let mut collected = String::new();
+        if let Some(pipe) = stderr_pipe {
+            let reader = BufReader::new(pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                let _ = app_err.emit(
+                    "cli-agent-event",
+                    CliStreamPayload {
+                        run_id: run_err.clone(),
+                        stream: "stderr".to_string(),
+                        line: line.clone(),
+                    },
+                );
+                if !collected.is_empty() {
+                    collected.push('\n');
+                }
+                collected.push_str(&line);
+            }
+        }
+        collected
+    });
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for CLI process: {}", e))?;
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+
+    Ok(CliTurnOutput {
+        exit_code: status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+    })
+}
+
+#[tauri::command]
+fn save_run_recovery_state(state_json: String) -> Result<bool, String> {
+    let dir = get_app_storage_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create app dir: {}", e))?;
+    let path = dir.join("run-recovery-v1.json");
+    fs::write(&path, state_json).map_err(|e| format!("Failed to write run recovery state: {}", e))?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn load_run_recovery_state() -> Result<Option<String>, String> {
+    let path = get_app_storage_dir().join("run-recovery-v1.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path).map_err(|e| format!("Failed to read run recovery state: {}", e))?;
+    Ok(Some(content))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
@@ -561,7 +1150,15 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
         save_project_to_disk,
         load_project_from_disk,
+        delete_project_from_disk,
+        pick_directory,
         list_saved_projects,
+        read_loupe_bundle,
+        write_loupe_file,
+        write_loupe_text,
+        copy_file_to_loupe,
+        read_loupe_text,
+        list_loupe_dir,
         get_system_prompt,
         get_available_operations,
         execute_engine_operation,
@@ -592,6 +1189,11 @@ pub fn run() {
         transcribe_audio_whisper,
         store_provider_credential,
         load_provider_credential,
+        detect_cli_agents,
+        prepare_cli_agent_workspace,
+        run_cli_agent_turn,
+        save_run_recovery_state,
+        load_run_recovery_state,
         delete_provider_credential,
     ])
     .setup(|app| {
