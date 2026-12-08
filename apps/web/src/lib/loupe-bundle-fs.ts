@@ -358,6 +358,19 @@ export async function persistChatSessionToLoupe(
 
 const savedMaskKeys = new Set<string>();
 
+export function clearPersistedSubjectMaskKeys(clipKey?: string): void {
+  if (!clipKey) {
+    savedMaskKeys.clear();
+    return;
+  }
+  const safeKey = sanitizeBundleFilename(clipKey, "subject");
+  for (const key of savedMaskKeys) {
+    if (key.startsWith(`${safeKey}@`)) {
+      savedMaskKeys.delete(key);
+    }
+  }
+}
+
 export async function persistSubjectMaskToLoupe(
   clipKey: string,
   maskCanvas: HTMLCanvasElement,
@@ -379,6 +392,65 @@ export async function persistSubjectMaskToLoupe(
     void updateCacheManifestEntry(clipKey, {
       jobs: { matte: "done" },
       paths: { matte: relPath },
+    });
+  }
+  return written;
+}
+
+const savedFrameKeys = new Set<string>();
+let frameExportCanvas: HTMLCanvasElement | null = null;
+
+export function clearPersistedVideoFrameKeys(mediaKey?: string): void {
+  if (!mediaKey) {
+    savedFrameKeys.clear();
+    return;
+  }
+  const safeKey = sanitizeBundleFilename(mediaKey, "media");
+  for (const key of savedFrameKeys) {
+    if (key.startsWith(`${safeKey}@`)) {
+      savedFrameKeys.delete(key);
+    }
+  }
+}
+
+export async function persistVideoFrameToLoupe(
+  mediaKey: string,
+  bitmap: ImageBitmap,
+  timeSec = 0
+): Promise<string | null> {
+  if (!isTauriRuntime() || typeof document === "undefined") return null;
+  const safeKey = sanitizeBundleFilename(mediaKey, "media");
+  const bucketMs = Math.round(Math.max(0, timeSec) * 4) * 250;
+  const dedupeKey = `${safeKey}@${bucketMs}`;
+  if (savedFrameKeys.has(dedupeKey)) return null;
+  savedFrameKeys.add(dedupeKey);
+
+  if (!frameExportCanvas) {
+    frameExportCanvas = document.createElement("canvas");
+  }
+  const maxDim = 480;
+  const scale = Math.min(1, maxDim / Math.max(1, bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  if (frameExportCanvas.width !== w || frameExportCanvas.height !== h) {
+    frameExportCanvas.width = w;
+    frameExportCanvas.height = h;
+  }
+  const ctx = frameExportCanvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(bitmap, 0, 0, w, h);
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    frameExportCanvas!.toBlob((b) => resolve(b), "image/jpeg", 0.85)
+  );
+  if (!blob) return null;
+
+  const relPath = `cache/thumbnails/${safeKey}/frame-${bucketMs}ms.jpg`;
+  const written = await writeLoupeFile(relPath, blob);
+  if (written) {
+    void updateCacheManifestEntry(mediaKey, {
+      jobs: { thumbnail: "done" },
+      paths: { thumbnails: [relPath] },
     });
   }
   return written;
