@@ -413,6 +413,65 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
   };
 
+  const transcribeClipWithFallbacks = async (
+    clip: TimelineClip,
+    state: AgentContextState
+  ): Promise<TranscriptWord[]> => {
+    // 1. Prefer native Tauri FFmpeg+Whisper pipeline when filePath is available (handles .mov/.hevc cleanly)
+    if (
+      clip.filePath &&
+      typeof window !== "undefined" &&
+      Boolean((window as any).__TAURI_INTERNALS__)
+    ) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const result = await invoke<{
+          words?: Array<{ text: string; start: number; end: number; isFiller?: boolean; is_filler?: boolean }>;
+          warning?: string | null;
+        }>("transcribe_media_file", { filePath: clip.filePath });
+        const isPlaceholderOnly = Boolean(
+          result.warning &&
+            (result.warning.includes("silencedetect") || result.warning.includes("not found"))
+        );
+        if (!isPlaceholderOnly && (result.words?.length ?? 0) > 0) {
+          return (result.words ?? []).map((w) => ({
+            text: w.text,
+            start: w.start,
+            end: w.end,
+            isFiller: Boolean(w.isFiller ?? w.is_filler),
+          }));
+        }
+      } catch {
+        // Fall through to browser Whisper on linked audio or clip URL
+      }
+    }
+
+    // 2. Prefer a linked/overlapping MP3 audio clip (WebAudio decodes MP3 reliably even when .mov fails)
+    const linkedAudio = state.clips.find(
+      (c) =>
+        c.type === "audio" &&
+        c.url &&
+        (c.id === clip.linkedClipId ||
+          clip.id === c.linkedClipId ||
+          (Math.abs(c.start - clip.start) < 0.25 && Math.abs(c.duration - clip.duration) < 0.5))
+    );
+    const candidateUrls = [linkedAudio?.url, clip.url].filter(
+      (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
+    );
+
+    let lastErr: unknown = null;
+    for (const url of candidateUrls) {
+      try {
+        const words = await transcribeMediaInBrowser(url, clip.start);
+        if (words.length > 0) return words;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (lastErr) throw lastErr;
+    return [];
+  };
+
   // --- HEAR TOOLS ---
   const transcribeTool: AgentToolDefinition<{ clipId: string }> = {
     name: "transcribe",
@@ -435,7 +494,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         return { ok: false, text: `Clip ${shortId} has no media URL available for transcription.` };
       }
       try {
-        const words = await transcribeMediaInBrowser(clip.url, clip.start);
+        const words = await transcribeClipWithFallbacks(clip, state);
         if (words.length === 0) {
           return { ok: true, text: `No speech detected in ${shortId}.` };
         }
@@ -1010,7 +1069,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       const { clip, shortId } = resolved;
       if (!clip.url) return { ok: false, text: `Clip ${shortId} has no media URL to transcribe.` };
       try {
-        const words = await transcribeMediaInBrowser(clip.url, clip.start);
+        const words = await transcribeClipWithFallbacks(clip, state);
         if (words.length === 0) {
           return { ok: false, text: `No speech detected in ${shortId}; no captions generated.` };
         }
