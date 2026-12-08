@@ -137,6 +137,13 @@ export interface ClipMotionTransition {
   incomingKeyframes?: ClipMotionKeyframe[];
 }
 
+export interface SpeedRampKeyframe {
+  /** Clip-local timeline time in seconds [0, clip.duration] */
+  time: number;
+  /** Playback speed multiplier at this keyframe (> 0) */
+  speed: number;
+}
+
 export interface TimelineClip {
   id: string;
   name: string;
@@ -180,6 +187,8 @@ export interface TimelineClip {
   timelineIn?: number;
   timelineOut?: number;
   speed?: number;
+  speedRamps?: SpeedRampKeyframe[];
+  fps?: number;
   volume?: number;
   reverse?: boolean;
   cornerRadius?: number;
@@ -224,6 +233,35 @@ export interface TimelineClip {
   stagePresetName?: string;
   stageSlots?: StageSlot[];
   motionTransition?: ClipMotionTransition;
+  matte?: ClipMatteState;
+}
+
+export interface MatteParams {
+  edgeRefinement: number;    // 0..1
+  edgeFeather: number;       // 0..1
+  edgeShift: number;         // -1..1 (negative contracts, positive expands)
+  hairDetail: number;        // 0..1
+  spillRemoval: number;      // 0..1
+  temporalSmoothing: number; // 0..1
+  matteStrength: number;     // 0..1
+  maskOpacity: number;       // 0..1
+}
+
+export interface MatteBrushStroke {
+  id: string;
+  mode: "add" | "remove" | "restore";
+  points: Array<{ x: number; y: number }>; // normalized 0..1
+  radius: number;   // normalized 0.005..0.15
+  softness: number; // 0..1
+  timeRange?: [number, number];
+}
+
+export interface ClipMatteState {
+  enabled: boolean;
+  modelId: string;
+  params: MatteParams;
+  strokes: MatteBrushStroke[];
+  version: number;
 }
 
 export interface ColorGradeState {
