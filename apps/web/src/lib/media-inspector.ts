@@ -6,7 +6,6 @@ import {
   persistMediaToLoupeBundle,
   persistProbeMetaToLoupe,
   sanitizeBundleFilename,
-  writeLoupeText,
 } from "./loupe-bundle-fs";
 
 export function formatFileSize(bytes: number): string {
@@ -47,23 +46,13 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
   const size = formatFileSize(file.size);
   const mimeType = file.type || undefined;
 
-  // Persist binary Blob into IndexedDB for browser / cross-navigation durability
+  // Persist binary Blob into IndexedDB asynchronously so large video imports never block UI
   let resolvedFilePath = filePath;
   if (!filePath) {
-    await persistAssetBinary(id, file.name, type, file, mimeType);
     setCachedObjectUrl(id, url);
-    if (isTauriRuntime()) {
-      const bundleMediaPath = await persistMediaToLoupeBundle(id, file.name, { blob: file });
-      if (bundleMediaPath) {
-        resolvedFilePath = bundleMediaPath;
-        try {
-          const { convertFileSrc } = await import("@tauri-apps/api/core");
-          url = convertFileSrc(bundleMediaPath);
-        } catch {
-          // keep blob url fallback
-        }
-      }
-    }
+    void persistAssetBinary(id, file.name, type, file, mimeType).catch((err) =>
+      console.warn("[media-inspector] IndexedDB persist skipped:", err)
+    );
   }
 
   if (isTauriRuntime() && resolvedFilePath) {
@@ -88,7 +77,12 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
         const sampleRate = aStream ? aStream.sample_rate : undefined;
         const channels = aStream ? aStream.channels : undefined;
 
-        // Persist media + probe metadata + poster thumbnail into .loupe bundle
+        const keepFastBlobUrl = file.size > 0 && file.size <= 250 * 1024 * 1024;
+        if (keepFastBlobUrl) {
+          setCachedObjectUrl(resolvedId, url);
+        }
+
+        // Persist media + probe metadata + poster thumbnail into .loupe bundle without blocking UI
         const bundleMediaPath =
           (await persistMediaToLoupeBundle(resolvedId, asset.name || file.name, {
             filePath: resolvedFilePath,
@@ -97,46 +91,10 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
 
         let bundleThumbPath = asset.thumbnail_path as string | undefined;
         if (bundleThumbPath) {
-          const copiedThumb = await copyFileToLoupe(
+          void copyFileToLoupe(
             bundleThumbPath,
             `cache/thumbnails/${sanitizeBundleFilename(resolvedId, "media")}/poster.jpg`
           );
-          if (copiedThumb) bundleThumbPath = copiedThumb;
-        }
-
-        let extractedAudioPath: string | undefined = undefined;
-        let extractedAudioUrl: string | undefined = undefined;
-
-        if (meta.has_audio) {
-          try {
-            const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: bundleMediaPath });
-            if (mp3Path) {
-              const audioKey = sanitizeBundleFilename(resolvedId, "audio");
-              const copiedAudio = await copyFileToLoupe(
-                mp3Path,
-                `cache/audio/${audioKey}/track.mp3`
-              );
-              void writeLoupeText(
-                `cache/audio/${audioKey}/track.json`,
-                JSON.stringify(
-                  {
-                    file: "track.mp3",
-                    duration: meta.duration || 0,
-                    sampleRate: sampleRate || 44100,
-                    channels: channels || 2,
-                    version: 2,
-                    createdAt: new Date().toISOString(),
-                  },
-                  null,
-                  2
-                )
-              );
-              extractedAudioPath = copiedAudio || mp3Path;
-              extractedAudioUrl = convertFileSrc(extractedAudioPath);
-            }
-          } catch (audioErr) {
-            console.warn("Audio extraction to MP3 skipped/failed:", audioErr);
-          }
         }
 
         if (asset.kind === "video" && vStream && vStream.height > 720) {
@@ -145,10 +103,12 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           );
         }
 
+        const resolvedPlaybackUrl = keepFastBlobUrl ? url : convertFileSrc(bundleMediaPath);
+
         return {
           id: resolvedId,
           name: asset.name,
-          url: convertFileSrc(bundleMediaPath),
+          url: resolvedPlaybackUrl,
           type: asset.kind as any,
           format: meta.format_name,
           mimeType,
@@ -164,13 +124,11 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           thumbnailUrl: bundleThumbPath
             ? convertFileSrc(bundleThumbPath)
             : asset.kind === "image"
-            ? convertFileSrc(bundleMediaPath)
+            ? resolvedPlaybackUrl
             : undefined,
           filePath: bundleMediaPath,
           offline: false,
           createdAt: Date.now(),
-          extractedAudioPath,
-          extractedAudioUrl,
         };
       }
     } catch (err) {
