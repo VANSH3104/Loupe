@@ -2068,7 +2068,9 @@ export const Timeline = memo(function Timeline({
                   <div
                     key={sec}
                     style={{ left: `${leftPos}px` }}
-                    className="absolute top-1 transform -translate-x-1/2 flex flex-col items-center pointer-events-none"
+                    className={`absolute top-1 flex flex-col pointer-events-none ${
+                      idx === 0 ? "items-start" : "transform -translate-x-1/2 items-center"
+                    }`}
                   >
                     <span>{sec}s</span>
                     <div className="w-px h-2 bg-slate-700 mt-0.5" />
@@ -2131,7 +2133,7 @@ export const Timeline = memo(function Timeline({
                 willChange: "transform",
                 transition: isScrubbing || isPlaying ? "none" : "transform 60ms ease-out",
               }}
-              className="absolute top-0 bottom-0 z-40 pointer-events-none flex flex-col items-center"
+              className="absolute top-0 bottom-0 w-0 overflow-visible z-40 pointer-events-none flex flex-col items-center"
             >
               {/* White Triangle Needle Cap (Draggable Playhead Scrub) */}
               <div

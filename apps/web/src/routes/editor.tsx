@@ -10,6 +10,15 @@ import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
 import { DragGhostOverlay } from "@/components/common/DragGhostOverlay";
+import {
+  resolveClipSourceTime,
+  resolveClipSpeedAtTime,
+  resolveTimelineTimeFromSourceTime,
+} from "@/lib/matting";
+import { timelineSync, findPrimaryVideoClip } from "@/lib/timeline-sync";
+import { coalescedSeekVideo, videoFrameCache } from "@/lib/video-frame-cache";
+import { resolveMediaIdentity } from "@/lib/matting";
+import { clearSubjectMaskCache } from "@/lib/subject-segmentation";
 import type {
   AgentExecutionMode,
   AgentStep,
@@ -85,7 +94,7 @@ import { mcpBridge } from "@/lib/mcp-bridge";
 import { DEFAULT_STAGE_PRESETS, CAMERA_MOTION_PRESETS, suggestStagePreset, autoAssignSlots, createNewStageSlot, normalizeStageSlot, type CameraMotionPreset } from "@/lib/stage-presets";
 import { buildMotionKeyframesForPreset, isAdjacentCut, type EasingType } from "@/lib/motion-engine";
 import { screenToCanvasCoordinates, computeDroppedObjectRect } from "@/lib/canvas-coords";
-import { setPlaybackTime } from "@/lib/playback-store";
+import { getPlaybackTime, setPlaybackTime } from "@/lib/playback-store";
 import {
   CAPTION_STYLE_PRESETS,
   type CaptionCue,
@@ -1000,25 +1009,24 @@ function StudioEditorPage() {
     if (isPlaying) {
       const cur = currentTimeRef.current;
       setPlaybackTime(cur);
+      setSkimmerTime(null);
+      timelineSync.updateTimelineState(cur, "playback", true);
       const currentClips = clipsRef.current;
-      const activeVideo = currentClips.find(
-        (c) => c.type === "video" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
-      );
+      const activeVideo = findPrimaryVideoClip(currentClips, cur);
       const activeAudio = currentClips.find(
         (c) => c.type === "audio" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
       );
 
       if (video && activeVideo) {
         lastVideoClipIdRef.current = activeVideo.id;
-        const videoSpeed = activeVideo.speed && activeVideo.speed > 0 ? activeVideo.speed : 1.0;
+        const videoSpeed = resolveClipSpeedAtTime(activeVideo, cur);
         if (video.playbackRate !== videoSpeed) {
           video.playbackRate = videoSpeed;
           video.defaultPlaybackRate = videoSpeed;
         }
         if ("preservesPitch" in video) (video as any).preservesPitch = true;
-        const mediaOffset = activeVideo.offset || 0;
-        const desiredVideoTime = Math.max(0, (cur - activeVideo.start) * videoSpeed + mediaOffset);
-        if (video.readyState >= 1 && Math.abs(video.currentTime - desiredVideoTime) > 0.03) {
+        const desiredVideoTime = resolveClipSourceTime(activeVideo, cur);
+        if (video.readyState >= 1 && Math.abs(video.currentTime - desiredVideoTime) > 0.08) {
           video.currentTime = desiredVideoTime;
         }
         const hasLinkedAudio = Boolean(
@@ -1053,9 +1061,15 @@ function StudioEditorPage() {
         if ("preservesPitch" in audio) (audio as any).preservesPitch = true;
         const mediaOffset = activeAudio.offset || 0;
         const desiredAudioTime = Math.max(0, (cur - activeAudio.start) * audioSpeed + mediaOffset);
-        if (audio.readyState >= 1 && Math.abs(audio.currentTime - desiredAudioTime) > 0.03) {
-          audio.currentTime = desiredAudioTime;
-        }
+        const startAudio = () => {
+          if (!isPlayingRef.current) return;
+          if (Math.abs(audio.currentTime - desiredAudioTime) > 0.03) {
+            audio.currentTime = desiredAudioTime;
+          }
+          if (audio.paused) {
+            audio.play().catch(() => {});
+          }
+        };
         const targetAudioMuted = Boolean(activeAudio.muted);
         if (audio.muted !== targetAudioMuted) {
           audio.muted = targetAudioMuted;
@@ -1064,22 +1078,37 @@ function StudioEditorPage() {
         if (Math.abs(audio.volume - targetAudioVol) > 0.001) {
           audio.volume = targetAudioVol;
         }
-        if (audio.paused) {
-          audio.play().catch(() => {});
+        if (audio.readyState >= 1) {
+          startAudio();
+        } else {
+          audio.addEventListener("loadedmetadata", startAudio, { once: true });
         }
       }
     } else {
       if (video && !video.paused) video.pause();
       if (audio && !audio.paused) audio.pause();
       lastVideoClipIdRef.current = null;
-      setPlaybackTime(currentTimeRef.current);
-      setCurrentTime(currentTimeRef.current);
+      const pausedAt = wasPlayingRef.current ? getPlaybackTime() : currentTimeRef.current;
+      wasPlayingRef.current = false;
+      currentTimeRef.current = pausedAt;
+      setPlaybackTime(pausedAt);
+      setCurrentTime(pausedAt);
+      timelineSync.updateTimelineState(pausedAt, "scrub", false);
+    }
+    if (isPlaying) {
+      wasPlayingRef.current = true;
     }
   }, [isPlaying]);
 
+  // Keep centralized TimelineSyncEngine synchronized with clip edits, speed changes, splits, trims, and undo/redo
+  useEffect(() => {
+    timelineSync.setClips(clips);
+  }, [clips]);
+
   // Live stable references for playback and sync
+  const wasPlayingRef = useRef(isPlaying);
   const currentTimeRef = useRef(currentTime);
-  if (!isPlaying) {
+  if (!isPlaying && !wasPlayingRef.current) {
     currentTimeRef.current = currentTime;
   }
 
@@ -1102,14 +1131,11 @@ function StudioEditorPage() {
       currentTimeRef.current = targetTime;
       setPlaybackTime(targetTime);
       setCurrentTime(targetTime);
-
       const video = videoRef.current;
       const audio = audioRef.current;
       const currentClips = clipsRef.current;
 
-      const activeVideoClip = currentClips.find(
-        (c) => c.type === "video" && targetTime >= c.start && targetTime < c.start + c.duration
-      );
+      const activeVideoClip = findPrimaryVideoClip(currentClips, targetTime);
       const activeAudioClip = currentClips.find(
         (c) => c.type === "audio" && targetTime >= c.start && targetTime < c.start + c.duration
       );
@@ -1117,10 +1143,13 @@ function StudioEditorPage() {
       if (video) {
         if (activeVideoClip) {
           lastVideoClipIdRef.current = activeVideoClip.id;
-          const clipSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
-          const mediaOffset = activeVideoClip.offset || 0;
-          const localTime = Math.max(0, (targetTime - activeVideoClip.start) * clipSpeed + mediaOffset);
-          video.currentTime = localTime;
+          const clipSpeed = resolveClipSpeedAtTime(activeVideoClip, targetTime);
+          const localTime = resolveClipSourceTime(activeVideoClip, targetTime);
+          const mediaKey = resolveMediaIdentity(activeVideoClip);
+          const clipFps = activeVideoClip.fps ?? 30;
+          coalescedSeekVideo(video, localTime, (v, settled) => {
+            void videoFrameCache.captureFromVideo(v, mediaKey, settled, clipFps);
+          });
           video.playbackRate = clipSpeed;
           video.defaultPlaybackRate = clipSpeed;
           if ("preservesPitch" in video) (video as any).preservesPitch = true;
@@ -1137,6 +1166,12 @@ function StudioEditorPage() {
           lastVideoClipIdRef.current = null;
         }
       }
+
+      timelineSync.updateTimelineState(
+        targetTime,
+        isPlayingRef.current ? "playback" : "scrub",
+        isPlayingRef.current
+      );
 
       if (audio) {
         if (activeAudioClip && activeAudioClip.url) {
@@ -1171,22 +1206,25 @@ function StudioEditorPage() {
 
       const targetTime = time !== null ? time : currentTimeRef.current;
       const video = videoRef.current;
-      if (!video) return;
+      if (video) {
+        const currentClips = clipsRef.current;
+        const activeVideoClip = findPrimaryVideoClip(currentClips, targetTime);
 
-      const currentClips = clipsRef.current;
-      const activeVideoClip = currentClips.find(
-        (c) => c.type === "video" && targetTime >= c.start && targetTime < c.start + c.duration
-      );
-
-      if (activeVideoClip) {
-        const clipOffset = targetTime - activeVideoClip.start + (activeVideoClip.offset || 0);
-        if (video.src !== activeVideoClip.url && activeVideoClip.url) {
-          video.src = activeVideoClip.url;
+        if (activeVideoClip) {
+          const localTime = resolveClipSourceTime(activeVideoClip, targetTime);
+          const clipSpeed = resolveClipSpeedAtTime(activeVideoClip, targetTime);
+          const mediaKey = resolveMediaIdentity(activeVideoClip);
+          const clipFps = activeVideoClip.fps ?? 30;
+          video.playbackRate = clipSpeed;
+          video.defaultPlaybackRate = clipSpeed;
+          coalescedSeekVideo(video, localTime, (v, settled) => {
+            void videoFrameCache.captureFromVideo(v, mediaKey, settled, clipFps);
+          });
+        } else if (activeVideoUrl) {
+          coalescedSeekVideo(video, Math.min(video.duration || targetTime, targetTime));
         }
-        video.currentTime = Math.max(0, clipOffset);
-      } else if (activeVideoUrl) {
-        video.currentTime = Math.min(video.duration || targetTime, targetTime);
       }
+      timelineSync.updateTimelineState(targetTime, time !== null ? "hover" : "scrub", false);
     },
     [isPlaying, activeVideoUrl]
   );
@@ -1199,20 +1237,21 @@ function StudioEditorPage() {
     const video = videoRef.current;
     const audio = audioRef.current;
 
-    const activeVideoClip = clips.find(
-      (c) => c.type === "video" && effectiveTime >= c.start && effectiveTime < (c.start + c.duration)
-    );
+    const activeVideoClip = findPrimaryVideoClip(clips, effectiveTime);
     const activeAudioClip = clips.find(
       (c) => c.type === "audio" && effectiveTime >= c.start && effectiveTime < (c.start + c.duration)
     );
 
     if (video) {
       if (activeVideoClip) {
-        const clipSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
-        const mediaOffset = activeVideoClip.offset || 0;
-        const localTime = Math.max(0, (effectiveTime - activeVideoClip.start) * clipSpeed + mediaOffset);
-        if (Math.abs(video.currentTime - localTime) > 0.04) {
-          video.currentTime = localTime;
+        const clipSpeed = resolveClipSpeedAtTime(activeVideoClip, effectiveTime);
+        const localTime = resolveClipSourceTime(activeVideoClip, effectiveTime);
+        const mediaKey = resolveMediaIdentity(activeVideoClip);
+        const clipFps = activeVideoClip.fps ?? 30;
+        if (Math.abs(video.currentTime - localTime) > 0.008) {
+          coalescedSeekVideo(video, localTime, (v, settled) => {
+            void videoFrameCache.captureFromVideo(v, mediaKey, settled, clipFps);
+          });
         }
         if (video.playbackRate !== clipSpeed) {
           video.playbackRate = clipSpeed;
@@ -1229,6 +1268,12 @@ function StudioEditorPage() {
         }
       }
     }
+
+    timelineSync.updateTimelineState(
+      effectiveTime,
+      skimmerTime !== null ? "hover" : "scrub",
+      false
+    );
 
     if (audio) {
       if (activeAudioClip && activeAudioClip.url) {
@@ -1266,9 +1311,7 @@ function StudioEditorPage() {
       const cur = currentTimeRef.current;
       const currentClips = clipsRef.current;
 
-      const activeVideoClip = currentClips.find(
-        (c) => c.type === "video" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
-      );
+      const activeVideoClip = findPrimaryVideoClip(currentClips, cur);
       const activeAudioClip = currentClips.find(
         (c) => c.type === "audio" && cur >= (c.start - 0.005) && cur < (c.start + c.duration)
       );
@@ -1276,7 +1319,7 @@ function StudioEditorPage() {
       // Handle video visual & embedded audio playback
       if (video) {
         if (activeVideoClip) {
-          const clipSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
+          const clipSpeed = resolveClipSpeedAtTime(activeVideoClip, cur);
           const hasLinkedAudio = Boolean(
             activeAudioClip &&
             activeAudioClip.url &&
@@ -1292,8 +1335,7 @@ function StudioEditorPage() {
               video.volume = targetVol;
             }
           }
-          const mediaOffset = activeVideoClip.offset || 0;
-          const desired = Math.max(0, (cur - activeVideoClip.start) * clipSpeed + mediaOffset);
+          const desired = resolveClipSourceTime(activeVideoClip, cur);
 
           if (video.readyState >= 2 && !video.seeking) {
             if (lastVideoClipIdRef.current !== activeVideoClip.id) {
@@ -1364,7 +1406,7 @@ function StudioEditorPage() {
         }
       }
 
-      // Smooth monotonic rAF clock for 60/120fps motion & UI updates; softly phase-lock to media clock only on significant drift
+      // Smooth monotonic rAF clock for 60/120fps motion & UI updates; softly phase-lock to media clock
       const deltaSec = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
       let nextTime = currentTimeRef.current + deltaSec;
 
@@ -1376,16 +1418,14 @@ function StudioEditorPage() {
         if (Math.abs(drift) > 0.18) {
           nextTime = audioTarget;
         } else if (Math.abs(drift) > 0.03) {
-          nextTime += drift * 0.15;
+          nextTime += drift * 0.12;
         }
       } else if (video && !video.paused && activeVideoClip && Number.isFinite(video.currentTime) && !video.seeking) {
-        const videoSpeed = activeVideoClip.speed && activeVideoClip.speed > 0 ? activeVideoClip.speed : 1.0;
-        const mediaOffset = activeVideoClip.offset || 0;
-        const videoTarget = activeVideoClip.start + Math.max(0, (video.currentTime - mediaOffset) / videoSpeed);
+        const videoTarget = resolveTimelineTimeFromSourceTime(activeVideoClip, video.currentTime);
         const drift = videoTarget - nextTime;
         if (Math.abs(drift) > 0.2) {
           nextTime = videoTarget;
-        } else if (Math.abs(drift) > 0.05) {
+        } else if (Math.abs(drift) > 0.04) {
           nextTime += drift * 0.1;
         }
       }
@@ -1397,6 +1437,7 @@ function StudioEditorPage() {
       }
       currentTimeRef.current = nextTime;
       setPlaybackTime(nextTime);
+      timelineSync.updateTimelineState(nextTime, "playback", true);
 
       lastTime = now;
       frameId = requestAnimationFrame(tick);
@@ -1761,22 +1802,36 @@ function StudioEditorPage() {
     const target = uploadedMedia.find((m) => m.id === id);
     if (!target) return;
 
+    const isMatchingClip = (c: TimelineClip) => {
+      if (target.url && c.url === target.url) return true;
+      if (target.filePath && c.filePath === target.filePath) return true;
+      if (c.name === target.name) return true;
+      return false;
+    };
+
     // 1. Remove from Media Pool & IndexedDB
     setUploadedMedia((prev) => prev.filter((m) => m.id !== id));
     removeAssetBinary(id);
 
-    // 2. Cascade delete from Timeline: remove all clips that reference this media
-    setClips((prev) =>
-      prev.filter((c) => {
-        if (target.url && c.url === target.url) return false;
-        if (c.name === target.name) return false;
-        const baseTarget = target.name.replace(/\.[^/.]+$/, "");
-        if (c.name.startsWith(baseTarget)) return false;
-        return true;
-      })
-    );
+    // 2. Cascade delete from Timeline & clear selection for removed clips
+    const removedClipIds = new Set(clips.filter(isMatchingClip).map((c) => c.id));
+    setClips((prev) => prev.filter((c) => !isMatchingClip(c)));
+    if (selectedClipId && removedClipIds.has(selectedClipId)) {
+      setSelectedClipId(null);
+    }
+    if (selectedClipIds.length > 0) {
+      setSelectedClipIds((prev) => prev.filter((cid) => !removedClipIds.has(cid)));
+    }
 
-    // 3. Clear active monitor preview if this media was playing
+    // 3. Free video frame bitmaps, AI matte caches, and blob URLs for this asset
+    const mediaKey = target.filePath || target.url || target.id || target.name;
+    videoFrameCache.clear(mediaKey);
+    clearSubjectMaskCache(mediaKey);
+    if (target.url && target.url.startsWith("blob:")) {
+      URL.revokeObjectURL(target.url);
+    }
+
+    // 4. Clear active monitor preview if this media was playing
     if (activeMediaItem?.id === id || activeVideoUrl === target.url) {
       setActiveMediaItem(null);
       setActiveVideoUrl("");

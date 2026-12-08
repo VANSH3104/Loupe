@@ -83,7 +83,19 @@ import {
 } from "@/lib/text-animations";
 import { evaluateCustomTextEffect } from "@/lib/text-effect-runner";
 import { CodeShaderOverlay } from "./CodeShaderOverlay";
-import { renderForegroundPersonMask } from "@/lib/subject-segmentation";
+import {
+  getFastPlayableUrl,
+  prewarmSubjectSegmenter,
+  renderForegroundPersonMask,
+  warmFastPlayableUrl,
+} from "@/lib/subject-segmentation";
+import {
+  resolveClipSourceTime,
+  resolveClipSpeedAtTime,
+  resolveMediaIdentity,
+} from "@/lib/matting";
+import { timelineSync, type TimelineSyncState } from "@/lib/timeline-sync";
+import { coalescedSeekVideo, videoFrameCache } from "@/lib/video-frame-cache";
 import {
   Select,
   SelectContent,
@@ -1125,6 +1137,7 @@ export function VideoPlayer({
   const [editingTextClipId, setEditingTextClipId] = useState<string | null>(null);
   const editingOpenedAtRef = useRef<number>(0);
   const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrubPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const subjectMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeSubjectSourceRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const [subjectSourceEpoch, setSubjectSourceEpoch] = useState(0);
@@ -1161,48 +1174,122 @@ export function VideoPlayer({
     [clips, effectiveTime]
   );
 
+  const [fastBlobEpoch, setFastBlobEpoch] = useState(0);
+
+  useEffect(() => {
+    for (const c of clips) {
+      if (c.type === "video" && c.url) {
+        warmFastPlayableUrl(c.url, () => setFastBlobEpoch((n) => n + 1));
+      }
+    }
+  }, [clips]);
+
+  useEffect(() => {
+    if (clips.some((c) => Boolean(c.textOverlay?.behindSubject))) {
+      prewarmSubjectSegmenter();
+    }
+  }, [clips]);
+
   useEffect(() => {
     if (!hasBehindSubjectText) return;
-    const sourceEl = activeSubjectSourceRef.current ?? videoRef.current;
-    const canvasEl = subjectMaskCanvasRef.current;
-    if (!sourceEl || !canvasEl) return;
+    let disposed = false;
 
-    // Mirror exact CSS geometry/filters from the active media element so the
-    // foreground cutout aligns 1:1 with panned, scaled, rotated, or graded media.
-    canvasEl.style.transform = sourceEl.style.transform;
-    canvasEl.style.transformOrigin = sourceEl.style.transformOrigin || "center";
-    canvasEl.style.clipPath = sourceEl.style.clipPath;
-    canvasEl.style.borderRadius = sourceEl.style.borderRadius;
-    canvasEl.style.opacity = sourceEl.style.opacity || "1";
-    canvasEl.style.filter = sourceEl.style.filter;
+    const syncMaskFromState = (syncState: TimelineSyncState) => {
+      if (disposed) return;
+      const sourceEl = activeSubjectSourceRef.current ?? videoRef.current;
+      const canvasEl = subjectMaskCanvasRef.current;
+      if (!sourceEl || !canvasEl) return;
 
-    let cancelled = false;
-    const activeVisualClip = clips.find(
-      (c) =>
-        (c.type === "video" || c.type === "image") &&
-        effectiveTime >= c.start &&
-        effectiveTime <= c.start + c.duration
-    );
-    const maskCacheKey = activeVisualClip?.id || activeVisualClip?.name || "subject";
-    const clipSpeed = activeVisualClip?.speed && activeVisualClip.speed > 0 ? activeVisualClip.speed : 1.0;
-    const clipLocalTime = activeVisualClip
-      ? Math.max(0, (effectiveTime - activeVisualClip.start) * clipSpeed + (activeVisualClip.offset || 0))
-      : 0;
-    const nativeFallback = activeVisualClip?.filePath
-      ? {
-          filePath: activeVisualClip.filePath,
-          timeSec: clipLocalTime,
-          isPlaying,
-          quality: "preview" as const,
-        }
-      : { filePath: "", timeSec: clipLocalTime, isPlaying, quality: "preview" as const };
-    void renderForegroundPersonMask(sourceEl, canvasEl, maskCacheKey, nativeFallback).then((ok) => {
-      if (cancelled || !ok) return;
-    });
-    return () => {
-      cancelled = true;
+      // Mirror exact CSS geometry/filters from the active media element so the
+      // foreground cutout aligns 1:1 with panned, scaled, rotated, or graded media.
+      canvasEl.style.transform = sourceEl.style.transform;
+      canvasEl.style.transformOrigin = sourceEl.style.transformOrigin || "center";
+      canvasEl.style.clipPath = sourceEl.style.clipPath;
+      canvasEl.style.borderRadius = sourceEl.style.borderRadius;
+      canvasEl.style.opacity = sourceEl.style.opacity || "1";
+      canvasEl.style.filter = sourceEl.style.filter;
+
+      const activeVisualClip = syncState.activeClip;
+      const maskCacheKey = activeVisualClip
+        ? resolveMediaIdentity(activeVisualClip)
+        : "subject";
+
+      void renderForegroundPersonMask(sourceEl, canvasEl, maskCacheKey, {
+        filePath: activeVisualClip?.filePath ?? "",
+        timeSec: syncState.sourceTimeSec,
+        sourceFrameTimestampSec: syncState.sourceFrameTimestampSec,
+        fps: syncState.fps,
+        mediaKey: syncState.mediaKey ?? maskCacheKey,
+        isPlaying: syncState.isPlaying,
+        previewMode: syncState.mode,
+        quality: "preview",
+        matteState: activeVisualClip?.matte,
+      });
     };
-  }, [hasBehindSubjectText, effectiveTime, subjectSourceEpoch, videoRef]);
+
+    syncMaskFromState(timelineSync.getSnapshot());
+    const unsubscribe = timelineSync.subscribe(syncMaskFromState);
+
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+  }, [hasBehindSubjectText, subjectSourceEpoch, videoRef]);
+
+  // Instant cached-frame preview layer during paused hover/scrubbing while <video> seeks
+  useEffect(() => {
+    let disposed = false;
+    const syncScrubPreview = (syncState: TimelineSyncState) => {
+      if (disposed) return;
+      const previewCanvas = scrubPreviewCanvasRef.current;
+      const sourceEl = activeSubjectSourceRef.current ?? videoRef.current;
+      if (!previewCanvas) return;
+
+      if (
+        syncState.isPlaying ||
+        syncState.activeClip?.type !== "video" ||
+        !syncState.mediaKey ||
+        !(sourceEl instanceof HTMLVideoElement) ||
+        !sourceEl.seeking
+      ) {
+        previewCanvas.style.opacity = "0";
+        return;
+      }
+
+      const hit = videoFrameCache.getNearest(
+        syncState.mediaKey,
+        syncState.sourceTimeSec,
+        0.35
+      );
+      if (!hit) {
+        previewCanvas.style.opacity = "0";
+        return;
+      }
+
+      if (previewCanvas.width !== hit.width || previewCanvas.height !== hit.height) {
+        previewCanvas.width = hit.width;
+        previewCanvas.height = hit.height;
+      }
+      const ctx = previewCanvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, hit.width, hit.height);
+      ctx.drawImage(hit.bitmap, 0, 0, hit.width, hit.height);
+
+      previewCanvas.style.transform = sourceEl.style.transform;
+      previewCanvas.style.transformOrigin = sourceEl.style.transformOrigin || "center";
+      previewCanvas.style.clipPath = sourceEl.style.clipPath;
+      previewCanvas.style.borderRadius = sourceEl.style.borderRadius;
+      previewCanvas.style.filter = sourceEl.style.filter;
+      previewCanvas.style.opacity = sourceEl.style.opacity || "1";
+    };
+
+    syncScrubPreview(timelineSync.getSnapshot());
+    const unsub = timelineSync.subscribe(syncScrubPreview);
+    return () => {
+      disposed = true;
+      unsub();
+    };
+  }, [videoRef]);
 
   const hasCaptionNodes = useMemo(
     () => (clips ?? []).some((c) => c.type === "caption"),
@@ -3379,7 +3466,8 @@ export function VideoPlayer({
                       {/* Split Comparison Left (Original Un-graded) for Images */}
                       {isColorSplitCompare && isSelected && (
                         <img
-                          src={clip.url}
+                          src={getFastPlayableUrl(clip.url)}
+                        data-fast-epoch={fastBlobEpoch}
                           alt={`${clip.name} (Original)`}
                           style={{
                             ...visualStyle,
@@ -3393,7 +3481,8 @@ export function VideoPlayer({
                         ref={(el) => {
                           if (el) activeSubjectSourceRef.current = el;
                         }}
-                        src={clip.url}
+                        src={getFastPlayableUrl(clip.url)}
+                        data-fast-epoch={fastBlobEpoch}
                         alt={clip.name}
                         crossOrigin={clip.url.startsWith("http") ? "anonymous" : undefined}
                         onLoad={() => setSubjectSourceEpoch((n) => n + 1)}
@@ -3439,7 +3528,8 @@ export function VideoPlayer({
                       {/* Split Comparison Left (Original Un-graded) for Video */}
                       {isColorSplitCompare && isSelected && (
                         <video
-                          src={clip.url}
+                          src={getFastPlayableUrl(clip.url)}
+                        data-fast-epoch={fastBlobEpoch}
                           playsInline
                           muted
                           style={{
@@ -3467,40 +3557,57 @@ export function VideoPlayer({
                         ref={(el) => {
                           if (clip.id === topVideoClip?.id) {
                             (videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el;
-                            if (el) activeSubjectSourceRef.current = el;
-                          } else if (el) {
-                            const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
-                            const targetT = Math.max(
-                              0,
-                              Math.min(
-                                Math.max(0, clip.duration * clipSpeed + (clip.offset || 0)),
-                                (effectiveTime - clip.start) * clipSpeed + (clip.offset || 0)
-                              )
-                            );
-                            if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.12) {
-                              el.currentTime = targetT;
+                            if (el) {
+                              activeSubjectSourceRef.current = el;
+                              const clipSpeed = resolveClipSpeedAtTime(clip, effectiveTime);
+                              const targetT = resolveClipSourceTime(clip, effectiveTime);
+                              if (el.playbackRate !== clipSpeed) {
+                                el.playbackRate = clipSpeed;
+                              }
+                              if (!isPlaying && el.readyState >= 1 && Math.abs(el.currentTime - targetT) > 0.016) {
+                                const mKey = resolveMediaIdentity(clip);
+                                const cFps = clip.fps ?? 30;
+                                coalescedSeekVideo(el, targetT, (v, settled) => {
+                                  void videoFrameCache.captureFromVideo(v, mKey, settled, cFps);
+                                });
+                              }
                             }
-                            if (isPlaying && effectiveTime >= clip.start && el.paused && el.readyState >= 2) {
-                              el.play().catch(() => {});
-                            } else if ((!isPlaying || effectiveTime < clip.start) && !el.paused) {
-                              el.pause();
+                            timelineSync.attachVideoElement(el);
+                          } else if (el) {
+                            const clipSpeed = resolveClipSpeedAtTime(clip, effectiveTime);
+                            const targetT = resolveClipSourceTime(clip, effectiveTime);
+                            if (el.playbackRate !== clipSpeed) {
+                              el.playbackRate = clipSpeed;
+                            }
+                            if (!isPlaying) {
+                              if (el.readyState >= 1 && Math.abs(el.currentTime - targetT) > 0.016) {
+                                coalescedSeekVideo(el, targetT);
+                              }
+                              if (!el.paused) el.pause();
+                            } else {
+                              if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.04) {
+                                el.currentTime = targetT;
+                              }
+                              if (effectiveTime >= clip.start && el.paused && el.readyState >= 2) {
+                                el.play().catch(() => {});
+                              } else if (effectiveTime < clip.start && !el.paused) {
+                                el.pause();
+                              }
                             }
                           }
                         }}
-                        src={clip.url}
+                        src={getFastPlayableUrl(clip.url)}
+                        data-fast-epoch={fastBlobEpoch}
                         poster={clip.thumbnailUrl}
                         preload="auto"
                         playsInline
                         muted={clip.id === topVideoClip?.id ? (isMuted || Boolean(clip.muted)) : true}
                         onLoadedMetadata={(e) => {
                           const vid = e.currentTarget;
-                          const clipSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
+                          const clipSpeed = resolveClipSpeedAtTime(clip, effectiveTime);
                           vid.playbackRate = clipSpeed;
                         }}
                         onLoadedData={() => setSubjectSourceEpoch((n) => n + 1)}
-                        onSeeked={() => {
-                          if (!isPlaying) setSubjectSourceEpoch((n) => n + 1);
-                        }}
                         onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
                         onMouseDown={(e) => {
                           e.stopPropagation();
@@ -3948,6 +4055,12 @@ export function VideoPlayer({
             /* Clean black monitor canvas when no clip is on the timeline or playhead is outside clips */
             <div className="w-full h-full bg-[#000000]" />
           )}
+
+          <canvas
+            ref={scrubPreviewCanvasRef}
+            className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
+            style={{ zIndex: 19, opacity: 0 }}
+          />
 
           {hasBehindSubjectText && (
             <canvas
