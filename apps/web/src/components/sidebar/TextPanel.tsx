@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookmarkPlus, Code2, Layers, Play, Sparkles, Trash2, Type, Wand2, X } from "lucide-react";
+import { BookmarkPlus, Code2, Layers, Play, RotateCcw, Sparkles, Trash2, Type, Undo2, Redo2, Wand2, X } from "lucide-react";
 import {
   TITLE_CARD_PRESETS,
   type TitleCardPreset,
@@ -12,7 +12,12 @@ import {
 import {
   compileTextEffectCode,
 } from "@/lib/text-effect-runner";
-import type { TimelineClip } from "@/types/editor";
+import {
+  createDefaultClipMatteState,
+  normalizeMatteParams,
+} from "@/lib/matting";
+import { aiMatteAssistant, matteEditor } from "@/lib/subject-segmentation";
+import type { MatteParams, TimelineClip } from "@/types/editor";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SliderRow } from "@/components/ui/slider-row";
 import {
@@ -47,6 +52,8 @@ const EASING_OPTIONS: readonly { value: string; label: string }[] = [
 export interface TextPanelProps {
   currentTime?: number;
   selectedTextClip?: TimelineClip | null;
+  activeVisualClip?: TimelineClip | null;
+  onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onAddTextClip?: (preset: TitleCardPreset) => void;
   onUpdateTextOverlay?: (
     clipId: string,
@@ -60,12 +67,17 @@ export interface TextPanelProps {
 export function TextPanel({
   currentTime = 0,
   selectedTextClip = null,
+  activeVisualClip = null,
+  onUpdateClip,
   onAddTextClip,
   onUpdateTextOverlay,
   onPreviewTextClip,
   onApplyTextStyleToAll,
   onDeleteTextClip,
 }: TextPanelProps) {
+  const [mattePrompt, setMattePrompt] = useState("");
+  const [matteStatus, setMatteStatus] = useState<string | null>(null);
+  const [showMatteControls, setShowMatteControls] = useState(false);
   const [titleCategory, setTitleCategory] = useState<
     "all" | "title" | "lower-third" | "callout"
   >("all");
@@ -516,6 +528,182 @@ export function TextPanel({
                 {selectedTextClip?.textOverlay?.behindSubject ? "On" : "Off"}
               </button>
             </div>
+
+            {selectedTextClip?.textOverlay?.behindSubject && activeVisualClip && onUpdateClip && (
+              <div className="rounded-lg bg-[#14151a] border border-[#24252d] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowMatteControls((v) => !v)}
+                    className="text-[10px] font-semibold uppercase tracking-wider text-sky-300/90 hover:text-sky-200 cursor-pointer flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    Matte Refinement {showMatteControls ? "▾" : "▸"}
+                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      title="Undo matte edit"
+                      disabled={!matteEditor.canUndo(activeVisualClip.id)}
+                      onClick={() => {
+                        const base = activeVisualClip.matte ?? createDefaultClipMatteState(true);
+                        const prev = matteEditor.undo(activeVisualClip.id, base.strokes);
+                        if (prev) {
+                          onUpdateClip(activeVisualClip.id, {
+                            matte: { ...base, strokes: prev },
+                          });
+                        }
+                      }}
+                      className="p-1 rounded bg-[#1b1c22] border border-[#292a34] text-zinc-300 disabled:opacity-40 hover:border-zinc-500 cursor-pointer"
+                    >
+                      <Undo2 className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Redo matte edit"
+                      disabled={!matteEditor.canRedo(activeVisualClip.id)}
+                      onClick={() => {
+                        const base = activeVisualClip.matte ?? createDefaultClipMatteState(true);
+                        const next = matteEditor.redo(activeVisualClip.id, base.strokes);
+                        if (next) {
+                          onUpdateClip(activeVisualClip.id, {
+                            matte: { ...base, strokes: next },
+                          });
+                        }
+                      }}
+                      className="p-1 rounded bg-[#1b1c22] border border-[#292a34] text-zinc-300 disabled:opacity-40 hover:border-zinc-500 cursor-pointer"
+                    >
+                      <Redo2 className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Reset to original AI matte"
+                      onClick={() => {
+                        onUpdateClip(activeVisualClip.id, {
+                          matte: createDefaultClipMatteState(true),
+                        });
+                        setMatteStatus("Reset to original AI matte.");
+                      }}
+                      className="p-1 rounded bg-[#1b1c22] border border-[#292a34] text-zinc-300 hover:border-zinc-500 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                {showMatteControls && (() => {
+                  const baseMatte = activeVisualClip.matte ?? createDefaultClipMatteState(true);
+                  const params = normalizeMatteParams(baseMatte.params);
+                  const updateParam = (key: keyof MatteParams, val: number) => {
+                    onUpdateClip(activeVisualClip.id, {
+                      matte: {
+                        ...baseMatte,
+                        params: { ...params, [key]: val },
+                      },
+                    });
+                  };
+                  return (
+                    <div className="space-y-2 pt-1">
+                      <SliderRow
+                        label="Edge Refine"
+                        value={Math.round(params.edgeRefinement * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(v) => updateParam("edgeRefinement", v / 100)}
+                      />
+                      <SliderRow
+                        label="Spill Removal"
+                        value={Math.round(params.spillRemoval * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(v) => updateParam("spillRemoval", v / 100)}
+                      />
+                      <SliderRow
+                        label="Hair Detail"
+                        value={Math.round(params.hairDetail * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(v) => updateParam("hairDetail", v / 100)}
+                      />
+                      <SliderRow
+                        label="Feather"
+                        value={Math.round(params.edgeFeather * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(v) => updateParam("edgeFeather", v / 100)}
+                      />
+                      <SliderRow
+                        label="Edge Shift"
+                        value={Math.round(params.edgeShift * 100)}
+                        min={-100}
+                        max={100}
+                        unit="%"
+                        onChange={(v) => updateParam("edgeShift", v / 100)}
+                      />
+                      <SliderRow
+                        label="Temporal Smooth"
+                        value={Math.round(params.temporalSmoothing * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(v) => updateParam("temporalSmoothing", v / 100)}
+                      />
+                      <SliderRow
+                        label="Mask Opacity"
+                        value={Math.round(params.maskOpacity * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(v) => updateParam("maskOpacity", v / 100)}
+                      />
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!mattePrompt.trim()) return;
+                          const res = aiMatteAssistant.interpret(mattePrompt, params);
+                          if (res.addedStrokes.length > 0) {
+                            matteEditor.pushHistory(activeVisualClip.id, baseMatte.strokes);
+                          }
+                          onUpdateClip(activeVisualClip.id, {
+                            matte: {
+                              ...baseMatte,
+                              params: { ...params, ...res.paramPatch },
+                              strokes: [...baseMatte.strokes, ...res.addedStrokes],
+                            },
+                          });
+                          setMatteStatus(res.explanation);
+                          setMattePrompt("");
+                        }}
+                        className="flex items-center gap-1.5 pt-1"
+                      >
+                        <input
+                          type="text"
+                          value={mattePrompt}
+                          onChange={(e) => setMattePrompt(e.target.value)}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          placeholder="e.g. remove green halo around hair"
+                          className="flex-1 h-7 rounded bg-[#1b1c22] border border-[#292a34] px-2 text-[10px] text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-sky-500/60"
+                        />
+                        <button
+                          type="submit"
+                          className="h-7 px-2 rounded bg-sky-500/20 border border-sky-400/50 text-[10px] font-medium text-sky-200 hover:bg-sky-500/30 cursor-pointer shrink-0"
+                        >
+                          Refine
+                        </button>
+                      </form>
+                      {matteStatus && (
+                        <p className="text-[10px] text-sky-300/80 leading-tight">{matteStatus}</p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
 
             {/* Saved Custom AI Presets (always show code toggle when applied) */}
             {savedCustomEffects.length > 0 && (

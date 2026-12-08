@@ -362,6 +362,8 @@ export function SidebarContainer({
           <TextPanel
             currentTime={currentTime}
             selectedTextClip={selectedTextClip}
+            activeVisualClip={activeVisualClip}
+            onUpdateClip={onUpdateClip}
             onAddTextClip={onAddTextClip}
             onUpdateTextOverlay={onUpdateTextOverlay}
             onPreviewTextClip={onPreviewTextClip}
