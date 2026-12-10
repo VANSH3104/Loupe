@@ -7,6 +7,12 @@ import { NavRail } from "@/components/sidebar/NavRail";
 import { SidebarContainer } from "@/components/sidebar/SidebarContainer";
 import { VideoPlayer } from "@/components/player/VideoPlayer";
 import { CopilotPanel } from "@/components/copilot/CopilotPanel";
+import {
+  AgentTerminalPanel,
+  dispatchSendToAgent,
+} from "@/components/copilot/AgentTerminalPanel";
+import { captureStageCompositeDataUrl } from "@/lib/ai/agent-context-transfer";
+import { getStoredUserSettings } from "@/lib/ai-service";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
 import { DragGhostOverlay } from "@/components/common/DragGhostOverlay";
@@ -21,6 +27,7 @@ import { resolveMediaIdentity } from "@/lib/matting";
 import { clearSubjectMaskCache } from "@/lib/subject-segmentation";
 import type {
   AgentExecutionMode,
+  AgentProposedPlan,
   AgentStep,
   AspectRatio,
   EngineCommand,
@@ -62,13 +69,18 @@ import {
   type StudioProject,
 } from "@/lib/project-store";
 import {
+  createTauriTemplateStorageAdapter,
   readLoupeText,
   persistContextImageToLoupe,
   copyFileToLoupe,
   writeLoupeText,
   sanitizeBundleFilename,
 } from "@/lib/loupe-bundle-fs";
-import { parseTimelineTsx } from "@/lib/timeline-jsx";
+import {
+  TemplateLibrarySyncController,
+  findUnknownTemplateReferences,
+} from "@/lib/library/template-library";
+import { parseTimelineTsx, serializeTimelineToTsx } from "@/lib/timeline-jsx";
 import {
   applyTimelineClipUpdater,
   createElementOp,
@@ -158,6 +170,11 @@ function StudioEditorPage() {
     setElements((prev) => applyTimelineClipUpdater(prev, updater));
   }, []);
   const timelineVersionRef = useRef<number>(1);
+  // Latest caption state, read after an AI run to detect edits made meanwhile.
+  const captionCuesRef = useRef(captionCues);
+  captionCuesRef.current = captionCues;
+  const captionStyleIdRef = useRef(captionStyleId);
+  captionStyleIdRef.current = captionStyleId;
   const isInitialTimelineMountRef = useRef<boolean>(true);
   useEffect(() => {
     if (isInitialTimelineMountRef.current) {
@@ -284,6 +301,8 @@ function StudioEditorPage() {
     elements: CreativeElement[];
     aspectRatio: AspectRatio;
     transform: ClipTransform;
+    captionCues: CaptionCue[];
+    captionStyleId: CaptionStyleId;
     actionName: string;
   }
 
@@ -341,13 +360,15 @@ function StudioEditorPage() {
             elements: JSON.parse(JSON.stringify(elements)),
             aspectRatio,
             transform: { ...activeTransform },
+            captionCues,
+            captionStyleId,
             actionName,
           },
         ],
         future: [],
       }));
     },
-    [elements, aspectRatio, activeTransform]
+    [elements, aspectRatio, activeTransform, captionCues, captionStyleId]
   );
 
   const handleUndo = useCallback(() => {
@@ -360,19 +381,23 @@ function StudioEditorPage() {
         elements: JSON.parse(JSON.stringify(elements)),
         aspectRatio,
         transform: { ...activeTransform },
+        captionCues,
+        captionStyleId,
         actionName: "Current",
       };
 
       setElements(preserveRelinkedElementUrls(last.elements, elements));
       setAspectRatio(last.aspectRatio);
       setActiveTransform(last.transform);
+      setCaptionCues(last.captionCues);
+      setCaptionStyleId(last.captionStyleId);
 
       return {
         past: newPast,
         future: [currentSnapshot, ...prev.future],
       };
     });
-  }, [elements, aspectRatio, activeTransform, preserveRelinkedElementUrls]);
+  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, preserveRelinkedElementUrls]);
 
   const handleRedo = useCallback(() => {
     setHistory((prev) => {
@@ -384,19 +409,23 @@ function StudioEditorPage() {
         elements: JSON.parse(JSON.stringify(elements)),
         aspectRatio,
         transform: { ...activeTransform },
+        captionCues,
+        captionStyleId,
         actionName: "Current",
       };
 
       setElements(preserveRelinkedElementUrls(next.elements, elements));
       setAspectRatio(next.aspectRatio);
       setActiveTransform(next.transform);
+      setCaptionCues(next.captionCues);
+      setCaptionStyleId(next.captionStyleId);
 
       return {
         past: [...prev.past, currentSnapshot],
         future: newFuture,
       };
     });
-  }, [elements, aspectRatio, activeTransform, preserveRelinkedElementUrls]);
+  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, preserveRelinkedElementUrls]);
 
   const selectedElement = useMemo(
     () => (selectedClipId ? elements.find((e) => e.id === selectedClipId) ?? null : null),
@@ -656,6 +685,11 @@ function StudioEditorPage() {
   const [selectedRange, setSelectedRange] = useState<TimelineRangeSelection | null>(null);
   const [timelineComments, setTimelineComments] = useState<TimelineComment[]>([]);
   const [copilotFocusSignal, setCopilotFocusSignal] = useState(0);
+  const [copilotPrefill, setCopilotPrefill] = useState<{ id: number; text: string } | null>(null);
+  const requestAiTemplate = useCallback((text: string) => {
+    setCopilotPrefill((prev) => ({ id: Math.max(Date.now(), (prev?.id ?? 0) + 1), text }));
+    setIsRightCollapsed(false);
+  }, []);
   const [liveAgentSteps, setLiveAgentSteps] = useState<AgentStep[]>([]);
   const [executionMode, setExecutionMode] = useState<AgentExecutionMode>(() => {
     try {
@@ -898,15 +932,27 @@ function StudioEditorPage() {
     }
   };
 
+  // Revision of the last bundle this window wrote.
+  const lastSavedRevisionRef = useRef(0);
+  const lastEditorBodyRef = useRef<string | null>(null);
+  const lastDiskBodyRef = useRef<string | null>(null);
+  const stripRevFromTsx = (tsx: string) =>
+    tsx
+      .replace(/\/\/\s*loupe:rev\s+\d+/g, "// loupe:rev _")
+      .replace(/\brev=\{\d+\}/g, "rev={_}")
+      .trim();
+
   // Debounced auto-save changes to disk & localStorage (400ms buffer keeps interactions 120fps smooth)
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
         const proj = currentProject || createNewProject(projectName || "Untitled Project", aspectRatio);
+        const revision = Math.max(proj.revision ?? 0, lastSavedRevisionRef.current) + 1;
+        lastSavedRevisionRef.current = revision;
         const updatedProject: StudioProject = {
           ...proj,
           schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-          revision: (proj.revision ?? 0) + 1,
+          revision,
           name: projectName,
           aspectRatio,
           elements,
@@ -920,6 +966,18 @@ function StudioEditorPage() {
         };
         if (!currentProject) {
           setCurrentProject(proj);
+        }
+        try {
+          lastEditorBodyRef.current = stripRevFromTsx(
+            serializeTimelineToTsx({
+              aspectRatio,
+              revision,
+              tracks: [],
+              clips,
+            })
+          );
+        } catch {
+          // ignore serialization preview error
         }
         saveProject(updatedProject);
       } catch (e) {
@@ -942,29 +1000,122 @@ function StudioEditorPage() {
     timelineComments,
   ]);
 
-  // Reload external edits to .loupe/timeline.tsx on window focus
+  // Live two-way sync: reload external edits to .loupe/timeline.tsx (on focus + 800ms poll)
   useEffect(() => {
     if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) return;
-    const onFocus = () => {
-      const pid = currentProject?.id;
-      if (!pid) return;
-      void readLoupeText("timeline.tsx", { projectId: pid }).then((tsx) => {
-        if (!tsx) return;
-        const parsed = parseTimelineTsx(tsx, clips);
-        if (
-          typeof parsed.revision === "number" &&
-          parsed.revision > (currentProject?.revision ?? 0) &&
-          parsed.clips.length > 0
-        ) {
+    const pid = currentProject?.id;
+    if (!pid) return;
+    let inFlight = false;
+    let cancelled = false;
+
+    const syncFromDisk = () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      void readLoupeText("timeline.tsx", { projectId: pid })
+        .then((tsx) => {
+          if (cancelled || !tsx || !tsx.includes("</timeline>")) return;
+          const diskBody = stripRevFromTsx(tsx);
+          if (lastDiskBodyRef.current === null) {
+            lastDiskBodyRef.current = diskBody;
+            if (lastEditorBodyRef.current === null) {
+              lastEditorBodyRef.current = diskBody;
+            }
+            return;
+          }
+          if (diskBody === lastDiskBodyRef.current) return;
+          lastDiskBodyRef.current = diskBody;
+          if (diskBody === lastEditorBodyRef.current) return;
+
+          const parsed = parseTimelineTsx(tsx, clipsRef.current);
+          if (parsed.clips.length === 0 && clipsRef.current.length > 0 && tsx.includes("<video")) {
+            return;
+          }
+          const unknownRefs = findUnknownTemplateReferences(parsed.clips);
+          if (unknownRefs.length > 0) {
+            const summary = unknownRefs
+              .slice(0, 3)
+              .map((u) => `${u.category} "${u.presetId}"`)
+              .join(", ");
+            console.warn("[Editor] Blocked unapproved preset(s) in timeline.tsx:", unknownRefs);
+            toast.warning(
+              `Template not in Loupe library: ${summary}. Approve creating it or use an existing preset.`
+            );
+            return;
+          }
+          for (const c of parsed.clips) {
+            if (c.motionTransition) {
+              const mt = c.motionTransition as any;
+              if (typeof mt.duration !== "number" || !Number.isFinite(mt.duration)) {
+                mt.duration = 0.8;
+              }
+              if (!mt.shortLabel) {
+                mt.shortLabel = String(mt.name || mt.presetId || "MT").slice(0, 3).toUpperCase();
+              }
+            }
+          }
+          lastEditorBodyRef.current = diskBody;
+          if (typeof parsed.revision === "number") {
+            lastSavedRevisionRef.current = Math.max(lastSavedRevisionRef.current, parsed.revision);
+            setCurrentProject((prev) => (prev ? { ...prev, revision: parsed.revision } : prev));
+          }
           setElements(timelineClipsToElements(parsed.clips));
           setAspectRatio(parsed.aspectRatio);
-          setCurrentProject((prev) => (prev ? { ...prev, revision: parsed.revision } : prev));
+          console.info("[Editor] Synced external timeline.tsx edit into editor:", {
+            clipsCount: parsed.clips.length,
+            aspectRatio: parsed.aspectRatio,
+            revision: parsed.revision,
+          });
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+
+    syncFromDisk();
+    window.addEventListener("focus", syncFromDisk);
+    const interval = setInterval(syncFromDisk, 800);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", syncFromDisk);
+      clearInterval(interval);
+    };
+  }, [currentProject?.id]);
+
+  // Two-way sync for categorized Templates Library (Loupe <-> Templates folder)
+  useEffect(() => {
+    if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) return;
+    const controller = new TemplateLibrarySyncController(createTauriTemplateStorageAdapter());
+    void controller.exportNow();
+
+    const onLocalPresetChange = () => controller.scheduleExport(300);
+    const events = [
+      "custom-video-effects-updated",
+      "custom-caption-presets-updated",
+      "custom-text-effects-updated",
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, onLocalPresetChange);
+    }
+
+    const poll = setInterval(() => {
+      void controller.syncFromStorage().then((res) => {
+        if (res && res.importedCount > 0) {
+          console.info("[Editor] Reloaded external templates into Loupe:", res);
+        }
+        if (res && res.errors.length > 0) {
+          console.warn("[Editor] Template reload warnings:", res.errors);
         }
       });
+    }, 1500);
+
+    return () => {
+      controller.dispose();
+      clearInterval(poll);
+      for (const evt of events) {
+        window.removeEventListener(evt, onLocalPresetChange);
+      }
     };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [currentProject?.id, currentProject?.revision, clips]);
+  }, []);
 
   // Listen to native macOS / OS menu actions
   useEffect(() => {
@@ -3347,13 +3498,13 @@ function StudioEditorPage() {
       }
 
       try {
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.min(1280, video.videoWidth);
-        canvas.height = Math.round((canvas.width * video.videoHeight) / video.videoWidth);
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+        const stageEl = document.querySelector<HTMLElement>("[data-loupe-stage]");
+        const dataUrl = captureStageCompositeDataUrl(stageEl, {
+          fallbackVideo: video,
+          maxWidth: 1280,
+          mimeType: "image/jpeg",
+        });
+        if (dataUrl) {
           return {
             dataUrl,
             currentTime: video.currentTime || currentTime,
@@ -3796,6 +3947,11 @@ function StudioEditorPage() {
       onCreateTrack: handleCreateTrack,
       onDeleteTrack: handleDeleteTrack,
       onAddClip: handleAddClipFromAi,
+      getCaptions: () => ({
+        captionCues: captionCuesRef.current,
+        captionStyleId: captionStyleIdRef.current,
+      }),
+      onApplyAgentEdits: (edits) => applyAgentPlanEditsRef.current(edits, edits.summary),
     });
   }, [
     clips,
@@ -3878,6 +4034,9 @@ function StudioEditorPage() {
       setDraftAttachments((prev) => [...prev, attachment]);
       setIsRightCollapsed(false);
       setCopilotFocusSignal((n) => n + 1);
+      if ((getStoredUserSettings().executionBackend ?? "cli") === "cli") {
+        dispatchSendToAgent({ range, clips: targetClips });
+      }
     },
     [currentTime, setDraftAttachments, timelineTracks]
   );
@@ -3954,6 +4113,13 @@ function StudioEditorPage() {
       setIsCircleFrameActive(false);
       setIsRightCollapsed(false);
       setCopilotFocusSignal((n) => n + 1);
+      if ((getStoredUserSettings().executionBackend ?? "cli") === "cli") {
+        dispatchSendToAgent({
+          clips: activeAtTime,
+          screenshotDataUrl: region.frameImageDataUrl,
+          note: `Highlighted region at ${region.timeSec.toFixed(2)}s (${Math.round(region.xPct)}%,${Math.round(region.yPct)}% ${Math.round(region.wPct)}x${Math.round(region.hPct)}%)`,
+        });
+      }
     },
     [clips, setDraftAttachments, timelineTracks]
   );
@@ -4133,6 +4299,20 @@ function StudioEditorPage() {
     ]
   );
 
+  // Applies AI caption-track changes; callers record the undo step first.
+  const applyCaptionChanges = (changes: { captionCues?: CaptionCue[]; captionStyleId?: string }): string[] => {
+    const applied: string[] = [];
+    if (changes.captionCues !== undefined) {
+      setCaptionCues(changes.captionCues);
+      applied.push(`set_captions(cues=${changes.captionCues.length})`);
+    }
+    if (changes.captionStyleId !== undefined) {
+      setCaptionStyleId(changes.captionStyleId as CaptionStyleId);
+      applied.push(`set_caption_style(id="${changes.captionStyleId}")`);
+    }
+    return applied;
+  };
+
   const handleSendPrompt = async (text: string, attachedChips?: ChatContextAttachment[]) => {
     const activeAttachments = attachedChips && attachedChips.length > 0 ? attachedChips : draftAttachments;
     if ((!text.trim() && activeAttachments.length === 0) || isAiThinking) return;
@@ -4267,6 +4447,8 @@ function StudioEditorPage() {
       }
 
       const capturedVersion = timelineVersionRef.current;
+      const capturedCaptionCues = captionCuesRef.current;
+      const capturedCaptionStyleId = captionStyleIdRef.current;
       const chatHistory = (activeChatSession?.messages ?? [])
         .filter((m) => m.text && m.text.trim().length > 0)
         .slice(-16)
@@ -4286,6 +4468,8 @@ function StudioEditorPage() {
         tracks: timelineTracks,
         projectId: currentProject?.id,
         projectName,
+        captionCues: capturedCaptionCues,
+        captionStyleId: capturedCaptionStyleId,
         onStep: (step) => {
           setLiveAgentSteps((prev) => {
             const idx = prev.findIndex((s) => s.id === step.id);
@@ -4299,7 +4483,54 @@ function StudioEditorPage() {
         },
       });
 
-      const planVersion = timelineVersionRef.current;
+      const planVersion = capturedVersion;
+      const responseHasClipOrAspectChanges =
+        (response.commands?.length ?? 0) > 0 ||
+        (response.updatedClips?.length ?? 0) > 0 ||
+        Boolean(response.aspectRatio);
+      const responseHasCaptionChanges =
+        response.captionCues !== undefined || response.captionStyleId !== undefined;
+      const clipsChangedDuringRun = timelineVersionRef.current !== capturedVersion;
+      const captionsChangedDuringRun =
+        captionCuesRef.current !== capturedCaptionCues ||
+        captionStyleIdRef.current !== capturedCaptionStyleId;
+
+      console.info("[Editor] AI response received:", {
+        capturedVersion,
+        currentVersion: timelineVersionRef.current,
+        commandsCount: response.commands?.length ?? 0,
+        updatedClipsCount: response.updatedClips?.length ?? 0,
+        captionCuesCount: response.captionCues?.length,
+        captionStyleId: response.captionStyleId,
+        clipsChangedDuringRun,
+        captionsChangedDuringRun,
+        executionMode,
+      });
+
+      if (
+        (responseHasClipOrAspectChanges && clipsChangedDuringRun) ||
+        (responseHasCaptionChanges && captionsChangedDuringRun)
+      ) {
+        console.warn("[Editor] Stale edit guard blocked AI edits:", {
+          responseHasClipOrAspectChanges,
+          clipsChangedDuringRun,
+          responseHasCaptionChanges,
+          captionsChangedDuringRun,
+        });
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now()}`,
+            role: "assistant",
+            text:
+              "The timeline changed while I was working, so I did not apply my edits and kept your changes. Send the request again to apply it to the current timeline.",
+            steps: response.steps,
+            timestamp: "Now",
+            isFallback: response.isFallback,
+          },
+        ]);
+        return;
+      }
 
       if (response.requiresClarification || response.clarification) {
         setChatMessages((prev) => [
@@ -4320,7 +4551,8 @@ function StudioEditorPage() {
       const needsConfirmation = requiresConfirmationForPlan(
         executionMode,
         response.commands || [],
-        response.aspectRatio
+        response.aspectRatio,
+        responseHasCaptionChanges
       );
 
       if (needsConfirmation) {
@@ -4329,7 +4561,11 @@ function StudioEditorPage() {
           {
             id: `a_${Date.now()}`,
             role: "assistant",
-            text: response.explanation,
+            text: responseHasCaptionChanges
+              ? `${response.explanation}
+
+Caption changes will be applied when you approve this plan.`
+              : response.explanation,
             steps: response.steps,
             proposedPlan: {
               commands: response.commands || [],
@@ -4337,6 +4573,8 @@ function StudioEditorPage() {
               summary: response.explanation,
               status: "pending",
               timelineVersion: planVersion,
+              ...(response.captionCues !== undefined ? { captionCues: response.captionCues } : {}),
+              ...(response.captionStyleId !== undefined ? { captionStyleId: response.captionStyleId } : {}),
             },
             timestamp: "Now",
             isFallback: response.isFallback,
@@ -4348,8 +4586,22 @@ function StudioEditorPage() {
       const executedCmdStrings: string[] = [];
       let assistantText = response.explanation;
       const finalSteps: AgentStep[] = [...(response.steps ?? [])];
+      // One undo step per AI run, covering clip, aspect-ratio and caption changes.
+      let historyRecorded = false;
+      const recordRunHistory = () => {
+        if (historyRecorded) return;
+        historyRecorded = true;
+        recordHistory("Copilot: " + text);
+      };
 
-      if (response.updatedClips && response.updatedClips.length > 0) {
+      // updatedClips is the agent's final timeline, which already contains the
+      // effect of its timeline commands, so those commands must not be replayed.
+      const appliedAgentTimeline = Boolean(response.updatedClips && response.updatedClips.length > 0);
+      if (response.updatedClips && appliedAgentTimeline) {
+        recordRunHistory();
+        if (response.aspectRatio) {
+          setAspectRatio(response.aspectRatio as AspectRatio);
+        }
         setClips(response.updatedClips);
         executedCmdStrings.push("Updated timeline.tsx");
         finalSteps.push({
@@ -4361,13 +4613,15 @@ function StudioEditorPage() {
       }
 
       if (response.commands && response.commands.length > 0) {
-        const timelineCommands = response.commands.filter(
-          (c) =>
-            c.type !== "APPLY_STAGE_GRID" &&
-            c.type !== "ADD_TEXT" &&
-            c.type !== "UPDATE_TEXT" &&
-            c.type !== "APPLY_CAMERA_MOTION"
-        );
+        const timelineCommands = appliedAgentTimeline
+          ? []
+          : response.commands.filter(
+              (c) =>
+                c.type !== "APPLY_STAGE_GRID" &&
+                c.type !== "ADD_TEXT" &&
+                c.type !== "UPDATE_TEXT" &&
+                c.type !== "APPLY_CAMERA_MOTION"
+            );
 
         if (timelineCommands.length > 0) {
           const batchResult = executeValidatedBatch(
@@ -4399,7 +4653,7 @@ function StudioEditorPage() {
             return;
           }
 
-          recordHistory("Copilot: " + text);
+          recordRunHistory();
           if (response.aspectRatio) {
             setAspectRatio(response.aspectRatio as AspectRatio);
           }
@@ -4422,8 +4676,8 @@ function StudioEditorPage() {
               opacity: t.opacity ?? 1.0,
             });
           }
-        } else if (response.aspectRatio) {
-          recordHistory("Copilot: " + text);
+        } else if (response.aspectRatio && !appliedAgentTimeline) {
+          recordRunHistory();
           setAspectRatio(response.aspectRatio as AspectRatio);
         }
 
@@ -4435,13 +4689,24 @@ function StudioEditorPage() {
           label: `Updated timeline.tsx (${executedCmdStrings.length} edit${executedCmdStrings.length === 1 ? "" : "s"} in .loupe)`,
           status: "done",
         });
-      } else if (response.aspectRatio) {
-        recordHistory("Copilot: " + text);
+      } else if (response.aspectRatio && !appliedAgentTimeline) {
+        recordRunHistory();
         setAspectRatio(response.aspectRatio as AspectRatio);
         finalSteps.push({
           id: "step_apply",
           kind: "apply",
           label: `Updated aspect ratio to ${response.aspectRatio}`,
+          status: "done",
+        });
+      }
+
+      if (responseHasCaptionChanges) {
+        recordRunHistory();
+        executedCmdStrings.push(...applyCaptionChanges(response));
+        finalSteps.push({
+          id: `step_apply_captions_${Date.now()}`,
+          kind: "apply",
+          label: "Updated captions",
           status: "done",
         });
       }
@@ -4486,10 +4751,18 @@ function StudioEditorPage() {
     void handleSendPrompt(answer);
   };
 
-  const handleApplyProposedPlan = (messageId: string) => {
-    const targetMsg = chatMessages.find((m) => m.id === messageId);
-    const plan = targetMsg?.proposedPlan;
-    if (!plan || plan.status !== "pending") return;
+  // Applies agent edits (Copilot plan or MCP agent tool) as one undo step, including
+  // caption changes. Returns an error message when the batch is rejected (e.g. stale).
+  const applyAgentPlanEdits = (
+    plan: Omit<AgentProposedPlan, "status">,
+    historyLabel?: string
+  ): string | null => {
+    let historyRecorded = false;
+    const recordPlanHistory = (actionName: string) => {
+      if (historyRecorded) return;
+      historyRecorded = true;
+      recordHistory(historyLabel ?? actionName);
+    };
 
     if (plan.commands.length > 0) {
       const timelineCommands = plan.commands.filter(
@@ -4517,24 +4790,43 @@ function StudioEditorPage() {
         );
 
         if (!batchResult.committed) {
-          toast.error(batchResult.error || "Could not apply proposed edits");
-          return;
+          return batchResult.error || "Could not apply proposed edits";
         }
 
-        recordHistory("Copilot: Apply proposed plan");
+        recordPlanHistory("Copilot: Apply proposed plan");
         if (plan.aspectRatio) {
           setAspectRatio(plan.aspectRatio);
         }
         setClips(batchResult.updatedClips);
       } else if (plan.aspectRatio) {
-        recordHistory("Copilot: Apply proposed plan");
+        recordPlanHistory("Copilot: Apply proposed plan");
         setAspectRatio(plan.aspectRatio);
       }
 
       applyStageAndTextCommands(plan.commands);
     } else if (plan.aspectRatio) {
-      recordHistory("Copilot: Apply proposed aspect ratio");
+      recordPlanHistory("Copilot: Apply proposed aspect ratio");
       setAspectRatio(plan.aspectRatio);
+    }
+
+    if (plan.captionCues !== undefined || plan.captionStyleId !== undefined) {
+      recordPlanHistory("Copilot: Apply proposed plan");
+      applyCaptionChanges(plan);
+    }
+    return null;
+  };
+  // The MCP bridge registers once per effect run; the ref always reaches the latest closure.
+  const applyAgentPlanEditsRef = useRef(applyAgentPlanEdits);
+  applyAgentPlanEditsRef.current = applyAgentPlanEdits;
+
+  const handleApplyProposedPlan = (messageId: string) => {
+    const targetMsg = chatMessages.find((m) => m.id === messageId);
+    const plan = targetMsg?.proposedPlan;
+    if (!plan || plan.status !== "pending") return;
+    const applyError = applyAgentPlanEdits(plan);
+    if (applyError) {
+      toast.error(applyError);
+      return;
     }
 
     setChatMessages((prev) =>
@@ -4786,6 +5078,7 @@ function StudioEditorPage() {
             onSeekToTime={(t: number) => setCurrentTime(t)}
             onConvertCaptionsToTextClips={handleConvertCaptionsToTextClips}
             onApplyTextStyleToAll={handleApplyTextStyleToAll}
+            onRequestAi={requestAiTemplate}
             onDeleteTextClip={(clipId: string) => {
               recordHistory("Delete Text Clip");
               setClips((prev) => prev.filter((c) => c.id !== clipId));
@@ -4849,40 +5142,61 @@ function StudioEditorPage() {
           />
         }
         rightPanel={
-          <CopilotPanel
-            messages={chatMessages}
-            onSendMessage={handleSendPrompt}
-            selectedClip={selectedClip}
-            selectedClipCount={selectedClipIds.length}
-            transform={activeTransform}
-            onUpdateTransform={handleUpdateTransform}
-            onUpdateClipZoom={(s) => setVideoScale(s)}
-            onUpdateClipMirror={handleUpdateClipMirror}
-            onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
-            isAiThinking={isAiThinking}
-            onOpenSettings={() => setActiveSidebarTab("settings")}
-            sessions={chatSessions}
-            activeSessionId={activeChatSession?.id ?? null}
-            onSelectSession={handleSelectChatSession}
-            onNewChat={handleNewChat}
-            onRenameSession={handleRenameChatSession}
-            onDeleteSession={handleDeleteChatSession}
-            attachments={draftAttachments}
-            onRemoveAttachment={(id) =>
-              setDraftAttachments((prev) => prev.filter((a) => a.id !== id))
-            }
-            onFocusAttachment={handleFocusAttachment}
-            onAttachCurrentSelection={handleAttachCurrentSelection}
-            focusInputSignal={copilotFocusSignal}
-            executionMode={executionMode}
-            onChangeExecutionMode={setExecutionMode}
-            liveSteps={liveAgentSteps}
-            onAnswerClarification={handleAnswerClarification}
-            onApplyProposedPlan={handleApplyProposedPlan}
-            onDiscardProposedPlan={handleDiscardProposedPlan}
-            isCircleFrameActive={isCircleFrameActive}
-            onToggleCircleFrame={handleToggleCircleFrame}
-          />
+          (getStoredUserSettings().executionBackend ?? "cli") === "cli" ? (
+            <AgentTerminalPanel
+              projectId={currentProject?.id || "default_project"}
+              projectName={projectName}
+              projectLocation={currentProject?.location}
+              currentTime={currentTime}
+              selectedClips={clips.filter((c) => selectedClipIds.includes(c.id))}
+              captureFrame={async () => {
+                const stageEl = document.querySelector<HTMLElement>("[data-loupe-stage]") ||
+                  (videoRef.current?.closest("div.relative") as HTMLElement | null);
+                const dataUrl = captureStageCompositeDataUrl(stageEl, {
+                  fallbackVideo: videoRef.current,
+                });
+                return dataUrl ? { dataUrl } : {};
+              }}
+              onOpenSettings={() => navigate({ to: "/settings" })}
+              onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
+            />
+          ) : (
+            <CopilotPanel
+              messages={chatMessages}
+              onSendMessage={handleSendPrompt}
+              selectedClip={selectedClip}
+              selectedClipCount={selectedClipIds.length}
+              transform={activeTransform}
+              onUpdateTransform={handleUpdateTransform}
+              onUpdateClipZoom={(s) => setVideoScale(s)}
+              onUpdateClipMirror={handleUpdateClipMirror}
+              onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
+              isAiThinking={isAiThinking}
+              onOpenSettings={() => setActiveSidebarTab("settings")}
+              sessions={chatSessions}
+              activeSessionId={activeChatSession?.id ?? null}
+              onSelectSession={handleSelectChatSession}
+              onNewChat={handleNewChat}
+              onRenameSession={handleRenameChatSession}
+              onDeleteSession={handleDeleteChatSession}
+              attachments={draftAttachments}
+              onRemoveAttachment={(id) =>
+                setDraftAttachments((prev) => prev.filter((a) => a.id !== id))
+              }
+              onFocusAttachment={handleFocusAttachment}
+              onAttachCurrentSelection={handleAttachCurrentSelection}
+              focusInputSignal={copilotFocusSignal}
+              prefillRequest={copilotPrefill}
+              executionMode={executionMode}
+              onChangeExecutionMode={setExecutionMode}
+              liveSteps={liveAgentSteps}
+              onAnswerClarification={handleAnswerClarification}
+              onApplyProposedPlan={handleApplyProposedPlan}
+              onDiscardProposedPlan={handleDiscardProposedPlan}
+              isCircleFrameActive={isCircleFrameActive}
+              onToggleCircleFrame={handleToggleCircleFrame}
+            />
+          )
         }
         timeline={
           <Timeline

@@ -2510,7 +2510,7 @@ export const Timeline = memo(function Timeline({
                               onSelectMotionTransition?.(clip.id);
                             }}
                             style={{ left: `${badgeLeft}px` }}
-                            title={`${mt.name} (${mt.duration.toFixed(1)}s) — Click to edit`}
+                            title={`${mt.name || "Motion"} (${(typeof mt.duration === "number" ? mt.duration : 0).toFixed(1)}s) — Click to edit`}
                             className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-40 w-6 h-6 rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.6)] border flex items-center justify-center transition-transform hover:scale-110 cursor-pointer ${
                               inspectedMotionClipId === clip.id
                                 ? "bg-white text-zinc-900 border-sky-400 ring-2 ring-sky-400/50 scale-110"
@@ -2518,7 +2518,7 @@ export const Timeline = memo(function Timeline({
                             }`}
                           >
                             <span className="text-[8px] font-bold tracking-tight leading-none">
-                              {mt.shortLabel.slice(0, 3)}
+                              {(mt.shortLabel || mt.name || "MT").slice(0, 3)}
                             </span>
                           </button>
                         )}

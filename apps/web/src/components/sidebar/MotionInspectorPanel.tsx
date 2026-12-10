@@ -359,14 +359,14 @@ export function MotionInspectorPanel({
               }}
               className="w-full h-full bg-gradient-to-br from-[#1f2230] to-[#12131a] flex items-center justify-center text-[11px] font-mono text-zinc-400"
             >
-              {mt.shortLabel}
+              {mt.shortLabel || mt.name || "MT"}
             </div>
           )}
 
           {/* Play/Pause Toggle + Live HUD Pill */}
           <div className="absolute left-2.5 bottom-4 flex items-center gap-1.5 pointer-events-none">
             <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-xs border border-white/10 text-[10px] font-mono text-zinc-200">
-              {mt.duration.toFixed(1)}s · {activeEasingLabel}
+              {(typeof mt.duration === "number" ? mt.duration : 0).toFixed(1)}s · {activeEasingLabel}
             </span>
           </div>
 
@@ -402,7 +402,7 @@ export function MotionInspectorPanel({
             <div className="w-24 shrink-0 flex">
               <StepperPill
                 prefix=""
-                value={Number(mt.duration.toFixed(1))}
+                value={Number((typeof mt.duration === "number" ? mt.duration : 0).toFixed(1))}
                 min={0.2}
                 max={5.0}
                 step={0.1}

@@ -1,4 +1,5 @@
 import { Fragment, memo, useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
+import { captureStageCompositeDataUrl } from "@/lib/ai/agent-context-transfer";
 import Moveable from "react-moveable";
 import {
   Play,
@@ -2215,6 +2216,7 @@ export function VideoPlayer({
       <div className={`w-full flex items-center justify-center min-h-0 relative z-10 ${isFullscreen ? "h-full flex-1 p-0" : "flex-1 py-1"}`}>
         <div
           ref={canvasStageRef}
+          data-loupe-stage="true"
           data-canvas-stage="true"
           onDragOver={(e) => {
             e.preventDefault();
@@ -4291,71 +4293,13 @@ export function VideoPlayer({
                   ? Math.max(0, Math.min(100 - hPct, Math.round((curY * 100 - hPct / 2) * 10) / 10))
                   : Math.round(minY * 1000) / 10;
 
-                let frameImageDataUrl: string | undefined;
-                try {
-                  const stageEl = canvasStageRef.current;
-                  const mediaEl =
-                    (stageEl?.querySelector("video") as HTMLVideoElement | null) ||
-                    videoRef?.current ||
-                    (stageEl?.querySelector("img") as HTMLImageElement | null);
-                  const srcW =
-                    mediaEl instanceof HTMLVideoElement
-                      ? mediaEl.videoWidth
-                      : mediaEl instanceof HTMLImageElement
-                        ? mediaEl.naturalWidth
-                        : 0;
-                  const srcH =
-                    mediaEl instanceof HTMLVideoElement
-                      ? mediaEl.videoHeight
-                      : mediaEl instanceof HTMLImageElement
-                        ? mediaEl.naturalHeight
-                        : 0;
-                  if (mediaEl && srcW > 0 && srcH > 0) {
-                    const maxW = 960;
-                    const scale = srcW > maxW ? maxW / srcW : 1;
-                    const cw = Math.max(1, Math.round(srcW * scale));
-                    const ch = Math.max(1, Math.round(srcH * scale));
-                    const offscreen = document.createElement("canvas");
-                    offscreen.width = cw;
-                    offscreen.height = ch;
-                    const ctx = offscreen.getContext("2d");
-                    if (ctx) {
-                      ctx.drawImage(mediaEl, 0, 0, cw, ch);
-                      if (allPts.length > 1) {
-                        ctx.save();
-                        ctx.strokeStyle = "#fbbf24";
-                        ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
-                        ctx.lineWidth = Math.max(3, Math.round(cw * 0.005));
-                        ctx.lineCap = "round";
-                        ctx.lineJoin = "round";
-                        ctx.beginPath();
-                        allPts.forEach((pt, idx) => {
-                          const px = pt.x * cw;
-                          const py = pt.y * ch;
-                          if (idx === 0) ctx.moveTo(px, py);
-                          else ctx.lineTo(px, py);
-                        });
-                        ctx.stroke();
-                        ctx.restore();
-                      } else {
-                        ctx.save();
-                        ctx.strokeStyle = "#fbbf24";
-                        ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
-                        ctx.lineWidth = Math.max(3, Math.round(cw * 0.005));
-                        ctx.strokeRect(
-                          (xPct / 100) * cw,
-                          (yPct / 100) * ch,
-                          (wPct / 100) * cw,
-                          (hPct / 100) * ch
-                        );
-                        ctx.restore();
-                      }
-                      frameImageDataUrl = offscreen.toDataURL("image/jpeg", 0.82);
-                    }
-                  }
-                } catch {
-                  // Ignore CORS-tainted canvas capture errors
-                }
+                const frameImageDataUrl = captureStageCompositeDataUrl(canvasStageRef.current, {
+                  fallbackVideo: videoRef?.current,
+                  draw:
+                    allPts.length > 1
+                      ? { points: allPts }
+                      : { rectPct: { xPct, yPct, wPct, hPct } },
+                });
 
                 setDrawPoints(null);
                 onCircleFrameRegion?.({

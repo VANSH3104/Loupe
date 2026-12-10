@@ -1,30 +1,32 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
   Code2,
   Copy,
-  Download,
   Film,
   Layers,
   Play,
   Plus,
   RotateCcw,
-  Search,
   Sparkles,
   Type,
-  Upload,
   Wand2,
   X,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SliderRow } from "@/components/ui/slider-row";
 import { Switch } from "@/components/ui/switch";
+import { LibraryBrowser } from "@/components/library/LibraryBrowser";
+import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
+import {
+  buildCreateWithAiPrompt,
+  buildEditWithAiPrompt,
+} from "@/lib/library/library-registry";
+import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
 import {
   BUILTIN_TEXT_EFFECT_TEMPLATES,
-  TEXT_EFFECT_CATEGORIES,
   type TextEffectTemplate,
 } from "@/lib/text-effects-catalog";
 import {
@@ -40,7 +42,6 @@ import {
   importVideoEffectsJson,
   listVideoEffects,
   registerCustomVideoEffect,
-  VIDEO_EFFECT_CATEGORIES,
   type VideoEffectPreset,
 } from "@/lib/video-effects-registry";
 import {
@@ -48,7 +49,6 @@ import {
   importTextMotionsJson,
   listTextMotions,
   registerCustomTextMotion,
-  TEXT_MOTION_CATEGORIES,
   type TextMotionPhase,
   type TextMotionPresetEntry,
 } from "@/lib/text-motion-registry";
@@ -57,6 +57,8 @@ import type { TimelineClip } from "@/types/editor";
 import type { ClipColorGrade } from "@/types/models";
 
 type EffectsTargetTab = "video" | "text" | "motion";
+
+const NO_TEXT_CLIP_REASON = () => "Select a text clip to apply";
 
 export interface EffectsPanelProps {
   selectedTextClip?: TimelineClip | null;
@@ -70,6 +72,8 @@ export interface EffectsPanelProps {
   ) => void;
   onUpdateClip?: (clipId: string, updates: Partial<TimelineClip>) => void;
   onPreviewTextClip?: (startTime: number) => void;
+  /** Prefills the chat composer with a template request (never auto-sent). */
+  onRequestAi?: (text: string) => void;
 }
 
 export function EffectsPanel({
@@ -81,6 +85,7 @@ export function EffectsPanel({
   onUpdateTextOverlay,
   onUpdateClip,
   onPreviewTextClip,
+  onRequestAi,
 }: EffectsPanelProps) {
   const [targetTab, setTargetTab] = useState<EffectsTargetTab>("video");
 
@@ -91,9 +96,8 @@ export function EffectsPanel({
   }, [selectedEffectClip]);
 
   // --- TEXT EFFECTS STATE ---
-  const [effectCategory, setEffectCategory] = useState<string>("all");
-  const [effectSearch, setEffectSearch] = useState("");
   const [selectedEffectId, setSelectedEffectId] = useState<string>("fx_neon_glow");
+  const [textLibraryKey, setTextLibraryKey] = useState<string | null>(null);
   const [fxColor, setFxColor] = useState("#a855f7");
   const [fxIntensity, setFxIntensity] = useState(80);
   const [fxSpread, setFxSpread] = useState(14);
@@ -106,34 +110,24 @@ export function EffectsPanel({
   const [savedCustomEffects, setSavedCustomEffects] = useState<StoredTextEffectEntry[]>(() =>
     listCustomTextEffects()
   );
-  const textImportRef = useRef<HTMLInputElement | null>(null);
 
   // --- VIDEO EFFECTS STATE ---
   const [videoEffects, setVideoEffects] = useState<VideoEffectPreset[]>(() => listVideoEffects());
-  const [videoCategory, setVideoCategory] = useState<string>("all");
-  const [activeVideoCategoryPage, setActiveVideoCategoryPage] = useState<string | null>(null);
-  const [activeTextCategoryPage, setActiveTextCategoryPage] = useState<string | null>(null);
-  const [videoSearch, setVideoSearch] = useState("");
   const [selectedVideoEffectId, setSelectedVideoEffectId] = useState<string>("vfx_halation");
   const [showVideoAdvanced, setShowVideoAdvanced] = useState(true);
   const [savedVideoToast, setSavedVideoToast] = useState(false);
-  const videoImportRef = useRef<HTMLInputElement | null>(null);
 
   // --- MOTION STATE (moved from TextPanel) ---
   const [motionPhase, setMotionPhase] = useState<TextMotionPhase>("in");
-  const [motionSearch, setMotionSearch] = useState("");
-  const [activeMotionCategoryPage, setActiveMotionCategoryPage] = useState<string | null>(null);
   const [allMotions, setAllMotions] = useState<TextMotionPresetEntry[]>(() => listTextMotions());
   const [selectedMotionId, setSelectedMotionId] = useState<string>("mot_fade_in");
   const [motionDelaySec, setMotionDelaySec] = useState(0);
   const [motionDirection, setMotionDirection] = useState<"up" | "down" | "left" | "right">("up");
   const [motionIntensity, setMotionIntensity] = useState(80);
-  const [hoveredMotionId, setHoveredMotionId] = useState<string | null>(null);
   const [showMotionAdvanced, setShowMotionAdvanced] = useState(false);
   const [motionCodeDraft, setMotionCodeDraft] = useState("");
   const [copiedMotionCode, setCopiedMotionCode] = useState(false);
   const [savedMotionToast, setSavedMotionToast] = useState(false);
-  const motionImportRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const syncText = () => setSavedCustomEffects(listCustomTextEffects());
@@ -149,21 +143,24 @@ export function EffectsPanel({
     };
   }, []);
 
-  const filteredMotions = useMemo(() => {
-    const q = motionSearch.trim().toLowerCase();
-    return allMotions.filter((m) => {
-      if (m.phase !== motionPhase) return false;
-      if (!q) return true;
-      return m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q);
-    });
-  }, [allMotions, motionPhase, motionSearch]);
+  const handleCreateWithAi = onRequestAi
+    ? (kind: LibraryKind) => onRequestAi(buildCreateWithAiPrompt(kind))
+    : undefined;
+  const handleEditWithAi = onRequestAi
+    ? (entry: LibraryEntry) => onRequestAi(buildEditWithAiPrompt(entry))
+    : undefined;
+
+  const motionById = useMemo(
+    () => new Map(allMotions.map((m) => [m.id, m] as const)),
+    [allMotions]
+  );
 
   const selectedMotionEntry = useMemo(
     () =>
-      allMotions.find((m) => m.id === selectedMotionId) ??
-      filteredMotions[0] ??
+      motionById.get(selectedMotionId) ??
+      allMotions.find((m) => m.phase === motionPhase) ??
       allMotions[0],
-    [allMotions, selectedMotionId, filteredMotions]
+    [allMotions, motionById, selectedMotionId, motionPhase]
   );
 
   useEffect(() => {
@@ -182,6 +179,42 @@ export function EffectsPanel({
       ? selectedTextClip?.textOverlay?.animationOut ?? "none"
       : selectedTextClip?.textOverlay?.animationIn ?? "none";
 
+  const isMotionInPhase = useCallback(
+    (entry: LibraryEntry) => motionById.get(entry.id)?.phase === motionPhase,
+    [motionById, motionPhase]
+  );
+
+  const isMotionOnClip = (entry: LibraryEntry) => {
+    const motion = motionById.get(entry.id);
+    return (
+      !!motion &&
+      activeMotionId === motion.animationId &&
+      motion.animationId !== "none" &&
+      !motion.isCustom
+    );
+  };
+
+  const applyMotionEntry = (entry: LibraryEntry) => {
+    const motion = motionById.get(entry.id);
+    if (!motion || !selectedTextClip) return;
+    onUpdateTextOverlay?.(
+      selectedTextClip.id,
+      motion.phase === "out"
+        ? {
+            animationOut: motion.animationId,
+            outDuration: motion.defaultDuration,
+          }
+        : {
+            animationIn: motion.animationId,
+            animationDuration: motion.defaultDuration,
+            animationEasing: motion.defaultEasing,
+          }
+    );
+    if (motion.animationId !== "none") {
+      onPreviewTextClip?.(selectedTextClip.start);
+    }
+  };
+
   const selectedTemplate = useMemo(
     () =>
       BUILTIN_TEXT_EFFECT_TEMPLATES.find((e) => e.id === selectedEffectId) ??
@@ -198,43 +231,12 @@ export function EffectsPanel({
     return compileTextEffectCode(customEffectCode).error;
   }, [customEffectCode]);
 
-  const filteredEffectTemplates = useMemo(() => {
-    const q = effectSearch.trim().toLowerCase();
-    return BUILTIN_TEXT_EFFECT_TEMPLATES.filter((fx) => {
-      if (effectCategory !== "all" && fx.category !== effectCategory) return false;
-      if (!q) return true;
-      return (
-        fx.name.toLowerCase().includes(q) ||
-        fx.category.includes(q) ||
-        fx.description.toLowerCase().includes(q)
-      );
-    });
-  }, [effectCategory, effectSearch]);
-
-  const filteredCustomTextEffects = useMemo(() => {
-    const q = effectSearch.trim().toLowerCase();
-    return savedCustomEffects.filter((fx) => {
-      if (effectCategory !== "all" && effectCategory !== "custom") return false;
-      if (!q) return true;
-      return (
-        fx.name.toLowerCase().includes(q) ||
-        (fx.prompt?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [savedCustomEffects, effectCategory, effectSearch]);
-
-  const filteredVideoEffects = useMemo(() => {
-    const q = videoSearch.trim().toLowerCase();
-    return videoEffects.filter((fx) => {
-      if (videoCategory !== "all" && fx.category !== videoCategory) return false;
-      if (!q) return true;
-      return (
-        fx.name.toLowerCase().includes(q) ||
-        fx.category.includes(q) ||
-        fx.description.toLowerCase().includes(q)
-      );
-    });
-  }, [videoEffects, videoCategory, videoSearch]);
+  const appliedCustomTextEffect = savedCustomEffects.find(
+    (c) => c.name === selectedTextClip?.textOverlay?.customEffectName
+  );
+  const selectedTextKey = appliedCustomTextEffect
+    ? `text-effect:${appliedCustomTextEffect.id}`
+    : textLibraryKey ?? `text-effect:${selectedEffectId}`;
 
   const applyEffectTemplateToClip = (
     tpl: TextEffectTemplate,
@@ -274,6 +276,22 @@ export function EffectsPanel({
     );
   };
 
+  const applyTextEffectEntry = (entry: LibraryEntry) => {
+    const tpl = BUILTIN_TEXT_EFFECT_TEMPLATES.find((t) => t.id === entry.id);
+    if (tpl) {
+      handleSelectEffectCard(tpl);
+      return;
+    }
+    const preset = savedCustomEffects.find((c) => c.id === entry.id);
+    if (!preset || !selectedTextClip) return;
+    onUpdateTextOverlay?.(selectedTextClip.id, {
+      customEffectName: preset.name,
+      customEffectPrompt: preset.prompt,
+      customEffectCode: preset.code,
+    });
+    onPreviewTextClip?.(selectedTextClip.start);
+  };
+
   const handleSaveTextEffectToLibrary = (name: string, code: string) => {
     try {
       registerCustomTextEffect({ name, code });
@@ -283,32 +301,6 @@ export function EffectsPanel({
     } catch {
       // ignore invalid effect code
     }
-  };
-
-  const handleExportTextEffects = () => {
-    const json = exportTextEffectsJson();
-    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "loupe-text-effects.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const handleExportVideoEffects = () => {
-    const json = exportVideoEffectsJson();
-    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "loupe-video-effects.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleCopyCode = async () => {
@@ -333,6 +325,17 @@ export function EffectsPanel({
     });
   };
 
+  const applyVideoEffectEntry = (entry: LibraryEntry) => {
+    const vfx = videoEffects.find((v) => v.id === entry.id);
+    if (!vfx) return;
+    setSelectedVideoEffectId(vfx.id);
+    if (onAddEffectClip) {
+      onAddEffectClip(vfx);
+    } else {
+      applyVideoEffectToClip(vfx);
+    }
+  };
+
   const updateVisualGrade = (patch: Partial<ClipColorGrade>) => {
     if (!selectedVisualClip || !onUpdateClip) return;
     onUpdateClip(selectedVisualClip.id, {
@@ -342,7 +345,6 @@ export function EffectsPanel({
       },
     });
   };
-
   return (
     <div className="flex-1 flex flex-col overflow-hidden select-none text-xs bg-[#0e0f13]">
       {/* Top Switcher: Video | Text */}
@@ -451,205 +453,26 @@ export function EffectsPanel({
               </button>
             </div>
 
-            {/* Text Effects Search + Import/Export JSON */}
-                <div className="flex items-center gap-1.5">
-                  <div className="relative flex-1">
-                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={effectSearch}
-                      onChange={(e) => setEffectSearch(e.target.value)}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      placeholder="Search text effects..."
-                      className="w-full h-8 rounded-lg bg-[#14151a] border border-[#24252d] pl-8 pr-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
-                    />
-                  </div>
-                  <input
-                    ref={textImportRef}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!file) return;
-                      try {
-                        importTextEffectsJson(await file.text());
-                        setSavedCustomEffects(listCustomTextEffects());
-                      } catch {
-                        // ignore invalid JSON
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => textImportRef.current?.click()}
-                    title="Import Effects JSON"
-                    className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
-                  >
-                    <Upload className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportTextEffects}
-                    title="Export Custom Effects JSON"
-                    className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                  </button>
-                </div>
-
-                {activeTextCategoryPage && (
-                  <div className="flex items-center justify-between pb-1 border-b border-[#24252d]">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTextCategoryPage(null)}
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>
-                        {TEXT_EFFECT_CATEGORIES.find((c) => c.id === activeTextCategoryPage)?.label}
-                      </span>
-                    </button>
-                    <span className="text-[10px] text-zinc-500">All Effects</span>
-                  </div>
-                )}
-
-                {/* Effect Categories */}
-                {!activeTextCategoryPage && (
-                  <div className="flex items-center gap-1 overflow-x-auto pb-1">
-                    {TEXT_EFFECT_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setEffectCategory(cat.id)}
-                        className={`px-2 py-0.5 rounded-full text-[10px] border shrink-0 transition cursor-pointer ${
-                          effectCategory === cat.id
-                            ? "bg-violet-600/25 border-violet-500 text-violet-100"
-                            : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {(() => {
-                  const limit = activeTextCategoryPage || effectSearch.trim() ? 999 : 6;
-                  const visibleTextFx = activeTextCategoryPage
-                    ? filteredEffectTemplates.filter((f) => f.category === activeTextCategoryPage)
-                    : filteredEffectTemplates.slice(0, limit);
-                  const hasMoreText = !activeTextCategoryPage && !effectSearch.trim() && filteredEffectTemplates.length > 6;
-                  return (
-                    <>
-                      {hasMoreText && (
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10.5px] font-semibold text-zinc-300">
-                            {TEXT_EFFECT_CATEGORIES.find((c) => c.id === effectCategory)?.label || "Effects"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setActiveTextCategoryPage(
-                                effectCategory === "all" ? "glow" : effectCategory
-                              )
-                            }
-                            className="text-[10px] font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
-                          >
-                            Show More ({filteredEffectTemplates.length}) →
-                          </button>
-                        </div>
-                      )}
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {visibleTextFx.map((fx) => {
-                          const isSelected =
-                            selectedEffectId === fx.id &&
-                            !savedCustomEffects.some(
-                              (c) => c.name === selectedTextClip?.textOverlay?.customEffectName
-                            );
-                          return (
-                            <button
-                              key={fx.id}
-                              type="button"
-                              onClick={() => handleSelectEffectCard(fx)}
-                              className={`relative flex flex-col overflow-hidden rounded-xl border transition cursor-pointer ${
-                                isSelected
-                                  ? "bg-violet-600/15 border-violet-500"
-                                  : "bg-[#14151a] border-[#24252d] hover:border-zinc-500"
-                              }`}
-                            >
-                              {isSelected && (
-                                <span className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-violet-500 text-white flex items-center justify-center">
-                                  <Check className="w-2.5 h-2.5" />
-                                </span>
-                              )}
-                              <div className="h-12 w-full bg-[#191a22] flex items-center justify-center overflow-hidden px-1">
-                                <span
-                                  className="text-sm font-extrabold"
-                                  style={fx.previewStyle(
-                                    fx.defaultColor,
-                                    fx.defaultIntensity,
-                                    fx.defaultSpread
-                                  )}
-                                >
-                                  Aa
-                                </span>
-                              </div>
-                              <div className="w-full px-1.5 py-1 border-t border-[#24252d] bg-[#14151a] text-center">
-                                <span className="text-[10px] font-medium text-zinc-200 truncate block">
-                                  {fx.name}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-
-                  {filteredCustomTextEffects.map((preset) => {
-                    const isCustomSelected =
-                      selectedTextClip?.textOverlay?.customEffectName === preset.name;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          if (!selectedTextClip) return;
-                          onUpdateTextOverlay?.(selectedTextClip.id, {
-                            customEffectName: preset.name,
-                            customEffectPrompt: preset.prompt,
-                            customEffectCode: preset.code,
-                          });
-                          onPreviewTextClip?.(selectedTextClip.start);
-                        }}
-                        className={`relative flex flex-col overflow-hidden rounded-xl border transition cursor-pointer ${
-                          isCustomSelected
-                            ? "bg-violet-600/15 border-violet-500"
-                            : "bg-[#14151a] border-[#24252d] hover:border-violet-400/60"
-                        }`}
-                      >
-                        <span className="absolute top-1 left-1 px-1 rounded bg-violet-600/30 text-[8px] font-mono text-violet-200">
-                          Custom
-                        </span>
-                        <div className="h-12 w-full bg-[#191a22] flex items-center justify-center overflow-hidden px-1">
-                          <span
-                            className="text-sm font-extrabold text-violet-200"
-                            style={{ textShadow: "0 0 10px rgba(168,85,247,0.65)" }}
-                          >
-                            Aa
-                          </span>
-                        </div>
-                        <div className="w-full px-1.5 py-1 border-t border-[#24252d] bg-[#14151a] text-center">
-                          <span className="text-[10px] font-medium text-zinc-200 truncate block">
-                            {preset.name}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                      </div>
-                    </>
-                  );
-                })()}
+            <LibraryBrowser
+              kind="text-effect"
+              selectedKey={selectedTextKey}
+              onSelect={(entry) => setTextLibraryKey(entry.key)}
+              onApply={applyTextEffectEntry}
+              onCreateWithAi={handleCreateWithAi}
+              onEditWithAi={handleEditWithAi}
+              headerSlot={
+                <LibraryJsonButtons
+                  onImport={(raw) => {
+                    importTextEffectsJson(raw);
+                    setSavedCustomEffects(listCustomTextEffects());
+                  }}
+                  exportJson={exportTextEffectsJson}
+                  exportFileName="loupe-text-effects.json"
+                  importTitle="Import Effects JSON"
+                  exportTitle="Export Custom Effects JSON"
+                />
+              }
+            />
 
                 {/* Effect-Specific Settings */}
                 <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
@@ -1158,167 +981,26 @@ export function EffectsPanel({
               })()
             ) : (
               <>
-                <div className="flex items-center gap-1.5">
-                  <div className="relative flex-1">
-                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={videoSearch}
-                      onChange={(e) => setVideoSearch(e.target.value)}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      placeholder="Search video effects..."
-                      className="w-full h-8 rounded-lg bg-[#14151a] border border-[#24252d] pl-8 pr-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
-                    />
-                  </div>
-                  <input
-                    ref={videoImportRef}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!file) return;
-                      try {
-                        importVideoEffectsJson(await file.text());
-                        setVideoEffects(listVideoEffects());
-                      } catch {
-                        // ignore invalid JSON
-                      }
+              <LibraryBrowser
+                kind="video-effect"
+                selectedKey={`video-effect:${selectedVideoEffectId}`}
+                onSelect={(entry) => setSelectedVideoEffectId(entry.id)}
+                onApply={applyVideoEffectEntry}
+                onCreateWithAi={handleCreateWithAi}
+                onEditWithAi={handleEditWithAi}
+                headerSlot={
+                  <LibraryJsonButtons
+                    onImport={(raw) => {
+                      importVideoEffectsJson(raw);
+                      setVideoEffects(listVideoEffects());
                     }}
+                    exportJson={exportVideoEffectsJson}
+                    exportFileName="loupe-video-effects.json"
+                    importTitle="Import Video Effects JSON"
+                    exportTitle="Export Video Effects JSON"
                   />
-                  <button
-                    type="button"
-                    onClick={() => videoImportRef.current?.click()}
-                    title="Import Video Effects JSON"
-                    className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
-                  >
-                    <Upload className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportVideoEffects}
-                    title="Export Video Effects JSON"
-                    className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                  </button>
-                </div>
-
-                {!activeVideoCategoryPage && (
-                  <div className="flex items-center gap-1 overflow-x-auto pb-1">
-                    {VIDEO_EFFECT_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setVideoCategory(cat.id)}
-                        className={`px-2 py-0.5 rounded-full text-[10px] border shrink-0 transition cursor-pointer ${
-                          videoCategory === cat.id
-                            ? "bg-violet-600/25 border-violet-500 text-violet-100"
-                            : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {activeVideoCategoryPage && (
-                  <div className="flex items-center justify-between pb-1 border-b border-[#24252d]">
-                    <button
-                      type="button"
-                      onClick={() => setActiveVideoCategoryPage(null)}
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>
-                        {VIDEO_EFFECT_CATEGORIES.find((c) => c.id === activeVideoCategoryPage)?.label}
-                      </span>
-                    </button>
-                    <span className="text-[10px] text-zinc-500">All Effects</span>
-                  </div>
-                )}
-
-                {VIDEO_EFFECT_CATEGORIES.filter(
-                  (c) =>
-                    c.id !== "all" &&
-                    (activeVideoCategoryPage
-                      ? c.id === activeVideoCategoryPage
-                      : videoCategory === "all" || videoCategory === c.id)
-                ).map((cat) => {
-                  const items = filteredVideoEffects.filter((v) => v.category === cat.id);
-                  if (items.length === 0) return null;
-                  const isDrilldown = activeVideoCategoryPage === cat.id;
-                  const visibleItems = isDrilldown || videoSearch.trim() ? items : items.slice(0, 6);
-                  return (
-                    <div key={cat.id} className="space-y-2">
-                      {!isDrilldown && (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-zinc-200">
-                            {cat.label}
-                          </span>
-                          {items.length > 6 && !videoSearch.trim() && (
-                            <button
-                              type="button"
-                              onClick={() => setActiveVideoCategoryPage(cat.id)}
-                              className="text-[10px] font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
-                            >
-                              Show More ({items.length}) →
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {visibleItems.map((vfx) => {
-                          const isSelected = selectedVideoEffectId === vfx.id;
-                          return (
-                            <button
-                              key={vfx.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedVideoEffectId(vfx.id);
-                                if (onAddEffectClip) {
-                                  onAddEffectClip(vfx);
-                                } else {
-                                  applyVideoEffectToClip(vfx);
-                                }
-                              }}
-                              className={`group relative flex flex-col overflow-hidden rounded-xl border transition cursor-pointer text-left ${
-                                isSelected
-                                  ? "bg-violet-600/15 border-violet-500"
-                                  : "bg-[#14151a] border-[#24252d] hover:border-zinc-500"
-                              }`}
-                            >
-                              <span
-                                title="Add to Effects track"
-                                className="absolute top-1 right-1 z-10 w-4 h-4 rounded-full bg-black/70 border border-white/20 text-white flex items-center justify-center opacity-80 group-hover:opacity-100"
-                              >
-                                <Plus className="w-2.5 h-2.5" />
-                              </span>
-                              <div
-                                className="aspect-square w-full flex items-center justify-center overflow-hidden"
-                                style={{
-                                  background:
-                                    vfx.previewGradient ||
-                                    `radial-gradient(circle at 50% 45%, ${vfx.accentColor}44, #191a22 80%)`,
-                                  filter: vfx.previewFilter,
-                                }}
-                              >
-                                <Film className="w-5 h-5" style={{ color: vfx.accentColor }} />
-                              </div>
-                              <div className="w-full px-1.5 py-1 border-t border-[#24252d] bg-[#14151a]">
-                                <span className="text-[10px] font-medium text-zinc-200 truncate block">
-                                  {vfx.name}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+                }
+              />
               </>
             )}
           </div>
@@ -1326,18 +1008,6 @@ export function EffectsPanel({
 
         {targetTab === "motion" && (
           <div className="space-y-3">
-            <style>{`
-              @keyframes lpeFade { 0%,100%{opacity:.25} 50%{opacity:1} }
-              @keyframes lpeSlide { 0%{transform:translateX(-12px);opacity:.2} 60%,100%{transform:translateX(0);opacity:1} }
-              @keyframes lpeZoom { 0%{transform:scale(.65);opacity:.2} 65%,100%{transform:scale(1);opacity:1} }
-              @keyframes lpeBounce { 0%{transform:translateY(-10px)} 50%{transform:translateY(3px)} 75%{transform:translateY(-3px)} 100%{transform:translateY(0)} }
-              @keyframes lpeBlur { 0%{filter:blur(4px);opacity:.3} 65%,100%{filter:blur(0);opacity:1} }
-              @keyframes lpeGlitch { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-2px)} 50%{transform:translateX(2px)} 75%{transform:translateX(-1px)} }
-              @keyframes lpeRise { 0%{transform:translateY(10px);opacity:.2} 65%,100%{transform:translateY(0);opacity:1} }
-              @keyframes lpeRotate { 0%{transform:rotate(-12deg) scale(.85);opacity:.3} 65%,100%{transform:rotate(0) scale(1);opacity:1} }
-              @keyframes lpePulse { 0%,100%{transform:scale(.95)} 50%{transform:scale(1.08)} }
-            `}</style>
-
             {!selectedTextClip && (
               <div className="px-3 py-2 rounded-xl bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-400">
                 Select a text or caption clip on the timeline to animate it.
@@ -1355,10 +1025,7 @@ export function EffectsPanel({
                 <button
                   key={phase.id}
                   type="button"
-                  onClick={() => {
-                    setMotionPhase(phase.id);
-                    setActiveMotionCategoryPage(null);
-                  }}
+                  onClick={() => setMotionPhase(phase.id)}
                   className={`py-1.5 rounded-lg text-[11px] font-medium border transition cursor-pointer ${
                     motionPhase === phase.id
                       ? "bg-violet-600/25 border-violet-500 text-violet-100"
@@ -1370,183 +1037,33 @@ export function EffectsPanel({
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={motionSearch}
-                  onChange={(e) => setMotionSearch(e.target.value)}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  placeholder="Search motions..."
-                  className="w-full h-8 rounded-lg bg-[#14151a] border border-[#24252d] pl-8 pr-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
-                />
-              </div>
-              <input
-                ref={motionImportRef}
-                type="file"
-                accept=".json,application/json"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  try {
-                    importTextMotionsJson(await file.text());
+            <LibraryBrowser
+              key={motionPhase}
+              kind="text-motion"
+              selectedKey={`text-motion:${selectedMotionId}`}
+              filter={isMotionInPhase}
+              isEntryActive={isMotionOnClip}
+              disabledReason={selectedTextClip ? undefined : NO_TEXT_CLIP_REASON}
+              onSelect={(entry) => {
+                setSelectedMotionId(entry.id);
+                setMotionCodeDraft(motionById.get(entry.id)?.code ?? "");
+              }}
+              onApply={applyMotionEntry}
+              onCreateWithAi={handleCreateWithAi}
+              onEditWithAi={handleEditWithAi}
+              headerSlot={
+                <LibraryJsonButtons
+                  onImport={(raw) => {
+                    importTextMotionsJson(raw);
                     setAllMotions(listTextMotions());
-                  } catch {}
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => motionImportRef.current?.click()}
-                title="Import Motions JSON"
-                className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
-              >
-                <Upload className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const blob = new Blob([exportTextMotionsJson()], { type: "application/json;charset=utf-8" });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = "loupe-text-motions.json";
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
-                  setTimeout(() => URL.revokeObjectURL(url), 1000);
-                }}
-                title="Export Custom Motions JSON"
-                className="h-8 px-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center cursor-pointer"
-              >
-                <Download className="w-3 h-3" />
-              </button>
-            </div>
-
-            {activeMotionCategoryPage && (
-              <div className="flex items-center justify-between pb-1 border-b border-[#24252d]">
-                <button
-                  type="button"
-                  onClick={() => setActiveMotionCategoryPage(null)}
-                  className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>
-                    {TEXT_MOTION_CATEGORIES.find((c) => c.id === activeMotionCategoryPage)?.label}
-                  </span>
-                </button>
-                <span className="text-[10px] text-zinc-500">All Motions</span>
-              </div>
-            )}
-
-            {TEXT_MOTION_CATEGORIES.filter(
-              (c) =>
-                c.id !== "all" &&
-                (!activeMotionCategoryPage || c.id === activeMotionCategoryPage)
-            ).map((cat) => {
-              const items = filteredMotions.filter((m) => m.category === cat.id);
-              if (items.length === 0) return null;
-              const isDrilldown = activeMotionCategoryPage === cat.id;
-              const visibleItems = isDrilldown || motionSearch.trim() ? items : items.slice(0, 6);
-              return (
-                <div key={cat.id} className="space-y-2">
-                  {!isDrilldown && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-zinc-200">
-                        {cat.label}
-                      </span>
-                      {items.length > 6 && !motionSearch.trim() && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveMotionCategoryPage(cat.id)}
-                          className="text-[10px] font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
-                        >
-                          Show More ({items.length}) →
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {visibleItems.map((motion) => {
-                      const isActive =
-                        selectedMotionId === motion.id ||
-                        (activeMotionId === motion.animationId &&
-                          motion.animationId !== "none" &&
-                          !motion.isCustom);
-                      const animCss =
-                        isActive || hoveredMotionId === motion.id
-                          ? motion.previewKeyframes
-                          : undefined;
-                      return (
-                        <button
-                          key={motion.id}
-                          type="button"
-                          onMouseEnter={() => setHoveredMotionId(motion.id)}
-                          onMouseLeave={() => setHoveredMotionId(null)}
-                          onClick={() => {
-                            setSelectedMotionId(motion.id);
-                            setMotionCodeDraft(motion.code);
-                            if (!selectedTextClip) return;
-                            onUpdateTextOverlay?.(
-                              selectedTextClip.id,
-                              motion.phase === "out"
-                                ? {
-                                    animationOut: motion.animationId,
-                                    outDuration: motion.defaultDuration,
-                                  }
-                                : {
-                                    animationIn: motion.animationId,
-                                    animationDuration: motion.defaultDuration,
-                                    animationEasing: motion.defaultEasing,
-                                  }
-                            );
-                            if (motion.animationId !== "none") {
-                              onPreviewTextClip?.(selectedTextClip.start);
-                            }
-                          }}
-                          className={`relative flex flex-col overflow-hidden rounded-xl border transition ${
-                            selectedTextClip
-                              ? "cursor-pointer"
-                              : "opacity-60 cursor-not-allowed"
-                          } ${
-                            isActive
-                              ? "bg-violet-600/15 border-violet-500"
-                              : "bg-[#14151a] border-[#24252d] hover:border-zinc-500"
-                          }`}
-                        >
-                          {motion.isCustom && (
-                            <span className="absolute top-1 left-1 px-1 rounded bg-violet-600/30 text-[8px] font-mono text-violet-200">
-                              Custom
-                            </span>
-                          )}
-                          {isActive && (
-                            <span className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-violet-500 text-white flex items-center justify-center">
-                              <Check className="w-2.5 h-2.5" />
-                            </span>
-                          )}
-                          <div className="h-12 w-full bg-[#191a22] flex items-center justify-center overflow-hidden">
-                            <span
-                              className="text-sm font-bold text-white"
-                              style={{ animation: animCss }}
-                            >
-                              {motion.animationId === "typewriter" ? "Aa|" : "Aa"}
-                            </span>
-                          </div>
-                          <div className="w-full px-1.5 py-1 border-t border-[#24252d] bg-[#14151a] text-center">
-                            <span className="text-[10px] font-medium text-zinc-200 truncate block">
-                              {motion.name}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-
+                  }}
+                  exportJson={exportTextMotionsJson}
+                  exportFileName="loupe-text-motions.json"
+                  importTitle="Import Motions JSON"
+                  exportTitle="Export Custom Motions JSON"
+                />
+              }
+            />
             <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
               <SliderRow
                 label="Duration"

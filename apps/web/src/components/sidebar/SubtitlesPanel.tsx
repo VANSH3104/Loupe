@@ -20,7 +20,12 @@ import {
   User,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { persistTranscriptToLoupe } from "@/lib/loupe-bundle-fs";
+import {
+  copyFileToLoupe,
+  persistMediaToLoupeBundle,
+  persistTranscriptToLoupe,
+  sanitizeBundleFilename,
+} from "@/lib/loupe-bundle-fs";
 import {
   CAPTION_PRESET_CATEGORIES,
   exportCaptionPresetsJson,
@@ -303,8 +308,65 @@ export function SubtitlesPanel({
     if (mediaUrl) {
       setIsTranscribing(true);
       try {
+        let extractedMp3Url: string | undefined;
+        console.info("[SubtitlesPanel] auto-transcribe start:", {
+          clipId: activeClip?.id,
+          filePath,
+          mediaUrl: mediaUrl.slice(0, 80),
+          isTauri: typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__),
+        });
+        if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+          try {
+            let resolvedPath = filePath;
+            if (!resolvedPath && mediaUrl.startsWith("blob:")) {
+              const blobRes = await fetch(mediaUrl);
+              if (blobRes.ok) {
+                const blob = await blobRes.blob();
+                const ext = blob.type.includes("quicktime") ? "mov" : "mp4";
+                resolvedPath =
+                  (await persistMediaToLoupeBundle(
+                    activeClip?.id || "media",
+                    `${activeClip?.name || "source"}.${ext}`,
+                    { blob }
+                  )) || "";
+                console.info("[SubtitlesPanel] persisted blob to .loupe:", resolvedPath);
+              }
+            }
+            if (resolvedPath) {
+              const { convertFileSrc, invoke } = await import("@tauri-apps/api/core");
+              const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: resolvedPath });
+              console.info("[SubtitlesPanel] extract_audio_to_mp3 result:", mp3Path);
+              if (mp3Path) {
+                const audioKey = sanitizeBundleFilename(activeClip?.id || "audio", "audio").replace(/#/g, "_");
+                const copiedPath = await copyFileToLoupe(mp3Path, `cache/audio/${audioKey}/extract.mp3`);
+                const safeMp3Path = copiedPath || mp3Path;
+                extractedMp3Url = convertFileSrc(safeMp3Path).replace(/#/g, "%23");
+                console.info("[SubtitlesPanel] extractedMp3Url:", { copiedPath, safeMp3Path, extractedMp3Url });
+              }
+            }
+          } catch (extractErr) {
+            console.warn("[SubtitlesPanel] extract_audio_to_mp3 failed:", extractErr);
+          }
+        }
         const timelineOffset = Math.max(0, (activeClip?.start ?? 0) - (activeClip?.offset ?? 0));
-        const words = await transcribeMediaInBrowser(mediaUrl, timelineOffset, setTranscribeStatus);
+        const candidates = [extractedMp3Url, mediaUrl].filter(
+          (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
+        );
+        let words: TranscriptWord[] = [];
+        let lastErr: unknown = null;
+        for (const candidate of candidates) {
+          try {
+            console.info("[SubtitlesPanel] trying transcribeMediaInBrowser:", candidate.slice(0, 80));
+            words = await transcribeMediaInBrowser(candidate, timelineOffset, setTranscribeStatus);
+            if (words.length > 0) break;
+          } catch (err) {
+            console.warn("[SubtitlesPanel] candidate failed:", { candidate: candidate.slice(0, 80), err });
+            lastErr = err;
+          }
+        }
+        if (words.length === 0 && lastErr) {
+          throw lastErr;
+        }
         if (words.length > 0) {
           const cues = groupWordsIntoCues(words);
           onSetTranscriptData?.(words, cues);

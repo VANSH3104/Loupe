@@ -102,6 +102,7 @@ interface SidebarContainerProps {
   onConvertCaptionsToTextClips?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onDeleteTextClip?: (clipId: string) => void;
+  onRequestAi?: (text: string) => void;
 }
 
 export function SidebarContainer({
@@ -170,6 +171,7 @@ export function SidebarContainer({
   onConvertCaptionsToTextClips,
   onApplyTextStyleToAll,
   onDeleteTextClip,
+  onRequestAi,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
@@ -279,7 +281,7 @@ export function SidebarContainer({
               onClose={onCloseMotionInspector || (() => {})}
             />
           ) : (
-            <MotionPanel onApplyCameraMotion={onApplyCameraMotion} />
+            <MotionPanel onApplyCameraMotion={onApplyCameraMotion} onRequestAi={onRequestAi} />
           )
         )}
         {activeTab === "inspector" && (
@@ -331,6 +333,7 @@ export function SidebarContainer({
             onUpdateTextOverlay={onUpdateTextOverlay}
             onUpdateClip={onUpdateClip}
             onPreviewTextClip={onPreviewTextClip}
+            onRequestAi={onRequestAi}
           />
         )}
         {activeTab === "audio" && <AudioPanel />}
@@ -369,6 +372,7 @@ export function SidebarContainer({
             onPreviewTextClip={onPreviewTextClip}
             onApplyTextStyleToAll={onApplyTextStyleToAll}
             onDeleteTextClip={onDeleteTextClip}
+            onRequestAi={onRequestAi}
           />
         )}
         {activeTab === "connectors" && <ConnectorsPanel />}

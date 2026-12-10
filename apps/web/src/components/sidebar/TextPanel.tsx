@@ -11,7 +11,14 @@ import {
 } from "@/lib/text-animations";
 import {
   compileTextEffectCode,
+  registerCustomTextEffect,
 } from "@/lib/text-effect-runner";
+import {
+  buildCreateWithAiPrompt,
+  listLibrary,
+  subscribeLibrary,
+} from "@/lib/library/library-registry";
+import type { LibraryEntry } from "@/lib/library/library-types";
 import {
   createDefaultClipMatteState,
   normalizeMatteParams,
@@ -62,7 +69,12 @@ export interface TextPanelProps {
   onPreviewTextClip?: (startTime: number) => void;
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onDeleteTextClip?: (clipId: string) => void;
+  /** Prefills the chat composer with a template request (never auto-sent). */
+  onRequestAi?: (text: string) => void;
 }
+
+const listSavedTextEffects = (): LibraryEntry[] =>
+  listLibrary("text-effect").filter((e) => e.source !== "builtin");
 
 export function TextPanel({
   currentTime = 0,
@@ -74,6 +86,7 @@ export function TextPanel({
   onPreviewTextClip,
   onApplyTextStyleToAll,
   onDeleteTextClip,
+  onRequestAi,
 }: TextPanelProps) {
   const [mattePrompt, setMattePrompt] = useState("");
   const [matteStatus, setMatteStatus] = useState<string | null>(null);
@@ -83,16 +96,12 @@ export function TextPanel({
   >("all");
   const [titleSearch, setTitleSearch] = useState("");
   const [showCodeEditor, setShowCodeEditor] = useState(false);
-  const [savedCustomEffects, setSavedCustomEffects] = useState<
-    Array<{ id: string; name: string; prompt?: string; code: string }>
-  >(() => {
-    try {
-      const raw = localStorage.getItem("ai_editor_custom_text_effects");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [savedCustomEffects, setSavedCustomEffects] = useState<LibraryEntry[]>(listSavedTextEffects);
+
+  useEffect(
+    () => subscribeLibrary("text-effect", () => setSavedCustomEffects(listSavedTextEffects())),
+    []
+  );
 
   const [savedStylePresets, setSavedStylePresets] = useState<
     Array<TitleCardPreset & { folder?: string }>
@@ -127,21 +136,16 @@ export function TextPanel({
 
   const handleSaveCustomEffectPreset = () => {
     if (!selectedTextClip?.textOverlay?.customEffectCode) return;
-    const entry = {
-      id: `ce_${Date.now()}`,
-      name: selectedTextClip.textOverlay.customEffectName || "AI Effect",
-      prompt: selectedTextClip.textOverlay.customEffectPrompt,
-      code: selectedTextClip.textOverlay.customEffectCode,
-    };
-    setSavedCustomEffects((prev) => {
-      const next = [entry, ...prev.filter((p) => p.code !== entry.code)].slice(0, 12);
-      try {
-        localStorage.setItem("ai_editor_custom_text_effects", JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
-      return next;
-    });
+    try {
+      registerCustomTextEffect({
+        name: selectedTextClip.textOverlay.customEffectName || "AI Effect",
+        prompt: selectedTextClip.textOverlay.customEffectPrompt,
+        code: selectedTextClip.textOverlay.customEffectCode,
+      });
+      setSavedCustomEffects(listSavedTextEffects());
+    } catch {
+      // invalid effect code is not saved
+    }
   };
   const [subTab, setSubTab] = useState<TextPanelSubTab>("titles");
 
@@ -706,11 +710,22 @@ export function TextPanel({
             )}
 
             {/* Saved Custom AI Presets (always show code toggle when applied) */}
-            {savedCustomEffects.length > 0 && (
+            {(savedCustomEffects.length > 0 || onRequestAi) && (
               <div className="space-y-2">
-                <span className="text-[10px] uppercase font-semibold text-orange-300/80 font-mono tracking-wider block">
-                  AI Custom Presets
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] uppercase font-semibold text-orange-300/80 font-mono tracking-wider block">
+                    AI Custom Presets
+                  </span>
+                  {onRequestAi && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestAi(buildCreateWithAiPrompt("text-effect"))}
+                      className="px-2 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 cursor-pointer"
+                    >
+                      + Create with AI
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   {savedCustomEffects.map((preset) => {
                     const isActive = customEffectCode === preset.code;
@@ -722,7 +737,7 @@ export function TextPanel({
                           if (!selectedTextClip) return;
                           onUpdateTextOverlay?.(selectedTextClip.id, {
                             customEffectName: preset.name,
-                            customEffectPrompt: preset.prompt,
+                            customEffectPrompt: preset.description,
                             customEffectCode: preset.code,
                           });
                           setShowCodeEditor(true);
