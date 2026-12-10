@@ -20,6 +20,8 @@ function resolveOnnxCommon(): string | undefined {
 
 const onnxCommonDir = resolveOnnxCommon()
 
+const isVitest = Boolean(process.env.VITEST)
+
 const config = defineConfig({
   resolve: {
     tsconfigPaths: true,
@@ -27,9 +29,8 @@ const config = defineConfig({
     alias: onnxCommonDir ? { 'onnxruntime-common': onnxCommonDir } : undefined,
   },
   plugins: [
-    devtools(),
+    ...(isVitest ? [] : [devtools(), tanstackStart()]),
     tailwindcss(),
-    tanstackStart(),
     viteReact(),
   ],
 })

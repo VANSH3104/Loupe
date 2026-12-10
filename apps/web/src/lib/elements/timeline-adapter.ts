@@ -175,6 +175,7 @@ export function timelineClipToElement(
         sourceStart: clip.sourceIn ?? clip.offset ?? 0,
         volume: clip.volume ?? 1,
         muted: clip.muted ?? false,
+        playbackRate: clip.speed,
       });
 
     case "text":
@@ -332,6 +333,7 @@ export function elementToTimelineClip(element: CreativeElement): TimelineClip | 
       sourceIn: (meta.sourceIn as number | undefined) ?? a.sourceStart,
       volume: a.volume,
       muted: a.muted,
+      speed: a.playbackRate,
     };
     return applySharedClipMetadata(base, element, meta);
   }

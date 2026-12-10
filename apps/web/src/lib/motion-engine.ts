@@ -497,6 +497,7 @@ export function registerCustomMotionPreset(preset: CustomAiMotionPreset): Custom
   hydrateCustomMotionPresets();
   customAiPresetRegistry.set(preset.id, preset);
   persistCustomMotionPresets();
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("custom-motions-updated", { detail: preset }));
   return preset;
 }
 

@@ -32,6 +32,54 @@ export function listRegisteredOperations(): string[] {
 }
 
 /**
+ * Derives a new clip id from the source id and an edit position, so replaying
+ * the same commands on the same timeline yields the same ids. The agent edits a
+ * private copy and the editor replays its commands later; random or time-based
+ * ids would make later commands reference clips the replay never created.
+ */
+function deriveClipId(baseId: string, kind: string, atSeconds: number, clips: TimelineClip[]): string {
+  const stem = `${baseId}_${kind}_${Math.round(atSeconds * 1000)}`;
+  let id = stem;
+  for (let n = 2; clips.some((c) => c.id === id); n++) id = `${stem}_${n}`;
+  return id;
+}
+
+/** Clip fields UPDATE_CLIP may change; command-validator enforces the ranges. */
+export const UPDATE_CLIP_KEYS = ["speed", "duration", "start", "volume", "muted", "effectConfig", "textOverlay"] as const;
+
+export type UpdateClipPatch = Partial<{
+  speed: number;
+  duration: number;
+  start: number;
+  volume: number;
+  muted: boolean;
+  effectConfig: Partial<NonNullable<TimelineClip["effectConfig"]>>;
+  textOverlay: Partial<NonNullable<TimelineClip["textOverlay"]>>;
+}>;
+
+/** Returns a new clip with the whitelisted patch keys merged; never mutates its inputs. */
+function applyClipPatch(clip: TimelineClip, patch: UpdateClipPatch): TimelineClip {
+  const next: TimelineClip = { ...clip };
+  if (patch.speed !== undefined) next.speed = patch.speed;
+  if (patch.duration !== undefined) next.duration = patch.duration;
+  if (patch.start !== undefined) next.start = patch.start;
+  if (patch.volume !== undefined) next.volume = patch.volume;
+  if (patch.muted !== undefined) next.muted = patch.muted;
+  if (patch.effectConfig) {
+    const prev = clip.effectConfig;
+    next.effectConfig = {
+      ...prev,
+      ...patch.effectConfig,
+      params: { ...(prev?.params ?? {}), ...(patch.effectConfig.params ?? {}) },
+    } as NonNullable<TimelineClip["effectConfig"]>;
+  }
+  if (patch.textOverlay) {
+    next.textOverlay = { ...clip.textOverlay, ...patch.textOverlay } as NonNullable<TimelineClip["textOverlay"]>;
+  }
+  return next;
+}
+
+/**
  * Ensures visual operations (transform, zoom, mirror, pip) resolve strictly
  * to a video clip on V1/V2, NEVER an audio clip or a dummy region clip.
  */
@@ -383,7 +431,7 @@ export function executeEngineCommand(
       const sourceIn = targetClip.sourceIn ?? targetClip.offset ?? 0;
       const part2: TimelineClip = {
         ...targetClip,
-        id: `${targetClip.id}_cut_${Date.now()}`,
+        id: deriveClipId(targetClip.id, "cut", splitTime, clips),
         name: `${targetClip.name} (Cut)`,
         start: splitTime,
         duration: part2Duration,
@@ -436,7 +484,7 @@ export function executeEngineCommand(
               nextClips.push({ ...clip, duration: Number(part1Duration.toFixed(3)) });
               nextClips.push({
                 ...clip,
-                id: `${clip.id}_rip_${Date.now()}`,
+                id: deriveClipId(clip.id, "rip", range.end, workingClips),
                 start: Number(range.start.toFixed(3)),
                 duration: Number(part2Duration.toFixed(3)),
                 sourceIn: sourceIn + part1Duration + cutDuration,
@@ -502,12 +550,17 @@ export function executeEngineCommand(
 
       const clampedStart = Number(Math.max(0, cmd.newStart).toFixed(3));
       const nextTrackId = typeof cmd.trackId === "string" && cmd.trackId.trim() ? cmd.trackId : undefined;
+      const nextDuration =
+        typeof cmd.duration === "number" && Number.isFinite(cmd.duration) && cmd.duration > 0
+          ? Number(cmd.duration.toFixed(3))
+          : undefined;
 
       const updatedClips = clips.map((clip) =>
         clip.id === targetId
           ? {
               ...clip,
               start: clampedStart,
+              ...(nextDuration !== undefined ? { duration: nextDuration } : {}),
               ...(nextTrackId ? { trackId: nextTrackId } : {}),
             }
           : clip
@@ -580,6 +633,46 @@ export function executeEngineCommand(
       return {
         success: true,
         message: `Reordered ${orderedClips.length} clip(s) starting at ${Number(initialStart.toFixed(3))}s`,
+        updatedClips,
+        executedCommands,
+      };
+    }
+
+    case "ADD_CLIP": {
+      const clip = cmd.clip as TimelineClip | undefined;
+      if (!clip || typeof clip.id !== "string" || clips.some((c) => c.id === clip.id)) {
+        return {
+          success: false,
+          message: `ADD_CLIP requires a clip with a new id (got "${String(clip?.id)}")`,
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+      executedCommands.push(`add_clip(clip="${clip.id}", type="${clip.type ?? "video"}", track="${clip.trackId}")`);
+      return {
+        success: true,
+        message: `Added clip ${clip.id} on ${clip.trackId} at ${clip.start}s`,
+        updatedClips: [...clips, { ...clip }],
+        executedCommands,
+      };
+    }
+
+    case "UPDATE_CLIP": {
+      const targetId = cmd.clipId;
+      const patch = (cmd.patch ?? {}) as UpdateClipPatch;
+      if (!targetId || !clips.some((c) => c.id === targetId)) {
+        return {
+          success: false,
+          message: `Target clip "${String(targetId)}" not found for UPDATE_CLIP`,
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+      const updatedClips = clips.map((c) => (c.id === targetId ? applyClipPatch(c, patch) : c));
+      executedCommands.push(`update_clip(clip="${targetId}", keys=${Object.keys(patch).join("+")})`);
+      return {
+        success: true,
+        message: `Updated ${Object.keys(patch).join(", ")} on clip ${targetId}`,
         updatedClips,
         executedCommands,
       };

@@ -105,6 +105,8 @@ export interface AudioElement extends BaseCreativeElement<"audio"> {
   volume: number;
   muted: boolean;
   pan: number;
+  /** Mirrors TimelineClip.speed; absent means 1. */
+  playbackRate?: number;
   fadeIn?: number;
   fadeOut?: number;
 }

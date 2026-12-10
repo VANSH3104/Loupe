@@ -55,11 +55,19 @@ async function getWhisperPipeline(
  * Decodes an audio/video URL (or ArrayBuffer) into a 16 kHz mono Float32Array.
  */
 export async function decodeMediaToMono16k(mediaUrl: string): Promise<Float32Array> {
+  console.info("[browser-whisper] fetching mediaUrl:", mediaUrl);
   const res = await fetch(mediaUrl);
+  const contentType = res.headers.get("content-type") || "unknown";
   if (!res.ok) {
-    throw new Error(`Could not read media audio (HTTP ${res.status})`);
+    console.warn("[browser-whisper] fetch failed:", { mediaUrl, status: res.status, contentType });
+    throw new Error(`Could not read media audio (HTTP ${res.status}, url=${mediaUrl.slice(0, 80)})`);
   }
   const arrayBuf = await res.arrayBuffer();
+  console.info("[browser-whisper] fetched bytes:", {
+    mediaUrl: mediaUrl.slice(0, 80),
+    byteLength: arrayBuf.byteLength,
+    contentType,
+  });
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -67,6 +75,11 @@ export async function decodeMediaToMono16k(mediaUrl: string): Promise<Float32Arr
 
   try {
     const decoded = await decodeCtx.decodeAudioData(arrayBuf.slice(0));
+    console.info("[browser-whisper] decoded audio:", {
+      duration: decoded.duration,
+      sampleRate: decoded.sampleRate,
+      channels: decoded.numberOfChannels,
+    });
     const targetRate = 16000;
     const targetLength = Math.max(1, Math.ceil(decoded.duration * targetRate));
     const offline = new OfflineAudioContext(1, targetLength, targetRate);
@@ -76,6 +89,14 @@ export async function decodeMediaToMono16k(mediaUrl: string): Promise<Float32Arr
     src.start(0);
     const rendered = await offline.startRendering();
     return rendered.getChannelData(0);
+  } catch (err) {
+    console.error("[browser-whisper] decodeAudioData failed:", {
+      mediaUrl: mediaUrl.slice(0, 80),
+      byteLength: arrayBuf.byteLength,
+      contentType,
+      err,
+    });
+    throw err;
   } finally {
     await decodeCtx.close().catch(() => {});
   }

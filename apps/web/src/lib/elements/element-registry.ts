@@ -203,6 +203,7 @@ const audioHandler: ElementHandler<AudioElement> = {
       volume: overrides.volume ?? 1,
       muted: overrides.muted ?? false,
       pan: overrides.pan ?? 0,
+      playbackRate: overrides.playbackRate,
       fadeIn: overrides.fadeIn,
       fadeOut: overrides.fadeOut,
     };
