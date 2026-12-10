@@ -7,9 +7,13 @@ use ai_editor_media::{
     MediaAsset, MediaMetadata, NleTimeline, ProxyOptions,
 };
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use tauri::Manager;
+
+mod pty_manager;
 
 static REGISTRY: Mutex<Option<AssetRegistry>> = Mutex::new(None);
 
@@ -535,7 +539,7 @@ fn read_loupe_bundle(project_id: String, custom_dir: Option<String>) -> Result<V
         "cacheWaveforms": list_dir("cache/waveforms"),
         "cacheThumbnails": list_dir("cache/thumbnails"),
         "cacheTranscripts": list_dir("cache/transcripts"),
-        "agentChats": list_dir("agent/chats"),
+        "cacheAttachments": list_dir("cache/attachments"),
         "contextFiles": list_dir(".context"),
         "scratchFiles": list_dir(".scratch"),
         "revisions": list_dir(".revs"),
@@ -572,6 +576,74 @@ fn write_loupe_text(
     }
     fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
     Ok(target.to_string_lossy().to_string())
+}
+
+fn resolve_templates_root_dir() -> PathBuf {
+    let mut dir = ai_editor_media::get_app_data_dir();
+    dir.push("Templates");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+#[tauri::command]
+fn get_templates_library_dir() -> Result<String, String> {
+    Ok(resolve_templates_root_dir().to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn write_template_library_text(rel_path: String, content: String) -> Result<String, String> {
+    let root = resolve_templates_root_dir();
+    let target = resolve_loupe_subpath(&root, &rel_path)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp_path = target.with_extension("tmp");
+    fs::write(&tmp_path, content.as_bytes()).map_err(|e| e.to_string())?;
+    fs::rename(&tmp_path, &target).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn read_template_library_text(rel_path: String) -> Result<Option<String>, String> {
+    let root = resolve_templates_root_dir();
+    let target = resolve_loupe_subpath(&root, &rel_path)?;
+    if !target.is_file() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&target).map_err(|e| e.to_string())?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+fn resolve_mcp_server_path() -> Result<Option<String>, String> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    }
+    for root in roots {
+        let mut cur = Some(root.as_path());
+        for _ in 0..8 {
+            if let Some(dir) = cur {
+                let candidate = dir.join("scripts").join("mcp-server.mjs");
+                if candidate.is_file() {
+                    return Ok(Some(candidate.to_string_lossy().to_string()));
+                }
+                let resources_candidate = dir.join("Resources").join("scripts").join("mcp-server.mjs");
+                if resources_candidate.is_file() {
+                    return Ok(Some(resources_candidate.to_string_lossy().to_string()));
+                }
+                cur = dir.parent();
+            } else {
+                break;
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -1122,6 +1194,65 @@ async fn run_cli_agent_turn(
 }
 
 #[tauri::command]
+fn check_agent_cli(agent_id: String, custom_command: Option<String>) -> pty_manager::CliCheckResult {
+    pty_manager::inspect_agent_cli(&agent_id, custom_command.as_deref())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn spawn_agent_pty(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, pty_manager::PtyManager>,
+    session_id: String,
+    project_id: String,
+    custom_dir: Option<String>,
+    command: String,
+    args: Vec<String>,
+    cols: u16,
+    rows: u16,
+    extra_env: Option<HashMap<String, String>>,
+) -> Result<pty_manager::PtySessionInfo, String> {
+    let cwd = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    state.spawn(
+        app,
+        session_id,
+        cwd,
+        command,
+        args,
+        cols,
+        rows,
+        extra_env.unwrap_or_default(),
+    )
+}
+
+#[tauri::command]
+fn write_agent_pty(
+    state: tauri::State<'_, pty_manager::PtyManager>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    state.write(&session_id, &data)
+}
+
+#[tauri::command]
+fn resize_agent_pty(
+    state: tauri::State<'_, pty_manager::PtyManager>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state.resize(&session_id, cols, rows)
+}
+
+#[tauri::command]
+fn kill_agent_pty(
+    state: tauri::State<'_, pty_manager::PtyManager>,
+    session_id: String,
+) -> Result<(), String> {
+    state.kill_session(&session_id)
+}
+
+#[tauri::command]
 fn save_run_recovery_state(state_json: String) -> Result<bool, String> {
     let dir = get_app_storage_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create app dir: {}", e))?;
@@ -1156,6 +1287,10 @@ pub fn run() {
         read_loupe_bundle,
         write_loupe_file,
         write_loupe_text,
+        get_templates_library_dir,
+        write_template_library_text,
+        read_template_library_text,
+        resolve_mcp_server_path,
         copy_file_to_loupe,
         read_loupe_text,
         list_loupe_dir,
@@ -1192,6 +1327,11 @@ pub fn run() {
         detect_cli_agents,
         prepare_cli_agent_workspace,
         run_cli_agent_turn,
+        check_agent_cli,
+        spawn_agent_pty,
+        write_agent_pty,
+        resize_agent_pty,
+        kill_agent_pty,
         save_run_recovery_state,
         load_run_recovery_state,
         delete_provider_credential,
@@ -1340,6 +1480,12 @@ pub fn run() {
 
       Ok(())
     })
-    .run(tauri::generate_context!())
-    .expect("error while building tauri application");
+    .manage(pty_manager::PtyManager::default())
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            app_handle.state::<pty_manager::PtyManager>().kill_all();
+        }
+    });
 }

@@ -8,6 +8,7 @@
     "desktop": "pnpm --filter @ai-editor/web desktop",
     "desktop:build": "pnpm --filter @ai-editor/web desktop:build",
     "mcp": "node scripts/mcp-server.mjs",
+    "pty-bridge": "node scripts/pty-bridge.mjs",
     "test": "pnpm --filter @ai-editor/web test"
   },
   "keywords": [],
