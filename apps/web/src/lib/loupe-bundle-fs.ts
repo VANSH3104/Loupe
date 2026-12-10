@@ -312,6 +312,18 @@ export async function persistTranscriptToLoupe(
   return written;
 }
 
+/** Reads what persistTranscriptToLoupe saved for mediaKey; null outside Tauri or when absent. */
+export async function loadTranscriptFromLoupe(mediaKey: string): Promise<unknown | null> {
+  const relPath = `cache/transcripts/${sanitizeBundleFilename(mediaKey, "media")}/transcript.json`;
+  const text = await readLoupeText(relPath);
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 export async function persistContextImageToLoupe(
   attachmentId: string,
   dataUrl: string
@@ -455,3 +467,34 @@ export async function persistVideoFrameToLoupe(
   }
   return written;
 }
+
+export async function getTemplatesLibraryDir(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string>("get_templates_library_dir");
+  } catch (err) {
+    console.warn("[loupe-bundle-fs] getTemplatesLibraryDir failed:", err);
+    return null;
+  }
+}
+
+export function createTauriTemplateStorageAdapter(): import("./library/template-library").TemplateStorageAdapter {
+  return {
+    async readText(relPath: string): Promise<string | null> {
+      if (!isTauriRuntime()) return null;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        return await invoke<string | null>("read_template_library_text", { relPath });
+      } catch {
+        return null;
+      }
+    },
+    async writeText(relPath: string, content: string): Promise<void> {
+      if (!isTauriRuntime()) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke<string>("write_template_library_text", { relPath, content });
+    },
+  };
+}
+

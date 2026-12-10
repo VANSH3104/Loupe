@@ -8,6 +8,10 @@
 
 import type { StudioProject } from "./project-store";
 import { serializeTimelineToTsx } from "./timeline-jsx";
+import {
+  buildTemplateLibrarySnapshot,
+  type TemplateCategory,
+} from "./library/template-library";
 
 export const LOUPE_BUNDLE_EXT = ".loupe";
 
@@ -74,7 +78,6 @@ const DEFAULT_DIRECTORIES: BundleDirectorySchema[] = [
   { path: "media", purpose: "Source media assets owned by or linked to the bundle (read-only)." },
   { path: "proxies", purpose: "Hardware-accelerated proxy media files." },
   { path: "look", purpose: "Extracted preview frames (frame-*.png) for visual inspection." },
-  { path: "agent/chats", purpose: "Persisted AI chat sessions and run context." },
   { path: "cache/audio", purpose: "Decoded audio caches." },
   { path: "cache/cards", purpose: "Rendered card and overlay caches." },
   { path: "cache/mattes", purpose: "Subject segmentation and mask mattes." },
@@ -83,6 +86,7 @@ const DEFAULT_DIRECTORIES: BundleDirectorySchema[] = [
   { path: "cache/thumbnails", purpose: "Generated frame thumbnails." },
   { path: "cache/waveforms", purpose: "Generated audio waveform peaks." },
   { path: "cache/transcripts", purpose: "Speech transcripts and cue JSON." },
+  { path: "cache/attachments", purpose: "User-dropped or pasted images for CLI agent context." },
   { path: ".context", purpose: "Chat-attached frames and reference images." },
   { path: ".scratch", purpose: "Temporary working files and intermediate scripts." },
   { path: ".revs", purpose: "Rolling timeline snapshots." },
@@ -271,11 +275,11 @@ const DEFAULT_ELEMENTS: BundleElementSchema[] = [
       "name?": "string",
       start: "number",
       duration: "number",
-      "stagePresetId?": "string",
+      "stagePresetId?": "StagePresetId",
       "stagePresetName?": "string",
-      "stageSlots?": "Array<Record<string, unknown>>",
-      "transform?": "Record<string, unknown>",
-      "motionTransition?": "Record<string, unknown>",
+      "stageSlots?": "StageSlot[]",
+      "transform?": "Transform",
+      "motionTransition?": "MotionTransition",
     },
   },
   {
@@ -326,11 +330,15 @@ interface Transform {
 }
 
 interface MotionTransition {
-  in?: string;
-  out?: string;
-  duration?: Seconds;
+  presetId?: MotionPresetId;
+  name?: string;
+  shortLabel?: string;
+  in?: MotionPresetId;
+  out?: MotionPresetId;
+  duration: Seconds;
   outDuration?: Seconds;
   easing?: string;
+  direction?: "up" | "down" | "left" | "right";
 }
 
 interface ColorGrade {
@@ -342,13 +350,13 @@ interface ColorGrade {
   saturation?: number;
   vignette?: number;
   filmGrain?: number;
-  lutName?: string;
+  lutName?: ColorLutPresetId;
   lutIntensity?: number;
   filterCss?: string;
 }
 
 interface EffectConfig {
-  effectId: string;
+  effectId: EffectPresetId;
   name: string;
   amount: number;
   fadeIn: Seconds;
@@ -362,8 +370,8 @@ interface EffectConfig {
 }
 
 interface TextAnimation {
-  in?: string;
-  out?: string;
+  in?: TextAnimationPresetId;
+  out?: TextAnimationPresetId;
   duration?: Seconds;
   outDuration?: Seconds;
   easing?: string;
@@ -383,6 +391,27 @@ interface SubjectMask {
 }
 `;
 
+function formatUnionType(ids: readonly string[]): string {
+  const unique = Array.from(new Set(ids)).slice(0, 120);
+  if (unique.length === 0) return "string";
+  return `${unique.map((id) => JSON.stringify(id)).join(" | ")} | (string & {})`;
+}
+
+function buildPresetIdTypeBlock(): string {
+  const snap = buildTemplateLibrarySnapshot();
+  const idsFor = (cat: TemplateCategory) =>
+    snap.categoryManifests[cat]?.entries.map((e) => e.id) ?? [];
+
+  return [
+    `type EffectPresetId = ${formatUnionType(idsFor("effects"))};`,
+    `type MotionPresetId = ${formatUnionType(idsFor("motion"))};`,
+    `type CaptionPresetId = ${formatUnionType(idsFor("captions"))};`,
+    `type TextAnimationPresetId = ${formatUnionType(idsFor("text-animations"))};`,
+    `type ColorLutPresetId = ${formatUnionType(idsFor("color-luts"))};`,
+    `type StagePresetId = ${formatUnionType(idsFor("stages"))};`,
+  ].join("\n");
+}
+
 export function generateTimelineDts(
   schemas: readonly BundleElementSchema[] = getTimelineElementSchemas()
 ): string {
@@ -400,6 +429,8 @@ export function generateTimelineDts(
   return [
     LOUPE_AMBIENT_TYPES.trimEnd(),
     "",
+    buildPresetIdTypeBlock(),
+    "",
     interfaces.join("\n\n"),
     "",
     "declare namespace JSX {",
@@ -414,6 +445,7 @@ export function generateTimelineDts(
 
 export function generateAgentsMd(options: {
   project?: StudioProject;
+  templatesDir?: string;
   directories?: readonly BundleDirectorySchema[];
   elements?: readonly BundleElementSchema[];
   toolNames?: readonly string[];
@@ -422,34 +454,65 @@ export function generateAgentsMd(options: {
   const elems = options.elements ?? getTimelineElementSchemas();
   const dirLines = dirs.map((d) => `- \`${d.path}/\`: ${d.purpose}`).join("\n");
   const tagList = elems.map((e) => `\`<${e.tag}>\``).join(", ");
-  const toolsLine = options.toolNames?.length
-    ? `\n## Tools\n${options.toolNames.map((t) => `- \`${t}\``).join("\n")}\n`
-    : "";
+  const templatesPath = options.templatesDir || "<LoupeAppData>/Templates";
+  const proj = options.project;
+  const projectHeader = proj
+    ? `Project: **${proj.name}** (\`${proj.id}\`) · Aspect: \`${proj.aspectRatio}\` · Revision: \`${proj.revision ?? 1}\` · Clips: \`${proj.clips?.length ?? 0}\``
+    : "Active Loupe Video Project Bundle";
+
+  const defaultMcpTools = [
+    "transcribe",
+    "inspect_frame",
+    "get_playback_state",
+    "playback_control",
+    "verify_timeline",
+    "inspect_bundle",
+    "source_print",
+    "source_apply",
+  ];
+  const toolList = options.toolNames?.length ? options.toolNames : defaultMcpTools;
+  const toolsLine = `\n## Available MCP Tools\n${toolList.map((t) => `- \`${t}\``).join("\n")}\n`;
 
   return [
-    "# This is a Loupe project",
+    "# AGENTS.md — Loupe Project Operating Guide",
     "",
-    "- This `.loupe` folder is the single source of truth for the project (timeline, media, proxies, caches, look frames, and chats).",
-    "- Start by reading `cache/manifest.json` (if present), `project.json`, `timeline.tsx`, and `timeline.d.ts`. Never invent properties not declared in `timeline.d.ts`.",
-    "- Reuse before you create: always check existing presets/templates (`Titles`, `Motion`, `Color`, `look/`) first; only write custom code when no preset or parameterized preset fits.",
-    "- `timeline.tsx` is the timeline. Edit it and apply with `source_apply`; Loupe updates the project live and regenerates `timeline.tsx` after every save, so comments are not kept.",
-    "- `project.json` is the canonical document. Do not edit it by hand.",
-    "- `cache/manifest.json` tracks ingest/cache jobs (`meta`, `thumbnail`, `proxy`, `audio`, `waveform`, `transcript`, `matte`). Reuse existing cache entries; never overwrite `media/` or `.revs/` directly.",
-    "- Media files live in `media/` (or linked paths) and are listed in `inspect_bundle` / `timeline.tsx`; add more through the editor or by referencing a valid `src`.",
-    "- Big edits: work in small steps with `source_apply` or timeline tools, and check the returned diff after each edit.",
-    "- See what you did: `verify_timeline` lints the timeline, `inspect_preview` / `inspect_frame` renders frames into `look/`, `analyze_audio` and `get_transcript` inspect sound and speech, `undo` steps back.",
-    "- Keep replies short and outcome-focused (1-3 sentences); never dump raw source code or JSON in chat unless explicitly asked.",
-    "- Export writes the finished video file. Run it when the user asks for the file, not to check an edit; `inspect_preview` and `verify_timeline` do that in seconds.",
-    "- `.context/` holds files the user handed you in chat that had no path of their own, such as a pasted picture.",
-    "- Stay inside this project. You may read anything, but create or change files only in this `.loupe` bundle. Media the user added or gave you is read-only wherever it sits: never modify, move or delete it, and make edited copies in `.scratch/`. Put scripts and other working files in `.scratch/` too, and run them from there.",
-    "- Do not edit other folders, repositories or apps, even when a request seems to ask for it; say it is outside this video project instead. The one exception is a new file the user asks for in a place they name, such as an export to their Desktop.",
-    "- When you need an answer from the user before going on, ask and wait for it; do not carry on as if they had answered.",
-    "- `inspect_bundle`, `source_print`, `source_apply`, and Loupe MCP tools expose the same project state.",
+    projectHeader,
     "",
-    "## Layout",
+    "## 1. Orientation (Read Before Editing)",
+    "1. Read `timeline.tsx` and `timeline.d.ts` first. Every JSX tag and prop you write in `timeline.tsx` MUST match `timeline.d.ts`.",
+    "2. Check `cache/manifest.json` (if present) for existing `transcript`, `thumbnail`, `waveform`, and `matte` caches before running heavy operations.",
+    `3. Check \`${templatesPath}/manifest.json\` before creating any new visual effect, motion, caption style, text animation, LUT, or stage layout.`,
+    "",
+    "## 2. Project Boundaries",
+    `- **Allowed write scope:** This active \`.loupe/\` bundle (primarily \`timeline.tsx\`, \`.scratch/\`, and \`cache/attachments/\`) and **custom** templates inside \`${templatesPath}/<category>/custom/\` (only with user confirmation).`,
+    "- **Read-only / managed by Loupe (DO NOT hand-edit):** `media/`, `.revs/`, `project.json`, and `timeline.d.ts`.",
+    "- **Strict isolation:** Never modify unrelated applications, repositories, or files outside `.loupe/` and the Templates Library (unless the user explicitly names an export destination).",
+    "",
+    "## 3. Template-First Workflow (STRICTLY ENFORCED)",
+    `- **Discover first:** Inspect \`${templatesPath}/manifest.json\` and the category manifest (\`effects/manifest.json\`, \`motion/manifest.json\`, \`captions/manifest.json\`, \`text-animations/manifest.json\`, \`color-luts/manifest.json\`, \`stages/manifest.json\`).`,
+    "- **ONLY use internal Loupe templates:** Reference ONLY preset IDs that already exist in the Templates Library (`effectConfig={{ effectId: \"...\" }}`, `motionTransition={{ in: \"...\" }}`, `colorGrade={{ lutName: \"...\" }}`, `stagePresetId=\"...\"`).",
+    "- **STRICTLY PROHIBITED without user approval:** NEVER invent custom inline `<code>`, `<shader>`, `effectConfig.code`, or unregistered preset IDs in `timeline.tsx` on your own.",
+    "- **Protect built-ins:** NEVER modify, overwrite, or delete any entry with `\"source\": \"builtin\"`.",
+    "- **Ask before creating:** If no existing internal template fits, STOP and ask the user first before creating any custom template or custom effect/motion code.",
+    "",
+    "## 4. Timeline Safety & Live Sync",
+    "- **Two-way sync:** Loupe watches `timeline.tsx` and syncs valid edits live into the editor and video canvas. Loupe regenerates `timeline.tsx` on save, so JSX comments are not preserved.",
+    "- **Preserve untouched content:** Keep all unrelated `<track>`, `<clip>`, `<audio>`, `<text>`, `<caption>`, and `<effect>` nodes and their `id`, `src`, `start`, `duration`, and `offset` attributes intact.",
+    "- **Targeted context:** When the user sends a selection/range from the timeline or drops an image into `cache/attachments/`, scope edits strictly to those clip IDs, tracks, and timestamps unless asked otherwise.",
+    "- **Small steps:** Make minimal, valid JSX edits and verify immediately.",
+    "",
+    "## 5. Runtime Interaction (MCP Server)",
+    "Loupe's MCP server (`ws://127.0.0.1:9876`) is pre-configured for this bundle (`.mcp.json`, `.agents/mcp_config.json`, `opencode.json`). Use MCP tools for all runtime actions:",
+    "- **Speech & Captions:** Call `transcribe` to get word-level timestamps before authoring `<caption>` or `<text>` nodes.",
+    "- **Visual Inspection:** After visual edits (effects, text, captions, framing, color), call `inspect_frame` at affected timestamps and verify safe margins, legibility, and compositing.",
+    "- **Validation:** Always run `verify_timeline` after editing `timeline.tsx` to catch overlaps, gaps, missing media, or export incompatibilities.",
+    "- **Playback:** Use `get_playback_state` and `playback_control` (`play`, `pause`, `seek`) when previewing.",
+    "- **Honest reporting:** If any MCP tool or validation fails, report the exact error and stop—never claim an edit succeeded without verification.",
+    "",
+    "## 6. Bundle Layout",
     dirLines,
     "",
-    "## Elements",
+    "## 7. Supported Timeline JSX Elements",
     tagList,
     toolsLine,
   ]
@@ -466,6 +529,7 @@ export function buildLoupeBundle(
   project: StudioProject,
   options: {
     revision?: number;
+    templatesDir?: string;
     toolNames?: readonly string[];
     extraFiles?: Record<string, string>;
   } = {}
@@ -480,6 +544,7 @@ export function buildLoupeBundle(
   const timelineDts = generateTimelineDts();
   const agentsMd = generateAgentsMd({
     project,
+    templatesDir: options.templatesDir,
     toolNames: options.toolNames,
   });
   const projectJson = JSON.stringify(

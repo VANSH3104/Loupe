@@ -6,18 +6,18 @@
 
 import type { TimelineClip, ClipColorGrade, AspectRatio, EngineCommand } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
+import type { CaptionCue } from "@/lib/captions-engine";
 import { defaultResourceRegistry, type ResourceRegistry } from "./intelligence/resource-registry";
 import { validateCommands } from "./intelligence/command-validator";
 import { verifyTimeline } from "./intelligence/quality-verifier";
 import { parseTimelineTsx, serializeTimelineToTsx } from "./timeline-jsx";
 import { generateAgentsMd, generateTimelineDts, getBundleDirectories } from "./loupe-bundle";
 import { defaultSkillRegistry } from "./intelligence/skills/skill-registry";
-import { createInitialAgentState } from "./intelligence/agent/context-manager";
-import { createAgentToolRegistry } from "./intelligence/agent/tools";
-import { createMacroTools } from "./intelligence/agent/macro-tools";
+import { computeTimelineDiff, createInitialAgentState } from "./intelligence/agent/context-manager";
+import { withPostEditDiff } from "./ai/api-turn";
 import { AGENT_CORE_SYSTEM_PROMPT } from "./intelligence/agent/prompts";
 import { defaultEditSessionStore } from "./ai/edit-session";
-import { searchToolsByQuery } from "./ai/tool-activation";
+import { createAgentToolCatalog, searchToolsByQuery } from "./ai/tool-activation";
 
 export interface McpBridgeState {
   currentTime: number;
@@ -31,8 +31,26 @@ export interface McpBridgeState {
   activeTransform?: ClipTransform | null;
 }
 
+/**
+ * Edits an agent tool made, for the editor to apply as one undo step through the
+ * same path as an approved Copilot plan. timelineVersion is the version the tool
+ * ran against, so the editor rejects the commands if the timeline moved on.
+ */
+export interface McpAgentEdits {
+  commands: EngineCommand[];
+  aspectRatio?: AspectRatio;
+  captionCues?: CaptionCue[];
+  captionStyleId?: string;
+  timelineVersion: number;
+  summary: string;
+}
+
 export interface McpBridgeHandlers {
   getState: () => McpBridgeState;
+  /** Current caption track; kept out of getState so STATE_UPDATE stays small. */
+  getCaptions?: () => { captionCues?: CaptionCue[]; captionStyleId?: string };
+  /** Applies agent tool edits as one undo step; returns an error message or null. */
+  onApplyAgentEdits?: (edits: McpAgentEdits) => string | null;
   onApplyColorGrade: (grade: any) => void;
   onUpdateTransform: (transform: Partial<ClipTransform>) => void;
   onSplitClip: (time?: number) => void;
@@ -685,7 +703,7 @@ class McpBridgeClient {
 
         case "TOOL_SEARCH": {
           const query = String(payload?.query || "");
-          const allTools = [...createAgentToolRegistry(), ...createMacroTools()];
+          const allTools = createAgentToolCatalog();
           const matches = searchToolsByQuery(query, allTools, Number(payload?.limit) || 10);
           response.data = {
             activatedTools: matches.map((m) => m.name),
@@ -701,7 +719,7 @@ class McpBridgeClient {
         }
 
         case "LIST_AGENT_TOOLS": {
-          const allTools = [...createAgentToolRegistry(), ...createMacroTools()];
+          const allTools = createAgentToolCatalog();
           response.data = {
             tools: allTools.map((t) => ({
               name: t.name,
@@ -723,7 +741,7 @@ class McpBridgeClient {
             break;
           }
           const toolName = String(payload?.name || "");
-          const allTools = [...createAgentToolRegistry(), ...createMacroTools()];
+          const allTools = createAgentToolCatalog();
           const tool = allTools.find((t) => t.name === toolName);
           if (!tool) {
             response.success = false;
@@ -742,7 +760,9 @@ class McpBridgeClient {
             break;
           }
           const handlers = this.handlers;
+          // Build the agent state from the editor's current timeline at call time.
           const stateSnapshot = handlers.getState();
+          const captionsSnapshot = handlers.getCaptions?.() ?? {};
           const agentState = createInitialAgentState({
             aspectRatio: stateSnapshot.aspectRatio,
             currentTime: stateSnapshot.currentTime,
@@ -753,10 +773,51 @@ class McpBridgeClient {
             registry: defaultResourceRegistry,
             skillRegistry: defaultSkillRegistry,
             captureFrame: (t) => handlers.onCaptureFrame(t),
+            captionCues: captionsSnapshot.captionCues,
+            captionStyleId: captionsSnapshot.captionStyleId,
           });
-          const res = await tool.execute(parsed.data, agentState);
-          response.success = res.ok;
+          const before = {
+            clips: agentState.clips,
+            aspectRatio: agentState.aspectRatio,
+            captionCues: agentState.captionCues,
+            captionStyleId: agentState.captionStyleId,
+          };
+          const res = withPostEditDiff(await tool.execute(parsed.data, agentState), before, agentState);
+          const edits: McpAgentEdits = {
+            commands: agentState.appliedCommands,
+            ...(agentState.aspectRatio !== before.aspectRatio ? { aspectRatio: agentState.aspectRatio } : {}),
+            ...(agentState.captionCues !== before.captionCues ? { captionCues: agentState.captionCues } : {}),
+            ...(agentState.captionStyleId !== before.captionStyleId
+              ? { captionStyleId: agentState.captionStyleId }
+              : {}),
+            timelineVersion: stateSnapshot.timelineVersion ?? 1,
+            summary: `MCP: ${toolName}`,
+          };
+          const hasEdits =
+            edits.commands.length > 0 ||
+            edits.aspectRatio !== undefined ||
+            edits.captionCues !== undefined ||
+            edits.captionStyleId !== undefined;
+          let applyError: string | null = null;
+          if (res.ok && hasEdits) {
+            // Stale guard: drop the edits if the editor changed while the tool ran.
+            const nowCaptions = handlers.getCaptions?.() ?? {};
+            if (
+              (handlers.getState().timelineVersion ?? 1) !== edits.timelineVersion ||
+              nowCaptions.captionCues !== captionsSnapshot.captionCues ||
+              nowCaptions.captionStyleId !== captionsSnapshot.captionStyleId
+            ) {
+              applyError = "The timeline changed while the tool ran; edits were not applied. Call the tool again.";
+            } else if (!handlers.onApplyAgentEdits) {
+              applyError = "Editor apply handler not available";
+            } else {
+              applyError = handlers.onApplyAgentEdits(edits);
+            }
+          }
+          const applied = res.ok && hasEdits && applyError === null;
+          response.success = res.ok && applyError === null;
           response.message = res.text;
+          if (applyError) response.error = applyError;
           response.data = {
             ...(res.data || {}),
             images: res.images?.map((img) => ({
@@ -766,6 +827,8 @@ class McpBridgeClient {
               label: img.label,
             })),
             appliedCommands: agentState.appliedCommands,
+            applied,
+            diff: computeTimelineDiff(before.clips, agentState.clips, agentState),
           };
           break;
         }
