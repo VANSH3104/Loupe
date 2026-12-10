@@ -198,13 +198,12 @@ describe("Agent V2 E2E, Guided Mode, Subagents & Benchmarks", () => {
     expect(parallel.every((p) => p.ok)).toBe(true);
   });
 
-  it("falls back cleanly when useAgentV2 is false", async () => {
+  it("falls back to the offline intent engine when no provider is configured", async () => {
     const res = await executeAiEditorPrompt({
       prompt: "Set contrast to 20",
       clips: [baseClip],
       currentTime: 0,
       selectedClipId: baseClip.id,
-      useAgentV2: false,
     });
     expect(res.commands.length).toBeGreaterThanOrEqual(1);
     expect(res.providerUsed).toBe("deterministic-engine");
