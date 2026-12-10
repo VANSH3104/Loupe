@@ -1,6 +1,23 @@
-import { useState, useRef, useEffect, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  createContext,
+  useContext,
+} from "react";
+import {
+  AssistantRuntimeProvider,
+  ThreadPrimitive,
+  MessagePrimitive,
+  ComposerPrimitive,
+  ActionBarPrimitive,
+  useExternalStoreRuntime,
+  useAui,
+  useAuiState,
+  type ThreadMessageLike,
+  type AppendMessage,
+} from "@assistant-ui/react";
 import {
   Send,
   X,
@@ -26,7 +43,15 @@ import {
   Copy,
   Plug,
   Brain,
+  RotateCcw,
+  ArrowDown,
 } from "lucide-react";
+import { MarkdownMessage } from "./MarkdownMessage";
+import {
+  InteractiveCardDeck,
+  type InteractiveCardHandlers,
+} from "./InteractiveCards";
+import { parseAssistantMessageCards } from "@/lib/copilot/card-schemas";
 import type {
   AgentExecutionMode,
   AgentStep,
@@ -67,7 +92,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Tooltip,
@@ -99,6 +123,8 @@ interface CopilotPanelProps {
   onFocusAttachment?: (attachment: ChatContextAttachment) => void;
   onAttachCurrentSelection?: () => void;
   focusInputSignal?: number;
+  /** Replaces the draft with `text` and focuses the composer whenever `id` changes. */
+  prefillRequest?: { id: number; text: string } | null;
   executionMode?: AgentExecutionMode;
   onChangeExecutionMode?: (mode: AgentExecutionMode) => void;
   liveSteps?: AgentStep[];
@@ -110,9 +136,10 @@ interface CopilotPanelProps {
 }
 
 const QUICK_ACTIONS = [
+  { label: "Show cinematic effects", prompt: "Show me some cinematic effects I can apply to this clip" },
   { label: "Trim pauses & silences", prompt: "Trim pauses and remove silences" },
-  { label: "Warm cinematic grade", prompt: "Grade selected clips warm with subtle contrast" },
-  { label: "Sync cuts to beat", prompt: "Sync cuts to the music beat" },
+  { label: "Make effect warmer", prompt: "Make this clip look warmer and show me adjustable controls" },
+  { label: "Compare transitions", prompt: "Which transition looks better for these cuts?" },
   { label: "Switch to 9:16 vertical", prompt: "Switch aspect ratio to 9:16" },
 ];
 
@@ -206,25 +233,29 @@ function AgentStepsTrace({
 
       <CollapsibleContent className="mt-1.5 ml-1 pl-2.5 border-l border-white/[0.07] space-y-1.5">
         {steps.map((step) => (
-          <div
-            key={step.id}
-            className="flex items-center justify-between gap-2 text-[11px] leading-snug"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <StepIcon kind={step.kind} status={step.status} />
-              <span
-                className={`truncate ${
-                  step.status === "running" ? "text-zinc-200" : "text-zinc-400"
-                }`}
-                title={step.label}
-              >
-                {step.label}
-              </span>
+          <div key={step.id} className="space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[11px] leading-snug">
+              <div className="flex items-center gap-2 min-w-0">
+                <StepIcon kind={step.kind} status={step.status} />
+                <span
+                  className={`truncate ${
+                    step.status === "running" ? "text-zinc-200" : "text-zinc-400"
+                  }`}
+                  title={step.label}
+                >
+                  {step.label}
+                </span>
+              </div>
+              {step.mcpTool && (
+                <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                  {step.mcpTool}
+                </span>
+              )}
             </div>
-            {step.mcpTool && (
-              <span className="text-[10px] font-mono text-zinc-500 shrink-0">
-                {step.mcpTool}
-              </span>
+            {showRawTrace && step.detail && (
+              <pre className="ml-5 p-1.5 rounded bg-black/40 text-[9.5px] font-mono text-zinc-400 whitespace-pre-wrap break-all overflow-x-auto max-h-32">
+                {step.detail}
+              </pre>
             )}
           </div>
         ))}
@@ -246,16 +277,16 @@ function AgentStepsTrace({
             ))}
           </div>
         )}
-        {!isLive && getRecentAgentRunLogs().length > 0 && (
+        {!isLive && (steps.some((s) => Boolean(s.detail)) || getRecentAgentRunLogs().length > 0) && (
           <div className="pt-1 mt-1 border-t border-white/[0.05]">
             <button
               type="button"
               onClick={() => setShowRawTrace((v) => !v)}
               className="text-[10px] font-mono text-zinc-500 hover:text-zinc-300 transition-colors"
             >
-              {showRawTrace ? "Hide raw tool trace" : "Show raw tool trace"}
+              {showRawTrace ? "Hide step logs" : "Show step logs"}
             </button>
-            {showRawTrace && (
+            {showRawTrace && getRecentAgentRunLogs().length > 0 && (
               <pre className="mt-1 p-1.5 rounded bg-black/40 text-[9px] font-mono text-zinc-400 overflow-x-auto max-h-36">
                 {JSON.stringify(getRecentAgentRunLogs().slice(-1)[0]?.toolTrace ?? [], null, 2)}
               </pre>
@@ -267,11 +298,371 @@ function AgentStepsTrace({
   );
 }
 
+// Module-level so a remounted panel does not re-apply a prefill the user already saw.
+let lastConsumedPrefillId = 0;
+
+interface CopilotThreadContextValue {
+  rawMessagesById: Map<string, ChatMessage>;
+  cardHandlers: InteractiveCardHandlers;
+  streamingMsgId: string | null;
+  mcpConnected: boolean;
+  attachments: ChatContextAttachment[];
+  isAiThinking: boolean;
+  clarificationDrafts: Record<string, string>;
+  setClarificationDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  onFocusAttachment?: (attachment: ChatContextAttachment) => void;
+  onOpenSettings?: () => void;
+  onSendMessage: (text: string, attachments?: ChatContextAttachment[]) => void;
+  onAnswerClarification?: (messageId: string, answer: string) => void;
+  onApplyProposedPlan?: (messageId: string) => void;
+  onDiscardProposedPlan?: (messageId: string) => void;
+}
+
+const CopilotThreadContext = createContext<CopilotThreadContextValue | null>(null);
+
+function useCopilotThreadContext(): CopilotThreadContextValue {
+  const ctx = useContext(CopilotThreadContext);
+  if (!ctx) {
+    throw new Error("useCopilotThreadContext must be used inside CopilotThreadContext.Provider");
+  }
+  return ctx;
+}
+
+function CopilotUserMessage() {
+  const ctx = useCopilotThreadContext();
+  const msgId = useAuiState((s) => s.message.id);
+  const isEditing = useAuiState((s) => s.message.composer.isEditing);
+  const rawMsg = ctx.rawMessagesById.get(msgId);
+
+  return (
+    <MessagePrimitive.Root className="group/user flex flex-col items-end gap-1.5">
+      {rawMsg?.attachments && rawMsg.attachments.length > 0 && (
+        <div className="flex flex-wrap justify-end gap-1">
+          {rawMsg.attachments.map((att) => (
+            <Badge
+              key={att.id}
+              variant="outline"
+              onClick={() => ctx.onFocusAttachment?.(att)}
+              className="bg-zinc-800/80 text-zinc-200 border-white/[0.1] text-[10px] font-mono tabular-nums px-2 py-0 h-5 cursor-pointer hover:bg-zinc-700"
+            >
+              <SquareDashedMousePointer className="w-2.5 h-2.5" strokeWidth={1.5} />
+              <span>{att.label}</span>
+            </Badge>
+          ))}
+        </div>
+      )}
+
+      {isEditing ? (
+        <ComposerPrimitive.Root className="w-full max-w-[90%] rounded-2xl bg-[#1c1d22] border border-indigo-400/40 p-2 space-y-2">
+          <ComposerPrimitive.Input className="w-full min-h-[42px] resize-none border-0 bg-transparent text-xs text-zinc-100 focus:outline-none p-1" />
+          <div className="flex items-center justify-end gap-1.5">
+            <ComposerPrimitive.Cancel className="h-6 px-2 rounded text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer">
+              Cancel
+            </ComposerPrimitive.Cancel>
+            <ComposerPrimitive.Send className="h-6 px-2.5 rounded text-[11px] bg-zinc-100 hover:bg-white text-zinc-900 font-medium cursor-pointer">
+              Send Edited
+            </ComposerPrimitive.Send>
+          </div>
+        </ComposerPrimitive.Root>
+      ) : (
+        <>
+          <div className="max-w-[85%] rounded-2xl bg-[#222327] border border-white/[0.07] px-3.5 py-2 text-zinc-100 leading-relaxed shadow-sm">
+            <MessagePrimitive.Parts
+              components={{
+                Text: ({ text }) => (
+                  <p className="whitespace-pre-wrap break-words text-[13px]">{text}</p>
+                ),
+              }}
+            />
+          </div>
+          <ActionBarPrimitive.Root
+            hideWhenRunning
+            autohide="not-last"
+            className="flex items-center gap-1 opacity-0 group-hover/user:opacity-100 transition-opacity"
+          >
+            <ActionBarPrimitive.Copy className="p-1 rounded hover:bg-white/[0.06] text-zinc-500 hover:text-zinc-300 transition cursor-pointer" title="Copy message">
+              <Copy className="w-3 h-3" strokeWidth={1.5} />
+            </ActionBarPrimitive.Copy>
+            <ActionBarPrimitive.Edit className="p-1 rounded hover:bg-white/[0.06] text-zinc-500 hover:text-zinc-300 transition cursor-pointer" title="Edit & resend">
+              <Pencil className="w-3 h-3" strokeWidth={1.5} />
+            </ActionBarPrimitive.Edit>
+          </ActionBarPrimitive.Root>
+        </>
+      )}
+    </MessagePrimitive.Root>
+  );
+}
+
+function CopilotAssistantMessage() {
+  const ctx = useCopilotThreadContext();
+  const msgId = useAuiState((s) => s.message.id);
+  const rawMsg = ctx.rawMessagesById.get(msgId);
+
+  return (
+    <MessagePrimitive.Root className="group/msg space-y-2 text-zinc-200">
+      {rawMsg?.steps && rawMsg.steps.length > 0 && (
+        <AgentStepsTrace
+          steps={rawMsg.steps}
+          defaultOpen={false}
+          mcpConnected={ctx.mcpConnected}
+        />
+      )}
+
+      <MessagePrimitive.Parts
+        components={{
+          Text: ({ text }) => {
+            const parsed = parseAssistantMessageCards(text);
+            const allCards = [...(rawMsg?.cards ?? []), ...parsed.cards];
+            return (
+              <div className="space-y-2">
+                {parsed.cleanMarkdown && (
+                  <MarkdownMessage
+                    content={parsed.cleanMarkdown}
+                    isStreaming={ctx.streamingMsgId === msgId}
+                  />
+                )}
+                {allCards.length > 0 && (
+                  <InteractiveCardDeck
+                    cards={allCards}
+                    handlers={ctx.cardHandlers}
+                  />
+                )}
+              </div>
+            );
+          },
+        }}
+      />
+
+      {rawMsg?.isFallback && (
+        <div className="flex items-center gap-2.5 pt-0.5">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[10px] font-mono text-zinc-400">
+            <Cpu className="w-2.5 h-2.5 text-zinc-500" strokeWidth={1.5} />
+            <span>Local engine</span>
+          </span>
+          {ctx.onOpenSettings && (
+            <button
+              type="button"
+              onClick={ctx.onOpenSettings}
+              className="text-[11px] text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+            >
+              Add API key →
+            </button>
+          )}
+        </div>
+      )}
+
+      {rawMsg?.runRecovery &&
+        (rawMsg.runRecovery.status === "paused" ||
+          rawMsg.runRecovery.status === "awaiting_reconcile") && (
+          <div className="flex items-center gap-2 pt-1 text-[11px]">
+            <span className="text-amber-300/90 font-mono">
+              Run {rawMsg.runRecovery.status} (attempt {rawMsg.runRecovery.attemptCount})
+            </span>
+            <button
+              type="button"
+              onClick={() => ctx.onSendMessage("Continue")}
+              className="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 cursor-pointer"
+            >
+              Recheck
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                defaultRunRecoveryStore.endRun(rawMsg.runRecovery!.runId);
+              }}
+              className="px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.1] cursor-pointer"
+            >
+              End task
+            </button>
+          </div>
+        )}
+
+      {rawMsg?.clarification && (
+        <div className="rounded-xl bg-[#16171b] border border-white/[0.08] p-3 space-y-2.5 shadow-sm">
+          <div className="text-xs font-medium text-zinc-200">
+            {rawMsg.clarification.question}
+          </div>
+          {rawMsg.clarification.answeredValue ? (
+            <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-mono">
+              <Check className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Selected: {rawMsg.clarification.answeredValue}</span>
+            </div>
+          ) : (
+            <>
+              {rawMsg.clarification.options && rawMsg.clarification.options.length > 0 && (
+                <div className="grid grid-cols-1 gap-1.5">
+                  {rawMsg.clarification.options.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => ctx.onAnswerClarification?.(rawMsg.id, opt.value)}
+                      className="text-left px-2.5 py-2 rounded-lg bg-[#1c1d22] hover:bg-[#25262d] border border-white/[0.08] hover:border-indigo-400/40 text-zinc-200 text-xs transition cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <span>{opt.label}</span>
+                      <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {rawMsg.clarification.allowCustomInput !== false && (
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <input
+                    type="text"
+                    value={ctx.clarificationDrafts[rawMsg.id] ?? ""}
+                    onChange={(e) =>
+                      ctx.setClarificationDrafts((prev) => ({
+                        ...prev,
+                        [rawMsg.id]: e.target.value,
+                      }))
+                    }
+                    onKeyDown={(e) => {
+                      const val = (ctx.clarificationDrafts[rawMsg.id] ?? "").trim();
+                      if (e.key === "Enter" && val) {
+                        ctx.onAnswerClarification?.(rawMsg.id, val);
+                        ctx.setClarificationDrafts((prev) => ({ ...prev, [rawMsg.id]: "" }));
+                      }
+                    }}
+                    placeholder="Or type your answer..."
+                    className="flex-1 h-7 px-2.5 rounded-lg bg-[#18191c] border border-white/[0.1] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    onClick={() => {
+                      const val = (ctx.clarificationDrafts[rawMsg.id] ?? "").trim();
+                      if (!val) return;
+                      ctx.onAnswerClarification?.(rawMsg.id, val);
+                      ctx.setClarificationDrafts((prev) => ({ ...prev, [rawMsg.id]: "" }));
+                    }}
+                    className="h-7 px-2.5 bg-zinc-100 hover:bg-white text-zinc-900 text-xs cursor-pointer"
+                  >
+                    Reply
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {rawMsg?.proposedPlan && (
+        <div className="p-2.5 rounded-xl bg-[#18191c] border border-white/[0.08] space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-zinc-200">
+              {(() => {
+                const plan = rawMsg.proposedPlan;
+                const count =
+                  plan.commands.length +
+                  (plan.captionCues !== undefined || plan.captionStyleId !== undefined ? 1 : 0);
+                return `${count} proposed edit${count === 1 ? "" : "s"}`;
+              })()}
+            </span>
+            {rawMsg.proposedPlan.status !== "pending" && (
+              <Badge
+                variant="outline"
+                className={`text-[10px] px-1.5 py-0 h-4 ${
+                  rawMsg.proposedPlan.status === "applied"
+                    ? "border-emerald-500/30 text-emerald-400 bg-emerald-500/10"
+                    : "border-white/10 text-zinc-400"
+                }`}
+              >
+                {rawMsg.proposedPlan.status}
+              </Badge>
+            )}
+          </div>
+          {rawMsg.proposedPlan.status === "pending" && (
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                onClick={() => ctx.onApplyProposedPlan?.(rawMsg.id)}
+                className="h-7 px-2.5 bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-medium gap-1 cursor-pointer"
+              >
+                <Play className="w-2.5 h-2.5" />
+                <span>Apply edits</span>
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => ctx.onDiscardProposedPlan?.(rawMsg.id)}
+                className="h-7 px-2 text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
+              >
+                Discard
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <ActionBarPrimitive.Root
+        hideWhenRunning
+        autohide="not-last"
+        className="flex items-center gap-1 pt-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity"
+      >
+        <ActionBarPrimitive.Copy className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white/[0.06] text-zinc-500 hover:text-zinc-300 transition cursor-pointer text-[10.5px]" title="Copy reply">
+          <Copy className="w-3 h-3" strokeWidth={1.5} />
+        </ActionBarPrimitive.Copy>
+        <ActionBarPrimitive.Reload className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white/[0.06] text-zinc-500 hover:text-zinc-300 transition cursor-pointer text-[10.5px]" title="Regenerate response">
+          <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+        </ActionBarPrimitive.Reload>
+      </ActionBarPrimitive.Root>
+    </MessagePrimitive.Root>
+  );
+}
+
+function CopilotAuiBridge({
+  prefillRequest,
+  focusInputSignal,
+  textareaRef,
+  quickActionText,
+  onClearQuickActionText,
+}: {
+  prefillRequest: { id: number; text: string } | null;
+  focusInputSignal: number;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  quickActionText: { id: number; text: string } | null;
+  onClearQuickActionText: () => void;
+}) {
+  const aui = useAui();
+
+  useEffect(() => {
+    if (focusInputSignal > 0) {
+      textareaRef.current?.focus();
+    }
+  }, [focusInputSignal, textareaRef]);
+
+  useEffect(() => {
+    if (!prefillRequest || prefillRequest.id <= lastConsumedPrefillId) return;
+    lastConsumedPrefillId = prefillRequest.id;
+    aui.composer().setText(prefillRequest.text);
+    const el = textareaRef.current;
+    if (el) {
+      el.focus();
+      const start = prefillRequest.text.indexOf("<");
+      const end = prefillRequest.text.indexOf(">", start);
+      requestAnimationFrame(() => {
+        if (start >= 0 && end > start) el.setSelectionRange(start, end + 1);
+      });
+    }
+  }, [prefillRequest, aui, textareaRef]);
+
+  useEffect(() => {
+    if (!quickActionText) return;
+    aui.composer().setText(quickActionText.text);
+    textareaRef.current?.focus();
+    onClearQuickActionText();
+  }, [quickActionText, aui, textareaRef, onClearQuickActionText]);
+
+  return null;
+}
+
 export function CopilotPanel({
   messages,
   onSendMessage,
   selectedClip,
   selectedClipCount = 0,
+  onUpdateTransform,
   onToggleCollapse,
   isAiThinking = false,
   onOpenSettings,
@@ -286,6 +677,7 @@ export function CopilotPanel({
   onFocusAttachment,
   onAttachCurrentSelection,
   focusInputSignal = 0,
+  prefillRequest = null,
   executionMode = "mixed",
   onChangeExecutionMode,
   liveSteps = [],
@@ -295,14 +687,14 @@ export function CopilotPanel({
   isCircleFrameActive = false,
   onToggleCircleFrame,
 }: CopilotPanelProps) {
-  const [promptInput, setPromptInput] = useState("");
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isQuickActionsOpen, setIsQuickActionsOpen] = useState(false);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [clarificationDrafts, setClarificationDrafts] = useState<Record<string, string>>({});
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const [quickActionText, setQuickActionText] = useState<{ id: number; text: string } | null>(null);
+  const prevMessagesLenRef = useRef(messages.length);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Active provider & model
@@ -329,12 +721,6 @@ export function CopilotPanel({
       unsubActivity();
     };
   }, []);
-
-  useEffect(() => {
-    if (focusInputSignal > 0) {
-      textareaRef.current?.focus();
-    }
-  }, [focusInputSignal]);
 
   const syncSettingsAndModels = () => {
     const s = getStoredUserSettings();
@@ -385,37 +771,163 @@ export function CopilotPanel({
     setModelBadge((prev) => ({ ...prev, model: nextModel }));
   };
 
+  // Track newly arrived assistant message for smooth streaming reveal
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [messages, isAiThinking, liveSteps, mcpActivity]);
-
-  const handleSend = () => {
-    if ((!promptInput.trim() && attachments.length === 0) || isAiThinking) return;
-    const text =
-      promptInput.trim() ||
-      `Apply edits to attached timeline context (${attachments.map((a) => a.label).join(", ")})`;
-    onSendMessage(text, attachments);
-    setPromptInput("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
+    if (messages.length > prevMessagesLenRef.current) {
+      const last = messages[messages.length - 1];
+      if (last && last.role === "assistant") {
+        setStreamingMsgId(last.id);
+      }
     }
-  };
+    prevMessagesLenRef.current = messages.length;
+  }, [messages]);
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
+  const rawMessagesById = useMemo(() => {
+    const map = new Map<string, ChatMessage>();
+    for (const m of messages) map.set(m.id, m);
+    return map;
+  }, [messages]);
 
-  const handleTextareaInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setPromptInput(e.target.value);
-    e.target.style.height = "auto";
-    e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
-  };
+  const cardHandlers = useMemo<InteractiveCardHandlers>(
+    () => ({
+      onPreviewCard: async (card, active, payload) => {
+        if (card.type === "parameter" && onUpdateTransform && payload) {
+          const updates: Record<string, number> = {};
+          if (typeof payload.scale === "number") updates.scale = payload.scale;
+          if (typeof payload.x === "number") updates.x = payload.x;
+          if (typeof payload.y === "number") updates.y = payload.y;
+          if (typeof payload.rotation === "number") updates.rotation = payload.rotation;
+          if (Object.keys(updates).length > 0) {
+            onUpdateTransform(updates);
+          }
+        }
+        return {
+          ok: true,
+          message: active ? "Preview active on canvas" : "Preview cleared",
+        };
+      },
+      onApplyCard: async (card, payload) => {
+        if (card.type === "confirmation") {
+          const prompt = card.confirmPrompt ?? `Confirm and execute: ${card.title}`;
+          onSendMessage(prompt, attachments);
+          return { ok: true, message: "Confirmed" };
+        }
+        if (card.type === "comparison") {
+          const selected = payload?.selectedOption as
+            | { label: string; applyPrompt?: string }
+            | undefined;
+          const prompt =
+            selected?.applyPrompt ??
+            `Apply "${selected?.label ?? "selected option"}" from ${card.title}`;
+          onSendMessage(prompt, attachments);
+          return {
+            ok: true,
+            message: `Applied ${selected?.label ?? "selection"}`,
+          };
+        }
+        if (card.type === "parameter") {
+          const summary = Object.entries(payload ?? {})
+            .map(([k, v]) => `${k}=${String(v)}`)
+            .join(", ");
+          const prompt =
+            card.applyPrompt ??
+            `Apply ${card.title}${card.target ? ` to ${card.target}` : ""} with parameters: ${summary}`;
+          onSendMessage(prompt, attachments);
+          return { ok: true, message: "Parameters sent to editor" };
+        }
+        if (card.type === "progress") {
+          return { ok: true, message: card.status };
+        }
+        const prompt =
+          card.applyPrompt ?? `Apply ${card.type} "${card.name}" to the selection`;
+        onSendMessage(prompt, attachments);
+        return { ok: true, message: `Applied ${card.name}` };
+      },
+      onCancelCard: () => {},
+    }),
+    [attachments, onSendMessage, onUpdateTransform]
+  );
+
+  const runtime = useExternalStoreRuntime<ChatMessage>({
+    messages,
+    isRunning: isAiThinking,
+    convertMessage: (msg): ThreadMessageLike => ({
+      id: msg.id,
+      role: msg.role,
+      content: [{ type: "text", text: msg.text }],
+      createdAt: msg.timestamp ? new Date(msg.timestamp) : undefined,
+    }),
+    onNew: async (appendMsg: AppendMessage) => {
+      const textPart = appendMsg.content.find((p) => p.type === "text");
+      const text = (textPart && "text" in textPart ? textPart.text : "").trim();
+      const finalText =
+        text ||
+        (attachments.length > 0
+          ? `Apply edits to attached timeline context (${attachments.map((a) => a.label).join(", ")})`
+          : "");
+      if (!finalText) return;
+      onSendMessage(finalText, attachments);
+    },
+    onEdit: async (appendMsg: AppendMessage) => {
+      const textPart = appendMsg.content.find((p) => p.type === "text");
+      const text = (textPart && "text" in textPart ? textPart.text : "").trim();
+      if (!text) return;
+      onSendMessage(text, attachments);
+    },
+    onReload: async (parentId) => {
+      const idx = parentId
+        ? messages.findIndex((m) => m.id === parentId)
+        : messages.length - 1;
+      const prevUser =
+        idx >= 0
+          ? messages
+              .slice(0, idx + 1)
+              .reverse()
+              .find((m) => m.role === "user")
+          : messages
+              .slice()
+              .reverse()
+              .find((m) => m.role === "user");
+      if (prevUser) {
+        onSendMessage(prevUser.text, prevUser.attachments ?? attachments);
+      }
+    },
+    suggestions: QUICK_ACTIONS.slice(0, 4).map((qa) => ({ prompt: qa.prompt })),
+  });
+
+  const threadContextValue = useMemo<CopilotThreadContextValue>(
+    () => ({
+      rawMessagesById,
+      cardHandlers,
+      streamingMsgId,
+      mcpConnected,
+      attachments,
+      isAiThinking,
+      clarificationDrafts,
+      setClarificationDrafts,
+      onFocusAttachment,
+      onOpenSettings,
+      onSendMessage,
+      onAnswerClarification,
+      onApplyProposedPlan,
+      onDiscardProposedPlan,
+    }),
+    [
+      rawMessagesById,
+      cardHandlers,
+      streamingMsgId,
+      mcpConnected,
+      attachments,
+      isAiThinking,
+      clarificationDrafts,
+      onFocusAttachment,
+      onOpenSettings,
+      onSendMessage,
+      onAnswerClarification,
+      onApplyProposedPlan,
+      onDiscardProposedPlan,
+    ]
+  );
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
@@ -430,9 +942,9 @@ export function CopilotPanel({
   const contextUsageRatio = useMemo(() => {
     const msgChars = messages.reduce((acc, m) => acc + m.text.length, 0);
     const attChars = attachments.reduce((acc, a) => acc + a.clips.length * 120 + 80, 0);
-    const total = msgChars + attChars + promptInput.length;
+    const total = msgChars + attChars;
     return Math.min(1, Math.max(0.08, total / 12000));
-  }, [messages, attachments, promptInput]);
+  }, [messages, attachments]);
 
   const ringCircumference = 2 * Math.PI * 6;
   const ringOffset = ringCircumference * (1 - contextUsageRatio);
@@ -709,306 +1221,131 @@ export function CopilotPanel({
           </div>
         )}
 
-        {/* Messages Transcript — Simple, Box-Free Chat */}
-        <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#111214]">
-          <ScrollArea className="flex-1 min-h-0 h-full">
-            <div className="px-4 py-4 space-y-5 text-[13px] pb-3">
-              {messages.length === 0 ? (
-                <div className="py-12 px-4 text-center space-y-2 text-zinc-500">
-                  <div className="text-xs font-medium text-zinc-300">Timeline Copilot</div>
-                  <p className="text-xs leading-relaxed">
-                    Drag the timeline ruler and press{" "}
-                    <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 border border-white/[0.08] text-zinc-300 font-mono text-[10px]">
-                      A
-                    </kbd>{" "}
-                    to attach a range, or ask for an edit.
-                  </p>
-                </div>
-              ) : (
-                messages.map((msg) => {
-                  const isUser = msg.role === "user";
-
-                  if (isUser) {
-                    return (
-                      <div key={msg.id} className="flex flex-col items-end gap-1.5">
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="flex flex-wrap justify-end gap-1">
-                            {msg.attachments.map((att) => (
-                              <Badge
-                                key={att.id}
-                                variant="outline"
-                                onClick={() => onFocusAttachment?.(att)}
-                                className="bg-zinc-800/80 text-zinc-200 border-white/[0.1] text-[10px] font-mono tabular-nums px-2 py-0 h-5 cursor-pointer hover:bg-zinc-700"
-                              >
-                                <SquareDashedMousePointer className="w-2.5 h-2.5" strokeWidth={1.5} />
-                                <span>{att.label}</span>
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                        <div className="max-w-[85%] rounded-2xl bg-[#222327] border border-white/[0.07] px-3.5 py-2 text-zinc-100 leading-relaxed">
-                          <p className="whitespace-pre-wrap break-words">{msg.text}</p>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div key={msg.id} className="group/msg space-y-2 text-zinc-200">
-                      {msg.steps && msg.steps.length > 0 && (
-                        <AgentStepsTrace
-                          steps={msg.steps}
-                          defaultOpen={false}
-                          mcpConnected={mcpConnected}
-                        />
-                      )}
-
-                      <div className="prose prose-invert prose-xs max-w-none break-words leading-relaxed text-[13px] prose-p:my-1.5 prose-headings:my-2 prose-headings:text-zinc-100 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-pre:bg-[#111216] prose-pre:border prose-pre:border-white/[0.08] prose-pre:rounded-lg prose-pre:p-2.5 prose-code:text-indigo-300 prose-code:before:content-none prose-code:after:content-none prose-a:text-indigo-400 prose-table:text-xs">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {msg.text}
-                        </ReactMarkdown>
-                      </div>
-
-                      {msg.isFallback && (
-                        <div className="flex items-center gap-2.5 pt-0.5">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[10px] font-mono text-zinc-400">
-                            <Cpu className="w-2.5 h-2.5 text-zinc-500" strokeWidth={1.5} />
-                            <span>Local engine</span>
-                          </span>
-                          {onOpenSettings && (
-                            <button
-                              type="button"
-                              onClick={onOpenSettings}
-                              className="text-[11px] text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
-                            >
-                              Add API key →
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {msg.runRecovery &&
-                        (msg.runRecovery.status === "paused" ||
-                          msg.runRecovery.status === "awaiting_reconcile") && (
-                          <div className="flex items-center gap-2 pt-1 text-[11px]">
-                            <span className="text-amber-300/90 font-mono">
-                              Run {msg.runRecovery.status} (attempt {msg.runRecovery.attemptCount})
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onSendMessage("Continue")}
-                              className="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 cursor-pointer"
-                            >
-                              Recheck
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                defaultRunRecoveryStore.endRun(msg.runRecovery!.runId);
-                              }}
-                              className="px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.1] cursor-pointer"
-                            >
-                              End task
-                            </button>
-                          </div>
-                        )}
-
-                      {/* Interactive Clarifying Question & User Input */}
-                      {msg.clarification && (
-                        <div className="pt-1 space-y-2">
-                          {msg.clarification.answeredValue ? (
-                            <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-mono">
-                              <Check className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">Answered: {msg.clarification.answeredValue}</span>
-                            </div>
-                          ) : (
-                            <>
-                              {msg.clarification.options && msg.clarification.options.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5">
-                                  {msg.clarification.options.map((opt) => (
-                                    <Button
-                                      key={opt.id}
-                                      type="button"
-                                      variant="outline"
-                                      size="xs"
-                                      onClick={() => onAnswerClarification?.(msg.id, opt.value)}
-                                      className="h-7 px-2.5 rounded-lg bg-[#1c1d21] hover:bg-[#26272c] border-white/[0.1] text-zinc-200 text-xs cursor-pointer"
-                                    >
-                                      {opt.label}
-                                    </Button>
-                                  ))}
-                                </div>
-                              )}
-                              {msg.clarification.allowCustomInput !== false && (
-                                <div className="flex items-center gap-1.5 max-w-sm">
-                                  <input
-                                    type="text"
-                                    value={clarificationDrafts[msg.id] ?? ""}
-                                    onChange={(e) =>
-                                      setClarificationDrafts((prev) => ({
-                                        ...prev,
-                                        [msg.id]: e.target.value,
-                                      }))
-                                    }
-                                    onKeyDown={(e) => {
-                                      const val = (clarificationDrafts[msg.id] ?? "").trim();
-                                      if (e.key === "Enter" && val) {
-                                        onAnswerClarification?.(msg.id, val);
-                                        setClarificationDrafts((prev) => ({ ...prev, [msg.id]: "" }));
-                                      }
-                                    }}
-                                    placeholder="Or type your answer..."
-                                    className="flex-1 h-7 px-2.5 rounded-lg bg-[#18191c] border border-white/[0.1] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
-                                  />
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    onClick={() => {
-                                      const val = (clarificationDrafts[msg.id] ?? "").trim();
-                                      if (!val) return;
-                                      onAnswerClarification?.(msg.id, val);
-                                      setClarificationDrafts((prev) => ({ ...prev, [msg.id]: "" }));
-                                    }}
-                                    className="h-7 px-2.5 bg-zinc-100 hover:bg-white text-zinc-900 text-xs cursor-pointer"
-                                  >
-                                    Reply
-                                  </Button>
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Proposed Plan Confirmation (Manual / Mixed mode) */}
-                      {msg.proposedPlan && (
-                        <div className="p-2.5 rounded-xl bg-[#18191c] border border-white/[0.08] space-y-2">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-medium text-zinc-200">
-                              {msg.proposedPlan.commands.length} proposed edit
-                              {msg.proposedPlan.commands.length === 1 ? "" : "s"}
-                            </span>
-                            {msg.proposedPlan.status !== "pending" && (
-                              <Badge
-                                variant="outline"
-                                className={`text-[10px] px-1.5 py-0 h-4 ${
-                                  msg.proposedPlan.status === "applied"
-                                    ? "border-emerald-500/30 text-emerald-400 bg-emerald-500/10"
-                                    : "border-white/10 text-zinc-400"
-                                }`}
-                              >
-                                {msg.proposedPlan.status}
-                              </Badge>
-                            )}
-                          </div>
-                          {msg.proposedPlan.status === "pending" && (
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                type="button"
-                                size="xs"
-                                onClick={() => onApplyProposedPlan?.(msg.id)}
-                                className="h-7 px-2.5 bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-medium gap-1 cursor-pointer"
-                              >
-                                <Play className="w-2.5 h-2.5" />
-                                <span>Apply edits</span>
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => onDiscardProposedPlan?.(msg.id)}
-                                className="h-7 px-2 text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
-                              >
-                                Discard
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Quiet Copy Action */}
-                      <div className="flex items-center gap-2 pt-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(msg.text);
-                            setCopiedMsgId(msg.id);
-                            setTimeout(() => setCopiedMsgId(null), 1500);
-                          }}
-                          className="p-1 rounded hover:bg-white/[0.06] text-zinc-500 hover:text-zinc-300 transition cursor-pointer"
-                          title="Copy reply"
-                        >
-                          {copiedMsgId === msg.id ? (
-                            <Check className="w-3 h-3 text-emerald-400" />
-                          ) : (
-                            <Copy className="w-3 h-3" strokeWidth={1.5} />
-                          )}
-                        </button>
-                      </div>
+        {/* Messages Transcript — Powered by @assistant-ui/react */}
+        <AssistantRuntimeProvider runtime={runtime}>
+          <CopilotThreadContext.Provider value={threadContextValue}>
+            <CopilotAuiBridge
+              prefillRequest={prefillRequest}
+              focusInputSignal={focusInputSignal}
+              textareaRef={textareaRef}
+              quickActionText={quickActionText}
+              onClearQuickActionText={() => setQuickActionText(null)}
+            />
+            <ThreadPrimitive.Root className="relative flex-1 flex flex-col min-h-0 overflow-hidden bg-[#111214]">
+              <ThreadPrimitive.Viewport className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5 text-[13px] pb-4">
+                <ThreadPrimitive.Empty>
+                  <div className="py-8 px-2 text-center space-y-4">
+                    <div className="mx-auto w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-center">
+                      <Sparkles className="w-4 h-4 text-indigo-400" />
                     </div>
-                  );
-                })
-              )}
-
-              {isAiThinking && (
-                <div className="py-0.5 text-zinc-400 text-xs">
-                  <AgentStepsTrace
-                    steps={liveSteps}
-                    defaultOpen={true}
-                    isLive={true}
-                    mcpConnected={mcpConnected}
-                    mcpActivity={mcpActivity}
-                  />
-                </div>
-              )}
-
-              <div ref={messagesEndRef} className="h-px" />
-            </div>
-          </ScrollArea>
-
-          {/* Composer Input Box with Neutral Charcoal Palette */}
-          <div className="p-2.5 border-t border-white/[0.07] bg-[#141518] shrink-0">
-            <div className="flex flex-col gap-1.5 p-2 rounded-xl bg-[#1a1b1f] border border-white/[0.08] focus-within:border-white/20 transition">
-              {/* Attached Timeline Selection Badges */}
-              {attachments.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                  {attachments.map((att) => (
-                    <Badge
-                      key={att.id}
-                      variant="outline"
-                      onClick={() => onFocusAttachment?.(att)}
-                      className="group/chip bg-[#3b82f6]/15 text-[#93c5fd] border-[#3b82f6]/30 hover:bg-[#3b82f6]/25 text-[11px] font-mono tabular-nums px-2 py-0.5 h-6 cursor-pointer transition gap-1.5"
-                      title={`${att.clips.length} clip(s) · Click to locate on timeline`}
-                    >
-                      <SquareDashedMousePointer className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-                      <span>{att.label}</span>
-                      {onRemoveAttachment && (
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold text-zinc-200">
+                        Loupe AI Copilot
+                      </div>
+                      <p className="text-[11.5px] text-zinc-500 leading-relaxed max-w-[260px] mx-auto">
+                        Drag the timeline ruler and press{" "}
+                        <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 border border-white/[0.08] text-zinc-300 font-mono text-[10px]">
+                          A
+                        </kbd>{" "}
+                        to attach a range, or pick a prompt below.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                      {QUICK_ACTIONS.slice(0, 4).map((qa) => (
                         <button
+                          key={qa.label}
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRemoveAttachment(att.id);
-                          }}
-                          className="ml-0.5 opacity-60 group-hover/chip:opacity-100 hover:text-white transition cursor-pointer"
-                          title="Remove attachment"
+                          onClick={() => onSendMessage(qa.prompt, attachments)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#18191e] hover:bg-[#20222a] border border-white/[0.08] hover:border-white/20 text-[11px] text-zinc-300 transition cursor-pointer"
                         >
-                          <X className="w-2.5 h-2.5" />
+                          {qa.label}
                         </button>
-                      )}
-                    </Badge>
-                  ))}
-                </div>
-              )}
+                      ))}
+                    </div>
+                  </div>
+                </ThreadPrimitive.Empty>
 
-              <Textarea
-                ref={textareaRef}
-                value={promptInput}
-                onChange={handleTextareaInput}
-                onKeyDown={handleKeyDown}
-                placeholder="Ask Copilot (e.g., 'Grade this clip warm', 'Trim pauses')..."
-                rows={2}
-                className="min-h-[44px] max-h-28 resize-none border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 px-0.5 py-0.5 text-xs text-[#f2f2f4] placeholder:text-slate-500 leading-relaxed"
-              />
+                <ThreadPrimitive.Messages
+                  components={{
+                    UserMessage: CopilotUserMessage,
+                    AssistantMessage: CopilotAssistantMessage,
+                  }}
+                />
+
+                {isAiThinking && (
+                  <div className="py-1 space-y-2 text-zinc-400 text-xs">
+                    <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.07] text-[11px] text-zinc-300">
+                      <Loader2 className="w-3 h-3 animate-spin text-indigo-400" />
+                      <span>Thinking</span>
+                      <span className="inline-flex gap-0.5">
+                        <span className="w-1 h-1 rounded-full bg-zinc-400 animate-bounce [animation-delay:0ms]" />
+                        <span className="w-1 h-1 rounded-full bg-zinc-400 animate-bounce [animation-delay:150ms]" />
+                        <span className="w-1 h-1 rounded-full bg-zinc-400 animate-bounce [animation-delay:300ms]" />
+                      </span>
+                    </div>
+                    <AgentStepsTrace
+                      steps={liveSteps}
+                      defaultOpen={true}
+                      isLive={true}
+                      mcpConnected={mcpConnected}
+                      mcpActivity={mcpActivity}
+                    />
+                  </div>
+                )}
+              </ThreadPrimitive.Viewport>
+
+              <ThreadPrimitive.ScrollToBottom asChild>
+                <button
+                  type="button"
+                  className="absolute bottom-28 right-4 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1e2026] hover:bg-[#272932] border border-white/[0.12] text-[11px] text-zinc-200 shadow-lg transition cursor-pointer disabled:hidden"
+                  title="Scroll to latest message"
+                >
+                  <ArrowDown className="w-3 h-3" />
+                  <span>Latest</span>
+                </button>
+              </ThreadPrimitive.ScrollToBottom>
+
+              {/* Composer Input Box — Powered by @assistant-ui/react ComposerPrimitive */}
+              <div className="p-2.5 border-t border-white/[0.07] bg-[#141518] shrink-0">
+                <ComposerPrimitive.Root className="flex flex-col gap-1.5 p-2 rounded-xl bg-[#1a1b1f] border border-white/[0.08] focus-within:border-white/20 transition">
+                  {/* Attached Timeline Selection Badges */}
+                  {attachments.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                      {attachments.map((att) => (
+                        <Badge
+                          key={att.id}
+                          variant="outline"
+                          onClick={() => onFocusAttachment?.(att)}
+                          className="group/chip bg-[#3b82f6]/15 text-[#93c5fd] border-[#3b82f6]/30 hover:bg-[#3b82f6]/25 text-[11px] font-mono tabular-nums px-2 py-0.5 h-6 cursor-pointer transition gap-1.5"
+                          title={`${att.clips.length} clip(s) · Click to locate on timeline`}
+                        >
+                          <SquareDashedMousePointer className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+                          <span>{att.label}</span>
+                          {onRemoveAttachment && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveAttachment(att.id);
+                              }}
+                              className="ml-0.5 opacity-60 group-hover/chip:opacity-100 hover:text-white transition cursor-pointer"
+                              title="Remove attachment"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  <ComposerPrimitive.Input
+                    ref={textareaRef}
+                    placeholder="Ask Copilot (e.g., 'Grade this clip warm', 'Trim pauses')..."
+                    rows={2}
+                    maxRows={6}
+                    className="min-h-[44px] max-h-28 w-full resize-none border-0 bg-transparent shadow-none focus:outline-none px-0.5 py-0.5 text-xs text-[#f2f2f4] placeholder:text-slate-500 leading-relaxed"
+                  />
 
               {/* Composer Footer Toolbar */}
               <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[#212536]">
@@ -1083,9 +1420,8 @@ export function CopilotPanel({
                           key={qa.label}
                           type="button"
                           onClick={() => {
-                            setPromptInput(qa.prompt);
+                            setQuickActionText({ id: Date.now(), text: qa.prompt });
                             setIsQuickActionsOpen(false);
-                            textareaRef.current?.focus();
                           }}
                           className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-[#181c28] transition cursor-pointer"
                         >
@@ -1192,21 +1528,23 @@ export function CopilotPanel({
                     </TooltipContent>
                   </Tooltip>
 
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    onClick={handleSend}
-                    disabled={(!promptInput.trim() && attachments.length === 0) || isAiThinking}
-                    className="rounded-full bg-[#f2f2f4] hover:bg-white disabled:bg-[#181c28] text-[#090a0f] disabled:text-slate-500 cursor-pointer shrink-0"
-                    title="Send message"
-                  >
-                    <Send className="w-3 h-3" strokeWidth={1.75} />
-                  </Button>
+                  <ComposerPrimitive.Send asChild>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      className="rounded-full bg-[#f2f2f4] hover:bg-white disabled:bg-[#181c28] text-[#090a0f] disabled:text-slate-500 cursor-pointer shrink-0"
+                      title="Send message"
+                    >
+                      <Send className="w-3 h-3" strokeWidth={1.75} />
+                    </Button>
+                  </ComposerPrimitive.Send>
                 </div>
               </div>
-            </div>
+            </ComposerPrimitive.Root>
           </div>
-        </div>
+            </ThreadPrimitive.Root>
+          </CopilotThreadContext.Provider>
+        </AssistantRuntimeProvider>
       </aside>
     </TooltipProvider>
   );

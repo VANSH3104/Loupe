@@ -1,4 +1,5 @@
 import type { TextAnimationId } from "../lib/text-animations";
+import type { CaptionCue } from "../lib/captions-engine";
 
 export type { TextAnimationId };
 
@@ -508,6 +509,9 @@ export interface AgentProposedPlan {
   summary: string;
   status: "pending" | "applied" | "discarded";
   timelineVersion: number;
+  /** Caption track changes to apply on approval (absent when unchanged). */
+  captionCues?: CaptionCue[];
+  captionStyleId?: string;
 }
 
 export interface EditSessionSummary {
@@ -526,6 +530,8 @@ export interface RunRecoverySummary {
   lastError?: string;
 }
 
+import type { InteractiveCard } from "@/lib/copilot/card-schemas";
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -537,6 +543,7 @@ export interface ChatMessage {
   proposedPlan?: AgentProposedPlan;
   editSession?: EditSessionSummary;
   runRecovery?: RunRecoverySummary;
+  cards?: InteractiveCard[];
   timestamp: string;
   isFallback?: boolean; // true when executed via local engine (no cloud provider)
 }
