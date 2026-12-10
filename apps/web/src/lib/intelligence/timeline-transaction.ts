@@ -54,32 +54,32 @@ export function executeValidatedBatch(
     };
   }
 
-  const validation = validateCommands(
-    batch.commands,
-    clips,
-    currentTime,
-    selectedClipId,
-    registry
-  );
+  const rejectWith = (issues: ValidationIssue[]): BatchExecutionResult => ({
+    committed: false,
+    updatedClips: clips,
+    previousVersion: currentVersion,
+    newVersion: currentVersion,
+    executedCommands: [],
+    issues,
+    error: issues.map((i) => i.message).join("; "),
+  });
 
-  if (!validation.valid) {
-    return {
-      committed: false,
-      updatedClips: clips,
-      previousVersion: currentVersion,
-      newVersion: currentVersion,
-      executedCommands: [],
-      issues: validation.issues,
-      error: validation.issues.map((i) => i.message).join("; "),
-    };
+  if (!Array.isArray(batch.commands) || batch.commands.length === 0) {
+    return rejectWith(validateCommands([], clips, currentTime, selectedClipId, registry).issues);
   }
 
-  // Execute sequentially on an isolated copy so partial failures never leak
+  // Execute sequentially on an isolated copy so partial failures never leak.
+  // Each command is validated against the timeline as the earlier commands left
+  // it, so a later command may target a clip an earlier command created.
   let workingClips = [...clips];
   const executedCommands: string[] = [];
 
   for (let i = 0; i < batch.commands.length; i++) {
     const cmd = batch.commands[i];
+    const validation = validateCommands([cmd], workingClips, currentTime, selectedClipId, registry);
+    if (!validation.valid) {
+      return rejectWith(validation.issues.map((issue) => ({ ...issue, commandIndex: i })));
+    }
     const res = executeEngineCommand(cmd, workingClips, currentTime, selectedClipId);
     if (!res.success) {
       return {

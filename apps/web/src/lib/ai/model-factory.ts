@@ -72,9 +72,6 @@ export function createAiSdkLanguageModel(settings: UserSettings): {
     const modelId = settings.modelName || "claude-3-7-sonnet-latest";
     const anthropic = createAnthropic({
       apiKey,
-      ...(settings.customEndpoint?.trim()
-        ? { baseURL: normalizeBaseUrl(settings.customEndpoint, "https://api.anthropic.com/v1") }
-        : {}),
       headers: {
         "anthropic-dangerous-direct-browser-access": "true",
       },
@@ -93,9 +90,6 @@ export function createAiSdkLanguageModel(settings: UserSettings): {
     const modelId = settings.modelName || "gemini-2.5-flash";
     const google = createGoogleGenerativeAI({
       apiKey,
-      ...(settings.customEndpoint?.trim()
-        ? { baseURL: normalizeBaseUrl(settings.customEndpoint, "https://generativelanguage.googleapis.com/v1beta") }
-        : {}),
     });
     return {
       model: wrapLanguageModel({
@@ -146,9 +140,6 @@ export function createAiSdkLanguageModel(settings: UserSettings): {
   const modelId = settings.modelName || "gpt-4o";
   const openai = createOpenAI({
     apiKey,
-    ...(settings.customEndpoint?.trim()
-      ? { baseURL: normalizeBaseUrl(settings.customEndpoint, "https://api.openai.com/v1") }
-      : {}),
   });
   return {
     model: wrapLanguageModel({

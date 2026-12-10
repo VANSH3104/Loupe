@@ -2,6 +2,7 @@ import type { EngineCommand, TimelineClip } from "@/types/editor";
 import { BUILTIN_TEMPLATES } from "@/lib/template-engine";
 import type { ResourceRegistry } from "./resource-registry";
 import { defaultAdapterRegistry } from "./adapters/adapter-registry";
+import { UPDATE_CLIP_KEYS } from "@/lib/engine-bus";
 
 export interface ValidationIssue {
   code: string;
@@ -37,7 +38,15 @@ const SUPPORTED_COMMAND_TYPES = new Set<string>([
   "ADD_TEXT",
   "UPDATE_TEXT",
   "APPLY_CAMERA_MOTION",
+  "ADD_CLIP",
+  "UPDATE_CLIP",
 ]);
+
+const UPDATE_CLIP_ALLOWED_KEYS = new Set<string>(UPDATE_CLIP_KEYS);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
 
 function isFiniteNum(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -88,7 +97,7 @@ export function validateCommands(
     return { valid: false, issues };
   }
 
-  if (clips.length === 0) {
+  if (clips.length === 0 && !commands.every((c) => c?.type === "ADD_CLIP")) {
     issues.push({
       code: "EMPTY_TIMELINE",
       message: "Timeline has no clips to operate on",
@@ -341,6 +350,14 @@ export function validateCommands(
             commandIndex: idx,
           });
         }
+        if (cmd.duration !== undefined && (!isFiniteNum(cmd.duration) || cmd.duration <= 0)) {
+          issues.push({
+            code: "PARAM_OUT_OF_RANGE",
+            message: `duration must be a finite number > 0 when provided (got ${String(cmd.duration)})`,
+            field: "duration",
+            commandIndex: idx,
+          });
+        }
         break;
       }
 
@@ -370,6 +387,127 @@ export function validateCommands(
             code: "PARAM_OUT_OF_RANGE",
             message: `startOffset must be a finite number >= 0 (got ${String(cmd.startOffset)})`,
             field: "startOffset",
+            commandIndex: idx,
+          });
+        }
+        break;
+      }
+
+      case "ADD_CLIP": {
+        const clip = cmd.clip as unknown;
+        if (!isPlainObject(clip)) {
+          issues.push({
+            code: "MISSING_PARAMETER",
+            message: "ADD_CLIP requires a clip object",
+            field: "clip",
+            commandIndex: idx,
+          });
+          break;
+        }
+        for (const key of ["id", "name", "type", "trackId"] as const) {
+          if (typeof clip[key] !== "string" || !(clip[key] as string).trim()) {
+            issues.push({
+              code: "MISSING_PARAMETER",
+              message: `ADD_CLIP clip.${key} must be a non-empty string`,
+              field: `clip.${key}`,
+              commandIndex: idx,
+            });
+          }
+        }
+        if (!isFiniteNum(clip.start) || clip.start < 0) {
+          issues.push({
+            code: "PARAM_OUT_OF_RANGE",
+            message: `clip.start must be a finite number >= 0 (got ${String(clip.start)})`,
+            field: "clip.start",
+            commandIndex: idx,
+          });
+        }
+        if (!isFiniteNum(clip.duration) || clip.duration <= 0) {
+          issues.push({
+            code: "PARAM_OUT_OF_RANGE",
+            message: `clip.duration must be a finite number > 0 (got ${String(clip.duration)})`,
+            field: "clip.duration",
+            commandIndex: idx,
+          });
+        }
+        if (typeof clip.id === "string" && clips.some((c) => c.id === clip.id)) {
+          issues.push({
+            code: "DUPLICATE_CLIP_ID",
+            message: `Clip id "${clip.id}" already exists on timeline`,
+            field: "clip.id",
+            commandIndex: idx,
+          });
+        }
+        break;
+      }
+
+      case "UPDATE_CLIP": {
+        if (typeof cmd.clipId !== "string" || !clips.some((c) => c.id === cmd.clipId)) {
+          issues.push({
+            code: "CLIP_NOT_FOUND",
+            message: `UPDATE_CLIP requires a valid clipId (got "${String(cmd.clipId)}")`,
+            field: "clipId",
+            commandIndex: idx,
+          });
+        }
+        const patch = cmd.patch as unknown;
+        if (!isPlainObject(patch) || Object.keys(patch).length === 0) {
+          issues.push({
+            code: "MISSING_PARAMETER",
+            message: "UPDATE_CLIP requires a non-empty patch object",
+            field: "patch",
+            commandIndex: idx,
+          });
+          break;
+        }
+        for (const key of Object.keys(patch)) {
+          if (!UPDATE_CLIP_ALLOWED_KEYS.has(key)) {
+            issues.push({
+              code: "UNSUPPORTED_PARAMETER",
+              message: `UPDATE_CLIP cannot change "${key}" (allowed: ${UPDATE_CLIP_KEYS.join(", ")})`,
+              field: `patch.${key}`,
+              commandIndex: idx,
+            });
+          }
+        }
+        const requireNum = (key: string, ok: (n: number) => boolean, rule: string) => {
+          const val = patch[key];
+          if (val !== undefined && (!isFiniteNum(val) || !ok(val))) {
+            issues.push({
+              code: "PARAM_OUT_OF_RANGE",
+              message: `patch.${key} must be ${rule} (got ${String(val)})`,
+              field: `patch.${key}`,
+              commandIndex: idx,
+            });
+          }
+        };
+        requireNum("speed", (n) => n >= 0.25 && n <= 4, "a number between 0.25 and 4");
+        requireNum("duration", (n) => n > 0, "a number > 0");
+        requireNum("start", (n) => n >= 0, "a number >= 0");
+        requireNum("volume", (n) => n >= 0 && n <= 2, "a number between 0 and 2");
+        if (patch.muted !== undefined && typeof patch.muted !== "boolean") {
+          issues.push({
+            code: "PARAM_OUT_OF_RANGE",
+            message: `patch.muted must be a boolean (got ${String(patch.muted)})`,
+            field: "patch.muted",
+            commandIndex: idx,
+          });
+        }
+        for (const key of ["effectConfig", "textOverlay"] as const) {
+          if (patch[key] !== undefined && !isPlainObject(patch[key])) {
+            issues.push({
+              code: "PARAM_OUT_OF_RANGE",
+              message: `patch.${key} must be an object`,
+              field: `patch.${key}`,
+              commandIndex: idx,
+            });
+          }
+        }
+        if (isPlainObject(patch.effectConfig) && patch.effectConfig.params !== undefined && !isPlainObject(patch.effectConfig.params)) {
+          issues.push({
+            code: "PARAM_OUT_OF_RANGE",
+            message: "patch.effectConfig.params must be an object",
+            field: "patch.effectConfig.params",
             commandIndex: idx,
           });
         }

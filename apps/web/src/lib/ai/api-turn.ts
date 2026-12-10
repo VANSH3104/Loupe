@@ -10,14 +10,34 @@ import type {
 } from "@/types/editor";
 import type { UserSettings } from "@/types/models";
 import { createAiSdkLanguageModel } from "./model-factory";
-import { selectActiveToolNames, searchToolsByQuery } from "./tool-activation";
-import { createAgentToolRegistry } from "../intelligence/agent/tools";
-import { createMacroTools } from "../intelligence/agent/macro-tools";
-import { AGENT_CORE_SYSTEM_PROMPT } from "../intelligence/agent/prompts";
-import { createInitialAgentState } from "../intelligence/agent/context-manager";
+import {
+  CORE_TOOL_NAMES,
+  chooseToolExposure,
+  createAgentToolCatalog,
+  oneLineDescription,
+  searchToolsByQuery,
+} from "./tool-activation";
+import { AGENT_CORE_SYSTEM_PROMPT, AGENT_STEP_BUDGET } from "../intelligence/agent/prompts";
+import {
+  computeTimelineDiff,
+  createInitialAgentState,
+  formatWorkspaceSummary,
+  type LibraryKindCount,
+} from "../intelligence/agent/context-manager";
+import type { AgentContextState, AgentToolResult } from "../intelligence/agent/types";
+import { resolveModelCapabilities } from "../intelligence/model-capabilities";
 import type { ResourceRegistry } from "../intelligence/resource-registry";
 import type { SkillRegistry } from "../intelligence/skills/skill-registry";
-import { getBundleDirectories } from "../loupe-bundle";
+import { LIBRARY_KINDS, listLibrary } from "../library/library-registry";
+import type { CaptionCue } from "../captions-engine";
+
+/** Model steps per run. Each step is one model call plus the tools it called. */
+export const MAX_AGENT_STEPS = AGENT_STEP_BUDGET;
+/** From this many remaining steps on, the model is told to verify and finish. */
+export const FINAL_STEPS_WARNING = 3;
+
+/** Control tools that end the run after the step that called them. */
+const RUN_ENDING_TOOLS = new Set(["ask_user", "finish"]);
 
 export interface ApiTurnInput {
   prompt: string;
@@ -38,6 +58,9 @@ export interface ApiTurnInput {
   onStep?: (step: AgentStep) => void;
   captureFrame?: (time?: number) => Promise<{ dataUrl?: string }>;
   images?: Array<{ label: string; dataUrl: string }>;
+  /** Editor caption track state, so caption tools can read and replace it. */
+  captionCues?: CaptionCue[];
+  captionStyleId?: string;
 }
 
 function formatToolStepLabel(toolName: string, phase: "running" | "done" | "error"): string {
@@ -56,6 +79,9 @@ function formatToolStepLabel(toolName: string, phase: "running" | "done" | "erro
     source_print: ["Reading timeline.tsx", "Read timeline.tsx (.loupe)"],
     source_apply: ["Editing timeline.tsx", "Edited timeline.tsx (.loupe)"],
     verify_timeline: ["Verifying timeline", "Verified timeline"],
+    qc_report: ["Verifying timeline", "Verified timeline"],
+    search_resources: ["Searching library", "Searched library"],
+    list_resources: ["Scanning library", "Scanned library"],
     apply_color_grade: ["Applying color grade", "Applied color grade"],
     apply_color_grade_batch: ["Applying color grade", "Applied color grade"],
     add_text_or_caption: ["Adding text", "Added text"],
@@ -67,8 +93,8 @@ function formatToolStepLabel(toolName: string, phase: "running" | "done" | "erro
     split: ["Splitting clip", "Split clip"],
     split_clip: ["Splitting clip", "Split clip"],
     ripple_delete_range: ["Trimming range", "Trimmed range"],
-    ask_followup_questions: ["Preparing question", "Asked follow-up"],
-    ToolSearch: ["Scanning tools", "Loaded tools"],
+    ask_user: ["Preparing question", "Asked follow-up"],
+    find_tools: ["Scanning tools", "Loaded tools"],
   };
   const pair = shortLabels[toolName];
   if (pair) {
@@ -82,6 +108,45 @@ function formatToolStepLabel(toolName: string, phase: "running" | "done" | "erro
       : `Applied ${clean}`;
 }
 
+/**
+ * Mutating tools that do not report a timeline diff themselves get one here,
+ * so every edit result tells the model what actually changed.
+ */
+export function withPostEditDiff(
+  res: AgentToolResult,
+  before: Pick<AgentContextState, "clips" | "aspectRatio" | "captionCues" | "captionStyleId">,
+  state: AgentContextState
+): AgentToolResult {
+  const aspectChanged = before.aspectRatio !== state.aspectRatio;
+  const captionsChanged =
+    before.captionCues !== state.captionCues || before.captionStyleId !== state.captionStyleId;
+  const changed =
+    res.mutated || (res.commandsApplied?.length ?? 0) > 0 || before.clips !== state.clips || aspectChanged || captionsChanged;
+  if (!res.ok || !changed || res.text.includes("Timeline diff")) return res;
+  const lines = [computeTimelineDiff(before.clips, state.clips, state)];
+  if (aspectChanged) lines.push(`Project aspect ${before.aspectRatio} -> ${state.aspectRatio}`);
+  if (captionsChanged) {
+    lines.push(`Captions now: ${state.captionCues?.length ?? 0} cues, style ${state.captionStyleId || "default"}`);
+  }
+  return { ...res, text: `${res.text}\n${lines.join("\n")}` };
+}
+
+function countLibraryByKind(): LibraryKindCount[] {
+  try {
+    return LIBRARY_KINDS.map((kind) => {
+      const entries = listLibrary(kind);
+      return { kind, total: entries.length, custom: entries.filter((e) => e.source !== "builtin").length };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function stepBudgetNotice(stepsLeft: number): string {
+  const plural = stepsLeft === 1 ? "step" : "steps";
+  return `STEP BUDGET: ${stepsLeft} ${plural} left (including this one). Make no new edits unless one is needed to fix a problem. Verify the result now (verify_timeline) and then give your final report.`;
+}
+
 export interface ApiTurnOutput {
   explanation: string;
   aspectRatio?: AspectRatio | null;
@@ -92,18 +157,63 @@ export interface ApiTurnOutput {
   steps: AgentStep[];
   requiresClarification?: boolean;
   clarification?: AgentClarification;
+  /** Present only when a caption tool replaced the input cues. */
+  captionCues?: CaptionCue[];
+  /** Present only when a caption tool changed the input style. */
+  captionStyleId?: string;
+}
+
+function formatStreamError(err: unknown): string {
+  if (typeof err === "string" && err.trim()) return err.trim();
+  const e = err as Record<string, any> | null | undefined;
+  if (!e || typeof e !== "object") return "AI SDK stream error";
+
+  const parts: string[] = [];
+  const msg = typeof e.message === "string" ? e.message.trim() : "";
+  const status = typeof e.statusCode === "number" ? `HTTP ${e.statusCode}` : "";
+  const causeMsg =
+    e.cause instanceof Error
+      ? e.cause.message.trim()
+      : typeof e.cause === "string"
+        ? e.cause.trim()
+        : "";
+  const body = typeof e.responseBody === "string" ? e.responseBody.trim() : "";
+
+  if (msg) parts.push(msg);
+  else if (typeof e.name === "string" && e.name.trim()) parts.push(e.name.trim());
+
+  if (status && !msg.includes(String(e.statusCode))) parts.push(status);
+  if (causeMsg && !msg.includes(causeMsg)) parts.push(causeMsg);
+  if (body) parts.push(body.slice(0, 300));
+
+  return parts.join(" — ") || "AI SDK stream error";
+}
+
+function safeLogPreview(val: unknown, max = 300): string {
+  try {
+    if (typeof val === "string") {
+      return val.length > max ? `${val.slice(0, max)}… (${val.length} chars)` : val;
+    }
+    const str = JSON.stringify(val, (_k, v) => {
+      if (typeof v === "string" && v.startsWith("data:image/")) {
+        return `<dataUrl:${v.length} chars>`;
+      }
+      return v;
+    });
+    if (!str) return String(val);
+    return str.length > max ? `${str.slice(0, max)}… (${str.length} chars)` : str;
+  } catch {
+    return String(val);
+  }
 }
 
 export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> {
+  const turnStartMs = Date.now();
   const { model, providerId, modelId } = createAiSdkLanguageModel(input.settings);
 
-  const allInternalTools = [...createAgentToolRegistry(), ...createMacroTools()];
-  const activatedTools = new Set<string>(
-    selectActiveToolNames(
-      input.prompt,
-      allInternalTools.map((t) => t.name)
-    )
-  );
+  const catalog = createAgentToolCatalog();
+  const exposure = chooseToolExposure(resolveModelCapabilities(input.settings));
+  const discoveredTools = new Set<string>();
 
   const agentCtx = createInitialAgentState({
     clips: input.clips,
@@ -116,13 +226,15 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
     projectId: input.projectId,
     projectName: input.projectName,
     registry: input.registry,
+    skillRegistry: input.skillRegistry,
     captureFrame: input.captureFrame,
+    captionCues: input.captionCues,
+    captionStyleId: input.captionStyleId,
   });
 
   const collectedCommands: EngineCommand[] = [];
   let updatedAspectRatio: AspectRatio | null = null;
   let sourceApplied = false;
-  let pendingClarification: AgentClarification | undefined;
   const steps: AgentStep[] = [];
   const emit = (step: AgentStep) => {
     const idx = steps.findIndex((s) => s.id === step.id);
@@ -140,79 +252,126 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
   };
 
   const tools: ToolSet = {
-    ask_followup_questions: {
+    find_tools: {
       description:
-        "Pause mid-chat to ask the user a clarifying question with 2-4 recommended options grounded in the current timeline (e.g., referencing existing clips, text overlays, or styles) before mutating.",
+        "Search the full editor tool catalog by what you want to do (e.g. 'glow effect', 'slow motion', 'beat sync cuts', 'captions style'). Returns matching tool names with one-line descriptions. Matching tools become callable from your next step.",
       inputSchema: z.object({
-        question: z.string().describe("Concise question referencing what is already on the timeline."),
-        options: z
-          .array(z.string())
-          .min(1)
-          .max(6)
-          .optional()
-          .describe("Recommended choices tailored to the timeline."),
-        allowFreeText: z.boolean().optional().describe("Allow custom text reply (default true)."),
-      }),
-      execute: async ({
-        question,
-        options,
-        allowFreeText,
-      }: {
-        question: string;
-        options?: string[];
-        allowFreeText?: boolean;
-      }) => {
-        pendingClarification = {
-          id: `clarify_${Date.now()}`,
-          question,
-          options: options && options.length > 0 ? options : undefined,
-          allowFreeText: allowFreeText ?? true,
-        };
-        return { status: "awaiting_user_reply", question, options };
-      },
-    },
-    ToolSearch: {
-      description: "Search and activate additional Loupe editor tools by keyword.",
-      inputSchema: z.object({
-        query: z.string().describe("Search query for matching tools"),
-        limit: z.number().optional().describe("Max tools to return"),
+        query: z.string().describe("What you want to do, in a few words"),
+        limit: z.number().int().min(1).max(12).optional().describe("Max tools to return (default 8)"),
       }),
       execute: async ({ query, limit }: { query: string; limit?: number }) => {
-        const matches = searchToolsByQuery(query, allInternalTools, limit ?? 8);
-        for (const m of matches) activatedTools.add(m.name);
+        const matches = searchToolsByQuery(query, catalog, limit ?? 8);
+        for (const m of matches) discoveredTools.add(m.name);
+        console.info("[AI Turn] find_tools:", {
+          query,
+          limit: limit ?? 8,
+          matches: matches.map((m) => m.name),
+        });
         return {
-          activatedTools: matches.map((m) => m.name),
-          tools: matches.map((m) => ({
-            name: m.name,
-            description: m.description,
-          })),
+          tools: matches.map((m) => ({ name: m.name, description: oneLineDescription(m.description) })),
+          note:
+            matches.length > 0
+              ? "These tools are callable from your next step."
+              : "No tools matched. Try other words: an effect, an action, or a media type.",
         };
       },
     },
   };
 
-  for (const t of allInternalTools) {
+  for (const t of catalog) {
     tools[t.name] = {
       description: t.description,
       inputSchema: jsonSchema((t.jsonSchema as any) || { type: "object", properties: {} }),
-      execute: async (args: Record<string, unknown>) => {
-        const res = await t.execute(args as any, agentCtx);
+      execute: async (rawArgs: Record<string, unknown>) => {
+        const t0 = Date.now();
+        console.info("[AI Turn] tool execute start:", {
+          tool: t.name,
+          args: safeLogPreview(rawArgs, 400),
+        });
+        const parsed = t.parseArgs(rawArgs);
+        if (!parsed.ok) {
+          console.warn("[AI Turn] tool parseArgs failed:", {
+            tool: t.name,
+            error: parsed.error,
+            rawArgs: safeLogPreview(rawArgs, 300),
+          });
+          return { ok: false, text: parsed.error };
+        }
+        const before = {
+          clips: agentCtx.clips,
+          aspectRatio: agentCtx.aspectRatio,
+          captionCues: agentCtx.captionCues,
+          captionStyleId: agentCtx.captionStyleId,
+        };
+        const res = withPostEditDiff(await t.execute(parsed.data, agentCtx), before, agentCtx);
         if (t.name === "source_apply" && res?.ok) {
           sourceApplied = true;
+        }
+        if (Array.isArray(res?.commandsApplied)) {
+          collectedCommands.push(...res.commandsApplied);
+        }
+        if (agentCtx.aspectRatio !== input.aspectRatio) {
           updatedAspectRatio = agentCtx.aspectRatio;
         }
-        if (Array.isArray(res?.commands) && res.commands.length > 0) {
-          for (const cmd of res.commands) {
-            collectedCommands.push(cmd);
-            if (cmd.type === "set_aspect_ratio") {
-              updatedAspectRatio = cmd.aspectRatio;
-            }
+        const rawText = res.text || "";
+        const cappedText =
+          rawText.length > 24000
+            ? `${rawText.slice(0, 24000)}\n...[truncated ${rawText.length - 24000} chars]`
+            : rawText;
+        const modelImages = (res.images || []).slice(0, 4).map((img) => ({
+          dataUrl: img.dataUrl,
+          mimeType: img.mimeType,
+        }));
+        let droppedDataChars = 0;
+        if (res.data) {
+          try {
+            droppedDataChars = JSON.stringify(res.data).length;
+          } catch {
+            droppedDataChars = -1;
           }
         }
-        return res;
+        console.info("[AI Turn] tool execute done:", {
+          tool: t.name,
+          ok: res.ok,
+          durationMs: Date.now() - t0,
+          commandsApplied: res.commandsApplied?.length ?? 0,
+          rawTextChars: rawText.length,
+          sentTextChars: cappedText.length,
+          droppedDataChars,
+          imageCount: res.images?.length ?? 0,
+          text: safeLogPreview(cappedText, 400),
+        });
+        return {
+          ok: res.ok,
+          text: cappedText,
+          ...(modelImages.length > 0 ? { _images: modelImages } : {}),
+        };
+      },
+      toModelOutput: ({ output }: { output: any }) => {
+        const imgs = Array.isArray(output?._images) ? output._images : [];
+        if (imgs.length > 0) {
+          return {
+            type: "content" as const,
+            value: [
+              { type: "text" as const, text: String(output?.text ?? "") },
+              ...imgs.map((img: { dataUrl: string; mimeType: string }) => ({
+                type: "file" as const,
+                data: { type: "data" as const, data: img.dataUrl.split(",")[1] || "" },
+                mediaType: img.mimeType || "image/jpeg",
+              })),
+            ],
+          };
+        }
+        return {
+          type: "text" as const,
+          value: String(output?.text ?? ""),
+        };
       },
     };
   }
+
+  const activeToolNames = (): string[] | undefined =>
+    exposure === "all" ? undefined : ["find_tools", ...CORE_TOOL_NAMES, ...discoveredTools];
 
   const userContent: Array<
     | { type: "text"; text: string }
@@ -241,52 +400,57 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
     },
   ];
 
-  const matchedSkills = input.skillRegistry.matchSkills(input.prompt);
-  const skillHints =
-    matchedSkills.length > 0
-      ? `\n\n# Matched Skills\n${matchedSkills
-          .map((s) => `## ${s.name}\n${s.description}\n${s.instructions}`)
-          .join("\n\n")}`
-      : "";
+  // Playbooks stay out of the prompt; the model loads one with load_skill.
+  const skillNames = input.skillRegistry.getAll().map((s) => s.id);
+  const workspace = formatWorkspaceSummary(agentCtx, countLibraryByKind());
+  const systemPrompt = [
+    AGENT_CORE_SYSTEM_PROMPT,
+    `# Workspace\n${workspace}`,
+    `Skills (load_skill <id> for a playbook): ${skillNames.join(", ") || "none"}`,
+    exposure === "core"
+      ? `Tools: you see a core set. Call find_tools to reach the other ${catalog.length - CORE_TOOL_NAMES.length} (effects, motion, color, audio, captions, speed, reframe, macros).`
+      : `Tools: all ${catalog.length} editor tools are available.`,
+  ].join("\n\n");
 
-  const clipSummary =
-    input.clips.length > 0
-      ? input.clips
-          .slice(0, 40)
-          .map(
-            (c) =>
-              `- ${c.id} (${c.type || "video"}): "${c.name}" start=${c.start.toFixed(2)}s dur=${c.duration.toFixed(2)}s track=${c.trackId}${c.textOverlay?.text ? ` text="${c.textOverlay.text}"` : ""}`
-          )
-          .join("\n")
-      : "(no clips on timeline)";
+  const initialActive = activeToolNames();
+  const initialToolNames = initialActive ?? Object.keys(tools);
+  const initialToolSchemasChars = initialToolNames.reduce((sum, name) => {
+    const def = tools[name] as any;
+    try {
+      return sum + JSON.stringify(def?.inputSchema?.jsonSchema ?? def?.inputSchema ?? {}).length + (def?.description?.length ?? 0);
+    } catch {
+      return sum;
+    }
+  }, 0);
+  const messagesChars = messages.reduce((sum, m) => {
+    try {
+      return sum + JSON.stringify(m.content).length;
+    } catch {
+      return sum;
+    }
+  }, 0);
+  const estimatedInputTokens = Math.ceil((systemPrompt.length + messagesChars + initialToolSchemasChars) / 4);
 
-  const bundleDirs = getBundleDirectories()
-    .map((d) => `${d.path}/`)
-    .join(", ");
-  const availableSkillNames = input.skillRegistry
-    .getAll()
-    .map((s) => s.id)
-    .join(", ");
+  console.info("[AI Turn] start:", {
+    providerId,
+    modelId,
+    exposure,
+    prompt: safeLogPreview(input.prompt, 250),
+    historyCount: historyMessages.length,
+    historyPreview: historyMessages.map((m) => `${m.role}: ${safeLogPreview(m.content, 60)}`),
+    clipsCount: input.clips.length,
+    selectedClipId: input.selectedClipId ?? null,
+    payloadSizes: {
+      systemPromptChars: systemPrompt.length,
+      messagesCount: messages.length,
+      messagesChars,
+      activeToolsCount: initialToolNames.length,
+      toolSchemasChars: initialToolSchemasChars,
+      estimatedInputTokens,
+    },
+  });
 
-  const liveContextBlock = [
-    "\n\n# Live Editor & .loupe Bundle Context",
-    `- Project: ${input.projectName || input.projectId || "Untitled"} (v${input.timelineVersion})`,
-    `- .loupe Bundle Directories: ${bundleDirs}`,
-    `- Editor Capabilities: WebGL2 GLSL \`shader\` clips, Sucrase TypeScript \`code\` clips, color grading, keyframes/transforms, camera motion, captions/text overlays, audio mastering, and ${allInternalTools.length} internal tools.`,
-    `- Registered Editor Skills: ${availableSkillNames}`,
-    `- Aspect Ratio: ${input.aspectRatio}`,
-    `- Playhead: ${input.currentTime.toFixed(2)}s`,
-    `- Selected Clip: ${input.selectedClipId || "none"}`,
-    `- Clips (${input.clips.length} total):\n${clipSummary}`,
-    "- Deliver the highest quality editing possible. Reference existing clips, text overlays, and timeline details directly.",
-    "- All timeline edits (zoom, transform, motion/animation, cuts, text, color grade, shaders, and `timeline.tsx` via `source_apply`) work directly on local and `blob:` clips. Never refuse an edit just because a clip uses a `blob:` URL.",
-    "- You have full read/write access to the `.loupe` project bundle and `timeline.tsx` via `inspect_bundle`, `source_print`, and `source_apply`, as well as direct timeline/effect/caption tools.",
-    "- If the request is ambiguous (e.g. 'add a text' without copy or style), call `ask_followup_questions` mid-chat with 2-4 concrete recommended options based on the timeline; otherwise execute the edits directly.",
-  ].join("\n");
-
-  const systemPrompt = `${AGENT_CORE_SYSTEM_PROMPT}${liveContextBlock}${skillHints}`;
-
-  const timeoutSignal = AbortSignal.timeout(120000);
+  const timeoutSignal = AbortSignal.timeout(300000);
   const combinedSignal = input.signal
     ? AbortSignal.any([input.signal, timeoutSignal])
     : timeoutSignal;
@@ -296,12 +460,42 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
     system: systemPrompt,
     messages,
     tools,
+    activeTools: initialActive,
+    prepareStep: ({ stepNumber, messages: stepMessages }) => {
+      const stepsLeft = MAX_AGENT_STEPS - stepNumber;
+      const active = activeToolNames();
+      let stepMsgsChars = 0;
+      const perRoleChars: Record<string, number> = {};
+      for (const m of stepMessages ?? []) {
+        let len = 0;
+        try {
+          len = JSON.stringify(m.content).length;
+        } catch {
+          len = 0;
+        }
+        stepMsgsChars += len;
+        perRoleChars[m.role] = (perRoleChars[m.role] ?? 0) + len;
+      }
+      console.info("[AI Turn] prepareStep (sending to model):", {
+        stepNumber,
+        stepsLeft,
+        activeToolsCount: active ? active.length : Object.keys(tools).length,
+        stepMessagesCount: stepMessages?.length ?? 0,
+        stepMessagesChars: stepMsgsChars,
+        perRoleChars,
+        estimatedStepTokens: Math.ceil((systemPrompt.length + stepMsgsChars) / 4),
+      });
+      return {
+        activeTools: active,
+        ...(stepsLeft <= FINAL_STEPS_WARNING
+          ? { instructions: `${systemPrompt}\n\n${stepBudgetNotice(stepsLeft)}` }
+          : {}),
+      };
+    },
     stopWhen: [
-      stepCountIs(6),
+      stepCountIs(MAX_AGENT_STEPS),
       ({ steps: sdkSteps }) =>
-        sdkSteps.some((s) =>
-          s.toolCalls?.some((tc) => tc.toolName === "ask_followup_questions")
-        ),
+        sdkSteps.some((s) => s.toolCalls?.some((tc) => RUN_ENDING_TOOLS.has(tc.toolName))),
     ],
     temperature: input.settings.temperature ?? 0.2,
     abortSignal: combinedSignal,
@@ -310,6 +504,8 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
   let reasoningBuffer = "";
   let stepSeq = 0;
   let fullText = "";
+
+  const toolArgsByCallId = new Map<string, string>();
 
   for await (const part of result.fullStream) {
     if (part.type === "reasoning-delta") {
@@ -321,42 +517,68 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
           label: `Thinking: ${reasoningBuffer.trim().slice(0, 140)}`,
           detail: reasoningBuffer.trim(),
           status: "running",
-          startedAt: Date.now(),
         });
       }
     } else if (part.type === "tool-call") {
       stepSeq += 1;
+      const callId = part.toolCallId || String(stepSeq);
+      const argsPreview = safeLogPreview((part as any).input ?? (part as any).args, 400);
+      toolArgsByCallId.set(callId, argsPreview);
+      console.info("[AI Turn] stream tool-call:", {
+        stepSeq,
+        toolName: part.toolName,
+        toolCallId: callId,
+        args: argsPreview,
+      });
       emit({
-        id: `tool_${part.toolCallId || stepSeq}`,
+        id: `tool_${callId}`,
         kind: "mcp",
         label: formatToolStepLabel(part.toolName, "running"),
+        detail: `args: ${argsPreview}`,
+        mcpTool: part.toolName,
         status: "running",
-        startedAt: Date.now(),
       });
     } else if (part.type === "tool-result") {
+      const callId = part.toolCallId || String(stepSeq);
+      const outPreview = safeLogPreview((part as any).output ?? (part as any).result, 500);
+      const prevArgs = toolArgsByCallId.get(callId);
+      console.info("[AI Turn] stream tool-result:", {
+        toolName: part.toolName,
+        toolCallId: callId,
+        output: outPreview,
+      });
       emit({
-        id: `tool_${part.toolCallId || stepSeq}`,
+        id: `tool_${callId}`,
         kind: "mcp",
         label: formatToolStepLabel(part.toolName, "done"),
+        detail: prevArgs ? `args: ${prevArgs}\nresult: ${outPreview}` : `result: ${outPreview}`,
+        mcpTool: part.toolName,
         status: "done",
-        endedAt: Date.now(),
       });
     } else if (part.type === "tool-error") {
+      const callId = part.toolCallId || String(stepSeq);
+      const errText = String((part as any).error || "Tool execution failed");
+      console.error("[AI Turn] stream tool-error:", {
+        toolName: part.toolName,
+        toolCallId: callId,
+        error: errText,
+      });
       emit({
-        id: `tool_${part.toolCallId || stepSeq}`,
+        id: `tool_${callId}`,
         kind: "mcp",
         label: formatToolStepLabel(part.toolName, "error"),
-        detail: String((part as any).error || "Tool execution failed"),
+        detail: errText,
+        mcpTool: part.toolName,
         status: "error",
-        endedAt: Date.now(),
       });
     } else if (part.type === "text-delta") {
       fullText += part.text;
     } else if (part.type === "error") {
-      const msg =
-        (part.error as any)?.message ||
-        (typeof part.error === "string" ? part.error : "AI SDK stream error");
-      throw new Error(msg);
+      console.error("[AI Turn] stream error:", {
+        error: part.error,
+        formatted: formatStreamError(part.error),
+      });
+      throw new Error(formatStreamError(part.error));
     }
   }
 
@@ -367,22 +589,57 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
       label: `Thinking: ${reasoningBuffer.trim().slice(0, 140)}`,
       detail: reasoningBuffer.trim(),
       status: "done",
-      endedAt: Date.now(),
     });
   }
 
-  const finalText = (fullText || (await result.text) || "").trim();
+  // The final report is the last step's text; earlier steps hold narration.
+  const sdkSteps = await result.steps;
+  const lastStep = sdkSteps[sdkSteps.length - 1];
+  const lastStepText = (lastStep?.text ?? "").trim();
+  const stoppedAtLimit =
+    sdkSteps.length >= MAX_AGENT_STEPS &&
+    (lastStep?.toolCalls?.length ?? 0) > 0 &&
+    !lastStep.toolCalls.some((tc) => RUN_ENDING_TOOLS.has(tc.toolName));
+  const report = agentCtx.finishedSummary?.trim() || lastStepText || fullText.trim();
+  const finalText = stoppedAtLimit
+    ? `${report ? `${report}\n\n` : ""}Stopped at the ${MAX_AGENT_STEPS}-step limit before finishing; the edits made so far are included. Ask me to continue if anything is missing.`
+    : report;
 
-  if (pendingClarification) {
+  console.info("[AI Turn] finished:", {
+    providerId,
+    modelId,
+    durationMs: Date.now() - turnStartMs,
+    totalSdkSteps: sdkSteps.length,
+    stoppedAtLimit,
+    finishReason: lastStep?.finishReason,
+    collectedCommands: collectedCommands.length,
+    pendingQuestion: Boolean(agentCtx.pendingQuestion),
+    finalText: safeLogPreview(finalText, 300),
+  });
+
+  const captionChanges = {
+    ...(agentCtx.captionCues !== input.captionCues ? { captionCues: agentCtx.captionCues } : {}),
+    ...(agentCtx.captionStyleId !== input.captionStyleId ? { captionStyleId: agentCtx.captionStyleId } : {}),
+  };
+
+  if (agentCtx.pendingQuestion) {
+    const clarification: AgentClarification = {
+      question: agentCtx.pendingQuestion.question,
+      options: agentCtx.pendingQuestion.options,
+      allowCustomInput: true,
+      pendingPrompt: input.prompt,
+    };
     return {
-      explanation: finalText || pendingClarification.question,
+      explanation: lastStepText || clarification.question,
       aspectRatio: updatedAspectRatio,
       commands: collectedCommands,
+      ...(sourceApplied ? { updatedClips: agentCtx.clips } : {}),
       providerUsed: providerId,
       modelUsed: modelId,
       steps,
       requiresClarification: true,
-      clarification: pendingClarification,
+      clarification,
+      ...captionChanges,
     };
   }
 
@@ -391,6 +648,7 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
     aspectRatio: updatedAspectRatio,
     commands: collectedCommands,
     ...(sourceApplied ? { updatedClips: agentCtx.clips } : {}),
+    ...captionChanges,
     providerUsed: providerId,
     modelUsed: modelId,
     steps,

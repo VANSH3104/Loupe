@@ -117,6 +117,71 @@ export function formatCompactProjectSummary(state: AgentContextState): string {
   ].join(" | ");
 }
 
+/** Clip lines in the workspace summary before it points to the read tools. */
+export const WORKSPACE_CLIP_LINE_CAP = 60;
+
+export interface LibraryKindCount {
+  kind: string;
+  total: number;
+  custom: number;
+}
+
+function quoteName(name: string, max = 48): string {
+  const clean = name.replace(/\s+/g, " ").trim();
+  return `"${clean.length > max ? `${clean.slice(0, max - 1)}…` : clean}"`;
+}
+
+/**
+ * The project context sent with every agent run. Bounded by design: one line
+ * per clip up to WORKSPACE_CLIP_LINE_CAP, then a pointer to the read tools.
+ * Short IDs match the ones the tools accept.
+ */
+export function formatWorkspaceSummary(
+  state: AgentContextState,
+  library: readonly LibraryKindCount[] = []
+): string {
+  refreshShortIdMaps(state);
+  const short = (id: string) => state.idToShort.get(id) || id;
+  const duration = state.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+  const selectedIds =
+    state.selectedClipIds && state.selectedClipIds.length > 0
+      ? state.selectedClipIds
+      : state.selectedClipId
+        ? [state.selectedClipId]
+        : [];
+  const tracks = state.tracks
+    .map((t) => {
+      const flags = [t.locked && "locked", t.hidden && "hidden", t.muted && "muted"].filter(Boolean);
+      return `${t.id}(${t.type}${flags.length ? `,${flags.join(",")}` : ""})`;
+    })
+    .join(", ");
+  const cueCount = state.captionCues?.length ?? 0;
+  const libraryLine = library.length
+    ? library.map((k) => `${k.kind} ${k.total}${k.custom ? ` (${k.custom} custom)` : ""}`).join(", ")
+    : "unavailable";
+
+  const ordered = [...state.clips].sort((a, b) => a.start - b.start || a.trackId.localeCompare(b.trackId));
+  const clipLines = ordered
+    .slice(0, WORKSPACE_CLIP_LINE_CAP)
+    .map(
+      (c) =>
+        `${short(c.id)} ${c.type || "video"} ${c.trackId} ${c.start.toFixed(2)}-${(c.start + c.duration).toFixed(2)} ${quoteName(c.name)}${isClipOrTrackLocked(c, state) ? " LOCKED" : ""}`
+    );
+  const hidden = ordered.length - clipLines.length;
+
+  return [
+    `Project: ${state.projectName || state.projectId || "Untitled"} (rev ${state.timelineVersion})`,
+    `Aspect ratio: ${state.aspectRatio} | Duration: ${duration.toFixed(2)}s | Playhead: ${state.currentTime.toFixed(2)}s`,
+    `Tracks: ${tracks || "none"}`,
+    `Selected: ${selectedIds.length ? selectedIds.map(short).join(", ") : "none"}`,
+    `Captions: ${cueCount} cue${cueCount === 1 ? "" : "s"}, style ${state.captionStyleId || "default"}`,
+    `Library: ${libraryLine} (ids via search_resources / list_resources)`,
+    `Clips (${ordered.length}), one per line as: id type track start-end "name"`,
+    ...(clipLines.length ? clipLines : ["(timeline is empty)"]),
+    ...(hidden > 0 ? [`+${hidden} more clips; use get_timeline (time range) or get_clip for them.`] : []),
+  ].join("\n");
+}
+
 export function computeTimelineDiff(
   beforeClips: TimelineClip[],
   afterClips: TimelineClip[],
@@ -141,7 +206,11 @@ export function computeTimelineDiff(
       prev.trackId !== c.trackId ||
       prev.motionTransition !== c.motionTransition ||
       prev.colorGrade !== c.colorGrade ||
-      prev.speed !== c.speed
+      prev.speed !== c.speed ||
+      prev.textOverlay !== c.textOverlay ||
+      prev.effectConfig !== c.effectConfig ||
+      prev.name !== c.name ||
+      prev.volume !== c.volume
     ) {
       modified.push(
         `~${shortId}(${c.start.toFixed(2)}-${(c.start + c.duration).toFixed(2)}s)`
@@ -225,6 +294,8 @@ export function createInitialAgentState(args: {
   captureFrame?: AgentContextState["captureFrame"];
   spawnSubagent?: AgentContextState["spawnSubagent"];
   depth?: number;
+  captionCues?: AgentContextState["captionCues"];
+  captionStyleId?: string;
 }): AgentContextState {
   const clonedClips = args.clips.map((c) => ({ ...c }));
   const { idToShort, shortToId } = buildShortIdMaps(clonedClips);
@@ -250,5 +321,7 @@ export function createInitialAgentState(args: {
     modelCapabilities: args.modelCapabilities,
     captureFrame: args.captureFrame,
     spawnSubagent: args.spawnSubagent,
+    captionCues: args.captionCues,
+    captionStyleId: args.captionStyleId,
   };
 }

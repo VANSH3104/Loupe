@@ -123,8 +123,7 @@ export function createMacroTools(): AgentToolDefinition<any>[] {
       }
       const cmds: EngineCommand[] = silences.map((s) => ({
         type: "RIPPLE_DELETE",
-        startTime: Number((s.start + 0.08).toFixed(2)),
-        endTime: Number((s.end - 0.05).toFixed(2)),
+        ranges: [{ start: Number((s.start + 0.08).toFixed(2)), end: Number((s.end - 0.05).toFixed(2)) }],
       }));
       return executeMacroTransaction(
         cmds,
@@ -250,15 +249,17 @@ export function createMacroTools(): AgentToolDefinition<any>[] {
         return c.type === "video" || c.type === "audio";
       });
       if (targets.length === 0) return { ok: false, text: "No audio/video clips in range to master." };
-      for (const c of targets) {
-        c.volume = c.type === "audio" ? 0.25 : 1.0;
-      }
-      state.timelineVersion += 1;
-      return {
-        ok: true,
-        mutated: true,
-        text: `Mastered audio levels on ${targets.length} clip(s) (dialogue=1.0, music/audio=0.25). Verify with qc_report.`,
-      };
+      const cmds: EngineCommand[] = targets.map((c) => ({
+        type: "UPDATE_CLIP",
+        clipId: c.id,
+        patch: { volume: c.type === "audio" ? 0.25 : 1.0 },
+      }));
+      return executeMacroTransaction(
+        cmds,
+        `Mastered audio levels on ${targets.length} clip(s) (dialogue=1.0, music/audio=0.25).`,
+        "Call qc_report.",
+        state
+      );
     },
   };
 

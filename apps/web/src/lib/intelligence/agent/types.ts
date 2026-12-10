@@ -3,6 +3,7 @@ import type { ResourceRegistry } from "../resource-registry";
 import type { SkillRegistry } from "../skills/skill-registry";
 import type { ModelCapabilities } from "../model-capabilities";
 import type { ModelTier } from "../model-router";
+import type { CaptionCue, TranscriptWord } from "@/lib/captions-engine";
 
 export type AgentTier = "strong" | "medium" | "weak";
 
@@ -37,6 +38,14 @@ export interface AgentContextState {
   /** Short ID map: shortId ("c1") <-> real clip ID */
   idToShort: Map<string, string>;
   shortToId: Map<string, string>;
+  /**
+   * Editor caption track state. Caption tools write these instead of touching
+   * the editor, and the run output carries them back when they changed.
+   */
+  captionCues?: CaptionCue[];
+  captionStyleId?: string;
+  /** Per-run transcript cache keyed by clip ID (timeline-absolute word times). */
+  transcripts?: Map<string, TranscriptWord[]>;
   /** Accumulated commands committed via timeline-transaction during this run */
   appliedCommands: EngineCommand[];
   /** Pending user question if ask_user was invoked */

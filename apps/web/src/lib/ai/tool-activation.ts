@@ -1,105 +1,84 @@
-export const BOOT_TOOL_NAMES = new Set<string>([
-  "ToolSearch",
-  "load_skill",
-  "inspect_bundle",
-  "source_print",
+import type { ModelCapabilities } from "../intelligence/model-capabilities";
+import type { AgentToolDefinition } from "../intelligence/agent/types";
+import { createAgentToolRegistry } from "../intelligence/agent/tools";
+import { createMacroTools } from "../intelligence/agent/macro-tools";
+
+/** Tools with no runner wired in the in-app agent or the MCP bridge. */
+const UNWIRED_TOOL_NAMES = new Set<string>(["spawn_agent"]);
+
+/**
+ * The single tool catalog shared by the in-app agent (find_tools) and the MCP
+ * bridge (TOOL_SEARCH / LIST_AGENT_TOOLS / CALL_AGENT_TOOL).
+ */
+export function createAgentToolCatalog(): AgentToolDefinition<any>[] {
+  return [...createAgentToolRegistry(), ...createMacroTools()].filter(
+    (t) => !UNWIRED_TOOL_NAMES.has(t.name)
+  );
+}
+
+/**
+ * Always callable when the model works from a compact list: inspect, the
+ * common edits, library lookup, verification, and the control tools.
+ * Everything else is reachable through find_tools.
+ */
+export const CORE_TOOL_NAMES: readonly string[] = [
+  "get_timeline",
+  "get_clip",
+  "search_resources",
+  "list_resources",
+  "split",
+  "trim",
+  "move",
+  "delete_range",
+  "add_text",
+  "update_text",
   "verify_timeline",
   "inspect_frame",
-  "get_timeline_state",
-  "review_timeline",
-  "begin_edit_session",
-  "review_edit_session",
-]);
-
-const READ_ONLY_TERMS = [
-  "read only",
-  "read-only",
-  "do not edit",
-  "don't edit",
-  "without editing",
-  "just inspect",
-  "only inspect",
+  "ask_user",
+  "finish",
 ];
 
-const INTENT_TOOL_GROUPS: Array<{ keywords: RegExp; tools: string[] }> = [
-  {
-    keywords: /\b(color|grade|lut|contrast|exposure|warm|cinematic|saturation)\b/i,
-    tools: ["apply_color_grade", "set_clip_transform"],
-  },
-  {
-    keywords: /\b(caption|subtitle|text|title|hook|overlay)\b/i,
-    tools: ["add_text_or_caption", "source_apply"],
-  },
-  {
-    keywords: /\b(trim|split|cut|silence|pause|ripple|reorder|pace|pacing|beat)\b/i,
-    tools: ["split_clip", "ripple_delete_range", "reorder_clips", "source_apply"],
-  },
-  {
-    keywords: /\b(zoom|pan|tilt|camera|motion|shake|push|pull|reframe|aspect|9:16|16:9)\b/i,
-    tools: ["apply_camera_motion", "set_aspect_ratio", "set_clip_transform", "apply_stage_grid"],
-  },
-  {
-    keywords: /\b(shader|glsl|code|tsx|jsx|bundle|timeline\.tsx)\b/i,
-    tools: ["source_print", "source_apply", "inspect_bundle"],
-  },
-  {
-    keywords: /\b(export|qc|loudness|lufs|edl|fcpxml)\b/i,
-    tools: ["export_nle_timeline", "qc_media_file"],
-  },
-];
+/**
+ * "all": every catalog tool is visible on every step.
+ * "core": CORE_TOOL_NAMES plus whatever find_tools has returned so far.
+ */
+export type ToolExposure = "all" | "core";
 
-export function isReadOnlyRoutingHint(request: string): boolean {
-  const lower = request.toLowerCase();
-  return READ_ONLY_TERMS.some((term) => lower.includes(term));
+/**
+ * Local models and endpoints whose tool calling is unverified get the compact
+ * list, because 58 tool schemas (~19 KB) crowd their context and their choices.
+ */
+export function chooseToolExposure(
+  capabilities: Pick<ModelCapabilities, "isLocal" | "toolCalling">
+): ToolExposure {
+  return capabilities.isLocal || capabilities.toolCalling === "unverified" ? "core" : "all";
 }
 
-export function selectActiveToolNames(
-  prompt: string,
-  allToolNames: readonly string[],
-  activatedFromSearch: readonly string[] = []
-): string[] {
-  const available = new Set(allToolNames);
-  const selected = new Set<string>();
-
-  for (const boot of BOOT_TOOL_NAMES) {
-    if (available.has(boot)) selected.add(boot);
-  }
-
-  for (const extra of activatedFromSearch) {
-    if (available.has(extra)) selected.add(extra);
-  }
-
-  if (!isReadOnlyRoutingHint(prompt)) {
-    for (const group of INTENT_TOOL_GROUPS) {
-      if (group.keywords.test(prompt)) {
-        for (const t of group.tools) {
-          if (available.has(t)) selected.add(t);
-        }
-      }
-    }
-  }
-
-  return Array.from(selected);
+/** First sentence of a tool description, capped, for find_tools results. */
+export function oneLineDescription(description: string, max = 140): string {
+  const firstSentence = description.split(/(?<=\.)\s/)[0] ?? description;
+  return firstSentence.length > max ? `${firstSentence.slice(0, max - 1)}…` : firstSentence;
 }
 
-export function searchToolsByQuery<T extends { name: string; description?: string }>(
+export function searchToolsByQuery<T extends { name: string; description?: string; category?: string }>(
   query: string,
   catalog: readonly T[],
   limit = 10
 ): T[] {
   const terms = query
     .toLowerCase()
-    .split(/\s+/)
+    .split(/[\s,/_-]+/)
     .map((t) => t.trim())
-    .filter(Boolean);
+    .filter((t) => t.length > 1);
   if (terms.length === 0) return catalog.slice(0, limit);
 
   const scored = catalog
     .map((tool) => {
-      const hay = `${tool.name} ${tool.description || ""}`.toLowerCase();
+      const name = tool.name.toLowerCase();
+      const hay = `${name} ${tool.category || ""} ${tool.description || ""}`.toLowerCase();
       let score = 0;
       for (const term of terms) {
-        if (tool.name.toLowerCase().includes(term)) score += 3;
+        if (name.includes(term)) score += 3;
         else if (hay.includes(term)) score += 1;
       }
       return { tool, score };

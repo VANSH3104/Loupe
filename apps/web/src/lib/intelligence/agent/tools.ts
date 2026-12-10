@@ -7,7 +7,13 @@ import { EDITOR_FONT_FAMILIES, TEXT_ANIMATION_PRESETS } from "@/lib/text-animati
 import { listCustomTextEffects, registerCustomTextEffect } from "@/lib/text-effect-runner";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
 import { listTextMotions, registerCustomTextMotion } from "@/lib/text-motion-registry";
-import { listVideoEffects, registerCustomVideoEffect } from "@/lib/video-effects-registry";
+import {
+  listVideoEffects,
+  registerCustomVideoEffect,
+  type VideoEffectParamSchema,
+} from "@/lib/video-effects-registry";
+import { listLibrary, searchLibrary } from "@/lib/library/library-registry";
+import type { LibraryEntry } from "@/lib/library/library-types";
 import {
   getCaptionPresetById,
   listCaptionPresets,
@@ -31,9 +37,13 @@ import { verifyTimeline, verifyTimelineQuality } from "../quality-verifier";
 import { parseTimelineTsx, serializeTimelineToTsx } from "@/lib/timeline-jsx";
 import { generateAgentsMd, generateTimelineDts, getBundleDirectories } from "@/lib/loupe-bundle";
 import {
+  copyFileToLoupe,
+  loadTranscriptFromLoupe,
   persistLookFrameToLoupe,
+  persistMediaToLoupeBundle,
   persistTranscriptToLoupe,
   readLoupeBundleFromDisk,
+  sanitizeBundleFilename,
 } from "@/lib/loupe-bundle-fs";
 import { extractBrowserWaveformPeaks } from "../resource-planner";
 import type {
@@ -49,6 +59,11 @@ import {
   refreshShortIdMaps,
   resolveClipId,
 } from "./context-manager";
+
+// Compact rows keep tool output small enough for local models.
+function toCompactLibraryRow(e: LibraryEntry) {
+  return { key: e.key, kind: e.kind, id: e.id, name: e.name, category: e.category, source: e.source };
+}
 
 function makeParser<T>(schema: z.ZodType<T>) {
   return (raw: unknown): { ok: true; data: T } | { ok: false; error: string } => {
@@ -126,7 +141,13 @@ function runBatchWithDiff(
   }
 
   state.appliedCommands.push(...commands);
-  const diff = computeTimelineDiff(beforeClips, state.clips, state);
+  const editorOnly = commands.filter((c) => !timelineCmds.includes(c)).map((c) => c.type);
+  const diff = [
+    computeTimelineDiff(beforeClips, state.clips, state),
+    ...(editorOnly.length > 0
+      ? [`Editor-applied on accept (not visible to verify_timeline): ${editorOnly.join(", ")}`]
+      : []),
+  ].join("\n");
   return {
     ok: true,
     text: `${explanation}\n${diff}`,
@@ -413,7 +434,36 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
   };
 
+  // Reuses the transcript cached this run or saved in the .loupe bundle for the clip;
+  // otherwise transcribes and saves it. Saved words carry clipStart so a moved clip
+  // gets its words shifted to the clip's current position.
   const transcribeClipWithFallbacks = async (
+    clip: TimelineClip,
+    state: AgentContextState
+  ): Promise<TranscriptWord[]> => {
+    state.transcripts ??= new Map();
+    const cached = state.transcripts.get(clip.id);
+    if (cached && cached.length > 0) return cached;
+    const saved = (await loadTranscriptFromLoupe(clip.id)) as
+      | { words?: TranscriptWord[]; clipStart?: number }
+      | null;
+    if (saved && Array.isArray(saved.words) && saved.words.length > 0) {
+      const shift = typeof saved.clipStart === "number" ? clip.start - saved.clipStart : 0;
+      const words = shift === 0
+        ? saved.words
+        : saved.words.map((w) => ({ ...w, start: w.start + shift, end: w.end + shift }));
+      state.transcripts.set(clip.id, words);
+      return words;
+    }
+    const words = await transcribeClipUncached(clip, state);
+    if (words.length > 0) {
+      state.transcripts.set(clip.id, words);
+      void persistTranscriptToLoupe(clip.id, { words, clipStart: clip.start });
+    }
+    return words;
+  };
+
+  const transcribeClipUncached = async (
     clip: TimelineClip,
     state: AgentContextState
   ): Promise<TranscriptWord[]> => {
@@ -446,7 +496,38 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       }
     }
 
-    // 2. Prefer a linked/overlapping MP3 audio clip (WebAudio decodes MP3 reliably even when .mov fails)
+    // 2. If in Tauri, ensure we have a disk filePath (persisting blob on-demand if needed) and extract MP3
+    let extractedMp3Url: string | undefined;
+    if (typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__)) {
+      try {
+        let resolvedPath = clip.filePath || "";
+        if (!resolvedPath && clip.url?.startsWith("blob:")) {
+          const blobRes = await fetch(clip.url);
+          if (blobRes.ok) {
+            const blob = await blobRes.blob();
+            const ext = blob.type.includes("quicktime") ? "mov" : "mp4";
+            resolvedPath =
+              (await persistMediaToLoupeBundle(clip.id, `${clip.name || "source"}.${ext}`, { blob })) || "";
+          }
+        }
+        if (resolvedPath) {
+          const { convertFileSrc, invoke } = await import("@tauri-apps/api/core");
+          const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: resolvedPath });
+          console.info("[agent-transcribe] extract_audio_to_mp3:", { clipId: clip.id, filePath: resolvedPath, mp3Path });
+          if (mp3Path) {
+            const audioKey = sanitizeBundleFilename(clip.id || "audio", "audio").replace(/#/g, "_");
+            const copiedPath = await copyFileToLoupe(mp3Path, `cache/audio/${audioKey}/extract.mp3`);
+            const safeMp3Path = copiedPath || mp3Path;
+            extractedMp3Url = convertFileSrc(safeMp3Path).replace(/#/g, "%23");
+            console.info("[agent-transcribe] extractedMp3Url:", { copiedPath, safeMp3Path, extractedMp3Url });
+          }
+        }
+      } catch (extractErr) {
+        console.warn("[agent-transcribe] extract_audio_to_mp3 failed:", extractErr);
+      }
+    }
+
+    // 3. Prefer extracted/linked MP3 audio clip (WebAudio decodes MP3 reliably even when .mov fails)
     const linkedAudio = state.clips.find(
       (c) =>
         c.type === "audio" &&
@@ -455,7 +536,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
           clip.id === c.linkedClipId ||
           (Math.abs(c.start - clip.start) < 0.25 && Math.abs(c.duration - clip.duration) < 0.5))
     );
-    const candidateUrls = [linkedAudio?.url, clip.url].filter(
+    const candidateUrls = [extractedMp3Url, linkedAudio?.url, clip.url].filter(
       (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
     );
 
@@ -499,7 +580,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
           return { ok: true, text: `No speech detected in ${shortId}.` };
         }
         const annotated = formatTranscriptAnnotated(words);
-        void persistTranscriptToLoupe(clip.id, { words, ...annotated });
+        void persistTranscriptToLoupe(clip.id, { words, clipStart: clip.start, ...annotated });
         return {
           ok: true,
           text: `Transcript for ${shortId} (${words.length} words, ${annotated.fillers.length} fillers, ${annotated.pauses.length} pauses >=0.8s, ${annotated.flubs.length} possible flubs):\n${annotated.lines.slice(0, 20).join("\n")}`,
@@ -726,7 +807,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       const nextStart = args.start ?? clip.start;
       const nextDuration = args.duration ?? clip.duration;
       return runBatchWithDiff(
-        [{ type: "MOVE_CLIP", clipId: clip.id, start: nextStart, duration: nextDuration }],
+        [{ type: "MOVE_CLIP", clipId: clip.id, newStart: nextStart, duration: nextDuration }],
         `Trimmed ${shortId} to ${nextStart.toFixed(2)}s (${nextDuration.toFixed(2)}s duration).`,
         args.dryRun,
         state
@@ -759,7 +840,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         return { ok: false, text: `Invalid range: endTime (${args.endTime}) must be > startTime (${args.startTime}).` };
       }
       return runBatchWithDiff(
-        [{ type: "RIPPLE_DELETE", startTime: args.startTime, endTime: args.endTime }],
+        [{ type: "RIPPLE_DELETE", ranges: [{ start: args.startTime, end: args.endTime }] }],
         `Ripple-deleted ${args.startTime.toFixed(2)}s-${args.endTime.toFixed(2)}s.`,
         args.dryRun,
         state
@@ -797,7 +878,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         return { ok: false, text: `Clip ${shortId} or its track is locked.` };
       }
       return runBatchWithDiff(
-        [{ type: "MOVE_CLIP", clipId: clip.id, start: args.start, trackId: args.trackId }],
+        [{ type: "MOVE_CLIP", clipId: clip.id, newStart: args.start, trackId: args.trackId }],
         `Moved ${shortId} to ${args.start.toFixed(2)}s.`,
         args.dryRun,
         state
@@ -976,19 +1057,26 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       if (targets.length === 0) {
         return { ok: false, text: `Text clip "${args.clipId}" not found.` };
       }
-      for (const c of targets) {
-        if (!c.textOverlay) continue;
-        if (args.text !== undefined && !args.applyToAll) c.textOverlay.text = args.text;
-        if (args.fontFamily !== undefined) c.textOverlay.fontFamily = args.fontFamily;
-        if (args.fontSize !== undefined) c.textOverlay.fontSize = args.fontSize;
-        if (args.color !== undefined) c.textOverlay.color = args.color;
-        if (args.backgroundColor !== undefined) c.textOverlay.backgroundColor = args.backgroundColor;
-        if (args.outlineColor !== undefined) c.textOverlay.outlineColor = args.outlineColor;
-        if (args.position !== undefined) c.textOverlay.position = args.position;
-        if (args.textAlign !== undefined) c.textOverlay.textAlign = args.textAlign;
-        if (args.animationIn !== undefined) (c.textOverlay as any).animationIn = args.animationIn;
-        if (args.behindSubject !== undefined) c.textOverlay.behindSubject = args.behindSubject;
-      }
+      // The agent's clips share nested objects with the editor's live state, so
+      // build new clip/textOverlay objects; the editor applies UPDATE_TEXT itself.
+      const overlayPatch: Record<string, unknown> = {
+        ...(args.text !== undefined && !args.applyToAll ? { text: args.text } : {}),
+        ...(args.fontFamily !== undefined ? { fontFamily: args.fontFamily } : {}),
+        ...(args.fontSize !== undefined ? { fontSize: args.fontSize } : {}),
+        ...(args.color !== undefined ? { color: args.color } : {}),
+        ...(args.backgroundColor !== undefined ? { backgroundColor: args.backgroundColor } : {}),
+        ...(args.outlineColor !== undefined ? { outlineColor: args.outlineColor } : {}),
+        ...(args.position !== undefined ? { position: args.position } : {}),
+        ...(args.textAlign !== undefined ? { textAlign: args.textAlign } : {}),
+        ...(args.animationIn !== undefined ? { animationIn: args.animationIn } : {}),
+        ...(args.behindSubject !== undefined ? { behindSubject: args.behindSubject } : {}),
+      };
+      const targetIds = new Set(targets.map((c) => c.id));
+      state.clips = state.clips.map((c) =>
+        targetIds.has(c.id) && c.textOverlay
+          ? { ...c, textOverlay: { ...c.textOverlay, ...overlayPatch } as NonNullable<TimelineClip["textOverlay"]> }
+          : c
+      );
       const cmd = {
         type: "UPDATE_TEXT",
         clipId: args.applyToAll ? undefined : targets[0].id,
@@ -1078,15 +1166,9 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         const titlePreset = args.style
           ? TITLE_CARD_PRESETS.find((p) => p.id === args.style)
           : undefined;
-        if (typeof window !== "undefined" && (window as any).__LOUPE_CAPTIONS_API__) {
-          const api = (window as any).__LOUPE_CAPTIONS_API__;
-          api.setStyle?.(capPreset.id);
-          api.setCues?.(cues);
-          return {
-            ok: true,
-            text: `Generated ${cues.length} Caption node(s) (${capPreset.name}) on the Captions track for ${shortId}.`,
-            data: { cuesCount: cues.length, style: capPreset.id },
-          };
+        if (!args.dryRun && typeof window !== "undefined" && (window as any).__LOUPE_CAPTIONS_API__) {
+          state.captionCues = cues;
+          state.captionStyleId = capPreset.id;
         }
         const useUpper = Boolean(titlePreset?.uppercase ?? capPreset.uppercase);
         const resolvedAnim =
@@ -1318,7 +1400,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
 
   const setSpeedTool: AgentToolDefinition<{ clipId: string; speed: number; dryRun?: boolean }> = {
     name: "set_speed",
-    description: "Sets playback speed multiplier (0.25 to 4.0) on a clip.",
+    description: "Sets the playback speed multiplier (0.25 to 4.0) of a video or audio clip; the clip's duration scales to match. Other clip types have no playback speed.",
     category: "edit",
     jsonSchema: {
       type: "object",
@@ -1343,17 +1425,24 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       if (isClipOrTrackLocked(clip, state)) {
         return { ok: false, text: `Clip ${shortId} or its track is locked.` };
       }
+      // Speed is stored as the media playback rate, so only video and audio play it.
+      const clipType = clip.type ?? "video";
+      if (clipType !== "video" && clipType !== "audio") {
+        return {
+          ok: false,
+          text: `Cannot set speed on ${shortId}: it is a ${clipType} clip, and speed applies only to video and audio clips. To change how long it shows, use trim; to change how it animates, use its motion or animation settings.`,
+        };
+      }
       if (args.dryRun) {
         return { ok: true, text: `Dry-run: would set ${shortId} speed to ${args.speed}x.` };
       }
-      clip.speed = args.speed;
-      clip.duration = Math.max(0.2, Number((clip.duration / args.speed).toFixed(2)));
-      state.timelineVersion += 1;
-      return {
-        ok: true,
-        text: `Set ${shortId} speed to ${args.speed}x (new duration ${clip.duration.toFixed(2)}s).`,
-        mutated: true,
-      };
+      const nextDuration = Math.max(0.2, Number((clip.duration / args.speed).toFixed(2)));
+      return runBatchWithDiff(
+        [{ type: "UPDATE_CLIP", clipId: clip.id, patch: { speed: args.speed, duration: nextDuration } }],
+        `Set ${shortId} speed to ${args.speed}x (new duration ${nextDuration.toFixed(2)}s).`,
+        false,
+        state
+      );
     },
   };
 
@@ -1416,7 +1505,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     keyframes: Array<{ t: number; scale?: number; x?: number; y?: number; rotate?: number }>;
   }> = {
     name: "create_custom_motion",
-    description: "Creates and registers a reusable custom camera motion preset in the motion engine for the user/AI Playground.",
+    description: "Creates and registers a reusable custom camera motion preset in the motion engine for the user/AI Playground. Call search_resources first; create only when no existing template matches the request.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -1478,7 +1567,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     instructions: string;
   }> = {
     name: "create_custom_skill",
-    description: "Creates and saves a reusable AI editing skill playbook (for AI Playground & future runs).",
+    description: "Creates and saves a reusable AI editing skill playbook (for AI Playground & future runs). Call search_resources first; create only when no existing template matches the request.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -1542,7 +1631,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
   }> = {
     name: "create_custom_caption_preset",
     description:
-      "Creates or updates a reusable Caption Preset (Behind Subject AI, Dynamic, Creator, Editorial, Custom) for SubtitlesPanel & AI Playground.",
+      "Creates or updates a reusable Caption Preset (Behind Subject AI, Dynamic, Creator, Editorial, Custom) for SubtitlesPanel & AI Playground. Call search_resources first; create only when no existing template matches the request.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -1582,17 +1671,17 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         uppercase: z.boolean().optional(),
       })
     ),
-    execute: async (args) => {
+    execute: async (args, state) => {
       const saved = registerCustomCaptionPreset({
         ...(args as any),
         category: (args.category as any) ?? "custom",
         source: "ai",
       });
-      if (typeof window !== "undefined" && (window as any).__LOUPE_CAPTIONS_API__?.setStyle) {
-        (window as any).__LOUPE_CAPTIONS_API__.setStyle(saved.id);
-      }
+      // Activation is delivered as captionStyleId in the run output.
+      state.captionStyleId = saved.id;
       return {
         ok: true,
+        mutated: true,
         text: `Registered custom caption preset "${saved.name}" (${saved.id}) and activated it.`,
         data: { preset: saved },
       };
@@ -1609,13 +1698,22 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       required: ["styleId"],
     },
     parseArgs: makeParser(z.object({ styleId: z.string().min(1) })),
-    execute: async (args) => {
-      const preset = getCaptionPresetById(args.styleId);
-      if (typeof window !== "undefined" && (window as any).__LOUPE_CAPTIONS_API__?.setStyle) {
-        (window as any).__LOUPE_CAPTIONS_API__.setStyle(preset.id);
+    execute: async (args, state) => {
+      const presets = listCaptionPresets();
+      const preset =
+        presets.find((p) => p.id === args.styleId) ??
+        CAPTION_STYLE_PRESETS.find((p) => p.id === args.styleId);
+      if (!preset) {
+        return {
+          ok: false,
+          text: `Unknown caption preset "${args.styleId}". Valid presets: ${presets.map((p) => p.id).join(", ")}.`,
+        };
       }
+      // Delivered as captionStyleId in the run output; the editor applies it.
+      state.captionStyleId = preset.id;
       return {
         ok: true,
+        mutated: true,
         text: `Applied caption preset "${preset.name}" (${preset.id}).`,
         data: { preset },
       };
@@ -1632,7 +1730,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
   }> = {
     name: "create_custom_text_motion",
     description:
-      "Creates or updates a reusable custom Text Motion (In/Loop/Out) with Sucrase code for TextPanel & AI Playground.",
+      "Creates or updates a reusable custom Text Motion (In/Loop/Out) with Sucrase code for TextPanel & AI Playground. Call search_resources first; create only when no existing template matches the request.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -1722,13 +1820,26 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       })
     ),
     execute: async (args, state) => {
-      const preset =
-        listVideoEffects().find((v) => v.id === args.effectId) ??
-        listVideoEffects()[0];
+      const effects = listVideoEffects();
+      const preset = effects.find((v) => v.id === args.effectId);
+      if (!preset) {
+        const near = searchLibrary(args.effectId, { kinds: ["video-effect"], limit: 6 }).map((e) => e.id);
+        return {
+          ok: false,
+          text: `Unknown video effect "${args.effectId}". ${
+            near.length > 0 ? `Closest ids: ${near.join(", ")}.` : `Examples: ${effects.slice(0, 6).map((v) => v.id).join(", ")}.`
+          } Use search_resources to find one.`,
+        };
+      }
       const defaultParams: Record<string, number | boolean> = {};
       for (const p of preset.params) defaultParams[p.key] = p.defaultValue;
+      // The id travels inside the ADD_CLIP command, so the editor's replay
+      // inserts this same id; it only has to be unique on the agent timeline.
+      const idStem = `fx_${preset.id}_${Math.round((args.start ?? state.currentTime ?? 0) * 1000)}`;
+      let fxId = idStem;
+      for (let n = 2; state.clips.some((c) => c.id === fxId); n++) fxId = `${idStem}_${n}`;
       const newClip: TimelineClip = {
-        id: `fx_${Date.now()}`,
+        id: fxId,
         name: preset.name,
         type: "effect",
         trackId: "fx1",
@@ -1749,14 +1860,13 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
           code: preset.code,
         },
       };
-      if (state.applyClips) {
-        state.applyClips((prev) => [...prev, newClip]);
-      }
-      return {
-        ok: true,
-        text: `Added "${preset.name}" effect node on Effects track at ${newClip.start.toFixed(1)}s (${newClip.duration.toFixed(1)}s).`,
-        data: { clip: newClip },
-      };
+      const res = runBatchWithDiff(
+        [{ type: "ADD_CLIP", clip: newClip }],
+        `Added "${preset.name}" effect node on Effects track at ${newClip.start.toFixed(1)}s (${newClip.duration.toFixed(1)}s).`,
+        false,
+        state
+      );
+      return res.ok ? { ...res, data: { ...res.data, clip: newClip } } : res;
     },
   };
 
@@ -1809,33 +1919,27 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     execute: async (args, state) => {
       const resolved = resolveClipId(args.clipId, state);
       if ("error" in resolved) return { ok: false, text: resolved.error };
-      const { clip } = resolved;
-      if (state.applyClips) {
-        state.applyClips((prev) =>
-          prev.map((c) => {
-            if (c.id !== clip.id || !c.effectConfig) return c;
-            return {
-              ...c,
-              effectConfig: {
-                ...c.effectConfig,
-                ...(args.amount !== undefined ? { amount: args.amount } : {}),
-                ...(args.fadeIn !== undefined ? { fadeIn: args.fadeIn } : {}),
-                ...(args.fadeOut !== undefined ? { fadeOut: args.fadeOut } : {}),
-                ...(args.applyTo !== undefined ? { applyTo: args.applyTo } : {}),
-                ...(args.animateInOut !== undefined ? { animateInOut: args.animateInOut } : {}),
-                ...(args.entryDuration !== undefined ? { entryDuration: args.entryDuration } : {}),
-                ...(args.exitDuration !== undefined ? { exitDuration: args.exitDuration } : {}),
-                ...(args.code !== undefined ? { code: args.code } : {}),
-                params: { ...c.effectConfig.params, ...(args.params ?? {}) },
-              },
-            };
-          })
-        );
+      const { clip, shortId } = resolved;
+      if (!clip.effectConfig) {
+        return { ok: false, text: `Clip ${shortId} ("${clip.name}") is not an Effect node.` };
       }
-      return {
-        ok: true,
-        text: `Updated effect node "${clip.name}" (${clip.id}).`,
+      const effectPatch = {
+        ...(args.amount !== undefined ? { amount: args.amount } : {}),
+        ...(args.fadeIn !== undefined ? { fadeIn: args.fadeIn } : {}),
+        ...(args.fadeOut !== undefined ? { fadeOut: args.fadeOut } : {}),
+        ...(args.applyTo !== undefined ? { applyTo: args.applyTo } : {}),
+        ...(args.animateInOut !== undefined ? { animateInOut: args.animateInOut } : {}),
+        ...(args.entryDuration !== undefined ? { entryDuration: args.entryDuration } : {}),
+        ...(args.exitDuration !== undefined ? { exitDuration: args.exitDuration } : {}),
+        ...(args.code !== undefined ? { code: args.code } : {}),
+        ...(args.params !== undefined ? { params: args.params } : {}),
       };
+      return runBatchWithDiff(
+        [{ type: "UPDATE_CLIP", clipId: clip.id, patch: { effectConfig: effectPatch } }],
+        `Updated effect node "${clip.name}" (${clip.id}).`,
+        false,
+        state
+      );
     },
   };
 
@@ -1845,10 +1949,13 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     category?: string;
     description?: string;
     grade: Record<string, number>;
+    code?: string;
+    params?: VideoEffectParamSchema[];
+    previewFilter?: string;
   }> = {
     name: "create_custom_video_effect",
     description:
-      "Creates or updates a reusable custom Video Effect preset for EffectsPanel -> Video & AI Playground.",
+      "Creates or updates a reusable custom Video Effect preset for EffectsPanel -> Video & AI Playground. The rendered look comes from `grade` and `previewFilter` (CSS filter); `code` (GLSL) is stored for reference only. Call search_resources first; create only when no existing template matches the request.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -1858,6 +1965,23 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         category: { type: "string" },
         description: { type: "string" },
         grade: { type: "object" },
+        code: { type: "string", description: "GLSL shader source (stored, not executed)" },
+        params: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              key: { type: "string" },
+              label: { type: "string" },
+              min: { type: "number" },
+              max: { type: "number" },
+              step: { type: "number" },
+              defaultValue: { type: "number" },
+            },
+            required: ["key", "label", "min", "max", "defaultValue"],
+          },
+        },
+        previewFilter: { type: "string", description: "CSS filter, e.g. \"contrast(1.1) saturate(1.3)\"" },
       },
       required: ["name", "grade"],
     },
@@ -1868,6 +1992,20 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         category: z.string().optional(),
         description: z.string().optional(),
         grade: z.record(z.string(), z.number()),
+        code: z.string().optional(),
+        params: z
+          .array(
+            z.object({
+              key: z.string().min(1),
+              label: z.string().min(1),
+              min: z.number(),
+              max: z.number(),
+              step: z.number().positive().optional(),
+              defaultValue: z.number(),
+            })
+          )
+          .optional(),
+        previewFilter: z.string().optional(),
       })
     ),
     execute: async (args) => {
@@ -1877,6 +2015,9 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         category: (args.category as any) ?? "custom",
         description: args.description,
         grade: args.grade,
+        code: args.code,
+        params: args.params,
+        previewFilter: args.previewFilter,
         source: "ai",
       });
       return {
@@ -1894,7 +2035,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     prompt?: string;
   }> = {
     name: "create_custom_text_effect",
-    description: "Creates, validates (Sucrase), and persists a reusable custom per-character text effect for TextPanel & AI Playground.",
+    description: "Creates, validates (Sucrase), and persists a reusable custom per-character text effect for TextPanel & AI Playground. Call search_resources first; create only when no existing template matches the request.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -1933,17 +2074,17 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
 
   const listResourcesTool: AgentToolDefinition<{ type?: string }> = {
     name: "list_resources",
-    description: "Lists all real editor resources including templates, fonts, text animations, built-in & custom motions, skills, custom text effects, and capabilities.",
+    description: "Lists all real editor resources including templates, fonts, text animations, built-in & custom motions, skills, custom text effects, the effect/motion template library, and capabilities.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
       properties: {
-        type: { type: "string", enum: ["templates", "fonts", "text_animations", "motions", "skills", "capabilities", "all"] },
+        type: { type: "string", enum: ["templates", "fonts", "text_animations", "motions", "skills", "library", "capabilities", "all"] },
       },
     },
     parseArgs: makeParser(
       z.object({
-        type: z.enum(["templates", "fonts", "text_animations", "motions", "skills", "capabilities", "all"]).optional(),
+        type: z.enum(["templates", "fonts", "text_animations", "motions", "skills", "library", "capabilities", "all"]).optional(),
       })
     ),
     execute: async (args, state) => {
@@ -1979,6 +2120,9 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         const customSkills = readStoredList<{ id: string; name: string }>("ai_editor_custom_skills").map((s) => `${s.id}(custom)`);
         out.push(`Skills: ${[...state.skillRegistry.getAll().map((s) => s.id), ...customSkills].join(", ")}`);
       }
+      if (kind === "library" || kind === "all") {
+        out.push(`Library: ${JSON.stringify(listLibrary().map(toCompactLibraryRow))}`);
+      }
       if (kind === "capabilities" || kind === "all") {
         out.push(
           `Capabilities: ${state.registry
@@ -1994,7 +2138,8 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
 
   const searchResourcesTool: AgentToolDefinition<{ query: string }> = {
     name: "search_resources",
-    description: "Searches templates, fonts, text animations, and skills matching a query.",
+    description:
+      "Searches templates, fonts, text animations, skills, and the effect/motion template library (video effects, text effects, text motions, camera motions) matching a query.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -2018,9 +2163,14 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         .getAll()
         .filter((s) => s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q))
         .forEach((s) => matches.push(`skill:${s.id}`));
+      const library = searchLibrary(args.query, { limit: 20 }).map(toCompactLibraryRow);
+      const lines: string[] = [];
+      if (matches.length > 0) lines.push(`Matches: ${matches.slice(0, 20).join(", ")}`);
+      if (library.length > 0) lines.push(`Library: ${JSON.stringify(library)}`);
       return {
         ok: true,
-        text: matches.length > 0 ? `Matches: ${matches.slice(0, 20).join(", ")}` : `No resources matched "${args.query}".`,
+        text: lines.length > 0 ? lines.join("\n") : `No resources matched "${args.query}".`,
+        data: { library },
       };
     },
   };
@@ -2114,10 +2264,10 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       );
       return {
         ok: res.passed && res.playback.passed,
-        text: `${res.summary} Playback issues: ${res.playback.issues.length}. Export issues: ${res.exportCompatibility.issues.length}. ${
+        text: `Checked the current timeline (rev ${state.timelineVersion}, ${state.appliedCommands.length} edit command(s) this run). ${res.summary} Playback issues: ${res.playback.issues.length}. Export issues: ${res.exportCompatibility.issues.length}. ${
           unique.length > 0 ? unique.slice(0, 6).map((i) => `[${i.code}] ${i.message}`).join("; ") : "No issues found."
         }`,
-        data: res,
+        data: { ...res },
       };
     },
   };
