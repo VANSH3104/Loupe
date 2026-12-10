@@ -7,6 +7,7 @@ import type {
 import type { CaptionCue, TranscriptWord, CaptionStyleId } from "./captions-engine";
 import { normalizeStageSlot } from "./stage-presets";
 import { buildLoupeBundle } from "./loupe-bundle";
+import { buildBundleMcpConfigFiles } from "./ai/cli-mcp-adapters";
 
 import type { CreativeElement } from "./elements/element-types";
 import { deserializeProject } from "./elements/project-serialization";
@@ -346,25 +347,56 @@ export async function importProjectFromFile(file: File): Promise<StudioProject> 
   return importedProject;
 }
 
+let cachedTemplatesDir: string | undefined;
+let cachedMcpServerPath: string | undefined;
+let envPathsPromise: Promise<void> | null = null;
+
+function ensureBundleEnvPaths(): Promise<void> {
+  if (envPathsPromise) return envPathsPromise;
+  if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) {
+    return Promise.resolve();
+  }
+  envPathsPromise = import("@tauri-apps/api/core")
+    .then(async ({ invoke }) => {
+      const [tDir, mcpPath] = await Promise.all([
+        invoke<string>("get_templates_library_dir").catch(() => ""),
+        invoke<string | null>("resolve_mcp_server_path").catch(() => null),
+      ]);
+      if (tDir) cachedTemplatesDir = tDir;
+      if (mcpPath) cachedMcpServerPath = mcpPath;
+    })
+    .catch(() => {});
+  return envPathsPromise;
+}
+
 // Native Tauri disk persistence helper (.loupe folder bundle)
 function saveProjectToTauriDisk(project: StudioProject) {
   if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
     const customDir = project.location
       ? project.location.replace(/\/[^/]+$/, "")
       : getCustomSaveDirectory();
-    const bundle = buildLoupeBundle(project, { revision: project.revision });
-    import("@tauri-apps/api/core").then(({ invoke }) => {
-      invoke("save_project_to_disk", {
-        projectId: project.id,
-        data: {
-          format: "loupe-project",
-          version: 1,
-          ...project,
-        },
-        customDir,
-        directories: bundle.directories,
-        files: bundle.files,
-      }).catch((e) => console.warn("Tauri disk save notice:", e));
+    void ensureBundleEnvPaths().then(() => {
+      const extraFiles = cachedMcpServerPath
+        ? buildBundleMcpConfigFiles(cachedMcpServerPath)
+        : undefined;
+      const bundle = buildLoupeBundle(project, {
+        revision: project.revision,
+        templatesDir: cachedTemplatesDir,
+        extraFiles,
+      });
+      return import("@tauri-apps/api/core").then(({ invoke }) =>
+        invoke("save_project_to_disk", {
+          projectId: project.id,
+          data: {
+            format: "loupe-project",
+            version: 1,
+            ...project,
+          },
+          customDir,
+          directories: bundle.directories,
+          files: bundle.files,
+        }).catch((e) => console.warn("Tauri disk save notice:", e))
+      );
     });
   }
 }
