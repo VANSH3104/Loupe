@@ -74,9 +74,9 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
     <div
       role="dialog"
       aria-label="Slash skills and templates"
-      className="absolute bottom-full left-2 right-2 mb-1.5 z-50 rounded-xl border border-white/[0.12] bg-[#12141c]/98 backdrop-blur-md shadow-2xl overflow-hidden"
+      className="absolute bottom-full left-2 right-2 mb-1.5 z-50 rounded-xl border border-[#24252d] bg-[#14151a] shadow-2xl overflow-hidden"
     >
-      <div className="flex items-center gap-2 px-2.5 py-2 border-b border-white/[0.08]">
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-[#24252d] bg-[#0e0f13]">
         <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
         <input
           ref={inputRef}
@@ -102,22 +102,22 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
               onClose();
             }
           }}
-          placeholder="Filter skills & templates (e.g. video-effects, user-needs)..."
+          placeholder="Filter skills & templates..."
           className="flex-1 bg-transparent text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none"
         />
         <button
           type="button"
           onClick={onClose}
           aria-label="Close slash skill menu"
-          className="p-0.5 rounded text-zinc-400 hover:text-zinc-100 cursor-pointer"
+          className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[#1e2028] transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      <div className="max-h-56 overflow-y-auto p-1 space-y-0.5">
+      <div className="max-h-60 overflow-y-auto p-1.5 space-y-1">
         {filtered.length === 0 ? (
-          <div className="px-3 py-4 text-center text-[11px] text-zinc-500">
+          <div className="px-3 py-4 text-center text-xs text-zinc-500">
             No matching skills or templates.
           </div>
         ) : (
@@ -132,21 +132,29 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
                   onSelect(item);
                   onClose();
                 }}
-                className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-start gap-2 transition cursor-pointer ${
-                  selected ? "bg-indigo-500/20 text-zinc-100" : "text-zinc-300 hover:bg-white/[0.04]"
+                className={`w-full text-left px-2.5 py-2 rounded-lg flex items-start gap-2.5 border transition-colors cursor-pointer ${
+                  selected
+                    ? "bg-[#1e2028] border-[#2f323f] text-zinc-100"
+                    : "border-transparent text-zinc-300 hover:bg-[#1a1c24]"
                 }`}
               >
                 {item.kind === "skill" ? (
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-400 mt-0.5 shrink-0" />
+                  <Sparkles className="w-3.5 h-3.5 text-zinc-400 mt-0.5 shrink-0" />
                 ) : (
-                  <Wand2 className="w-3.5 h-3.5 text-violet-400 mt-0.5 shrink-0" />
+                  <Wand2 className="w-3.5 h-3.5 text-zinc-400 mt-0.5 shrink-0" />
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-mono text-indigo-300">/{item.id}</span>
-                    <span className="text-[11.5px] font-medium truncate">{item.label}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-[#0e0f13] border border-[#24252d] text-[10px] font-mono text-zinc-200 shrink-0">
+                      /{item.id}
+                    </span>
+                    <span className="text-xs font-medium text-zinc-100 truncate">
+                      {item.label}
+                    </span>
                   </div>
-                  <p className="text-[10.5px] text-zinc-500 truncate">{item.description}</p>
+                  <p className="text-[11px] text-zinc-400 truncate mt-1">
+                    {item.description}
+                  </p>
                 </div>
               </button>
             );
