@@ -55,18 +55,25 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = memo(func
     ctx.clearRect(0, 0, width, height);
 
     if (!peaks || peaks.length === 0) {
-      // Clean fallback: subtle repeating procedural peaks
+      // Clean fallback: organic multi-harmonic waveform envelope
       const barWidth = 2;
-      const barGap = 2;
-      const totalBars = Math.floor(width / (barWidth + barGap));
+      const barGap = 1.5;
+      const step = barWidth + barGap;
+      const totalBars = Math.floor(width / step);
       const midY = height / 2;
 
-      ctx.fillStyle = `${barColor}55`;
+      ctx.fillStyle = `${barColor}99`;
       for (let i = 0; i < totalBars; i++) {
-        const x = i * (barWidth + barGap);
-        // Pseudo-random but deterministic height based on index
-        const h = Math.max(3, (Math.sin(i * 0.4) * 0.4 + 0.5) * (height * 0.7));
-        ctx.fillRect(x, midY - h / 2, barWidth, h);
+        const x = i * step;
+        const env =
+          0.32 +
+          0.28 * Math.abs(Math.sin(i * 0.27)) +
+          0.22 * Math.abs(Math.cos(i * 0.63)) +
+          0.14 * Math.abs(Math.sin(i * 1.17));
+        const h = Math.max(3, env * (height * 0.78));
+        ctx.beginPath();
+        ctx.roundRect(x, midY - h / 2, barWidth, h, 1);
+        ctx.fill();
       }
       return;
     }
@@ -83,23 +90,41 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = memo(func
 
     if (visiblePeaks.length === 0) return;
 
+    // Normalize against visible max peak with a safe floor so speech dynamics read clearly
+    let maxPeak = 0.08;
+    for (let i = 0; i < visiblePeaks.length; i++) {
+      if (visiblePeaks[i] > maxPeak) maxPeak = visiblePeaks[i];
+    }
+
     const barWidth = 2;
     const barGap = 1.5;
     const step = barWidth + barGap;
-    const totalBars = Math.floor(width / step);
+    const totalBars = Math.max(1, Math.floor(width / step));
     const midY = height / 2;
+
+    // Subtle center baseline
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    ctx.fillRect(0, midY - 0.5, width, 1);
 
     ctx.fillStyle = barColor;
 
     for (let i = 0; i < totalBars; i++) {
-      const peakIdx = Math.floor((i / totalBars) * visiblePeaks.length);
-      const amp = visiblePeaks[peakIdx] || 0.05;
-      const barHeight = Math.max(2, amp * (height * 0.85));
+      const sliceStart = Math.floor((i / totalBars) * visiblePeaks.length);
+      const sliceEnd = Math.max(
+        sliceStart + 1,
+        Math.floor(((i + 1) / totalBars) * visiblePeaks.length)
+      );
+      let peakVal = 0;
+      for (let j = sliceStart; j < sliceEnd && j < visiblePeaks.length; j++) {
+        if (visiblePeaks[j] > peakVal) peakVal = visiblePeaks[j];
+      }
+      const norm = Math.min(1, peakVal / maxPeak);
+      const shaped = Math.pow(norm, 0.72);
+      const barHeight = Math.max(3, shaped * (height * 0.84));
 
       const x = i * step;
       const y = midY - barHeight / 2;
 
-      // Draw rounded rect bar
       ctx.beginPath();
       ctx.roundRect(x, y, barWidth, barHeight, 1);
       ctx.fill();
