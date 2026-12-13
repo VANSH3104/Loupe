@@ -1,3 +1,4 @@
+import { createWithAi, editEntryWithAi } from "@/lib/ai/create-with-ai";
 import { useRef, useState } from "react";
 import {
   Activity,
@@ -24,7 +25,6 @@ import type { CameraMotionPreset } from "@/lib/stage-presets";
 import { initiateMotionPointerDrag } from "@/lib/drag-store";
 import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import {
-  buildCreateWithAiPrompt,
   buildEditWithAiPrompt,
   resolveCameraMotionPreset,
 } from "@/lib/library/library-registry";
@@ -113,8 +113,8 @@ export function MotionPanel({ onApplyCameraMotion, onRequestAi }: MotionPanelPro
             if (motion) onApplyCameraMotion?.(motion);
           }}
           renderCardPreview={renderCameraPreview}
-          onCreateWithAi={onRequestAi ? (kind) => onRequestAi(buildCreateWithAiPrompt(kind)) : undefined}
-          onEditWithAi={onRequestAi ? (entry) => onRequestAi(buildEditWithAiPrompt(entry)) : undefined}
+          onCreateWithAi={onRequestAi ? (kind) => void createWithAi(kind, onRequestAi) : undefined}
+          onEditWithAi={(entry) => void editEntryWithAi(entry)}
         />
       </div>
     </div>

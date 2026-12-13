@@ -21,7 +21,6 @@ import { Switch } from "@/components/ui/switch";
 import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
 import {
-  buildCreateWithAiPrompt,
   buildEditWithAiPrompt,
 } from "@/lib/library/library-registry";
 import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
@@ -38,6 +37,7 @@ import {
   type StoredTextEffectEntry,
 } from "@/lib/text-effect-runner";
 import {
+  computeDynamicEffectFilterCss,
   exportVideoEffectsJson,
   importVideoEffectsJson,
   listVideoEffects,
@@ -52,9 +52,10 @@ import {
   type TextMotionPhase,
   type TextMotionPresetEntry,
 } from "@/lib/text-motion-registry";
+import { createWithAi, editEntryWithAi } from "@/lib/ai/create-with-ai";
 import type { TextAnimationId } from "@/lib/text-animations";
 import type { TimelineClip } from "@/types/editor";
-import type { ClipColorGrade } from "@/types/models";
+import type { ClipColorGrade } from "@/types/editor";
 
 type EffectsTargetTab = "video" | "text" | "motion";
 
@@ -144,11 +145,11 @@ export function EffectsPanel({
   }, []);
 
   const handleCreateWithAi = onRequestAi
-    ? (kind: LibraryKind) => onRequestAi(buildCreateWithAiPrompt(kind))
+    ? (kind: LibraryKind) => void createWithAi(kind, onRequestAi)
     : undefined;
-  const handleEditWithAi = onRequestAi
-    ? (entry: LibraryEntry) => onRequestAi(buildEditWithAiPrompt(entry))
-    : undefined;
+  const handleEditWithAi = (entry: LibraryEntry) => {
+    void editEntryWithAi(entry);
+  };
 
   const motionById = useMemo(
     () => new Map(allMotions.map((m) => [m.id, m] as const)),
@@ -453,27 +454,6 @@ export function EffectsPanel({
               </button>
             </div>
 
-            <LibraryBrowser
-              kind="text-effect"
-              selectedKey={selectedTextKey}
-              onSelect={(entry) => setTextLibraryKey(entry.key)}
-              onApply={applyTextEffectEntry}
-              onCreateWithAi={handleCreateWithAi}
-              onEditWithAi={handleEditWithAi}
-              headerSlot={
-                <LibraryJsonButtons
-                  onImport={(raw) => {
-                    importTextEffectsJson(raw);
-                    setSavedCustomEffects(listCustomTextEffects());
-                  }}
-                  exportJson={exportTextEffectsJson}
-                  exportFileName="loupe-text-effects.json"
-                  importTitle="Import Effects JSON"
-                  exportTitle="Export Custom Effects JSON"
-                />
-              }
-            />
-
                 {/* Effect-Specific Settings */}
                 <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -676,6 +656,28 @@ export function EffectsPanel({
                   </button>
                 </div>
 
+            <LibraryBrowser
+              kind="text-effect"
+              selectedKey={selectedTextKey}
+              onSelect={(entry) => setTextLibraryKey(entry.key)}
+              onApply={applyTextEffectEntry}
+              onCreateWithAi={handleCreateWithAi}
+              onEditWithAi={handleEditWithAi}
+              headerSlot={
+                <LibraryJsonButtons
+                  onImport={(raw) => {
+                    importTextEffectsJson(raw);
+                    setSavedCustomEffects(listCustomTextEffects());
+                  }}
+                  exportJson={exportTextEffectsJson}
+                  exportFileName="loupe-text-effects.json"
+                  importTitle="Import Effects JSON"
+                  exportTitle="Export Custom Effects JSON"
+                />
+              }
+            />
+
+
             {/* Collapsed Advanced Options (Effect-specific Editable Code) */}
             <div className="rounded-xl bg-[#14151a] border border-[#24252d] overflow-hidden">
               <button
@@ -843,7 +845,14 @@ export function EffectsPanel({
                         onChange={(v) => updateEffectConfig({ fadeOut: v })}
                       />
                       <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-xs text-zinc-300 font-medium">Apply to</span>
+                        <div className="flex flex-col">
+                          <span className="text-xs text-zinc-300 font-medium">Apply to</span>
+                          {(ec.applyTo === "subject" || ec.applyTo === "background") && (
+                            <span className="text-[9.5px] text-indigo-300/90">
+                              AI Subject Mask active
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-md border border-[#24252d]">
                           {(["all", "subject", "background"] as const).map((target) => (
                             <button
@@ -867,23 +876,26 @@ export function EffectsPanel({
                       <span className="text-[10.5px] font-semibold text-zinc-300 block">
                         Parameters
                       </span>
-                      {(presetSchema?.params ?? []).map((p) => (
-                        <SliderRow
-                          key={p.key}
-                          label={p.label}
-                          value={Number(ec.params?.[p.key] ?? p.defaultValue)}
-                          min={p.min}
-                          max={p.max}
-                          step={p.step ?? 1}
-                          unit={p.unit ?? ""}
-                          labelWidth="w-24"
-                          onChange={(v) =>
-                            updateEffectConfig({
-                              params: { ...(ec.params ?? {}), [p.key]: v },
-                            })
-                          }
-                        />
-                      ))}
+                      {(ec.paramsSchema ?? presetSchema?.params ?? [])
+                        .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p === "object" && p.key))
+                        .map((p) => (
+                          <SliderRow
+                            key={p.key}
+                            label={p.label || p.key}
+                            value={Number(ec.params?.[p.key] ?? p.defaultValue ?? 0)}
+                            min={typeof p.min === "number" ? p.min : 0}
+                            max={typeof p.max === "number" ? p.max : 100}
+                            step={typeof p.step === "number" && p.step > 0 ? p.step : 1}
+                            decimals={(typeof p.step === "number" ? p.step : 1) < 1 ? 1 : 0}
+                            unit={p.unit ?? ""}
+                            labelWidth="w-24"
+                            onChange={(v) =>
+                              updateEffectConfig({
+                                params: { ...(ec.params ?? {}), [p.key]: v },
+                              })
+                            }
+                          />
+                        ))}
 
                       <div className="flex items-center justify-between py-1">
                         <span className="text-xs text-zinc-300 font-medium">
@@ -950,11 +962,24 @@ export function EffectsPanel({
                             <button
                               type="button"
                               onClick={() => {
+                                const schema = (ec.paramsSchema ?? presetSchema?.params ?? [])
+                                  .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p === "object" && p.key))
+                                  .map((p) => ({
+                                    ...p,
+                                    defaultValue: Number(ec.params?.[p.key] ?? p.defaultValue ?? 0),
+                                  }));
+                                const previewFilter = computeDynamicEffectFilterCss(
+                                  ec.params ?? {},
+                                  typeof (ec.params as Record<string, unknown>)?.filterCss === "string"
+                                    ? String((ec.params as Record<string, unknown>).filterCss)
+                                    : undefined
+                                );
                                 registerCustomVideoEffect({
-                                  name: `${ec.name} (Custom)`,
+                                  name: ec.name.endsWith("(Custom)") ? ec.name : `${ec.name} (Custom)`,
                                   category: "custom",
-                                  code: ec.code,
-                                  params: presetSchema?.params,
+                                  code: ec.code ?? presetSchema?.code,
+                                  previewFilter: previewFilter || undefined,
+                                  params: schema,
                                 });
                                 setVideoEffects(listVideoEffects());
                                 setSavedVideoToast(true);
@@ -962,7 +987,7 @@ export function EffectsPanel({
                               }}
                               className="px-2 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 cursor-pointer"
                             >
-                              {savedVideoToast ? "Saved" : "Save Custom"}
+                              {savedVideoToast ? "Saved!" : "Save to Templates"}
                             </button>
                           </div>
                           <textarea

@@ -18,13 +18,16 @@ import {
   Trash2,
   Upload,
   User,
+  X,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   copyFileToLoupe,
+  listTranscriptsInLoupe,
   persistMediaToLoupeBundle,
   persistTranscriptToLoupe,
   sanitizeBundleFilename,
+  type BundleTranscriptRecord,
 } from "@/lib/loupe-bundle-fs";
 import {
   CAPTION_PRESET_CATEGORIES,
@@ -196,6 +199,32 @@ export function SubtitlesPanel({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcribeStatus, setTranscribeStatus] = useState<string | null>(null);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [bundleTranscripts, setBundleTranscripts] = useState<BundleTranscriptRecord[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncTranscriptsFromDisk = async () => {
+      const records = await listTranscriptsInLoupe();
+      if (cancelled) return;
+      setBundleTranscripts(records);
+      if (captionCues.length === 0) {
+        const doneRecord = records.find((r) => r.status === "done" && r.data && Array.isArray((r.data as any).words));
+        if (doneRecord) {
+          const d = doneRecord.data as { words: TranscriptWord[]; cues?: CaptionCue[] };
+          const cues = Array.isArray(d.cues) && d.cues.length > 0 ? d.cues : groupWordsIntoCues(d.words);
+          onSetTranscriptData?.(d.words, cues);
+        }
+      }
+    };
+    void syncTranscriptsFromDisk();
+    const timer = setInterval(() => {
+      void syncTranscriptsFromDisk();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [captionCues.length, onSetTranscriptData]);
 
   const [translateLang, setTranslateLang] = useState("Hindi");
   const [isTranslating, setIsTranslating] = useState(false);
@@ -245,10 +274,13 @@ export function SubtitlesPanel({
     setTranscribeStatus(null);
     const filePath = activeClip?.filePath;
     const mediaUrl = activeClip?.url;
+    const transcriptAssetKey = activeClip?.id || "timeline";
+    await persistTranscriptToLoupe(transcriptAssetKey, { words: [], cues: [] }, { status: "pending", origin: "user" });
 
     if (isDesktopApp() && filePath) {
       setIsTranscribing(true);
       setTranscribeStatus("Running local Whisper...");
+      void persistTranscriptToLoupe(transcriptAssetKey, { words: [], cues: [] }, { status: "running", origin: "user" });
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const result = await invoke<{
@@ -371,17 +403,27 @@ export function SubtitlesPanel({
           const cues = groupWordsIntoCues(words);
           onSetTranscriptData?.(words, cues);
           void persistTranscriptToLoupe(
-            activeClip?.id || "timeline",
-            { words, cues }
+            transcriptAssetKey,
+            { words, cues },
+            { status: "done", origin: "user" }
           );
           setTranscribeStatus(null);
           return;
         }
+        void persistTranscriptToLoupe(
+          transcriptAssetKey,
+          { error: "No speech detected in the active clip." },
+          { status: "failed", origin: "user" }
+        );
         setTranscribeError("No speech detected in the active clip.");
       } catch (err) {
-        setTranscribeError(
-          err instanceof Error ? err.message : "Could not transcribe active clip audio."
+        const msg = err instanceof Error ? err.message : "Could not transcribe active clip audio.";
+        void persistTranscriptToLoupe(
+          transcriptAssetKey,
+          { error: msg },
+          { status: "failed", origin: "user" }
         );
+        setTranscribeError(msg);
       } finally {
         setIsTranscribing(false);
         setTranscribeStatus(null);
