@@ -174,6 +174,15 @@ export interface TimelineClip {
     fadeOut: number; // sec
     applyTo: "all" | "subject" | "background";
     params: Record<string, number | boolean>;
+    paramsSchema?: Array<{
+      key: string;
+      label: string;
+      min: number;
+      max: number;
+      step?: number;
+      unit?: string;
+      defaultValue: number;
+    }>;
     animateInOut?: boolean;
     entryDuration?: number;
     exitDuration?: number;
@@ -475,6 +484,11 @@ export interface ChatContextAttachment {
   duration: number;
   clips: ChatAttachmentClip[];
   frameImageDataUrl?: string;
+  frameRef?: {
+    assetId: string;
+    sourceTimeMs: number;
+    path: string;
+  };
 }
 
 export type AgentExecutionMode = "auto" | "manual" | "mixed";
