@@ -30,6 +30,8 @@ import {
   Pencil,
   Type,
   X,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import type { TimelineClip, TimelineComment, TimelineRangeSelection } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
@@ -106,6 +108,8 @@ export interface TimelineProps {
   isTimelineCollapsed?: boolean;
   onHoverSeek?: (time: number | null) => void;
   onDeleteTrack?: (trackId: string) => void;
+  onMoveTrack?: (trackId: string, direction: "up" | "down") => void;
+  trackOrderIds?: string[];
   selectedRange?: TimelineRangeSelection | null;
   onSelectRange?: (range: TimelineRangeSelection | null) => void;
   onAddToChat?: (payload: { range: TimelineRangeSelection | null; clips: TimelineClip[] }) => void;
@@ -113,6 +117,7 @@ export interface TimelineProps {
   timelineComments?: TimelineComment[];
   isCircleFrameActive?: boolean;
   onToggleCircleFrame?: () => void;
+  onSaveEffectTemplate?: (clip: TimelineClip) => void;
 }
 
 // Accessible, dark-themed hover action tooltip powered by shadcn Tooltip
@@ -233,6 +238,8 @@ export const Timeline = memo(function Timeline({
   canRedo = false,
   onHoverSeek,
   onDeleteTrack,
+  onMoveTrack,
+  trackOrderIds,
   selectedRange = null,
   onSelectRange,
   onAddToChat,
@@ -240,6 +247,7 @@ export const Timeline = memo(function Timeline({
   timelineComments = [],
   isCircleFrameActive = false,
   onToggleCircleFrame,
+  onSaveEffectTemplate,
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 45px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(45);
@@ -449,7 +457,7 @@ export const Timeline = memo(function Timeline({
 
   const deletedTrackIdsRef = useRef<Set<string>>(new Set());
 
-  // Automatically keep tracks in sync with any track ID referenced by clips
+  // Automatically keep tracks in sync with any track ID referenced by clips and trackOrderIds
   useEffect(() => {
     const existingTrackIds = new Set(clips.map((c) => c.trackId).filter(Boolean));
     for (const id of Array.from(deletedTrackIdsRef.current)) {
@@ -472,6 +480,22 @@ export const Timeline = memo(function Timeline({
       }
     }
   }, [clips, tracks, ensureTrackExists]);
+
+  useEffect(() => {
+    if (!trackOrderIds || trackOrderIds.length === 0) return;
+    setTracks((prev) => {
+      const sorted = [...prev].sort((a, b) => {
+        const ia = trackOrderIds.indexOf(a.id);
+        const ib = trackOrderIds.indexOf(b.id);
+        if (ia === -1 && ib === -1) return 0;
+        if (ia === -1) return 1;
+        if (ib === -1) return -1;
+        return ia - ib;
+      });
+      const changed = sorted.some((t, i) => t.id !== prev[i]?.id);
+      return changed ? sorted : prev;
+    });
+  }, [trackOrderIds]);
 
   const tracksScrollRef = useRef<HTMLDivElement | null>(null);
   const lanesContainerRef = useRef<HTMLDivElement | null>(null);
@@ -994,7 +1018,7 @@ export const Timeline = memo(function Timeline({
       }
       // If toggling off, do not start dragging
       if (wasSelected) return;
-    } else if (!wasSelected) {
+    } else if (!wasSelected || activeSelection.length === 1) {
       if (onSelectClips) {
         onSelectClips([clip.id]);
       } else if (onToggleSelectClip) {
@@ -1835,6 +1859,21 @@ export const Timeline = memo(function Timeline({
                     </div>
                     <Kbd className="bg-white/[0.06] text-zinc-400 border border-white/[0.08] font-mono text-[10px]">A</Kbd>
                   </CommandItem>
+
+                  {activeSelectedClips.length === 1 && activeSelectedClips[0]?.type === "effect" && onSaveEffectTemplate && (
+                    <CommandItem
+                      onSelect={() => {
+                        onSaveEffectTemplate(activeSelectedClips[0]);
+                        handleActionClearSelection();
+                      }}
+                      className="h-8 flex items-center justify-between px-2.5 rounded-md text-xs text-violet-200 cursor-pointer aria-selected:bg-violet-500/15"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-3.5 h-3.5 text-violet-400" strokeWidth={1.5} />
+                        <span>Save to Templates</span>
+                      </div>
+                    </CommandItem>
+                  )}
                 </CommandGroup>
 
                 <CommandSeparator className="bg-white/[0.07]" />
@@ -1892,6 +1931,10 @@ export const Timeline = memo(function Timeline({
             const isCaption = track.type === "caption" || track.id.startsWith("caption");
             const isEffect = track.type === "effect" || track.id.startsWith("fx");
             const isVisualTrack = isVideo || isText || isCaption || isEffect;
+            const visualTracks = tracks.filter((t) => t.type !== "audio");
+            const visualIdx = visualTracks.findIndex((t) => t.id === track.id);
+            const isFirstVisual = visualIdx === 0;
+            const isLastVisual = visualIdx === visualTracks.length - 1;
             const height = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
 
             return (
@@ -1935,8 +1978,34 @@ export const Timeline = memo(function Timeline({
                   </span>
                 </div>
 
-                {/* Track Controls: Mute (M) & Visibility Eye */}
+                {/* Track Controls: Layer Up/Down, Mute (M) & Visibility Eye */}
                 <div className="flex items-center gap-1 shrink-0">
+                  {isVisualTrack && onMoveTrack && (
+                    <>
+                      <ActionTooltip title="Move Layer Up">
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          disabled={isFirstVisual}
+                          onClick={() => onMoveTrack(track.id, "up")}
+                          className="h-5 w-4 text-slate-400 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer"
+                        >
+                          <ChevronUp className="w-3 h-3" />
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip title="Move Layer Down">
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          disabled={isLastVisual}
+                          onClick={() => onMoveTrack(track.id, "down")}
+                          className="h-5 w-4 text-slate-400 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer"
+                        >
+                          <ChevronDown className="w-3 h-3" />
+                        </Button>
+                      </ActionTooltip>
+                    </>
+                  )}
                   <ActionTooltip title={track.muted ? "Unmute Track" : "Mute Track"} shortcut="M">
                     <Button
                       variant={track.muted ? "destructive" : "ghost"}
@@ -2422,10 +2491,19 @@ export const Timeline = memo(function Timeline({
                               </span>
                             </div>
                           ) : isEffectClip ? (
-                            <div className="w-full h-full relative flex items-center gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
-                              <Sparkles className="w-3 h-3 text-violet-300 shrink-0" />
-                              <span className="text-[11px] font-sans font-medium text-violet-100 truncate">
-                                {clip.effectConfig?.name || clip.name || "Effect"}
+                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <Sparkles className="w-3 h-3 text-violet-300 shrink-0" />
+                                <span className="text-[11px] font-sans font-medium text-violet-100 truncate">
+                                  {clip.effectConfig?.name || clip.name || "Effect"}
+                                </span>
+                              </div>
+                              <span className="px-1 py-0.2 rounded bg-violet-500/20 text-[9px] font-mono text-violet-200 uppercase shrink-0">
+                                {clip.effectConfig?.applyTo === "subject"
+                                  ? "Subj"
+                                  : clip.effectConfig?.applyTo === "background"
+                                    ? "BG"
+                                    : "All"}
                               </span>
                             </div>
                           ) : isTextClip ? (
