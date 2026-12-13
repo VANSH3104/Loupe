@@ -11,8 +11,10 @@ export const DEFAULT_VERTEX_SHADER = `#version 300 es
 precision highp float;
 in vec2 a_position;
 out vec2 v_uv;
+out vec2 uv;
 void main() {
   v_uv = a_position * 0.5 + 0.5;
+  uv = v_uv;
   gl_Position = vec4(a_position, 0.0, 1.0);
 }
 `;
@@ -63,18 +65,63 @@ function compileShader(gl: WebGL2RenderingContext, type: number, src: string): {
   return { shader, error: null };
 }
 
+export function isGlslShaderCode(code?: string | null): boolean {
+  if (!code || typeof code !== "string") return false;
+  const t = code.trim();
+  if (!t || (t.startsWith("//") && !t.includes("void main"))) return false;
+  return (
+    /void\s+main(Image)?\s*\(/.test(t) &&
+    /(gl_FragColor|fragColor|u_texture|u_input|u_tex|iChannel0)/.test(t)
+  );
+}
+
+export function normalizeFragmentShader(src: string): string {
+  const trimmed = src.trim();
+  if (!trimmed) return DEFAULT_FRAGMENT_SHADER;
+  if (trimmed.startsWith("#version 300 es")) return trimmed;
+
+  const isShadertoy = /void\s+mainImage\s*\(/.test(trimmed);
+  const body = trimmed
+    .replace(/#version\s+100\s*/g, "")
+    .replace(/\bvarying\b/g, "in")
+    .replace(/\btexture2D\s*\(/g, "texture(")
+    .replace(/\bgl_FragColor\b/g, "fragColor");
+
+  const hasFragColorOut = /\bout\s+vec4\s+fragColor\b/.test(body);
+  const hasPrecision = /\bprecision\s+(highp|mediump|lowp)\s+float\s*;/.test(body);
+  const hasVuv = /\bin\s+vec2\s+v_uv\b/.test(body);
+
+  const header = [
+    "#version 300 es",
+    hasPrecision ? "" : "precision highp float;",
+    hasVuv ? "" : "in vec2 v_uv;",
+    hasFragColorOut ? "" : "out vec4 fragColor;",
+    isShadertoy && !/\biTime\b/.test(body) ? "uniform float u_time;" : "",
+    isShadertoy && !/\biResolution\b/.test(body) ? "uniform vec2 u_resolution;" : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  if (isShadertoy && !/void\s+main\s*\(/.test(body)) {
+    return `${header}\n${body}\nvoid main() {\n  mainImage(fragColor, v_uv * max(u_resolution, vec2(1.0)));\n}\n`;
+  }
+
+  return `${header}\n${body}`;
+}
+
 function getOrBuildProgram(
   gl: WebGL2RenderingContext,
   fragmentSource: string
 ): { cached: CachedProgram | null; error: string | null } {
+  const normalized = normalizeFragmentShader(fragmentSource);
   const existing = programCache.get(gl);
-  if (existing && existing.source === fragmentSource) {
+  if (existing && existing.source === normalized) {
     return { cached: existing, error: null };
   }
 
   const vert = compileShader(gl, gl.VERTEX_SHADER, DEFAULT_VERTEX_SHADER);
   if (!vert.shader) return { cached: null, error: vert.error };
-  const frag = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
+  const frag = compileShader(gl, gl.FRAGMENT_SHADER, normalized);
   if (!frag.shader) {
     gl.deleteShader(vert.shader);
     return { cached: null, error: frag.error };
@@ -126,9 +173,23 @@ function getOrBuildProgram(
   }
 
   const texture = gl.createTexture();
-  const cached: CachedProgram = { program, vao, texture, source: fragmentSource };
+  const cached: CachedProgram = { program, vao, texture, source: normalized };
   programCache.set(gl, cached);
   return { cached, error: null };
+}
+
+function isTexImageReady(source?: TexImageSource | null): source is TexImageSource {
+  if (!source) return false;
+  if (typeof HTMLVideoElement !== "undefined" && source instanceof HTMLVideoElement) {
+    return source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0;
+  }
+  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
+    return source.complete && source.naturalWidth > 0 && source.naturalHeight > 0;
+  }
+  if (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) {
+    return source.width > 0 && source.height > 0;
+  }
+  return true;
 }
 
 export function renderShaderToCanvas(
@@ -136,7 +197,11 @@ export function renderShaderToCanvas(
   fragmentSource: string,
   params: ShaderRenderParams
 ): { ok: boolean; error?: string } {
-  const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false });
+  const gl = canvas.getContext("webgl2", {
+    alpha: true,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: true,
+  });
   if (!gl) return { ok: false, error: "WebGL2 not supported" };
 
   const { cached, error } = getOrBuildProgram(gl, fragmentSource || DEFAULT_FRAGMENT_SHADER);
@@ -168,29 +233,40 @@ export function renderShaderToCanvas(
   const resLoc = gl.getUniformLocation(cached.program, "u_resolution");
   if (resLoc) gl.uniform2f(resLoc, canvas.width, canvas.height);
 
-  if (params.sourceElement && cached.texture) {
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, cached.texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.sourceElement);
-    const texLoc = gl.getUniformLocation(cached.program, "u_input");
-    if (texLoc) gl.uniform1i(texLoc, 0);
-    set1f("u_hasInput", 1.0);
+  if (isTexImageReady(params.sourceElement) && cached.texture) {
+    try {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, cached.texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.sourceElement);
+      for (const samplerName of ["u_input", "u_texture", "u_tex", "iChannel0", "u_textures[0]"]) {
+        const texLoc = gl.getUniformLocation(cached.program, samplerName);
+        if (texLoc) gl.uniform1i(texLoc, 0);
+      }
+      set1f("u_hasInput", 1.0);
+    } catch {
+      set1f("u_hasInput", 0.0);
+    }
   } else {
     set1f("u_hasInput", 0.0);
   }
 
   if (params.uniforms) {
     for (const [key, val] of Object.entries(params.uniforms)) {
-      const loc = gl.getUniformLocation(cached.program, key);
-      if (!loc) continue;
-      if (typeof val === "number") gl.uniform1f(loc, val);
-      else if (val.length === 2) gl.uniform2f(loc, val[0], val[1]);
-      else if (val.length === 3) gl.uniform3f(loc, val[0], val[1], val[2]);
-      else if (val.length === 4) gl.uniform4f(loc, val[0], val[1], val[2], val[3]);
+      const snake = key.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
+      const candidates = key.startsWith("u_") ? [key] : [key, `u_${key}`, `u_${snake}`];
+      for (const name of candidates) {
+        const loc = gl.getUniformLocation(cached.program, name);
+        if (!loc) continue;
+        if (typeof val === "number") gl.uniform1f(loc, val);
+        else if (val.length === 2) gl.uniform2f(loc, val[0], val[1]);
+        else if (val.length === 3) gl.uniform3f(loc, val[0], val[1], val[2]);
+        else if (val.length === 4) gl.uniform4f(loc, val[0], val[1], val[2], val[3]);
+      }
     }
   }
 

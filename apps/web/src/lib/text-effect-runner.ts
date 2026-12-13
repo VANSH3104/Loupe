@@ -460,6 +460,21 @@ export function registerCustomTextEffect(entry: Omit<StoredTextEffectEntry, "id"
   return saved;
 }
 
+export function deleteCustomTextEffect(id: string): StoredTextEffectEntry[] {
+  const next = listCustomTextEffects().filter((e) => e.id !== id);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(CUSTOM_TEXT_EFFECTS_KEY, JSON.stringify(next));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("custom-text-effects-updated"));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}
+
 export function exportTextEffectsJson(): string {
   return JSON.stringify(listCustomTextEffects(), null, 2);
 }

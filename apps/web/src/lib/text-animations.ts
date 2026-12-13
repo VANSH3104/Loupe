@@ -27,7 +27,14 @@ export type TextAnimationId =
   | "focus-pop"
   | "rotate-in"
   | "bounce"
-  | "pulse";
+  | "pulse"
+  | "slam"
+  | "swing-in"
+  | "elastic-pop"
+  | "whip-left"
+  | "whip-right"
+  | "cinematic-rise"
+  | "float";
 
 export interface EditorFontFamily {
   id: string;
@@ -136,7 +143,7 @@ export interface TextAnimationPreset {
 }
 
 /**
- * All 20 text animation presets grouped across 4 categories.
+ * All text animation presets grouped across 4 categories.
  */
 export const TEXT_ANIMATION_PRESETS: readonly TextAnimationPreset[] = [
   // Basics (4)
@@ -144,6 +151,7 @@ export const TEXT_ANIMATION_PRESETS: readonly TextAnimationPreset[] = [
   { id: "fade", name: "Fade", category: "basics", defaultDuration: 0.45 },
   { id: "blur-in", name: "Blur In", category: "basics", defaultDuration: 0.5 },
   { id: "breathe", name: "Breathe", category: "basics", defaultDuration: 0.5 },
+  { id: "float", name: "Float", category: "basics", defaultDuration: 0.6 },
 
   // Reveal (3)
   { id: "typewriter", name: "Typewriter", category: "reveal", defaultDuration: 0.9 },
@@ -157,6 +165,9 @@ export const TEXT_ANIMATION_PRESETS: readonly TextAnimationPreset[] = [
   { id: "slide-right", name: "Slide In Right", category: "move", defaultDuration: 0.45 },
   { id: "settle-up", name: "Settle Up", category: "move", defaultDuration: 0.5 },
   { id: "settle-down", name: "Settle Down", category: "move", defaultDuration: 0.5 },
+  { id: "whip-left", name: "Whip Left", category: "move", defaultDuration: 0.35 },
+  { id: "whip-right", name: "Whip Right", category: "move", defaultDuration: 0.35 },
+  { id: "cinematic-rise", name: "Cinematic Rise", category: "move", defaultDuration: 0.7 },
 
   // Scale & Spin (7)
   { id: "zoom-in", name: "Zoom In", category: "scale-spin", defaultDuration: 0.45 },
@@ -166,6 +177,9 @@ export const TEXT_ANIMATION_PRESETS: readonly TextAnimationPreset[] = [
   { id: "rotate-in", name: "Rotate In", category: "scale-spin", defaultDuration: 0.5 },
   { id: "bounce", name: "Bounce In", category: "scale-spin", defaultDuration: 0.55 },
   { id: "pulse", name: "Beat Pulse", category: "scale-spin", defaultDuration: 0.5 },
+  { id: "slam", name: "Slam", category: "scale-spin", defaultDuration: 0.3 },
+  { id: "swing-in", name: "Swing In", category: "scale-spin", defaultDuration: 0.6 },
+  { id: "elastic-pop", name: "Elastic Pop", category: "scale-spin", defaultDuration: 0.7 },
 ] as const;
 
 export interface TextAnimationEvalConfig {
@@ -383,6 +397,72 @@ function evaluatePresetAtVisibility(
         scale: 0.92 + 0.08 * v,
       };
 
+    case "slam":
+      return {
+        ...IDENTITY_FRAME,
+        opacity: clamp01(v * 2.2),
+        scale: 1 + inv * 1.4,
+        blurPx: inv * 8,
+      };
+
+    case "swing-in": {
+      const swing =
+        phase === "in" ? 1 - applyEasing(rawProgress, "back-out") : inv;
+      return {
+        ...IDENTITY_FRAME,
+        opacity: clamp01(v * 1.6),
+        rotation: -35 * swing * dirSign,
+        translateY: -inv * 20,
+        scale: 0.9 + 0.1 * v,
+      };
+    }
+
+    case "elastic-pop": {
+      const elastic =
+        phase === "in"
+          ? rawProgress >= 1
+            ? 1
+            : 1 - Math.pow(2, -8 * rawProgress) * Math.cos(rawProgress * 14)
+          : v;
+      return {
+        ...IDENTITY_FRAME,
+        opacity: clamp01(v * 2),
+        scale: 0.5 + 0.5 * elastic,
+      };
+    }
+
+    case "whip-left":
+      return {
+        ...IDENTITY_FRAME,
+        opacity: clamp01(v * 2),
+        translateX: -inv * 240 * dirSign,
+        blurPx: inv * 12,
+      };
+
+    case "whip-right":
+      return {
+        ...IDENTITY_FRAME,
+        opacity: clamp01(v * 2),
+        translateX: inv * 240 * dirSign,
+        blurPx: inv * 12,
+      };
+
+    case "cinematic-rise":
+      return {
+        ...IDENTITY_FRAME,
+        opacity: v,
+        translateY: inv * 28 * dirSign,
+        scale: 1 + inv * 0.08,
+        blurPx: inv * 16,
+      };
+
+    case "float":
+      return {
+        ...IDENTITY_FRAME,
+        opacity: v,
+        translateY: inv * 10 * dirSign,
+      };
+
     default:
       return { ...IDENTITY_FRAME };
   }
@@ -450,6 +530,13 @@ export function evaluateTextAnimation(
     return {
       ...IDENTITY_FRAME,
       scale: 1 + beat * 0.08,
+    };
+  }
+
+  if (animIn === "float") {
+    return {
+      ...IDENTITY_FRAME,
+      translateY: Math.sin(t * 1.6) * 6,
     };
   }
 

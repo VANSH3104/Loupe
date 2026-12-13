@@ -318,6 +318,86 @@ export const BUILTIN_TEXT_MOTIONS: readonly TextMotionPresetEntry[] = [
     source: "builtin",
   },
 
+  {
+    id: "mot_slam",
+    name: "Slam",
+    phase: "in",
+    category: "transform",
+    animationId: "slam",
+    defaultDuration: 0.3,
+    defaultEasing: "ease-out",
+    previewKeyframes: "lpeZoom 0.9s ease-out infinite",
+    code: buildMotionCode(`  const p = ctx.easeOut(ctx.clamp(ctx.progress * 3));
+  return { scale: 2.4 - 1.4 * p, opacity: ctx.clamp(p * 2.2), blur: (1 - p) * 8 };`),
+    source: "builtin",
+  },
+  {
+    id: "mot_swing_in",
+    name: "Swing In",
+    phase: "in",
+    category: "rotation",
+    animationId: "swing-in",
+    defaultDuration: 0.6,
+    defaultEasing: "ease-out",
+    previewKeyframes: "lpeRotate 1.2s ease-out infinite",
+    code: buildMotionCode(`  const p = ctx.spring(ctx.clamp(ctx.progress * 2));
+  return { rotate: (1 - p) * -35, y: (1 - p) * -20, opacity: ctx.clamp(p * 1.6) };`),
+    source: "builtin",
+  },
+  {
+    id: "mot_elastic_pop",
+    name: "Elastic Pop",
+    phase: "in",
+    category: "bounce-spring",
+    animationId: "elastic-pop",
+    defaultDuration: 0.7,
+    defaultEasing: "ease-out",
+    previewKeyframes: "lpeBounce 1.1s ease-out infinite",
+    code: buildMotionCode(`  const t = ctx.clamp(ctx.progress * 1.8);
+  const e = t === 1 ? 1 : 1 - Math.pow(2, -8 * t) * Math.cos(t * 14);
+  return { scale: 0.5 + 0.5 * e, opacity: ctx.clamp(t * 2) };`),
+    source: "builtin",
+  },
+  {
+    id: "mot_whip_left",
+    name: "Whip Left",
+    phase: "in",
+    category: "transform",
+    animationId: "whip-left",
+    defaultDuration: 0.35,
+    defaultEasing: "ease-out",
+    previewKeyframes: "lpeSlide 0.9s ease-out infinite",
+    code: buildMotionCode(`  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.4));
+  return { x: (1 - p) * -240, opacity: ctx.clamp(p * 2), blur: (1 - p) * 12 };`),
+    source: "builtin",
+  },
+  {
+    id: "mot_whip_right",
+    name: "Whip Right",
+    phase: "in",
+    category: "transform",
+    animationId: "whip-right",
+    defaultDuration: 0.35,
+    defaultEasing: "ease-out",
+    previewKeyframes: "lpeSlide 0.9s ease-out infinite",
+    code: buildMotionCode(`  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.4));
+  return { x: (1 - p) * 240, opacity: ctx.clamp(p * 2), blur: (1 - p) * 12 };`),
+    source: "builtin",
+  },
+  {
+    id: "mot_cinematic_rise",
+    name: "Cinematic Rise",
+    phase: "in",
+    category: "cinematic",
+    animationId: "cinematic-rise",
+    defaultDuration: 0.7,
+    defaultEasing: "ease-out",
+    previewKeyframes: "lpeBlur 1.4s ease-out infinite",
+    code: buildMotionCode(`  const p = ctx.easeOut(ctx.clamp(ctx.progress * 1.6));
+  return { y: (1 - p) * 28, scale: 1.08 - 0.08 * p, opacity: p, blur: (1 - p) * 16 };`),
+    source: "builtin",
+  },
+
   // Loop / Continuous
   {
     id: "mot_loop_none",

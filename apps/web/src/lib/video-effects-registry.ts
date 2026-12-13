@@ -113,6 +113,45 @@ void main() {
 }`,
     source: "builtin",
   },
+  {
+    id: "vfx_bleach_bypass",
+    name: "Bleach Bypass",
+    category: "light-film",
+    description: "Gritty silver-retain look, high contrast and muted color.",
+    accentColor: "#94a3b8",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.35) saturate(0.55) brightness(1.02)",
+    params: [],
+    grade: { contrast: 135, saturation: 55 },
+    code: `// Bleach Bypass: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_golden_hour",
+    name: "Golden Hour",
+    category: "light-film",
+    description: "Warm low-sun glow with lifted highlights.",
+    accentColor: "#f59e0b",
+    defaultDuration: 2.0,
+    previewFilter: "sepia(0.35) saturate(1.3) brightness(1.06) contrast(1.05) hue-rotate(-8deg)",
+    params: [],
+    grade: { saturation: 130, brightness: 106 },
+    code: `// Golden Hour: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_dreamy_glow",
+    name: "Dreamy Glow",
+    category: "light-film",
+    description: "Soft bloom with a gentle, hazy highlight.",
+    accentColor: "#f9a8d4",
+    defaultDuration: 1.8,
+    previewFilter: "blur(0.6px) brightness(1.08) saturate(1.2) contrast(0.95)",
+    params: [],
+    grade: { brightness: 108, saturation: 120 },
+    code: `// Dreamy Glow: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    source: "builtin",
+  },
 
   // Stylize
   {
@@ -211,6 +250,45 @@ void main() {
     code: `// Halftone dot screen\nuniform float u_dotSize;`,
     source: "builtin",
   },
+  {
+    id: "vfx_noir",
+    name: "Noir",
+    category: "stylize",
+    description: "Deep black and white with hard contrast.",
+    accentColor: "#e4e4e7",
+    defaultDuration: 2.0,
+    previewFilter: "grayscale(1) contrast(1.4) brightness(0.95)",
+    params: [],
+    grade: { saturation: 0, contrast: 140 },
+    code: `// Noir: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_vintage_fade",
+    name: "Vintage Fade",
+    category: "stylize",
+    description: "Faded blacks, warm tint, softened color.",
+    accentColor: "#d6a56b",
+    defaultDuration: 2.0,
+    previewFilter: "sepia(0.35) contrast(0.9) saturate(0.8) brightness(1.06)",
+    params: [],
+    grade: { contrast: 90, saturation: 80 },
+    code: `// Vintage Fade: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_cyber_neon",
+    name: "Cyber Neon",
+    category: "stylize",
+    description: "Hyper-saturated neon with a cool shift.",
+    accentColor: "#22d3ee",
+    defaultDuration: 1.6,
+    previewFilter: "saturate(2.1) contrast(1.2) hue-rotate(-20deg) brightness(1.05)",
+    params: [],
+    grade: { saturation: 210, contrast: 120 },
+    code: `// Cyber Neon: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    source: "builtin",
+  },
 
   // Distort
   {
@@ -298,6 +376,22 @@ void main() {
     source: "builtin",
   },
 
+  {
+    id: "vfx_soft_focus",
+    name: "Soft Focus",
+    category: "distort",
+    description: "Even diffusion blur with a touch of lift.",
+    accentColor: "#a5b4fc",
+    defaultDuration: 1.4,
+    previewFilter: "blur(2px) brightness(1.04)",
+    params: [
+      { key: "blur", label: "Blur", min: 0, max: 12, step: 0.5, unit: "px", defaultValue: 2 },
+    ],
+    grade: { brightness: 104 },
+    code: `// Soft Focus: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    source: "builtin",
+  },
+
   // Backgrounds
   {
     id: "vfx_aurora",
@@ -337,13 +431,61 @@ void main() {
 /**
  * Computes a live CSS filter string for an active effect clip on the timeline.
  */
+export function computeDynamicEffectFilterCss(
+  params: Record<string, unknown>,
+  baseFilterCss?: string,
+  progressRatio = 1
+): string {
+  const parts: string[] = [];
+  const scale = Math.max(0, Math.min(1, progressRatio));
+  const num = (key: string, fallback = 0) =>
+    typeof params[key] === "number" && Number.isFinite(params[key] as number)
+      ? (params[key] as number)
+      : fallback;
+
+  const blur = num("blur", 0);
+  const warmth = num("warmth", num("temperature", 0));
+  const hue = num("hue", num("hueRotate", 0));
+  const contrast = num("contrast", 0);
+  const saturation = num("saturation", num("saturate", 0));
+  const glow = num("glow", num("bloom", 0));
+  const brightness = num("brightness", num("exposure", 0));
+  const sepia = num("sepia", 0);
+  const grayscale = num("grayscale", 0);
+  const invert = num("invert", 0);
+
+  if (blur > 0) parts.push(`blur(${(blur * scale).toFixed(1)}px)`);
+  if (warmth > 0) parts.push(`sepia(${Math.min(0.6, (warmth / 150) * scale).toFixed(2)})`);
+  else if (warmth < 0) parts.push(`hue-rotate(${Math.round((warmth / 4) * scale)}deg)`);
+  if (sepia > 0) parts.push(`sepia(${Math.min(1, (sepia / 100) * scale).toFixed(2)})`);
+  if (grayscale > 0) parts.push(`grayscale(${Math.min(1, (grayscale / 100) * scale).toFixed(2)})`);
+  if (invert > 0) parts.push(`invert(${Math.min(1, (invert / 100) * scale).toFixed(2)})`);
+  if (hue !== 0) parts.push(`hue-rotate(${Math.round(hue * scale)}deg)`);
+  if (contrast !== 0) parts.push(`contrast(${Math.max(0.3, 1 + (contrast / 100) * scale).toFixed(2)})`);
+  if (saturation !== 0) parts.push(`saturate(${Math.max(0, 1 + (saturation / 100) * scale).toFixed(2)})`);
+  if (glow > 0 || brightness !== 0) {
+    const b = 1 + ((glow * 0.004) + (brightness / 100)) * scale;
+    parts.push(`brightness(${Math.max(0.3, b).toFixed(2)})`);
+  }
+
+  if (parts.length > 0) return parts.join(" ");
+  return baseFilterCss?.trim() || "";
+}
+
 export function computeEffectClipCssFilter(
   effectConfig: NonNullable<import("@/types/editor").TimelineClip["effectConfig"]>,
   progressRatio = 1
 ): string {
   const preset = listVideoEffects().find((e) => e.id === effectConfig.effectId);
   const amount = Math.max(0, Math.min(1, (effectConfig.amount / 100) * progressRatio));
-  if (amount <= 0.01 || !preset) return "";
+  if (amount <= 0.01) return "";
+  if (!preset) {
+    const fallbackCss =
+      typeof effectConfig.params?.filterCss === "string"
+        ? effectConfig.params.filterCss
+        : "";
+    return computeDynamicEffectFilterCss(effectConfig.params ?? {}, fallbackCss, amount);
+  }
 
   const params = effectConfig.params ?? {};
   switch (preset.id) {
@@ -362,6 +504,20 @@ export function computeEffectClipCssFilter(
       return `grayscale(${(0.55 * amount).toFixed(2)}) contrast(${(1 + 0.45 * amount).toFixed(2)})`;
     case "vfx_fluted_glass":
       return `blur(${(Number(params.blur ?? 2) * amount).toFixed(1)}px) contrast(${(1 + 0.08 * amount).toFixed(2)})`;
+    case "vfx_bleach_bypass":
+      return `contrast(${(1 + 0.35 * amount).toFixed(2)}) saturate(${(1 - 0.45 * amount).toFixed(2)}) brightness(${(1 + 0.02 * amount).toFixed(2)})`;
+    case "vfx_golden_hour":
+      return `sepia(${(0.35 * amount).toFixed(2)}) saturate(${(1 + 0.3 * amount).toFixed(2)}) brightness(${(1 + 0.06 * amount).toFixed(2)}) contrast(${(1 + 0.05 * amount).toFixed(2)}) hue-rotate(${(-8 * amount).toFixed(0)}deg)`;
+    case "vfx_dreamy_glow":
+      return `blur(${(0.6 * amount).toFixed(1)}px) brightness(${(1 + 0.08 * amount).toFixed(2)}) saturate(${(1 + 0.2 * amount).toFixed(2)}) contrast(${(1 - 0.05 * amount).toFixed(2)})`;
+    case "vfx_noir":
+      return `grayscale(${amount.toFixed(2)}) contrast(${(1 + 0.4 * amount).toFixed(2)}) brightness(${(1 - 0.05 * amount).toFixed(2)})`;
+    case "vfx_vintage_fade":
+      return `sepia(${(0.35 * amount).toFixed(2)}) contrast(${(1 - 0.1 * amount).toFixed(2)}) saturate(${(1 - 0.2 * amount).toFixed(2)}) brightness(${(1 + 0.06 * amount).toFixed(2)})`;
+    case "vfx_cyber_neon":
+      return `saturate(${(1 + 1.1 * amount).toFixed(2)}) contrast(${(1 + 0.2 * amount).toFixed(2)}) hue-rotate(${(-20 * amount).toFixed(0)}deg) brightness(${(1 + 0.05 * amount).toFixed(2)})`;
+    case "vfx_soft_focus":
+      return `blur(${(Number(params.blur ?? 2) * amount).toFixed(1)}px) brightness(${(1 + 0.04 * amount).toFixed(2)})`;
     default:
       return preset.previewFilter;
   }
