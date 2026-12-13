@@ -140,6 +140,7 @@ function StudioEditorPage() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
   const [videoScale, setVideoScale] = useState(1.0);
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>("media");
+  const [textLibrarySubTab, setTextLibrarySubTab] = useState<"titles" | "effects" | "animations">("titles");
   const [captionCues, setCaptionCues] = useState<CaptionCue[]>([]);
   const [transcriptWords, setTranscriptWords] = useState<TranscriptWord[]>([]);
   const [captionStyleId, setCaptionStyleId] = useState<CaptionStyleId>("clean");
@@ -203,7 +204,7 @@ function StudioEditorPage() {
     if (clip.type === "caption" || clip.trackId.startsWith("caption")) return "subtitles" as const;
     if (clip.type === "effect" || clip.type === "adjustment" || clip.trackId.startsWith("fx")) return "effects" as const;
     if (clip.type === "stage" || Boolean(clip.stageSlots)) return "stage" as const;
-    if (clip.type === "text" || Boolean(clip.textOverlay?.text)) return "text" as const;
+    if (clip.type === "text" || Boolean(clip.textOverlay?.text)) return "inspector" as const;
     if (Boolean((clip as any).motionPresetId) || clip.id.startsWith("motion_")) return "motion" as const;
     return "inspector" as const;
   }, []);
@@ -5338,7 +5339,7 @@ Caption changes will be applied when you approve this plan.`
 
       setClips((prev) => [...prev, ...newClips]);
       setSelectedClipId(newClips[0].id);
-      setActiveSidebarTab("text");
+      setActiveSidebarTab("inspector");
     },
     [recordHistory, timelineTracks]
   );
@@ -5438,6 +5439,17 @@ Caption changes will be applied when you approve this plan.`
               setSelectedClipId(null);
               setActiveSidebarTab("media");
             }}
+            onBrowseTextLibrary={(subTab) => {
+              setTextLibrarySubTab(subTab ?? "titles");
+              setActiveSidebarTab("text");
+              setIsLeftCollapsed(false);
+            }}
+            onBackToInspector={() => {
+              setTextLibrarySubTab("titles");
+              setActiveSidebarTab("inspector");
+              setIsLeftCollapsed(false);
+            }}
+            textLibrarySubTab={textLibrarySubTab}
             onUpdateStageSlots={handleUpdateStageSlots}
             onAssignMediaToSlotTrack={handleAssignMediaToSlotTrack}
             activeStageClip={activeStageClip}
