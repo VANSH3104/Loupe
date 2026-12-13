@@ -93,14 +93,14 @@ function MediaCard({
       onClick={() => onSelect(media)}
       onDoubleClick={() => onAdd?.(media)}
       onPointerDown={onPointerDragStart}
-      className={`group relative rounded-xl border overflow-hidden transition-all duration-200 cursor-grab active:cursor-grabbing flex flex-col bg-[#11131c] select-none ${
+      className={`group relative rounded-xl border overflow-hidden transition-colors duration-150 cursor-grab active:cursor-grabbing flex flex-col bg-[#14151a] select-none ${
         isActive
-          ? "border-indigo-500 shadow-lg shadow-indigo-950/30 ring-1 ring-indigo-500/40"
-          : "border-white/[0.06] hover:border-white/[0.18] hover:bg-[#151722]"
+          ? "border-zinc-200 ring-1 ring-white/40"
+          : "border-[#24252d] hover:border-[#3a3d4d]"
       }`}
     >
       {/* Thumbnail / Video Preview Surface */}
-      <div className="aspect-[16/10] w-full bg-[#090a0f] relative flex items-center justify-center overflow-hidden">
+      <div className="aspect-[16/10] w-full bg-[#0e0f13] relative flex items-center justify-center overflow-hidden">
         {media.offline ? (
           <div className="w-full h-full flex flex-col items-center justify-center bg-red-950/20 border border-red-500/20 text-red-400 p-2 text-center">
             <AlertTriangle className="w-4 h-4 text-red-400 mb-1" />
@@ -142,13 +142,13 @@ function MediaCard({
                 className="w-full h-full object-cover pointer-events-none select-none"
               />
             ) : (
-              <div className="flex items-center justify-center w-full h-full text-indigo-400 bg-indigo-950/20">
+              <div className="flex items-center justify-center w-full h-full text-zinc-400 bg-[#14151a]">
                 <Film className="w-6 h-6 opacity-75" />
               </div>
             )}
           </>
         ) : media.type === "image" ? (
-          <div className="w-full h-full p-2 flex items-center justify-center bg-[#090a10]">
+          <div className="w-full h-full p-2 flex items-center justify-center bg-[#0e0f13]">
             {(media.thumbnailUrl || media.url) && !imgLoadError ? (
               <img
                 src={media.thumbnailUrl || media.url}
@@ -201,14 +201,14 @@ function MediaCard({
         )}
 
         {/* Floating Action Buttons on Hover */}
-        <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition duration-150 z-20">
+        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition duration-150 z-20">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onAdd?.(media);
             }}
-            className="w-7 h-7 rounded-lg bg-black/75 hover:bg-white text-white hover:text-black border border-white/20 backdrop-blur-md flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer shadow-sm"
+            className="w-6 h-6 rounded-md bg-[#14151a]/90 hover:bg-zinc-100 text-zinc-100 hover:text-[#0e0f13] border border-[#2f323f] flex items-center justify-center transition-colors cursor-pointer"
             title="Add to Timeline (+)"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -219,7 +219,7 @@ function MediaCard({
               e.stopPropagation();
               onDelete(media.id);
             }}
-            className="w-7 h-7 rounded-lg bg-black/60 hover:bg-red-950/90 text-white/80 hover:text-red-300 border border-white/10 hover:border-red-500/40 backdrop-blur-md flex items-center justify-center transition active:scale-95 cursor-pointer shadow-sm"
+            className="w-6 h-6 rounded-md bg-[#14151a]/90 hover:bg-red-950/90 text-zinc-300 hover:text-red-300 border border-[#2f323f] hover:border-red-500/40 flex items-center justify-center transition-colors cursor-pointer"
             title="Remove Media"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -229,11 +229,11 @@ function MediaCard({
         {/* Duration badge on thumbnail */}
         <div className="absolute bottom-2 left-2 pointer-events-none z-10">
           {media.type !== "image" ? (
-            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono text-slate-200 bg-black/75 border border-white/10 backdrop-blur-xs">
+            <span className="px-1.5 py-0.5 rounded bg-[#0e0f13]/85 border border-white/10 text-[9.5px] font-mono text-zinc-200 tabular-nums">
               {formatDuration(media.duration)}
             </span>
           ) : (
-            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono text-slate-300 bg-black/75 border border-white/10 backdrop-blur-xs">
+            <span className="px-1.5 py-0.5 rounded bg-[#0e0f13]/85 border border-white/10 text-[9.5px] font-mono text-zinc-300">
               {media.dimensions || "IMG"}
             </span>
           )}
@@ -241,15 +241,15 @@ function MediaCard({
       </div>
 
       {/* Card Footer (Icon + Truncated Filename) */}
-      <div className="px-2.5 py-2 flex items-center gap-1.5 border-t border-white/[0.04] bg-[#0c0d14]">
+      <div className="px-2.5 py-2 flex items-center gap-1.5 border-t border-[#24252d] bg-[#11131b]">
         {media.type === "video" ? (
-          <Play className="w-2.5 h-2.5 text-slate-400 shrink-0 fill-current" />
+          <Play className="w-2.5 h-2.5 text-zinc-400 shrink-0 fill-current" />
         ) : media.type === "image" ? (
-          <ImageIcon className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+          <ImageIcon className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
         ) : (
-          <Music className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+          <Music className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
         )}
-        <span className="text-[11px] font-medium text-slate-300 truncate group-hover:text-white transition">
+        <span className="text-[11px] font-medium text-zinc-200 truncate group-hover:text-white transition-colors">
           {media.name}
         </span>
       </div>
@@ -367,28 +367,28 @@ export function MediaPanel({
       {/* Top Search & Add Bar (Inspired by Image 2) */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search project media..."
-            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#11131c] border border-white/[0.08] text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/60 transition"
+            placeholder="Search media"
+            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#0e0f13] border border-[#24252d] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
           />
         </div>
         <button
           type="button"
           onClick={() => uploadInputRef.current?.click()}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#191b26] hover:bg-[#222636] border border-white/10 text-xs font-medium text-white transition active:scale-95 cursor-pointer shrink-0 shadow-xs"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c1e26] hover:bg-[#262934] border border-[#2f323f] text-xs font-medium text-zinc-100 transition-colors cursor-pointer shrink-0"
         >
-          <Plus className="w-3.5 h-3.5 text-indigo-400" />
+          <Plus className="w-3.5 h-3.5 text-zinc-300" />
           <span>Add</span>
         </button>
       </div>
 
       {/* Filter Tabs & View Controls */}
       <div className="flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1 bg-[#11131c] p-0.5 rounded-lg border border-white/[0.06] text-[10px]">
+        <div className="flex items-center gap-1 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d] text-[10px]">
           {(
             [
               { id: "all", label: "All" },
@@ -400,14 +400,14 @@ export function MediaPanel({
             <button
               key={tab.id}
               onClick={() => setFilter(tab.id)}
-              className={`px-2 py-1 rounded-md transition font-medium cursor-pointer ${
+              className={`px-2 py-1 rounded-md transition-colors font-medium cursor-pointer ${
                 filter === tab.id
-                  ? "bg-[#1f2233] text-white shadow-xs"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-white/[0.03]"
+                  ? "bg-[#24252d] text-zinc-100"
+                  : "text-zinc-400 hover:text-zinc-100"
               }`}
             >
               {tab.label}{" "}
-              <span className={`text-[9px] ml-0.5 ${filter === tab.id ? "text-indigo-300 font-mono" : "text-slate-500"}`}>
+              <span className={`text-[9px] ml-0.5 font-mono ${filter === tab.id ? "text-zinc-200" : "text-zinc-500"}`}>
                 {counts[tab.id]}
               </span>
             </button>
@@ -415,11 +415,11 @@ export function MediaPanel({
         </div>
 
         {/* View Toggle */}
-        <div className="flex items-center gap-0.5 bg-[#11131c] p-0.5 rounded-lg border border-white/[0.06] text-slate-400">
+        <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d] text-zinc-400">
           <button
             onClick={() => setViewMode("grid")}
-            className={`p-1 rounded transition cursor-pointer ${
-              viewMode === "grid" ? "bg-[#1f2233] text-white" : "hover:text-slate-200"
+            className={`p-1 rounded transition-colors cursor-pointer ${
+              viewMode === "grid" ? "bg-[#24252d] text-zinc-100" : "hover:text-zinc-100"
             }`}
             title="Grid View"
           >
@@ -427,8 +427,8 @@ export function MediaPanel({
           </button>
           <button
             onClick={() => setViewMode("list")}
-            className={`p-1 rounded transition cursor-pointer ${
-              viewMode === "list" ? "bg-[#1f2233] text-white" : "hover:text-slate-200"
+            className={`p-1 rounded transition-colors cursor-pointer ${
+              viewMode === "list" ? "bg-[#24252d] text-zinc-100" : "hover:text-zinc-100"
             }`}
             title="List View"
           >
@@ -442,15 +442,15 @@ export function MediaPanel({
         {filteredMedia.length === 0 ? (
           <div
             onClick={() => uploadInputRef.current?.click()}
-            className="h-48 rounded-xl border border-dashed border-white/[0.08] hover:border-indigo-500/50 hover:bg-white/[0.01] flex flex-col items-center justify-center text-center p-4 cursor-pointer transition group"
+            className="h-48 rounded-xl border border-dashed border-[#24252d] hover:border-[#3a3d4d] bg-[#14151a]/60 flex flex-col items-center justify-center text-center p-4 cursor-pointer transition-colors group"
           >
-            <div className="w-10 h-10 rounded-full bg-[#141622] group-hover:bg-indigo-600/20 text-slate-400 group-hover:text-indigo-400 flex items-center justify-center mb-2 transition">
+            <div className="w-10 h-10 rounded-full bg-[#1c1e26] border border-[#2f323f] text-zinc-400 group-hover:text-zinc-100 flex items-center justify-center mb-2 transition-colors">
               <Plus className="w-5 h-5" />
             </div>
-            <span className="text-xs font-medium text-slate-300 group-hover:text-white">
+            <span className="text-xs font-medium text-zinc-200 group-hover:text-white">
               {mediaList.length === 0 ? "Import Media Assets" : "No media matches filter"}
             </span>
-            <span className="text-[10px] text-slate-500 mt-1">
+            <span className="text-[10px] text-zinc-500 mt-1">
               Click or drag & drop video, image, or audio files
             </span>
           </div>
