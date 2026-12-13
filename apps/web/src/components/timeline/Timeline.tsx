@@ -24,6 +24,7 @@ import {
   Grid2x2,
   Palette,
   Sparkles,
+  SlidersHorizontal,
   FastForward,
   MessageSquare,
   Paperclip,
@@ -143,13 +144,13 @@ function ActionTooltip({
       <TooltipContent
         side="top"
         sideOffset={6}
-        className="px-2 py-1 rounded-md bg-[#181a24] text-white border border-white/10 shadow-xl flex items-center gap-1.5 z-50 text-[11px] font-medium"
+        className="px-2.5 py-1.5 rounded-lg bg-[#181a22] text-zinc-100 border border-[#2f323f] shadow-xl flex items-center gap-2 z-50 text-[11px] font-medium"
       >
         <span>{title}</span>
         {shortcut && (
-          <span className="px-1 py-0.2 bg-white/15 rounded text-[10px] font-mono text-slate-300">
+          <kbd className="px-1.5 py-0.5 bg-[#0e0f13] border border-[#2a2c38] rounded text-[10px] font-mono text-zinc-300 leading-none">
             {shortcut}
-          </span>
+          </kbd>
         )}
       </TooltipContent>
     </Tooltip>
@@ -519,9 +520,50 @@ export const Timeline = memo(function Timeline({
   const lanesContainerRef = useRef<HTMLDivElement | null>(null);
   const syncingVerticalScrollRef = useRef(false);
 
+  const [verticalZoom, setVerticalZoom] = useState(1);
+  const [isZoomPadOpen, setIsZoomPadOpen] = useState(false);
+  const zoomPadTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const zoomPadPopoverRef = useRef<HTMLDivElement | null>(null);
+  const zoomPadAreaRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isZoomPadOpen) return;
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        zoomPadPopoverRef.current?.contains(target) ||
+        zoomPadTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setIsZoomPadOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsZoomPadOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointerDownOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDownOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isZoomPadOpen]);
+
+  const updateZoomFromPad = useCallback((clientX: number, clientY: number) => {
+    const pad = zoomPadAreaRef.current;
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / Math.max(1, rect.height)));
+    const nextPx = Math.round(15 + nx * (120 - 15));
+    const nextVert = Number((0.75 + ny * (1.75 - 0.75)).toFixed(2));
+    setPixelsPerSecond(nextPx);
+    setVerticalZoom(nextVert);
+  }, [setPixelsPerSecond]);
+
   const HEADER_WIDTH = 212;
-  const VIDEO_LANE_HEIGHT = 60;
-  const AUDIO_LANE_HEIGHT = 44;
+  const VIDEO_LANE_HEIGHT = Math.round(60 * verticalZoom);
+  const AUDIO_LANE_HEIGHT = Math.round(44 * verticalZoom);
 
   // Convert mouse X position to timeline timestamp
   const getTimeFromPointer = useCallback(
@@ -775,7 +817,8 @@ export const Timeline = memo(function Timeline({
           topOffset += tracks[i].type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
         }
         const relY = relativeY - topOffset;
-        if (relY < -8) {
+        const sectionHeight = matchingTracks.length * AUDIO_LANE_HEIGHT;
+        if (relY < -8 || relY >= sectionHeight + 8) {
           const prefix = requiredKind === "caption" ? "captions" : requiredKind === "text" ? "text" : "fx";
           const nextNum = matchingTracks.length + 1;
           return {
@@ -804,16 +847,12 @@ export const Timeline = memo(function Timeline({
           const nextNum = 1;
           return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
         }
-        if (relativeY >= videoTopOffset - 18 && relativeY < videoTopOffset + 6) {
+        if (relativeY < videoTopOffset + 6) {
           const nextNum = videoTracks.length + 1;
           return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
         }
-        if (relativeY < videoTopOffset - 18) {
-          const topTarget = videoTracks[0];
-          return { trackId: topTarget.id, isNew: false, label: topTarget.name };
-        }
         const videoTotalHeight = videoTracks.length * VIDEO_LANE_HEIGHT;
-        if (relativeY >= videoTopOffset + 6 && relativeY < videoTopOffset + videoTotalHeight) {
+        if (relativeY >= videoTopOffset + 6 && relativeY < videoTopOffset + videoTotalHeight - 6) {
           const idx = Math.min(
             videoTracks.length - 1,
             Math.max(0, Math.floor((relativeY - videoTopOffset) / VIDEO_LANE_HEIGHT))
@@ -821,12 +860,8 @@ export const Timeline = memo(function Timeline({
           const target = videoTracks[idx];
           return { trackId: target.id, isNew: false, label: target.name };
         }
-        if (relativeY >= videoTopOffset + videoTotalHeight && relativeY < videoTopOffset + videoTotalHeight + 12) {
-          const nextNum = videoTracks.length + 1;
-          return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
-        }
-        const bottomTarget = videoTracks[videoTracks.length - 1];
-        return { trackId: bottomTarget.id, isNew: false, label: bottomTarget.name };
+        const nextNum = videoTracks.length + 1;
+        return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
       }
 
       // Audio
@@ -855,7 +890,7 @@ export const Timeline = memo(function Timeline({
         label: audioTracks[0]?.name || "Audio 1",
       };
     },
-    [tracks]
+    [tracks, VIDEO_LANE_HEIGHT, AUDIO_LANE_HEIGHT]
   );
 
   // Backward compatibility wrapper
@@ -1585,8 +1620,8 @@ export const Timeline = memo(function Timeline({
     >
       {/* 1. TOP TOOLBAR (Powered by shadcn Button & ActionTooltip) */}
       <TooltipProvider delay={120}>
-        <div className="h-10 border-b border-[#181a24] bg-[#0c0d14] px-3 flex items-center justify-between text-xs shrink-0 select-none">
-          {/* Left Toolbar Controls: Undo, Redo, 0:07 / 0:34, [ ], |<-, ->|, 🧲, ✂ Split, Duplicate, Delete */}
+        <div className="h-10 border-b border-[#24252d] bg-[#0e0f13] px-3 flex items-center justify-between text-xs shrink-0 select-none">
+          {/* Left Toolbar Controls */}
           <div className="flex items-center gap-1.5 shrink-0">
             {/* Undo */}
             {onUndo && (
@@ -1596,7 +1631,7 @@ export const Timeline = memo(function Timeline({
                   size="icon-sm"
                   onClick={onUndo}
                   disabled={!canUndo}
-                  className="text-slate-400 hover:text-white hover:bg-white/[0.08] active:scale-95 disabled:opacity-30 cursor-pointer"
+                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 disabled:opacity-30 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </Button>
@@ -1611,102 +1646,102 @@ export const Timeline = memo(function Timeline({
                   size="icon-sm"
                   onClick={onRedo}
                   disabled={!canRedo}
-                  className="text-slate-400 hover:text-white hover:bg-white/[0.08] active:scale-95 disabled:opacity-30 cursor-pointer"
+                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 disabled:opacity-30 cursor-pointer"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                 </Button>
               </ActionTooltip>
             )}
 
-            {/* Elapsed / Total Indicator (e.g. 0:07 / 0:34) */}
-            <div className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-mono text-slate-200 bg-[#12141d] border border-white/[0.08] ml-1">
+            {/* Elapsed / Total Indicator */}
+            <div className="flex items-center gap-1 px-2.5 h-7 rounded-md text-[11px] font-mono text-zinc-200 bg-[#14151a] border border-[#24252d] ml-1 tabular-nums">
               <span ref={elapsedRef}>{formatElapsed(currentTime)}</span>
-              <span className="text-slate-600">/</span>
-              <span className="text-slate-500">{formatElapsed(totalDuration)}</span>
+              <span className="text-zinc-600">/</span>
+              <span className="text-zinc-500">{formatElapsed(totalDuration)}</span>
             </div>
 
-            <Separator orientation="vertical" className="h-4 bg-white/10 mx-1" />
+            <Separator orientation="vertical" className="h-4 bg-[#24252d] mx-1" />
 
             {/* In / Out Brackets [ ] */}
             <ActionTooltip title="Mark In / Out Range">
               <Button
                 variant="ghost"
                 size="xs"
-                className="px-1.5 py-0.5 text-[11px] font-mono text-slate-400 hover:text-white hover:bg-white/[0.08] active:scale-95 cursor-pointer"
+                className="px-1.5 h-7 text-[11px] font-mono text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
               >
                 [ ]
               </Button>
             </ActionTooltip>
 
-            {/* Delete Left ->| (Hotkey Q) */}
+            {/* Delete Left (Q) */}
             {onDeleteLeft && (
-              <ActionTooltip title="Delete left" shortcut="Q">
+              <ActionTooltip title="Trim Left to Playhead" shortcut="Q">
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   onClick={onDeleteLeft}
-                  className="text-slate-400 hover:text-white hover:bg-white/[0.08] active:scale-95 cursor-pointer"
+                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
                 >
                   <ArrowRightToLine className="w-3.5 h-3.5" />
                 </Button>
               </ActionTooltip>
             )}
 
-            {/* Delete Right |<- (Hotkey W) */}
+            {/* Delete Right (W) */}
             {onDeleteRight && (
-              <ActionTooltip title="Delete right" shortcut="W">
+              <ActionTooltip title="Trim Right to Playhead" shortcut="W">
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   onClick={onDeleteRight}
-                  className="text-slate-400 hover:text-white hover:bg-white/[0.08] active:scale-95 cursor-pointer"
+                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
                 >
                   <ArrowLeftToLine className="w-3.5 h-3.5" />
                 </Button>
               </ActionTooltip>
             )}
 
-            {/* Snapping / Magnet Toggle Button (🧲) */}
-            <ActionTooltip title={snapEnabled ? "Turn snapping off" : "Turn snapping on"} shortcut="S">
+            {/* Snapping / Magnet Toggle */}
+            <ActionTooltip title={snapEnabled ? "Disable Snapping" : "Enable Snapping"} shortcut="S">
               <Button
                 variant={snapEnabled ? "secondary" : "ghost"}
                 size="icon-sm"
                 onClick={() => setSnapEnabled((p) => !p)}
-                className={`rounded-full transition active:scale-95 cursor-pointer ${
+                className={`rounded-md transition active:scale-95 cursor-pointer ${
                   snapEnabled
-                    ? "bg-white/15 text-white border border-white/20 shadow-xs"
-                    : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
+                    ? "bg-[#24252d] text-zinc-100 border border-[#3a3d4d]"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26]"
                 }`}
               >
                 <Magnet className="w-3.5 h-3.5" />
               </Button>
             </ActionTooltip>
 
-            <Separator orientation="vertical" className="h-4 bg-white/10 mx-1" />
+            <Separator orientation="vertical" className="h-4 bg-[#24252d] mx-1" />
 
-            {/* ✂ Split Button (with gold scissor icon) */}
-            <ActionTooltip title="Split clip" shortcut="C">
+            {/* Split Button */}
+            <ActionTooltip title="Split selected clip at playhead" shortcut="C">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={onSplitClip}
                 disabled={!selectedClipId}
-                className="flex items-center gap-1.5 px-2.5 py-1 bg-[#161824] hover:bg-[#1e2234] border-white/10 text-xs font-medium text-slate-200 hover:text-white transition disabled:opacity-30 shadow-xs active:scale-95 cursor-pointer"
+                className="flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#181920] hover:bg-[#22242e] border-[#2a2c38] text-xs font-medium text-zinc-100 hover:text-white transition disabled:opacity-30 active:scale-95 cursor-pointer"
               >
-                <Scissors className="w-3.5 h-3.5 text-[#f5a25d]" />
+                <Scissors className="w-3.5 h-3.5 text-amber-400" />
                 <span>Split</span>
               </Button>
             </ActionTooltip>
 
             {/* Duplicate Button */}
             {onDuplicateClip && (
-              <ActionTooltip title="Duplicate" shortcut="⌘D">
+              <ActionTooltip title="Duplicate selected clip" shortcut="⌘D">
                 <Button
                   variant="outline"
                   size="icon-sm"
                   onClick={onDuplicateClip}
                   disabled={!selectedClipId}
-                  className="bg-[#161824] hover:bg-[#1e2234] border-white/10 text-slate-300 hover:text-white disabled:opacity-30 shadow-xs active:scale-95 cursor-pointer"
+                  className="h-7 w-7 rounded-md bg-[#181920] hover:bg-[#22242e] border-[#2a2c38] text-zinc-300 hover:text-white disabled:opacity-30 active:scale-95 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </Button>
@@ -1714,13 +1749,13 @@ export const Timeline = memo(function Timeline({
             )}
 
             {/* Delete Button */}
-            <ActionTooltip title="Delete" shortcut="Del">
+            <ActionTooltip title="Delete selected clip" shortcut="Del">
               <Button
                 variant="outline"
                 size="icon-sm"
                 onClick={onDeleteClip}
                 disabled={!selectedClipId}
-                className="bg-[#161824] hover:bg-red-950/40 border-white/10 text-slate-400 hover:text-red-400 disabled:opacity-30 shadow-xs active:scale-95 cursor-pointer"
+                className="h-7 w-7 rounded-md bg-[#181920] hover:bg-red-950/50 border-[#2a2c38] hover:border-red-500/40 text-zinc-400 hover:text-red-400 disabled:opacity-30 active:scale-95 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </Button>
@@ -1728,16 +1763,16 @@ export const Timeline = memo(function Timeline({
 
             {onToggleCircleFrame && (
               <>
-                <Separator orientation="vertical" className="h-4 bg-white/10 mx-1" />
-                <ActionTooltip title={isCircleFrameActive ? "Cancel Draw on Frame" : "Draw on Frame for AI"}>
+                <Separator orientation="vertical" className="h-4 bg-[#24252d] mx-1" />
+                <ActionTooltip title={isCircleFrameActive ? "Exit frame annotation" : "Annotate frame for AI"}>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={onToggleCircleFrame}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 border-white/10 text-xs font-medium transition shadow-xs active:scale-95 cursor-pointer ${
+                    className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition active:scale-95 cursor-pointer ${
                       isCircleFrameActive
-                        ? "bg-amber-500/20 border-amber-400/50 text-amber-300 hover:bg-amber-500/30"
-                        : "bg-[#161824] hover:bg-[#1e2234] text-slate-200 hover:text-white"
+                        ? "bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/30"
+                        : "bg-[#181920] hover:bg-[#22242e] border-[#2a2c38] text-zinc-100 hover:text-white"
                     }`}
                   >
                     <Pencil className="w-3.5 h-3.5 text-amber-400" />
@@ -1748,27 +1783,25 @@ export const Timeline = memo(function Timeline({
             )}
           </div>
 
-          {/* Center-Right Transport Controls (|< [▶] >|) */}
+          {/* Center-Right Transport Controls */}
           <div className="flex items-center gap-2">
-            {/* Step Back to Previous Cut */}
             <ActionTooltip title="Previous Cut" shortcut="↑">
               <Button
                 variant="ghost"
                 size="icon-sm"
                 onClick={handleStepBack}
-                className="rounded-full text-slate-300 hover:text-white hover:bg-white/[0.08] active:scale-95 cursor-pointer"
+                className="rounded-full text-zinc-300 hover:text-white hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
               >
                 <SkipBack className="w-3.5 h-3.5" />
               </Button>
             </ActionTooltip>
 
-            {/* Play / Pause Button */}
             <ActionTooltip title={isPlaying ? "Pause" : "Play"} shortcut="Space">
               <Button
                 variant="default"
                 size="icon"
                 onClick={() => setIsPlaying?.((prev) => !prev)}
-                className="rounded-full bg-white text-black hover:bg-slate-200 shadow-sm active:scale-95 cursor-pointer"
+                className="rounded-full bg-zinc-100 text-[#0e0f13] hover:bg-white shadow-sm active:scale-95 cursor-pointer"
               >
                 {isPlaying ? (
                   <Pause className="w-4 h-4 fill-current" />
@@ -1791,43 +1824,67 @@ export const Timeline = memo(function Timeline({
             </ActionTooltip>
           </div>
 
-          {/* Far Right Corner Zoom Controls (🔍- [===O===] 🔍+, Fit, Snapshot, Fullscreen) */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Zoom Out */}
-            <ActionTooltip title="Zoom out" shortcut="⌘-">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setPixelsPerSecond((s) => Math.max(15, s - 6))}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </Button>
-            </ActionTooltip>
+          {/* Far Right Corner Unified Zoom Control + 2D Zoom Pad */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-0.5 h-7 px-1 rounded-lg bg-[#14151a] border border-[#24252d]">
+              {/* Zoom Out */}
+              <ActionTooltip title="Zoom out" shortcut="⌘-">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setPixelsPerSecond((s) => Math.max(15, s - 6))}
+                  className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </Button>
+              </ActionTooltip>
 
-            {/* Zoom Slider with White Thumb Handle */}
-            <div className="w-24 px-1 flex items-center">
-              <input
-                type="range"
-                min="15"
-                max="120"
-                value={pixelsPerSecond}
-                onChange={(e) => setPixelsPerSecond(Number(e.target.value))}
-                className="w-full h-1.5 bg-[#25283a] rounded-full appearance-none cursor-pointer accent-white"
-              />
+              {/* Unified Time Zoom Slider */}
+              <ActionTooltip title={`Zoom: ${Math.round((pixelsPerSecond / 45) * 100)}% (${Math.round(pixelsPerSecond)} px/s)`}>
+                <div className="w-20 px-1 flex items-center">
+                  <input
+                    type="range"
+                    min="15"
+                    max="120"
+                    value={pixelsPerSecond}
+                    onChange={(e) => setPixelsPerSecond(Number(e.target.value))}
+                    aria-label="Timeline zoom"
+                    className="w-full h-1.5 bg-[#24252d] rounded-full appearance-none cursor-pointer accent-zinc-100"
+                  />
+                </div>
+              </ActionTooltip>
+
+              {/* Zoom In */}
+              <ActionTooltip title="Zoom in" shortcut="⌘+">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setPixelsPerSecond((s) => Math.min(120, s + 6))}
+                  className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </Button>
+              </ActionTooltip>
+
+              <div className="w-px h-3.5 bg-[#24252d] mx-0.5" />
+
+              {/* 2D XY Zoom Pad Trigger */}
+              <ActionTooltip title="2D Zoom Pad (Time × Track Height)">
+                <button
+                  ref={zoomPadTriggerRef}
+                  type="button"
+                  onClick={() => setIsZoomPadOpen((prev) => !prev)}
+                  className={`h-5 px-1.5 rounded text-[10px] font-mono tabular-nums flex items-center gap-1 transition cursor-pointer ${
+                    isZoomPadOpen || Math.abs(verticalZoom - 1) > 0.01
+                      ? "bg-[#24252d] text-zinc-100"
+                      : "text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26]"
+                  }`}
+                >
+                  <SlidersHorizontal className="w-2.5 h-2.5" />
+                  <span>{Math.round((pixelsPerSecond / 45) * 100)}%</span>
+                </button>
+              </ActionTooltip>
             </div>
-
-            {/* Zoom In */}
-            <ActionTooltip title="Zoom in" shortcut="⌘+">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setPixelsPerSecond((s) => Math.min(120, s + 6))}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </Button>
-            </ActionTooltip>
 
             {/* Fit Button */}
             <ActionTooltip title="Fit to view" shortcut="⇧Z">
@@ -1835,11 +1892,108 @@ export const Timeline = memo(function Timeline({
                 variant="outline"
                 size="sm"
                 onClick={handleFit}
-                className="h-6 px-2 text-xs font-medium bg-[#161824] hover:bg-[#1e2234] border-white/10 text-slate-300 hover:text-white shadow-xs active:scale-95 cursor-pointer"
+                className="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-[#14151a] hover:bg-[#1c1e26] border-[#24252d] text-zinc-300 hover:text-white active:scale-95 cursor-pointer"
               >
                 Fit
               </Button>
             </ActionTooltip>
+
+            {/* 2D XY Zoom Pad Popover (Portaled to body) */}
+            {isZoomPadOpen &&
+              typeof document !== "undefined" &&
+              zoomPadTriggerRef.current &&
+              (() => {
+                const rect = zoomPadTriggerRef.current!.getBoundingClientRect();
+                const normX = Math.max(0, Math.min(1, (pixelsPerSecond - 15) / (120 - 15)));
+                const normY = Math.max(0, Math.min(1, (verticalZoom - 0.75) / (1.75 - 0.75)));
+                return createPortal(
+                  <div
+                    ref={zoomPadPopoverRef}
+                    style={{
+                      position: "fixed",
+                      bottom: Math.max(12, window.innerHeight - rect.top + 8),
+                      right: Math.max(12, window.innerWidth - rect.right),
+                      zIndex: 9999,
+                    }}
+                    className="w-56 p-2.5 rounded-xl bg-[#14151a] border border-[#24252d] shadow-2xl text-zinc-200 select-none"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[11px] font-medium text-zinc-300">2D Timeline Zoom</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPixelsPerSecond(45);
+                          setVerticalZoom(1);
+                        }}
+                        className="text-[10px] text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-[#1c1e26] transition cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    </div>
+
+                    {/* Interactive XY Drag Surface */}
+                    <div
+                      ref={zoomPadAreaRef}
+                      onPointerDown={(e) => {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        updateZoomFromPad(e.clientX, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (e.buttons !== 1) return;
+                        updateZoomFromPad(e.clientX, e.clientY);
+                      }}
+                      className="relative w-full h-28 rounded-lg bg-[#0b0c10] border border-[#24252d] cursor-crosshair overflow-hidden touch-none"
+                      style={{
+                        backgroundImage:
+                          "linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px)",
+                        backgroundSize: "25% 25%",
+                      }}
+                    >
+                      {/* Crosshair Lines */}
+                      <div
+                        className="absolute top-0 bottom-0 w-px bg-zinc-400/25 pointer-events-none"
+                        style={{ left: `${normX * 100}%` }}
+                      />
+                      <div
+                        className="absolute left-0 right-0 h-px bg-zinc-400/25 pointer-events-none"
+                        style={{ top: `${(1 - normY) * 100}%` }}
+                      />
+                      {/* Handle Dot */}
+                      <div
+                        className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-zinc-100 border-2 border-[#0b0c10] shadow-[0_0_10px_rgba(255,255,255,0.45)] pointer-events-none"
+                        style={{ left: `${normX * 100}%`, top: `${(1 - normY) * 100}%` }}
+                      />
+                      {/* Live Axis Readouts */}
+                      <span className="absolute bottom-1.5 left-2 text-[9.5px] font-mono tabular-nums text-zinc-400 pointer-events-none">
+                        ↔ {Math.round(pixelsPerSecond)} px/s
+                      </span>
+                      <span className="absolute top-1.5 right-2 text-[9.5px] font-mono tabular-nums text-zinc-400 pointer-events-none">
+                        ↕ {Math.round(verticalZoom * 100)}%
+                      </span>
+                    </div>
+
+                    {/* Quick Presets */}
+                    <div className="grid grid-cols-4 gap-1 mt-2">
+                      {[
+                        { label: "Fit", action: () => { handleFit(); setVerticalZoom(1); } },
+                        { label: "Compact", action: () => setVerticalZoom(0.75) },
+                        { label: "100%", action: () => { setPixelsPerSecond(45); setVerticalZoom(1); } },
+                        { label: "Tall", action: () => setVerticalZoom(1.5) },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={preset.action}
+                          className="h-6 rounded-md text-[10px] font-medium bg-[#181920] hover:bg-[#24252d] border border-[#24252d] text-zinc-300 hover:text-white transition cursor-pointer"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>,
+                  document.body
+                );
+              })()}
 
             {/* Snapshot Camera Button */}
             <ActionTooltip title="Capture Snapshot Frame">
@@ -1962,7 +2116,7 @@ export const Timeline = memo(function Timeline({
                       className="h-8 flex items-center justify-between px-2.5 rounded-md text-xs text-violet-200 cursor-pointer aria-selected:bg-violet-500/15"
                     >
                       <div className="flex items-center gap-2">
-                        <Sparkles className="w-3.5 h-3.5 text-violet-400" strokeWidth={1.5} />
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300" strokeWidth={1.5} />
                         <span>Save to Templates</span>
                       </div>
                     </CommandItem>
@@ -2076,13 +2230,13 @@ export const Timeline = memo(function Timeline({
                   {isCaption ? (
                     <Type className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                   ) : isEffect ? (
-                    <Sparkles className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-violet-400 shrink-0" />
                   ) : isText ? (
-                    <Type className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <Type className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   ) : isVideo ? (
-                    <Film className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <Film className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                   ) : (
-                    <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <Volume2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
                   )}
                   <span className="text-xs font-semibold text-slate-200 truncate select-none">
                     {track.name}
@@ -2117,18 +2271,20 @@ export const Timeline = memo(function Timeline({
                       </ActionTooltip>
                     </>
                   )}
-                  <ActionTooltip title={track.muted ? "Unmute Track" : "Mute Track"} shortcut="M">
-                    <Button
-                      variant={track.muted ? "destructive" : "ghost"}
-                      size="icon-xs"
-                      onClick={() => toggleTrackProperty(track.id, "muted")}
-                      className={`h-5 w-5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${
-                        track.muted ? "bg-red-500/20 text-red-400 border border-red-500/30" : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
-                      }`}
-                    >
-                      M
-                    </Button>
-                  </ActionTooltip>
+                  {(isVideo || (!isCaption && !isEffect && !isText)) && (
+                    <ActionTooltip title={track.muted ? "Unmute Audio" : "Mute Audio"} shortcut="M">
+                      <Button
+                        variant={track.muted ? "destructive" : "ghost"}
+                        size="icon-xs"
+                        onClick={() => toggleTrackProperty(track.id, "muted")}
+                        className={`h-5 w-5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${
+                          track.muted ? "bg-red-500/20 text-red-400 border border-red-500/30" : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                        }`}
+                      >
+                        M
+                      </Button>
+                    </ActionTooltip>
+                  )}
 
                   <ActionTooltip
                     title={
@@ -2497,6 +2653,14 @@ export const Timeline = memo(function Timeline({
                       const isCaptionClip = clip.type === "caption" || track.type === "caption" || track.id.startsWith("caption");
                       const isCodeOrShaderClip = clip.type === "code" || clip.type === "shader";
                       const isEffectClip = clip.type === "effect";
+                      const hasAnimationBadge = Boolean(
+                        clip.motionTransition ||
+                          clip.effectConfig?.animateInOut ||
+                          (clip.textOverlay?.animationIn && clip.textOverlay.animationIn !== "none") ||
+                          (clip.textOverlay?.animationOut && clip.textOverlay.animationOut !== "none") ||
+                          clip.textOverlay?.customEffectName ||
+                          (clip.keyframes && clip.keyframes.length > 0)
+                      );
                       const clipLeft = clip.start * pixelsPerSecond;
                       const clipWidth = Math.max(32, clip.duration * pixelsPerSecond);
                       const isDragging = activeDragClipId === clip.id;
@@ -2566,23 +2730,23 @@ export const Timeline = memo(function Timeline({
                                 : "bg-gradient-to-b from-orange-500/85 to-orange-600/85 border-orange-300/60 hover:from-orange-400/95 hover:to-orange-500/95 hover:border-orange-200 z-10"
                               : isCodeOrShaderClip
                               ? isSelected
-                                ? "bg-[#192842] border-cyan-400 ring-1 ring-cyan-400/85 shadow-md z-30"
-                                : "bg-[#111b2e] border-cyan-500/45 hover:border-cyan-400/75 z-10"
+                                ? "bg-sky-600 border-white ring-1 ring-white/90 shadow-md z-30"
+                                : "bg-sky-600/85 border-sky-300/60 hover:bg-sky-500/95 hover:border-sky-200 z-10"
                               : isEffectClip
                               ? isSelected
-                                ? "bg-[#2e1a4a] border-violet-400 ring-1 ring-violet-400/85 shadow-md z-30"
-                                : "bg-[#211336] border-violet-500/45 hover:border-violet-400/75 z-10"
+                                ? "bg-violet-600 border-white ring-1 ring-white/90 shadow-md z-30"
+                                : "bg-violet-600/85 border-violet-300/60 hover:bg-violet-500/95 hover:border-violet-200 z-10"
                               : isTextClip
                               ? isSelected
-                                ? "bg-[#3b220e] border-orange-400/85 ring-1 ring-orange-400/80 shadow-md z-30"
-                                : "bg-[#2b1a0c] border-orange-500/45 hover:border-orange-400/75 z-10"
+                                ? "bg-amber-600 border-white ring-1 ring-white/90 shadow-md z-30"
+                                : "bg-amber-600/85 border-amber-300/60 hover:bg-amber-500/95 hover:border-amber-200 z-10"
                               : isSelected
                               ? isVideo
-                                ? "border-indigo-400 ring-1 ring-indigo-400/80 shadow-md bg-[#161829] z-30"
-                                : "border-emerald-400 ring-1 ring-emerald-400/80 shadow-md bg-emerald-950/40 z-30"
+                                ? "border-zinc-200 ring-1 ring-white/80 shadow-md bg-[#181a24] z-30"
+                                : "border-emerald-300 ring-1 ring-emerald-300/80 shadow-md bg-emerald-700/70 z-30"
                               : isVideo
-                              ? "border-white/[0.08] hover:border-white/[0.2] bg-[#12141f] z-10"
-                              : "border-emerald-500/30 hover:border-emerald-400/60 bg-[#0c1612] z-10"
+                              ? "border-white/[0.12] hover:border-white/[0.28] bg-[#141620] z-10"
+                              : "border-teal-400/55 hover:border-teal-300/85 bg-teal-950/65 z-10"
                           }`}
                         >
                           {/* Left Trim Handle */}
@@ -2619,6 +2783,11 @@ export const Timeline = memo(function Timeline({
                               <span className="text-[11px] font-sans font-semibold text-white truncate drop-shadow-xs">
                                 {clip.textOverlay?.text || clip.name || "Caption"}
                               </span>
+                              {hasAnimationBadge && (
+                                <span className="ml-auto px-1 py-0.2 rounded bg-black/35 text-[8.5px] font-mono text-white/95 uppercase shrink-0">
+                                  Anim
+                                </span>
+                              )}
                             </div>
                           ) : isCodeOrShaderClip ? (
                             <div className="w-full h-full relative flex items-center gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
@@ -2632,24 +2801,37 @@ export const Timeline = memo(function Timeline({
                           ) : isEffectClip ? (
                             <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <Sparkles className="w-3 h-3 text-violet-300 shrink-0" />
-                                <span className="text-[11px] font-sans font-medium text-violet-100 truncate">
+                                <SlidersHorizontal className="w-3 h-3 text-white/90 shrink-0" />
+                                <span className="text-[11px] font-sans font-semibold text-white truncate">
                                   {clip.effectConfig?.name || clip.name || "Effect"}
                                 </span>
                               </div>
-                              <span className="px-1 py-0.2 rounded bg-violet-500/20 text-[9px] font-mono text-violet-200 uppercase shrink-0">
+                              <span className="px-1.5 py-0.5 rounded bg-black/25 text-[9px] font-mono text-white/90 uppercase shrink-0">
                                 {clip.effectConfig?.applyTo === "subject"
                                   ? "Subj"
                                   : clip.effectConfig?.applyTo === "background"
                                     ? "BG"
                                     : "All"}
                               </span>
+                              {hasAnimationBadge && (
+                                <span className="px-1 py-0.2 rounded bg-black/25 text-[8.5px] font-mono text-white uppercase shrink-0">
+                                  Anim
+                                </span>
+                              )}
                             </div>
                           ) : isTextClip ? (
-                            <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none">
-                              <span className="text-[11px] font-sans font-medium text-orange-200 truncate">
-                                {clip.textOverlay?.text || clip.name}
-                              </span>
+                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <Type className="w-3 h-3 text-white/90 shrink-0" />
+                                <span className="text-[11px] font-sans font-semibold text-white truncate">
+                                  {clip.textOverlay?.text || clip.name}
+                                </span>
+                              </div>
+                              {hasAnimationBadge && (
+                                <span className="px-1.5 py-0.5 rounded bg-black/25 text-[8.5px] font-mono text-white uppercase shrink-0">
+                                  Anim
+                                </span>
+                              )}
                             </div>
                           ) : isVideo ? (
                             <div className="w-full h-full relative flex items-center overflow-hidden pointer-events-none select-none bg-[#0e1017]">
@@ -2673,19 +2855,24 @@ export const Timeline = memo(function Timeline({
                                     <span>{clip.speed}x</span>
                                   </span>
                                 )}
+                                {hasAnimationBadge && (
+                                  <span className="px-1 py-0.5 rounded bg-black/80 text-[8.5px] font-mono font-semibold text-zinc-200 border border-white/15 uppercase shrink-0">
+                                    Anim
+                                  </span>
+                                )}
                               </div>
                             </div>
                           ) : (
                             /* Standard Audio Clip */
-                            <div className="w-full h-full relative flex items-center px-2 pointer-events-none select-none bg-emerald-950/20 overflow-hidden">
+                            <div className="w-full h-full relative flex items-center px-2 pointer-events-none select-none bg-teal-950/45 overflow-hidden">
                               <AudioWaveformCanvas
                                 clip={clip}
                                 width={clipWidth}
                                 height={laneHeight - 10}
-                                barColor={isSelected ? "#6ee7b7" : "#10b981"}
+                                barColor={isSelected ? "#5eead4" : "#2dd4bf"}
                               />
                               <div className="flex items-center gap-1.5 z-10 pl-1 max-w-[85%] truncate">
-                                <span className="text-[9px] font-mono font-medium text-emerald-300 drop-shadow truncate">
+                                <span className="px-1.5 py-0.5 rounded bg-black/55 border border-white/10 text-[10px] font-sans font-medium text-teal-100 truncate">
                                   {clip.name}
                                 </span>
                                 {clip.speed && clip.speed !== 1.0 && (
