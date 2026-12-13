@@ -9,6 +9,13 @@ import brollDirectorMd from "./broll-director/SKILL.md?raw";
 import audioMasteringMd from "./audio-mastering/SKILL.md?raw";
 import socialReframerMd from "./social-reframer/SKILL.md?raw";
 import motionOverlaysMd from "./motion-overlays/SKILL.md?raw";
+import loupeMasterRouterMd from "../../../../../../skills/loupe/SKILL.md?raw";
+import loupeUserNeedsMd from "../../../../../../skills/loupe/sub-skills/user-needs.md?raw";
+import loupeVideoEffectsMd from "../../../../../../skills/loupe/sub-skills/video-effects.md?raw";
+import loupeSegmentationMaskingMd from "../../../../../../skills/loupe/sub-skills/segmentation-masking.md?raw";
+import loupeColorGradingMd from "../../../../../../skills/loupe/sub-skills/color-grading.md?raw";
+import loupeMotionEffectsMd from "../../../../../../skills/loupe/sub-skills/motion-effects.md?raw";
+import loupeCaptionsSubtitlesMd from "../../../../../../skills/loupe/sub-skills/captions-subtitles.md?raw";
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -163,6 +170,13 @@ export function createSkillRegistry(options: { loadBuiltins?: boolean } = {}): S
     register(audioMasteringMd);
     register(socialReframerMd);
     register(motionOverlaysMd);
+    register(loupeMasterRouterMd);
+    register(loupeUserNeedsMd);
+    register(loupeVideoEffectsMd);
+    register(loupeSegmentationMaskingMd);
+    register(loupeColorGradingMd);
+    register(loupeMotionEffectsMd);
+    register(loupeCaptionsSubtitlesMd);
   }
 
   return {

@@ -575,21 +575,29 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         return { ok: false, text: `Clip ${shortId} has no media URL available for transcription.` };
       }
       try {
+        void persistTranscriptToLoupe(clip.id, { words: [] }, { status: "running", origin: "agent" });
         const words = await transcribeClipWithFallbacks(clip, state);
         if (words.length === 0) {
+          void persistTranscriptToLoupe(clip.id, { words: [] }, { status: "failed", origin: "agent" });
           return { ok: true, text: `No speech detected in ${shortId}.` };
         }
         const annotated = formatTranscriptAnnotated(words);
-        void persistTranscriptToLoupe(clip.id, { words, clipStart: clip.start, ...annotated });
+        void persistTranscriptToLoupe(
+          clip.id,
+          { words, clipStart: clip.start, ...annotated },
+          { status: "done", origin: "agent" }
+        );
         return {
           ok: true,
           text: `Transcript for ${shortId} (${words.length} words, ${annotated.fillers.length} fillers, ${annotated.pauses.length} pauses >=0.8s, ${annotated.flubs.length} possible flubs):\n${annotated.lines.slice(0, 20).join("\n")}`,
           data: { words, ...annotated },
         };
       } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void persistTranscriptToLoupe(clip.id, { error: msg }, { status: "failed", origin: "agent" });
         return {
           ok: false,
-          text: `Transcription unavailable for ${shortId}: ${err instanceof Error ? err.message : String(err)}`,
+          text: `Transcription unavailable for ${shortId}: ${msg}`,
         };
       }
     },
