@@ -1,3 +1,13 @@
+import { AgentChoiceOverlay } from "./AgentChoiceOverlay";
+import { AiPlaygroundModal } from "./AiPlaygroundModal";
+import { SlashSkillMenu } from "./SlashSkillMenu";
+import {
+  getAgentMode,
+  setAgentMode,
+  subscribeAgentMode,
+  type PlaygroundAgentMode,
+  type PlaygroundDraft,
+} from "@/lib/ai/playground-store";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -43,6 +53,12 @@ export interface AgentTerminalPanelProps {
   onOpenSettings?: () => void;
   onToggleCollapse?: () => void;
   transportOverride?: PtyTransport;
+  onCommitPlaygroundTimeline?: (
+    draft: PlaygroundDraft
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
+  onCommitPlaygroundTemplate?: (
+    draft: PlaygroundDraft
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
 
 export const LOUPE_SEND_TO_AGENT_EVENT = "loupe:send-to-agent";
@@ -81,6 +97,8 @@ export function AgentTerminalPanel({
   captureFrame,
   onOpenSettings,
   transportOverride,
+  onCommitPlaygroundTimeline,
+  onCommitPlaygroundTemplate,
 }: AgentTerminalPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
@@ -92,6 +110,11 @@ export function AgentTerminalPanel({
         : createWebSocketPtyTransport(resolveBrowserBridgeToken() || ""))
   );
   const sessionIdRef = useRef<string>(`loupe_pty_${projectId}`);
+  const lastLaunchResumeRef = useRef<{ active: boolean; startedAt: number }>({
+    active: false,
+    startedAt: 0,
+  });
+  const activeAgentIdRef = useRef<string>("agy");
 
   const [status, setStatus] = useState<"starting" | "running" | "stopped" | "error">("starting");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -100,6 +123,10 @@ export function AgentTerminalPanel({
   const [rawMode, setRawMode] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [recentAttachments, setRecentAttachments] = useState<string[]>([]);
+  const [agentMode, setLocalAgentMode] = useState<PlaygroundAgentMode>(getAgentMode);
+  const [slashMenuOpen, setSlashMenuOpen] = useState(false);
+
+  useEffect(() => subscribeAgentMode(setLocalAgentMode), []);
   const [activeDisplayName, setActiveDisplayName] = useState("Agent CLI");
 
   useEffect(() => {
@@ -117,20 +144,71 @@ export function AgentTerminalPanel({
     const sid = `loupe_pty_${projectId}`;
     sessionIdRef.current = sid;
 
+    if (!resumeLast) {
+      await transport.kill(sid).catch(() => {});
+      term?.reset();
+      term?.clear();
+      setCliCheck(null);
+    }
+
     const settings = getStoredUserSettings();
     const agentId = settings.cliAgentId || "agy";
+    activeAgentIdRef.current = agentId;
+    const sessionMarkerKey = `loupe_cli_has_session_${projectId}_${agentId}`;
+
+    let effectiveResume = resumeLast;
+    if (!resumeLast) {
+      try {
+        localStorage.removeItem(sessionMarkerKey);
+      } catch {
+        // ignore storage errors
+      }
+    } else {
+      let hasHistory = false;
+      try {
+        hasHistory = localStorage.getItem(sessionMarkerKey) === "1";
+      } catch {
+        // ignore storage errors
+      }
+      if (isTauriRuntime()) {
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const diskHistory = await invoke<boolean>("has_cli_chat_history", {
+            projectId,
+            customDir,
+            agentId,
+          });
+          hasHistory = diskHistory || hasHistory;
+        } catch {
+          // ignore invoke error
+        }
+      }
+      if (!hasHistory) {
+        effectiveResume = false;
+      }
+    }
+
+    lastLaunchResumeRef.current = {
+      active: effectiveResume,
+      startedAt: Date.now(),
+    };
+
     const templatesDir = (await getTemplatesLibraryDir()) ?? undefined;
     const spec = buildCliLaunchSpec({
       agentId,
       customCommand: settings.cliCustomCommand,
       templatesDir,
-      resumeLast,
+      resumeLast: effectiveResume,
     });
     setActiveDisplayName(spec.displayName);
     setStatus("starting");
     setErrorMsg(null);
 
-    const check = await checkAgentCli(agentId, settings.cliCustomCommand);
+    const check = await checkAgentCli(
+      agentId,
+      settings.cliCustomCommand,
+      !isTauriRuntime() && resolveBrowserBridgeToken() ? transport : undefined
+    );
     setCliCheck(check);
 
     if (!isTauriRuntime() && !transportOverride && !resolveBrowserBridgeToken()) {
@@ -201,6 +279,16 @@ export function AgentTerminalPanel({
 
     const transport = transportRef.current;
     const dataDisp = term.onData((data) => {
+      if (data.includes("\r") || data.includes("\n")) {
+        try {
+          localStorage.setItem(
+            `loupe_cli_has_session_${projectId}_${activeAgentIdRef.current}`,
+            "1"
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
       void transport.write(sessionIdRef.current, data).catch(() => {});
     });
 
@@ -210,6 +298,21 @@ export function AgentTerminalPanel({
     void transport
       .onData((evt) => {
         if (evt.sessionId === sessionIdRef.current) {
+          if (
+            lastLaunchResumeRef.current.active &&
+            evt.data.includes("No conversation found to continue")
+          ) {
+            lastLaunchResumeRef.current.active = false;
+            try {
+              localStorage.removeItem(
+                `loupe_cli_has_session_${projectId}_${activeAgentIdRef.current}`
+              );
+            } catch {
+              // ignore storage errors
+            }
+            void startSession(false);
+            return;
+          }
           term.write(evt.data);
         }
       })
@@ -220,6 +323,20 @@ export function AgentTerminalPanel({
     void transport
       .onExit((evt) => {
         if (evt.sessionId === sessionIdRef.current) {
+          const wasResume = lastLaunchResumeRef.current.active;
+          const elapsed = Date.now() - lastLaunchResumeRef.current.startedAt;
+          if (wasResume && evt.code !== 0 && elapsed < 3500) {
+            lastLaunchResumeRef.current.active = false;
+            try {
+              localStorage.removeItem(
+                `loupe_cli_has_session_${projectId}_${activeAgentIdRef.current}`
+              );
+            } catch {
+              // ignore storage errors
+            }
+            void startSession(false);
+            return;
+          }
           setStatus("stopped");
           term.writeln(`\r\n\x1b[90m[Process exited with code ${evt.code}]\x1b[0m`);
         }
@@ -228,21 +345,38 @@ export function AgentTerminalPanel({
         unsubExit = fn;
       });
 
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastCols = term.cols;
+    let lastRows = term.rows;
     const observer = new ResizeObserver(() => {
-      try {
-        fit.fit();
-        void transport
-          .resize(sessionIdRef.current, term.cols, term.rows)
-          .catch(() => {});
-      } catch {
-        // ignore resize errors before mount settles
-      }
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        if (!el || el.clientWidth < 120 || el.clientHeight < 80) return;
+        try {
+          fit.fit();
+          if (
+            term.cols >= 20 &&
+            term.rows >= 5 &&
+            (term.cols !== lastCols || term.rows !== lastRows)
+          ) {
+            lastCols = term.cols;
+            lastRows = term.rows;
+            void transport
+              .resize(sessionIdRef.current, term.cols, term.rows)
+              .catch(() => {});
+          }
+        } catch {
+          // ignore resize errors before mount settles
+        }
+      }, 120);
     });
     observer.observe(el);
 
     void startSession(true);
 
     return () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
       observer.disconnect();
       dataDisp.dispose();
       unsubData?.();
@@ -342,7 +476,7 @@ export function AgentTerminalPanel({
 
   return (
     <div
-      className={`flex flex-col h-full bg-[#090a0f] text-zinc-200 select-none ${
+      className={`relative flex flex-col h-full bg-[#090a0f] text-zinc-200 select-none ${
         isDragOver ? "ring-2 ring-indigo-500/70 ring-inset" : ""
       }`}
       onDragOver={(e) => {
@@ -503,7 +637,15 @@ export function AgentTerminalPanel({
 
       {/* Hybrid Context & Prompt Bar (hidden in Raw Terminal Mode) */}
       {!rawMode && (
-        <div className="border-t border-white/[0.06] bg-[#0d0f17] p-2 space-y-1.5 shrink-0">
+        <div className="relative border-t border-white/[0.06] bg-[#0d0f17] p-2 space-y-1.5 shrink-0">
+          <SlashSkillMenu
+            open={slashMenuOpen}
+            onClose={() => setSlashMenuOpen(false)}
+            onSelect={(item) => {
+              void writeToPty(item.promptPrefix);
+              termRef.current?.focus();
+            }}
+          />
           {recentAttachments.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {recentAttachments.map((refPath) => (
@@ -532,6 +674,15 @@ export function AgentTerminalPanel({
                   {selectedClips.length > 0 ? ` (${selectedClips.length})` : ""}
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => setSlashMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] font-mono text-zinc-200 transition cursor-pointer shrink-0"
+                title="Insert a Loupe skill or saved template (/)"
+              >
+                <span className="text-indigo-300">/</span>
+                <span>Skills</span>
+              </button>
               {selectedClips[0] && (
                 <span
                   className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] text-[10px] font-mono text-zinc-400 truncate max-w-[150px]"
@@ -542,24 +693,65 @@ export function AgentTerminalPanel({
               )}
             </div>
 
-            <label className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11px] text-zinc-300 transition cursor-pointer">
-              <ImagePlus className="w-3 h-3 text-zinc-400" />
-              <span>Attach Image</span>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  const files = Array.from(e.target.files || []);
-                  void handleAttachImages(files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
+            <div className="flex items-center gap-1.5">
+              {/* Interactive vs Auto Mode Toggle */}
+              <div
+                role="group"
+                aria-label="AI Agent Mode"
+                className="inline-flex items-center rounded-md bg-white/[0.04] border border-white/[0.08] p-0.5"
+                title={
+                  agentMode === "interactive"
+                    ? "Interactive Mode: shows cards and opens AI Playground before creating new assets"
+                    : "Auto Mode: reuses existing presets automatically, creation disabled"
+                }
+              >
+                {(["interactive", "auto"] as PlaygroundAgentMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setAgentMode(m)}
+                    className={`px-2 py-0.5 rounded text-[10.5px] capitalize transition cursor-pointer ${
+                      agentMode === m
+                        ? m === "interactive"
+                          ? "bg-indigo-500/25 text-indigo-200 font-medium"
+                          : "bg-emerald-500/20 text-emerald-200 font-medium"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+
+              <label className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11px] text-zinc-300 transition cursor-pointer">
+                <ImagePlus className="w-3 h-3 text-zinc-400" />
+                <span>Attach Image</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    void handleAttachImages(files);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
           </div>
         </div>
       )}
+      <AgentChoiceOverlay />
+      <AiPlaygroundModal
+        onCommitTimeline={onCommitPlaygroundTimeline}
+        onCommitTemplate={onCommitPlaygroundTemplate}
+        onSendTweak={(draft, instruction) => {
+          void writeToPty(
+            `Update Playground draft ${draft.draftId} ("${draft.name}"): ${instruction}. Call update_playground_draft.\n`
+          );
+        }}
+      />
     </div>
   );
 }

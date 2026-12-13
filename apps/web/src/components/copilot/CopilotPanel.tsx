@@ -47,6 +47,8 @@ import {
   ArrowDown,
 } from "lucide-react";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { AgentChoiceOverlay } from "./AgentChoiceOverlay";
+import { AiPlaygroundModal } from "./AiPlaygroundModal";
 import {
   InteractiveCardDeck,
   type InteractiveCardHandlers,
@@ -1545,6 +1547,15 @@ export function CopilotPanel({
             </ThreadPrimitive.Root>
           </CopilotThreadContext.Provider>
         </AssistantRuntimeProvider>
+        <AgentChoiceOverlay />
+        <AiPlaygroundModal
+          onSendTweak={(draft, instruction) => {
+            onSendMessage(
+              `Update Playground draft ${draft.draftId} ("${draft.name}"): ${instruction}`,
+              attachments
+            );
+          }}
+        />
       </aside>
     </TooltipProvider>
   );
