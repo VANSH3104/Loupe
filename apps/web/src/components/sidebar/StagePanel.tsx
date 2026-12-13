@@ -406,11 +406,11 @@ export function StagePanel({
       {isInspectorMode && activeStageClip ? (
         <div className="flex-1 flex flex-col h-full overflow-y-auto p-3 space-y-3">
           {/* Breadcrumb Header */}
-          <div className="flex items-center justify-between border-b border-[#24252d] pb-2">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200 tracking-tight">
+          <div className="flex items-center justify-between gap-2 border-b border-[#24252d] pb-2.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100 tracking-tight truncate">
                 <span className="text-zinc-400">Grid /</span>
-                <span className="text-white">{activePreset.name}</span>
+                <span className="truncate">{activePreset.name}</span>
               </div>
               <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
                 {activeStageClip.duration.toFixed(1)}s
@@ -419,8 +419,9 @@ export function StagePanel({
 
             {onCloseInspector && (
               <button
+                type="button"
                 onClick={onCloseInspector}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.04] transition cursor-pointer"
+                className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer shrink-0"
                 title="Close Inspector"
               >
                 <X className="w-4 h-4" />
@@ -428,11 +429,10 @@ export function StagePanel({
             )}
           </div>
 
-          {/* PRIMARY TABS: [ General ] [ Layout & Sources ] matching ClipInspectorPanel */}
-          <div className="relative flex items-center bg-[#0d0e11] p-1 rounded-xl border border-[#1f2026]">
-            {/* Animated sliding indicator pill in neutral dark grey */}
+          {/* PRIMARY TABS: [ General ] [ Layout & Sources ] */}
+          <div className="relative flex items-center bg-[#0e0f13] p-1 rounded-lg border border-[#24252d]">
             <div
-              className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-lg bg-[#24252c] border border-zinc-600/50 shadow-xs transition-all duration-200 ease-out pointer-events-none ${
+              className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-md bg-[#24252d] border border-[#323544] transition-all duration-200 ease-out pointer-events-none ${
                 inspectorTab === "general" ? "left-1" : "left-[calc(50%+2px)]"
               }`}
             />
