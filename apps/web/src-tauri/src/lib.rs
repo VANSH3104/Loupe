@@ -9,13 +9,87 @@ use ai_editor_media::{
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 use tauri::Manager;
 
 mod pty_manager;
 
 static REGISTRY: Mutex<Option<AssetRegistry>> = Mutex::new(None);
+static LOUPE_FS_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn loupe_fs_lock() -> std::sync::MutexGuard<'static, ()> {
+    LOUPE_FS_MUTEX
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn unique_tmp_path(target: &Path) -> PathBuf {
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("artifact");
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    parent.join(format!(".{file_name}.tmp.{pid}.{seq}"))
+}
+
+fn write_atomic_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp_path = unique_tmp_path(target);
+    let write_res = (|| -> Result<(), String> {
+        let mut file = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+fn copy_atomic_file(src: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp_path = unique_tmp_path(target);
+    if let Err(err) = fs::copy(src, &tmp_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.to_string());
+    }
+    if let Err(err) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+fn merge_json_objects(base: &mut serde_json::Map<String, Value>, patch: &serde_json::Map<String, Value>) {
+    for (k, v) in patch {
+        match (base.get_mut(k), v) {
+            (Some(Value::Object(base_obj)), Value::Object(patch_obj)) => {
+                merge_json_objects(base_obj, patch_obj);
+            }
+            _ => {
+                base.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
 
 fn get_registry_path() -> PathBuf {
     let mut dir = get_app_storage_dir();
@@ -555,10 +629,7 @@ fn write_loupe_file(
 ) -> Result<String, String> {
     let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
     let target = resolve_loupe_subpath(&bundle_dir, &rel_path)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+    write_atomic_bytes(&target, &bytes)?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -571,11 +642,120 @@ fn write_loupe_text(
 ) -> Result<String, String> {
     let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
     let target = resolve_loupe_subpath(&bundle_dir, &rel_path)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
+    write_atomic_bytes(&target, content.as_bytes())?;
     Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn merge_loupe_manifest(
+    project_id: String,
+    custom_dir: Option<String>,
+    patch_json: String,
+) -> Result<String, String> {
+    let patch_val: Value = serde_json::from_str(&patch_json).map_err(|e| e.to_string())?;
+    let patch_obj = patch_val
+        .as_object()
+        .ok_or_else(|| "Manifest patch must be a JSON object".to_string())?;
+
+    let _guard = loupe_fs_lock();
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, "cache/manifest.json")?;
+
+    let mut base_obj = if target.is_file() {
+        let existing_raw = fs::read_to_string(&target).unwrap_or_default();
+        serde_json::from_str::<Value>(&existing_raw)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default()
+    } else {
+        serde_json::Map::new()
+    };
+
+    merge_json_objects(&mut base_obj, patch_obj);
+    let serialized = serde_json::to_string_pretty(&Value::Object(base_obj)).map_err(|e| e.to_string())?;
+    write_atomic_bytes(&target, format!("{serialized}\n").as_bytes())?;
+    Ok(serialized)
+}
+
+fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+#[tauri::command]
+fn compute_fast_file_fingerprint(file_path: String) -> Result<String, String> {
+    let path = PathBuf::from(&file_path);
+    let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
+    let size = meta.len();
+    let mtime_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
+    let chunk_size: usize = 4096;
+    let mut head = vec![0u8; chunk_size.min(size as usize)];
+    if !head.is_empty() {
+        file.read_exact(&mut head).map_err(|e| e.to_string())?;
+    }
+    let tail_len = if size > chunk_size as u64 {
+        chunk_size.min((size - chunk_size as u64) as usize)
+    } else {
+        0
+    };
+    let mut tail = vec![0u8; tail_len];
+    if tail_len > 0 {
+        file.seek(SeekFrom::End(-(tail_len as i64)))
+            .map_err(|e| e.to_string())?;
+        file.read_exact(&mut tail).map_err(|e| e.to_string())?;
+    }
+
+    let mut h1: u64 = 0xcbf29ce484222325;
+    h1 = fnv1a_64_update(h1, &size.to_le_bytes());
+    h1 = fnv1a_64_update(h1, &mtime_ms.to_le_bytes());
+    h1 = fnv1a_64_update(h1, &head);
+    h1 = fnv1a_64_update(h1, &tail);
+
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    h2 = fnv1a_64_update(h2, &mtime_ms.to_le_bytes());
+    h2 = fnv1a_64_update(h2, &size.to_le_bytes());
+    h2 = fnv1a_64_update(h2, &tail);
+    h2 = fnv1a_64_update(h2, &head);
+
+    Ok(format!("{size}:{mtime_ms}:{h1:016x}{h2:016x}"))
+}
+
+#[tauri::command]
+fn delete_loupe_cache_file(
+    project_id: String,
+    custom_dir: Option<String>,
+    rel_path: String,
+) -> Result<bool, String> {
+    let normalized = rel_path.trim().replace('\\', "/");
+    let normalized = normalized.trim_start_matches('/');
+    let is_allowed_dir = normalized.starts_with("cache/") || normalized.starts_with("proxies/");
+    let is_protected = normalized.starts_with("media/")
+        || normalized.starts_with("cache/attachments/")
+        || normalized == "cache/manifest.json";
+    if !is_allowed_dir || is_protected {
+        return Err(format!(
+            "Refusing to delete protected or non-cache path: {rel_path}"
+        ));
+    }
+
+    let _guard = loupe_fs_lock();
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, normalized)?;
+    if target.is_file() {
+        fs::remove_file(&target).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn resolve_templates_root_dir() -> PathBuf {
@@ -594,12 +774,7 @@ fn get_templates_library_dir() -> Result<String, String> {
 fn write_template_library_text(rel_path: String, content: String) -> Result<String, String> {
     let root = resolve_templates_root_dir();
     let target = resolve_loupe_subpath(&root, &rel_path)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp_path = target.with_extension("tmp");
-    fs::write(&tmp_path, content.as_bytes()).map_err(|e| e.to_string())?;
-    fs::rename(&tmp_path, &target).map_err(|e| e.to_string())?;
+    write_atomic_bytes(&target, content.as_bytes())?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -663,7 +838,7 @@ fn copy_file_to_loupe(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     if src != target {
-        fs::copy(&src, &target).map_err(|e| e.to_string())?;
+        copy_atomic_file(&src, &target)?;
     }
     Ok(target.to_string_lossy().to_string())
 }
@@ -1198,6 +1373,196 @@ fn check_agent_cli(agent_id: String, custom_command: Option<String>) -> pty_mana
     pty_manager::inspect_agent_cli(&agent_id, custom_command.as_deref())
 }
 
+#[tauri::command]
+fn get_mcp_bridge_token() -> Option<String> {
+    let home = std::env::var("HOME").ok()?;
+    let token_path = std::path::Path::new(&home).join(".loupe").join("mcp-bridge.token");
+    let token = std::fs::read_to_string(token_path).ok()?;
+    let trimmed = token.trim().to_string();
+    if trimmed.is_empty() { None } else { Some(trimmed) }
+}
+
+fn ensure_cli_loupe_mcp_registered(command: &str, mcp_script: &str) {
+    let base = std::path::Path::new(command)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(command);
+    if base != "agy" && base != "claude" {
+        return;
+    }
+    if base == "agy" {
+        ensure_agy_loupe_permissions();
+    }
+    let Some(resolved) = pty_manager::resolve_cli_binary(command) else {
+        return;
+    };
+    let list_out = std::process::Command::new(&resolved)
+        .args(["mcp", "list"])
+        .output();
+    if let Ok(out) = list_out {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if stdout.lines().any(|l| l.split_whitespace().next() == Some("loupe")) {
+            return;
+        }
+    }
+    let mut add_cmd = std::process::Command::new(&resolved);
+    if base == "claude" {
+        add_cmd.args(["mcp", "add", "--scope", "user", "loupe", "--", "node", mcp_script]);
+    } else {
+        add_cmd.args(["mcp", "add", "loupe", "node", mcp_script]);
+    }
+    let _ = add_cmd.output();
+}
+
+fn ensure_agy_loupe_permissions() {
+    let Ok(home) = std::env::var("HOME") else {
+        return;
+    };
+    let settings_path = std::path::Path::new(&home)
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("settings.json");
+    let mut root: serde_json::Value = std::fs::read_to_string(&settings_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(root_obj) = root.as_object_mut() else {
+        return;
+    };
+    let perms = root_obj
+        .entry("permissions")
+        .or_insert_with(|| serde_json::json!({}));
+    let Some(perms_obj) = perms.as_object_mut() else {
+        return;
+    };
+    let allow = perms_obj
+        .entry("allow")
+        .or_insert_with(|| serde_json::json!([]));
+    let Some(allow_arr) = allow.as_array_mut() else {
+        return;
+    };
+    let tools = [
+        "get_timeline_state",
+        "apply_color_grade",
+        "set_clip_transform",
+        "split_clip",
+        "ripple_delete_range",
+        "set_aspect_ratio",
+        "playback_control",
+        "preview_frame",
+        "add_text_or_caption",
+        "apply_stage_grid",
+        "apply_camera_motion",
+        "reorder_clips",
+        "review_timeline",
+        "export_nle_timeline",
+        "qc_media_file",
+        "inspect_bundle",
+        "source_print",
+        "source_apply",
+        "verify_timeline",
+        "inspect_frame",
+        "list_agent_tools",
+        "call_agent_tool",
+        "begin_edit_session",
+        "review_edit_session",
+        "get_edit_session",
+        "suggest_assets",
+        "open_ai_playground",
+        "update_playground_draft",
+        "apply_video_effect",
+        "transcribe",
+        "ToolSearch",
+    ];
+    let mut changed = false;
+    for tool in tools {
+        let entry = format!("mcp(loupe/{tool})");
+        if !allow_arr.iter().any(|v| v.as_str() == Some(entry.as_str())) {
+            allow_arr.push(serde_json::Value::String(entry));
+            changed = true;
+        }
+    }
+    if changed {
+        if let Some(parent) = settings_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(formatted) = serde_json::to_string_pretty(&root) {
+            let _ = std::fs::write(&settings_path, formatted);
+        }
+    }
+}
+
+fn resolve_skills_pack_dir() -> Option<PathBuf> {
+    let mut bases: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        bases.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            bases.push(parent.to_path_buf());
+        }
+    }
+    for base in bases {
+        let mut cursor: Option<&std::path::Path> = Some(base.as_path());
+        for _ in 0..8 {
+            if let Some(dir) = cursor {
+                let candidate = dir.join("skills").join("loupe");
+                if candidate.join("SKILL.md").is_file() {
+                    return Some(candidate);
+                }
+                let resources = dir.join("Resources").join("skills").join("loupe");
+                if resources.join("SKILL.md").is_file() {
+                    return Some(resources);
+                }
+                cursor = dir.parent();
+            }
+        }
+    }
+    None
+}
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let target = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else if ty.is_file() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_loupe_skills_synced() {
+    let Some(src_dir) = resolve_skills_pack_dir() else {
+        return;
+    };
+    let Ok(home) = std::env::var("HOME") else {
+        return;
+    };
+    let home_path = std::path::Path::new(&home);
+    let agents_dst = home_path.join(".agents").join("skills").join("loupe");
+    let _ = copy_dir_recursive(&src_dir, &agents_dst);
+
+    let claude_root = home_path.join(".claude");
+    if claude_root.is_dir() {
+        let claude_dst = claude_root.join("skills").join("loupe");
+        let _ = copy_dir_recursive(&src_dir, &claude_dst);
+    }
+}
+
+fn auto_setup_loupe_cli_and_skills() {
+    ensure_loupe_skills_synced();
+    if let Ok(mcp_script) = resolve_mcp_server_script() {
+        let script_str = mcp_script.to_string_lossy().to_string();
+        ensure_cli_loupe_mcp_registered("agy", &script_str);
+        ensure_cli_loupe_mcp_registered("claude", &script_str);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 fn spawn_agent_pty(
@@ -1213,6 +1578,13 @@ fn spawn_agent_pty(
     extra_env: Option<HashMap<String, String>>,
 ) -> Result<pty_manager::PtySessionInfo, String> {
     let cwd = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    if let Ok(mcp_script) = resolve_mcp_server_script() {
+        let cmd_clone = command.clone();
+        let mcp_str = mcp_script.to_string_lossy().to_string();
+        std::thread::spawn(move || {
+            ensure_cli_loupe_mcp_registered(&cmd_clone, &mcp_str);
+        });
+    }
     state.spawn(
         app,
         session_id,
@@ -1242,6 +1614,55 @@ fn resize_agent_pty(
     rows: u16,
 ) -> Result<(), String> {
     state.resize(&session_id, cols, rows)
+}
+
+#[tauri::command]
+fn has_cli_chat_history(
+    project_id: String,
+    custom_dir: Option<String>,
+    agent_id: String,
+) -> bool {
+    let cwd = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let chats_dir = cwd.join("agent").join("chats");
+    if chats_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&chats_dir) {
+            if entries.flatten().any(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|ext| ext == "json")
+                    .unwrap_or(false)
+            }) {
+                return true;
+            }
+        }
+    }
+
+    if agent_id == "claude" {
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            let cwd_str = cwd.to_string_lossy();
+            let encoded: String = cwd_str
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+                .collect();
+            let claude_proj_dir = home.join(".claude").join("projects").join(encoded);
+            if claude_proj_dir.is_dir() {
+                if let Ok(entries) = fs::read_dir(&claude_proj_dir) {
+                    if entries.flatten().any(|e| {
+                        e.path()
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(|ext| ext == "jsonl")
+                            .unwrap_or(false)
+                    }) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    false
 }
 
 #[tauri::command]
@@ -1287,10 +1708,14 @@ pub fn run() {
         read_loupe_bundle,
         write_loupe_file,
         write_loupe_text,
+        merge_loupe_manifest,
+        compute_fast_file_fingerprint,
+        delete_loupe_cache_file,
         get_templates_library_dir,
         write_template_library_text,
         read_template_library_text,
         resolve_mcp_server_path,
+        get_mcp_bridge_token,
         copy_file_to_loupe,
         read_loupe_text,
         list_loupe_dir,
@@ -1332,6 +1757,7 @@ pub fn run() {
         write_agent_pty,
         resize_agent_pty,
         kill_agent_pty,
+        has_cli_chat_history,
         save_run_recovery_state,
         load_run_recovery_state,
         delete_provider_credential,
@@ -1477,6 +1903,10 @@ pub fn run() {
       )?;
 
       app.set_menu(menu)?;
+
+      std::thread::spawn(|| {
+          auto_setup_loupe_cli_and_skills();
+      });
 
       Ok(())
     })
