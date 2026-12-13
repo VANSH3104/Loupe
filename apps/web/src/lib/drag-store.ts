@@ -184,6 +184,7 @@ export function initiateMotionPointerDrag(e: React.PointerEvent, motion: any) {
 
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", cleanupDrag);
 }
 
 export function scheduleClearDraggedMedia(delayMs = 1500) {
@@ -302,6 +303,21 @@ export function initiatePointerDrag(
     }
   };
 
+  const cleanupDrag = () => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", cleanupDrag);
+    if (typeof window !== "undefined") {
+      (window as any).__TIMELINE_SET_HOVER_TRACK__?.(null);
+    }
+    notify(null);
+    scheduleClearDraggedMedia(500);
+  };
+
   const onPointerUp = (ev: PointerEvent) => {
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
@@ -309,6 +325,7 @@ export function initiatePointerDrag(
     }
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", cleanupDrag);
 
     if (typeof window !== "undefined") {
       (window as any).__TIMELINE_SET_HOVER_TRACK__?.(null);
@@ -366,4 +383,5 @@ export function initiatePointerDrag(
 
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", cleanupDrag);
 }

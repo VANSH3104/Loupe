@@ -20,6 +20,7 @@ import { SliderRow } from "@/components/ui/slider-row";
 import { Switch } from "@/components/ui/switch";
 import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
+import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
 import {
   buildEditWithAiPrompt,
 } from "@/lib/library/library-registry";
@@ -66,6 +67,7 @@ export interface EffectsPanelProps {
   selectedVisualClip?: TimelineClip | null;
   selectedEffectClip?: TimelineClip | null;
   onAddEffectClip?: (preset: VideoEffectPreset) => void;
+  onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
   onSelectClip?: (id: string) => void;
   onUpdateTextOverlay?: (
     clipId: string,
@@ -82,6 +84,7 @@ export function EffectsPanel({
   selectedVisualClip = null,
   selectedEffectClip = null,
   onAddEffectClip,
+  onAddMediaClipAtClientX,
   onSelectClip,
   onUpdateTextOverlay,
   onUpdateClip,
@@ -1011,6 +1014,45 @@ export function EffectsPanel({
                 selectedKey={`video-effect:${selectedVideoEffectId}`}
                 onSelect={(entry) => setSelectedVideoEffectId(entry.id)}
                 onApply={applyVideoEffectEntry}
+                onCardPointerDown={(entry, e) => {
+                  const vfx = videoEffects.find((v) => v.id === entry.id);
+                  if (!vfx) return;
+                  const dragItem = {
+                    kind: "effect-preset",
+                    type: "effect",
+                    id: vfx.id,
+                    name: vfx.name,
+                    duration: vfx.defaultDuration || 2.0,
+                    preset: vfx,
+                  };
+                  initiatePointerDrag(
+                    e,
+                    dragItem as any,
+                    (dragged, targetTrackId, clientX) => {
+                      onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
+                    }
+                  );
+                }}
+                onCardDragStart={(entry, e) => {
+                  const vfx = videoEffects.find((v) => v.id === entry.id);
+                  if (!vfx) return;
+                  const dragItem = {
+                    kind: "effect-preset",
+                    type: "effect",
+                    id: vfx.id,
+                    name: vfx.name,
+                    duration: vfx.defaultDuration || 2.0,
+                    preset: vfx,
+                  };
+                  setGlobalDraggedMedia(dragItem);
+                  try {
+                    const payload = JSON.stringify(dragItem);
+                    e.dataTransfer.setData("media-item", payload);
+                    e.dataTransfer.setData("application/json", payload);
+                    e.dataTransfer.setData("text/plain", vfx.name || payload);
+                    e.dataTransfer.effectAllowed = "copy";
+                  } catch {}
+                }}
                 onCreateWithAi={handleCreateWithAi}
                 onEditWithAi={handleEditWithAi}
                 headerSlot={

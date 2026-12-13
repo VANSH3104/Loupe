@@ -329,6 +329,7 @@ export function SidebarContainer({
             selectedVisualClip={activeVisualClip || selectedClip || null}
             selectedEffectClip={selectedClip?.type === "effect" ? selectedClip : null}
             onAddEffectClip={onAddEffectClip}
+            onAddMediaClipAtClientX={onAddMediaClipAtClientX}
             onSelectClip={onSelectClip}
             onUpdateTextOverlay={onUpdateTextOverlay}
             onUpdateClip={onUpdateClip}
@@ -368,6 +369,7 @@ export function SidebarContainer({
             activeVisualClip={activeVisualClip}
             onUpdateClip={onUpdateClip}
             onAddTextClip={onAddTextClip}
+            onAddMediaClipAtClientX={onAddMediaClipAtClientX}
             onUpdateTextOverlay={onUpdateTextOverlay}
             onPreviewTextClip={onPreviewTextClip}
             onApplyTextStyleToAll={onApplyTextStyleToAll}

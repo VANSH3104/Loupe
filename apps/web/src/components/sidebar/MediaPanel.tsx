@@ -87,21 +87,7 @@ function MediaCard({
 
   return (
     <div
-      draggable
-      onDragStart={(e) => {
-        setGlobalDraggedMedia(media);
-        try {
-          const payload = JSON.stringify(media);
-          e.dataTransfer.setData("media-item", payload);
-          e.dataTransfer.setData("application/json", payload);
-          e.dataTransfer.setData("text/plain", media.name || payload);
-          e.dataTransfer.setData("text", media.name || payload);
-        } catch {}
-        e.dataTransfer.effectAllowed = "copy";
-      }}
-      onDragEnd={() => {
-        scheduleClearDraggedMedia(1500);
-      }}
+      draggable={false}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onClick={() => onSelect(media)}
@@ -511,21 +497,7 @@ export function MediaPanel({
               return (
                 <div
                   key={m.id}
-                  draggable
-                  onDragStart={(e) => {
-                    setGlobalDraggedMedia(m);
-                    try {
-                      const payload = JSON.stringify(m);
-                      e.dataTransfer.setData("media-item", payload);
-                      e.dataTransfer.setData("application/json", payload);
-                      e.dataTransfer.setData("text/plain", m.name || payload);
-                      e.dataTransfer.setData("text", m.name || payload);
-                    } catch {}
-                    e.dataTransfer.effectAllowed = "copy";
-                  }}
-                  onDragEnd={() => {
-                    scheduleClearDraggedMedia(1500);
-                  }}
+                  draggable={false}
                   onClick={() => onSelectMedia(m)}
                   onDoubleClick={() => onAddToTimeline?.(m)}
                   onPointerDown={(e) => {

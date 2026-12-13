@@ -38,6 +38,7 @@ export interface LibraryBrowserProps {
   filter?: (entry: LibraryEntry) => boolean;
   disabledReason?: (entry: LibraryEntry) => string | undefined;
   onCardPointerDown?: (entry: LibraryEntry, e: React.PointerEvent) => void;
+  onCardDragStart?: (entry: LibraryEntry, e: React.DragEvent) => void;
   renderCardPreview?: (entry: LibraryEntry, isHovered: boolean) => ReactNode;
   onCreateWithAi?: (kind: LibraryKind) => void;
   onEditWithAi?: (entry: LibraryEntry) => void;
@@ -54,6 +55,7 @@ export function LibraryBrowser({
   filter,
   disabledReason,
   onCardPointerDown,
+  onCardDragStart,
   renderCardPreview,
   onCreateWithAi,
   onEditWithAi,
@@ -213,6 +215,9 @@ export function LibraryBrowser({
                   onClick={(e) => handleCardClick(entry, e)}
                   onPointerDown={
                     onCardPointerDown ? (e) => onCardPointerDown(entry, e) : undefined
+                  }
+                  onDragStart={
+                    onCardDragStart ? (e) => onCardDragStart(entry, e) : undefined
                   }
                 />
               ))}

@@ -26,6 +26,7 @@ import {
 } from "@/lib/matting";
 import { aiMatteAssistant, matteEditor } from "@/lib/subject-segmentation";
 import type { MatteParams, TimelineClip } from "@/types/editor";
+import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SliderRow } from "@/components/ui/slider-row";
 import {
@@ -63,6 +64,7 @@ export interface TextPanelProps {
   activeVisualClip?: TimelineClip | null;
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onAddTextClip?: (preset: TitleCardPreset) => void;
+  onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
   onUpdateTextOverlay?: (
     clipId: string,
     patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
@@ -83,6 +85,7 @@ export function TextPanel({
   activeVisualClip = null,
   onUpdateClip,
   onAddTextClip,
+  onAddMediaClipAtClientX,
   onUpdateTextOverlay,
   onPreviewTextClip,
   onApplyTextStyleToAll,
@@ -164,24 +167,6 @@ export function TextPanel({
   }, [titleCategory, titleSearch]);
 
   const applyTitlePreset = (preset: TitleCardPreset) => {
-    if (selectedTextClip?.textOverlay && onUpdateTextOverlay) {
-      onUpdateTextOverlay(selectedTextClip.id, {
-        fontFamily: preset.fontFamily,
-        fontSize: preset.fontSize,
-        fontWeight: typeof preset.fontWeight === "number" ? preset.fontWeight : 700,
-        italic: preset.italic,
-        color: preset.color,
-        backgroundColor: preset.backgroundColor,
-        position: preset.position,
-        ...(preset.defaultAnimation
-          ? { animationIn: preset.defaultAnimation as TextAnimationId }
-          : {}),
-        text: preset.uppercase
-          ? selectedTextClip.textOverlay.text.toUpperCase()
-          : selectedTextClip.textOverlay.text,
-      });
-      return;
-    }
     onAddTextClip?.(preset);
   };
 
@@ -301,6 +286,42 @@ export function TextPanel({
                       <button
                         key={preset.id}
                         type="button"
+                        draggable={false}
+                        onPointerDown={(e) => {
+                          const dragItem = {
+                            kind: "text-preset",
+                            type: "text",
+                            id: preset.id,
+                            name: preset.name,
+                            duration: preset.defaultDuration,
+                            preset,
+                          };
+                          initiatePointerDrag(
+                            e,
+                            dragItem as any,
+                            (dragged, targetTrackId, clientX) => {
+                              onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
+                            }
+                          );
+                        }}
+                        onDragStart={(e) => {
+                          const dragItem = {
+                            kind: "text-preset",
+                            type: "text",
+                            id: preset.id,
+                            name: preset.name,
+                            duration: preset.defaultDuration,
+                            preset,
+                          };
+                          setGlobalDraggedMedia(dragItem);
+                          try {
+                            const payload = JSON.stringify(dragItem);
+                            e.dataTransfer.setData("media-item", payload);
+                            e.dataTransfer.setData("application/json", payload);
+                            e.dataTransfer.setData("text/plain", preset.name || payload);
+                            e.dataTransfer.effectAllowed = "copy";
+                          } catch {}
+                        }}
                         onClick={() => applyTitlePreset(preset)}
                         className="px-2 py-1.5 rounded-lg bg-[#14151a] border border-orange-500/30 hover:border-orange-400/70 text-left transition cursor-pointer"
                       >
@@ -365,6 +386,42 @@ export function TextPanel({
                 <button
                   key={preset.id}
                   type="button"
+                  draggable={false}
+                  onPointerDown={(e) => {
+                    const dragItem = {
+                      kind: "text-preset",
+                      type: "text",
+                      id: preset.id,
+                      name: preset.name,
+                      duration: preset.defaultDuration,
+                      preset,
+                    };
+                    initiatePointerDrag(
+                      e,
+                      dragItem as any,
+                      (dragged, targetTrackId, clientX) => {
+                        onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
+                      }
+                    );
+                  }}
+                  onDragStart={(e) => {
+                    const dragItem = {
+                      kind: "text-preset",
+                      type: "text",
+                      id: preset.id,
+                      name: preset.name,
+                      duration: preset.defaultDuration,
+                      preset,
+                    };
+                    setGlobalDraggedMedia(dragItem);
+                    try {
+                      const payload = JSON.stringify(dragItem);
+                      e.dataTransfer.setData("media-item", payload);
+                      e.dataTransfer.setData("application/json", payload);
+                      e.dataTransfer.setData("text/plain", preset.name || payload);
+                      e.dataTransfer.effectAllowed = "copy";
+                    } catch {}
+                  }}
                   onClick={() => applyTitlePreset(preset)}
                   className="group flex flex-col overflow-hidden rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 transition cursor-pointer text-left"
                 >

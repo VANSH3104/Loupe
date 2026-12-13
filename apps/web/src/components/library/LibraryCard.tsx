@@ -16,6 +16,7 @@ export interface LibraryCardProps {
   renderPreview?: (entry: LibraryEntry, isHovered: boolean) => ReactNode;
   onClick: (e: React.MouseEvent) => void;
   onPointerDown?: (e: React.PointerEvent) => void;
+  onDragStart?: (e: React.DragEvent) => void;
 }
 
 function DefaultPreview({
@@ -76,6 +77,7 @@ export function LibraryCard({
   renderPreview,
   onClick,
   onPointerDown,
+  onDragStart,
 }: LibraryCardProps) {
   const [isHovered, setIsHovered] = useState(false);
   const badge = SOURCE_BADGES[entry.source];
@@ -83,9 +85,11 @@ export function LibraryCard({
     <button
       type="button"
       title={disabledReason ?? entry.description}
+      draggable={false}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onPointerDown={onPointerDown}
+      onDragStart={onDragStart}
       onClick={onClick}
       className={`relative flex flex-col overflow-hidden rounded-xl border transition text-left outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
         disabledReason ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
