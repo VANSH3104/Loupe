@@ -12,6 +12,14 @@ import {
   dispatchSendToAgent,
 } from "@/components/copilot/AgentTerminalPanel";
 import { captureStageCompositeDataUrl } from "@/lib/ai/agent-context-transfer";
+import type { PlaygroundDraft } from "@/lib/ai/playground-store";
+import {
+  computeDynamicEffectFilterCss,
+  registerCustomVideoEffect,
+} from "@/lib/video-effects-registry";
+import { registerCustomTextEffect } from "@/lib/text-effect-runner";
+import { registerCustomMotionPreset } from "@/lib/motion-engine";
+import { registerCustomCaptionPreset } from "@/lib/caption-presets-registry";
 import { getStoredUserSettings } from "@/lib/ai-service";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
@@ -54,7 +62,7 @@ import {
   setActiveChatSessionId,
 } from "@/lib/chat-store";
 import type { ClipTransform } from "@/types/models";
-import { inspectMediaFile } from "@/lib/media-inspector";
+import { extractAndPersistVideoAudioToLoupe, inspectMediaFile } from "@/lib/media-inspector";
 import {
   restoreProjectMediaAssets,
   synchronizeElementsWithRestoredMedia,
@@ -71,11 +79,13 @@ import {
 import {
   createTauriTemplateStorageAdapter,
   readLoupeText,
-  persistContextImageToLoupe,
+  resolveTimelineFrameReference,
+  persistMediaToLoupeBundle,
   copyFileToLoupe,
   writeLoupeText,
   sanitizeBundleFilename,
 } from "@/lib/loupe-bundle-fs";
+import { computeTimelineSourceTimeMs } from "@/lib/loupe-cache-manifest";
 import {
   TemplateLibrarySyncController,
   findUnknownTemplateReferences,
@@ -297,12 +307,15 @@ function StudioEditorPage() {
   }, [selectedClipId, clips]);
 
   // Undo / Redo History Stack (Robust multi-step reversible architecture)
+  const [visualTrackOrder, setVisualTrackOrder] = useState<string[]>([]);
+
   interface HistorySnapshot {
     elements: CreativeElement[];
     aspectRatio: AspectRatio;
     transform: ClipTransform;
     captionCues: CaptionCue[];
     captionStyleId: CaptionStyleId;
+    visualTrackOrder: string[];
     actionName: string;
   }
 
@@ -362,13 +375,14 @@ function StudioEditorPage() {
             transform: { ...activeTransform },
             captionCues,
             captionStyleId,
+            visualTrackOrder: [...visualTrackOrder],
             actionName,
           },
         ],
         future: [],
       }));
     },
-    [elements, aspectRatio, activeTransform, captionCues, captionStyleId]
+    [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder]
   );
 
   const handleUndo = useCallback(() => {
@@ -383,6 +397,7 @@ function StudioEditorPage() {
         transform: { ...activeTransform },
         captionCues,
         captionStyleId,
+        visualTrackOrder: [...visualTrackOrder],
         actionName: "Current",
       };
 
@@ -391,13 +406,14 @@ function StudioEditorPage() {
       setActiveTransform(last.transform);
       setCaptionCues(last.captionCues);
       setCaptionStyleId(last.captionStyleId);
+      setVisualTrackOrder(last.visualTrackOrder);
 
       return {
         past: newPast,
         future: [currentSnapshot, ...prev.future],
       };
     });
-  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, preserveRelinkedElementUrls]);
+  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, preserveRelinkedElementUrls]);
 
   const handleRedo = useCallback(() => {
     setHistory((prev) => {
@@ -411,6 +427,7 @@ function StudioEditorPage() {
         transform: { ...activeTransform },
         captionCues,
         captionStyleId,
+        visualTrackOrder: [...visualTrackOrder],
         actionName: "Current",
       };
 
@@ -419,13 +436,14 @@ function StudioEditorPage() {
       setActiveTransform(next.transform);
       setCaptionCues(next.captionCues);
       setCaptionStyleId(next.captionStyleId);
+      setVisualTrackOrder(next.visualTrackOrder);
 
       return {
         past: [...prev.past, currentSnapshot],
         future: newFuture,
       };
     });
-  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, preserveRelinkedElementUrls]);
+  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, preserveRelinkedElementUrls]);
 
   const selectedElement = useMemo(
     () => (selectedClipId ? elements.find((e) => e.id === selectedClipId) ?? null : null),
@@ -686,9 +704,125 @@ function StudioEditorPage() {
   const [timelineComments, setTimelineComments] = useState<TimelineComment[]>([]);
   const [copilotFocusSignal, setCopilotFocusSignal] = useState(0);
   const [copilotPrefill, setCopilotPrefill] = useState<{ id: number; text: string } | null>(null);
+  const handleCommitPlayground = useCallback(
+    async (draft: PlaygroundDraft, saveToLibrary: boolean): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const stagedFilterCss = computeDynamicEffectFilterCss(
+          draft.parameters,
+          draft.previewState.filterCss,
+          1
+        );
+
+        if (saveToLibrary) {
+          if (draft.assetType === "video-effect") {
+            registerCustomVideoEffect({
+              id: draft.assetId,
+              name: draft.name,
+              description: draft.description || undefined,
+              previewFilter: stagedFilterCss || undefined,
+              code: draft.code,
+              source: "ai",
+            });
+          } else if (draft.assetType === "text-effect" && draft.code) {
+            registerCustomTextEffect({
+              id: draft.assetId,
+              name: draft.name,
+              prompt: draft.description,
+              code: draft.code,
+            });
+          } else if (draft.assetType === "camera-motion") {
+            registerCustomMotionPreset({
+              id: draft.assetId,
+              name: draft.name,
+              prompt: draft.description,
+              description: draft.description,
+              keyframes: [],
+            });
+          } else if (draft.assetType === "caption-style") {
+            registerCustomCaptionPreset({
+              id: draft.assetId,
+              name: draft.name,
+              description: draft.description,
+            });
+          }
+        }
+
+        if (draft.assetType === "color-grade") {
+          const p = draft.parameters;
+          handleUpdateColorGrade(
+            {
+              ...(typeof p.temperature === "number" ? { temperature: p.temperature } : {}),
+              ...(typeof p.warmth === "number" ? { temperature: p.warmth } : {}),
+              ...(typeof p.contrast === "number" ? { contrast: p.contrast } : {}),
+              ...(typeof p.saturation === "number" ? { saturation: p.saturation } : {}),
+              ...(typeof p.exposure === "number" ? { exposure: p.exposure } : {}),
+            },
+            true
+          );
+        } else if (draft.assetType === "video-effect") {
+          recordHistory(`Add Effect: ${draft.name}`);
+          const effectParams: Record<string, number | boolean> = {};
+          for (const [k, v] of Object.entries(draft.parameters)) {
+            if (typeof v === "number" || typeof v === "boolean") {
+              effectParams[k] = v;
+            }
+          }
+          if (stagedFilterCss) {
+            (effectParams as Record<string, unknown>).filterCss = stagedFilterCss;
+          }
+          const applyScope =
+            draft.parameters.applyTo === "subject" || draft.parameters.applyTo === "background"
+              ? draft.parameters.applyTo
+              : "all";
+          const newEffectClip: TimelineClip = {
+            id: `fx_${Date.now()}`,
+            name: draft.name,
+            type: "effect",
+            trackId: "fx1",
+            start: Number(currentTime.toFixed(2)),
+            duration: 2.0,
+            color: "bg-violet-950/70 border-violet-400/50",
+            effectConfig: {
+              effectId: draft.assetId as any,
+              name: draft.name,
+              amount: 100,
+              fadeIn: 0,
+              fadeOut: 0,
+              applyTo: applyScope,
+              params: effectParams,
+              animateInOut: false,
+              entryDuration: 0.8,
+              exitDuration: 0.6,
+              code: draft.code,
+            },
+          };
+          setClips((prev) => [...prev, newEffectClip]);
+          setSelectedClipId(newEffectClip.id);
+        }
+
+        toast.success(
+          saveToLibrary
+            ? `Saved "${draft.name}" to library and applied.`
+            : `Applied "${draft.name}" to timeline.`
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to commit Playground draft.",
+        };
+      }
+    },
+    [clips, handleUpdateColorGrade, selectedClipId]
+  );
+
   const requestAiTemplate = useCallback((text: string) => {
-    setCopilotPrefill((prev) => ({ id: Math.max(Date.now(), (prev?.id ?? 0) + 1), text }));
     setIsRightCollapsed(false);
+    if ((getStoredUserSettings().executionBackend ?? "cli") === "cli") {
+      dispatchSendToAgent({ note: text });
+      return;
+    }
+    setCopilotPrefill((prev) => ({ id: Math.max(Date.now(), (prev?.id ?? 0) + 1), text }));
   }, []);
   const [liveAgentSteps, setLiveAgentSteps] = useState<AgentStep[]>([]);
   const [executionMode, setExecutionMode] = useState<AgentExecutionMode>(() => {
@@ -1030,18 +1164,6 @@ function StudioEditorPage() {
           if (parsed.clips.length === 0 && clipsRef.current.length > 0 && tsx.includes("<video")) {
             return;
           }
-          const unknownRefs = findUnknownTemplateReferences(parsed.clips);
-          if (unknownRefs.length > 0) {
-            const summary = unknownRefs
-              .slice(0, 3)
-              .map((u) => `${u.category} "${u.presetId}"`)
-              .join(", ");
-            console.warn("[Editor] Blocked unapproved preset(s) in timeline.tsx:", unknownRefs);
-            toast.warning(
-              `Template not in Loupe library: ${summary}. Approve creating it or use an existing preset.`
-            );
-            return;
-          }
           for (const c of parsed.clips) {
             if (c.motionTransition) {
               const mt = c.motionTransition as any;
@@ -1054,6 +1176,7 @@ function StudioEditorPage() {
             }
           }
           lastEditorBodyRef.current = diskBody;
+          recordHistory("AI Edit (timeline.tsx)");
           if (typeof parsed.revision === "number") {
             lastSavedRevisionRef.current = Math.max(lastSavedRevisionRef.current, parsed.revision);
             setCurrentProject((prev) => (prev ? { ...prev, revision: parsed.revision } : prev));
@@ -1736,37 +1859,41 @@ function StudioEditorPage() {
         });
       }
 
-      if (shouldSeparateAudio && audId && m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-        import("@tauri-apps/api/core").then(async ({ invoke, convertFileSrc }) => {
+      if (shouldSeparateAudio && audId && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+        void (async () => {
           try {
-            const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: m.filePath });
-            if (mp3Path) {
-              const audioKey = sanitizeBundleFilename(m.id, "audio");
-              const copied = await copyFileToLoupe(mp3Path, `cache/audio/${audioKey}/track.mp3`);
-              void writeLoupeText(
-                `cache/audio/${audioKey}/track.json`,
-                JSON.stringify(
-                  {
-                    file: "track.mp3",
-                    duration: m.duration || 0,
-                    sampleRate: m.sampleRate || 44100,
-                    channels: m.channels || 2,
-                    version: 2,
-                    createdAt: new Date().toISOString(),
-                  },
-                  null,
-                  2
-                )
-              );
-              const finalPath = copied || mp3Path;
-              const mp3Url = convertFileSrc(finalPath);
+            let sourcePath = m.filePath || "";
+            if (!sourcePath && m.url?.startsWith("blob:")) {
+              const res = await fetch(m.url);
+              const blob = await res.blob();
+              sourcePath = (await persistMediaToLoupeBundle(m.id, m.name, { blob })) || "";
+              if (sourcePath) {
+                setClips((prev) =>
+                  prev.map((c) => (c.id === vidId ? { ...c, filePath: sourcePath } : c))
+                );
+                setUploadedMedia((prev) =>
+                  prev.map((u) => (u.id === m.id ? { ...u, filePath: sourcePath } : u))
+                );
+              }
+            }
+            if (!sourcePath) return;
+            const extracted = await extractAndPersistVideoAudioToLoupe(
+              m.id,
+              sourcePath,
+              m.duration || 0,
+              m.sampleRate || 44100,
+              m.channels || 2
+            );
+            if (extracted) {
               setClips((prev) =>
-                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: finalPath } : c))
+                prev.map((c) =>
+                  c.id === audId ? { ...c, url: extracted.mp3Url, filePath: extracted.finalPath } : c
+                )
               );
               setUploadedMedia((prev) =>
                 prev.map((u) =>
                   u.id === m.id
-                    ? { ...u, extractedAudioUrl: mp3Url, extractedAudioPath: finalPath }
+                    ? { ...u, extractedAudioUrl: extracted.mp3Url, extractedAudioPath: extracted.finalPath }
                     : u
                 )
               );
@@ -1774,7 +1901,7 @@ function StudioEditorPage() {
           } catch (err) {
             console.warn("Background MP3 extraction error:", err);
           }
-        });
+        })();
       }
     } else {
       const targetTrack = isAudio ? targetATrack : targetVTrack;
@@ -1874,37 +2001,41 @@ function StudioEditorPage() {
       }
 
       // Extract MP3 in background if not already extracted
-      if (shouldSeparateAudio && audId && m.filePath && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-        import("@tauri-apps/api/core").then(async ({ invoke, convertFileSrc }) => {
+      if (shouldSeparateAudio && audId && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+        void (async () => {
           try {
-            const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: m.filePath });
-            if (mp3Path) {
-              const audioKey = sanitizeBundleFilename(m.id, "audio");
-              const copied = await copyFileToLoupe(mp3Path, `cache/audio/${audioKey}/track.mp3`);
-              void writeLoupeText(
-                `cache/audio/${audioKey}/track.json`,
-                JSON.stringify(
-                  {
-                    file: "track.mp3",
-                    duration: m.duration || 0,
-                    sampleRate: m.sampleRate || 44100,
-                    channels: m.channels || 2,
-                    version: 2,
-                    createdAt: new Date().toISOString(),
-                  },
-                  null,
-                  2
-                )
-              );
-              const finalPath = copied || mp3Path;
-              const mp3Url = convertFileSrc(finalPath);
+            let sourcePath = m.filePath || "";
+            if (!sourcePath && m.url?.startsWith("blob:")) {
+              const res = await fetch(m.url);
+              const blob = await res.blob();
+              sourcePath = (await persistMediaToLoupeBundle(m.id, m.name, { blob })) || "";
+              if (sourcePath) {
+                setClips((prev) =>
+                  prev.map((c) => (c.id === vidId ? { ...c, filePath: sourcePath } : c))
+                );
+                setUploadedMedia((prev) =>
+                  prev.map((u) => (u.id === m.id ? { ...u, filePath: sourcePath } : u))
+                );
+              }
+            }
+            if (!sourcePath) return;
+            const extracted = await extractAndPersistVideoAudioToLoupe(
+              m.id,
+              sourcePath,
+              m.duration || 0,
+              m.sampleRate || 44100,
+              m.channels || 2
+            );
+            if (extracted) {
               setClips((prev) =>
-                prev.map((c) => (c.id === audId ? { ...c, url: mp3Url, filePath: finalPath } : c))
+                prev.map((c) =>
+                  c.id === audId ? { ...c, url: extracted.mp3Url, filePath: extracted.finalPath } : c
+                )
               );
               setUploadedMedia((prev) =>
                 prev.map((u) =>
                   u.id === m.id
-                    ? { ...u, extractedAudioUrl: mp3Url, extractedAudioPath: finalPath }
+                    ? { ...u, extractedAudioUrl: extracted.mp3Url, extractedAudioPath: extracted.finalPath }
                     : u
                 )
               );
@@ -1912,7 +2043,7 @@ function StudioEditorPage() {
           } catch (err) {
             console.warn("Background MP3 extraction error:", err);
           }
-        });
+        })();
       }
     } else {
       const targetTrack = isAudio
@@ -2050,7 +2181,16 @@ function StudioEditorPage() {
     if (selectedClipIds.length === 0 && !selectedClipId) return;
     recordHistory("Delete Selected Clips");
     const idsToDelete = new Set(selectedClipIds.length > 0 ? selectedClipIds : [selectedClipId!]);
+    const deletedCueIds = new Set(
+      clips
+        .filter((c) => idsToDelete.has(c.id) && c.captionCueId)
+        .map((c) => c.captionCueId!)
+    );
+    if (deletedCueIds.size > 0) {
+      setCaptionCues((prev) => prev.filter((cue) => !deletedCueIds.has(cue.id)));
+    }
     setClips((prev) => prev.filter((c) => !idsToDelete.has(c.id)));
+    setSelectedClipId(null);
     setSelectedClipIds([]);
   };
 
@@ -2672,7 +2812,7 @@ function StudioEditorPage() {
     [currentTime, clips, recordHistory, setSelectedClipId]
   );
 
-  // Timeline Tracks derived from clips + base tracks
+  // Timeline Tracks derived from clips + base tracks, honoring user/AI visual track hierarchy
   const timelineTracks = useMemo<TimelineTrack[]>(() => {
     const trackIds = Array.from(new Set(clips.map((c) => c.trackId).filter(Boolean)));
     if (!trackIds.includes("v1")) trackIds.push("v1");
@@ -2743,8 +2883,35 @@ function StudioEditorPage() {
       type: "effect" as const,
     }));
 
-    return [...captionTracks, ...textTracks, ...effectTracks, ...gridTracks, ...vTracks, ...aTracks];
-  }, [clips]);
+    const defaultVisual = [...captionTracks, ...textTracks, ...effectTracks, ...gridTracks, ...vTracks];
+    if (visualTrackOrder.length > 0) {
+      defaultVisual.sort((a, b) => {
+        const ia = visualTrackOrder.indexOf(a.id);
+        const ib = visualTrackOrder.indexOf(b.id);
+        if (ia === -1 && ib === -1) return 0;
+        if (ia === -1) return 1;
+        if (ib === -1) return -1;
+        return ia - ib;
+      });
+    }
+
+    return [...defaultVisual, ...aTracks];
+  }, [clips, visualTrackOrder]);
+
+  const handleMoveTrack = useCallback(
+    (trackId: string, direction: "up" | "down") => {
+      const visualIds = timelineTracks.filter((t) => t.type !== "audio").map((t) => t.id);
+      const idx = visualIds.indexOf(trackId);
+      if (idx < 0) return;
+      const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= visualIds.length) return;
+      recordHistory(`Move Track ${direction === "up" ? "Up" : "Down"}`);
+      const next = [...visualIds];
+      [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+      setVisualTrackOrder(next);
+    },
+    [timelineTracks, recordHistory]
+  );
 
   // Active Stage Compositor Clip & Selected Composition Object IDs
   const [selectedSlotIds, setSelectedSlotIds] = useState<string[]>([]);
@@ -3935,7 +4102,10 @@ function StudioEditorPage() {
           setTimeout(() => handleRippleDeleteClip(), 30);
         }
       },
-      onSetAspectRatio: (ratio) => setAspectRatio(ratio),
+      onSetAspectRatio: (ratio) => {
+        recordHistory("AI: Set Aspect Ratio");
+        setAspectRatio(ratio);
+      },
       onPlaybackControl: (action, seekTime) => {
         if (action === "play") setIsPlaying(true);
         else if (action === "pause") setIsPlaying(false);
@@ -3947,6 +4117,78 @@ function StudioEditorPage() {
       onCreateTrack: handleCreateTrack,
       onDeleteTrack: handleDeleteTrack,
       onAddClip: handleAddClipFromAi,
+      onTranscriptReady: (words) => {
+        recordHistory("AI: Add Captions");
+        setTranscriptWords(words);
+        const cues = buildCaptionCuesFromWords(words, { maxWordsPerCue: 6, maxDurationSec: 3.5 });
+        setCaptionCues(cues);
+        setClips((prev) => {
+          const nonCap = prev.filter((c) => c.type !== "caption" && !c.id.startsWith("cap_node_"));
+          if (cues.length === 0) return nonCap;
+          const capNodes: TimelineClip[] = cues.map((cue, idx) => ({
+            id: `cap_node_${cue.id || idx}`,
+            name: cue.text.slice(0, 28) || `Caption ${idx + 1}`,
+            type: "caption",
+            trackId: "captions1",
+            start: Number(cue.start.toFixed(2)),
+            duration: Number(Math.max(0.25, cue.end - cue.start).toFixed(2)),
+            color: "bg-orange-500/85 border-orange-300/60",
+            captionCueId: cue.id,
+            captionStyleId: captionStyleIdRef.current,
+            textOverlay: buildCaptionTextOverlay(cue.text, captionStyleIdRef.current),
+          }));
+          return [...nonCap, ...capNodes];
+        });
+      },
+      onApplyVideoEffect: (p) => {
+        recordHistory(`AI Effect: ${p.name}`);
+        const newId = `fx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const safeStart =
+          typeof p.start === "number" && Number.isFinite(p.start) ? Math.max(0, p.start) : currentTime;
+        const safeDuration =
+          typeof p.duration === "number" && Number.isFinite(p.duration) ? Math.max(0.25, p.duration) : 2.0;
+        const safeAmount =
+          typeof p.amount === "number" && Number.isFinite(p.amount)
+            ? Math.max(0, Math.min(100, p.amount))
+            : 100;
+        const effectParams: Record<string, number | boolean> = {};
+        if (p.parameters) {
+          for (const [k, v] of Object.entries(p.parameters)) {
+            if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") {
+              effectParams[k] = v;
+            }
+          }
+        }
+        if (p.filterCss) {
+          (effectParams as Record<string, unknown>).filterCss = p.filterCss;
+        }
+        const newClip: TimelineClip = {
+          id: newId,
+          name: p.name,
+          type: "effect",
+          trackId: "fx1",
+          start: Number(safeStart.toFixed(2)),
+          duration: safeDuration,
+          color: "bg-violet-950/70 border-violet-400/50",
+          effectConfig: {
+            effectId: (p.effectId || `custom_${Date.now()}`) as any,
+            name: p.name,
+            amount: safeAmount,
+            fadeIn: 0,
+            fadeOut: 0,
+            applyTo: p.applyTo ?? "all",
+            params: effectParams,
+            paramsSchema: p.paramsSchema,
+            animateInOut: Boolean(p.animateInOut),
+            entryDuration: p.entryDuration ?? 0.8,
+            exitDuration: p.exitDuration ?? 0.6,
+            code: p.code,
+          },
+        };
+        setClips((prev) => [...prev, newClip]);
+        setSelectedClipId(newId);
+        return newId;
+      },
       getCaptions: () => ({
         captionCues: captionCuesRef.current,
         captionStyleId: captionStyleIdRef.current,
@@ -4028,8 +4270,17 @@ function StudioEditorPage() {
         })),
       };
 
-      if (attachment.frameImageDataUrl) {
-        void persistContextImageToLoupe(attachment.id, attachment.frameImageDataUrl);
+      const primaryClip = targetClips[0];
+      if (attachment.frameImageDataUrl && primaryClip) {
+        const assetId = primaryClip.mediaId || primaryClip.id;
+        const sourceTimeMs = computeTimelineSourceTimeMs(primaryClip, startTime);
+        void resolveTimelineFrameReference(assetId, sourceTimeMs, attachment.frameImageDataUrl).then(
+          (frameRef) => {
+            setDraftAttachments((prev) =>
+              prev.map((a) => (a.id === attachment.id ? { ...a, frameRef } : a))
+            );
+          }
+        );
       }
       setDraftAttachments((prev) => [...prev, attachment]);
       setIsRightCollapsed(false);
@@ -4106,8 +4357,17 @@ function StudioEditorPage() {
         })),
       };
 
-      if (attachment.frameImageDataUrl) {
-        void persistContextImageToLoupe(attachment.id, attachment.frameImageDataUrl);
+      const primaryClip = activeAtTime[0];
+      if (attachment.frameImageDataUrl && primaryClip) {
+        const assetId = primaryClip.mediaId || primaryClip.id;
+        const sourceTimeMs = computeTimelineSourceTimeMs(primaryClip, region.timeSec);
+        void resolveTimelineFrameReference(assetId, sourceTimeMs, attachment.frameImageDataUrl).then(
+          (frameRef) => {
+            setDraftAttachments((prev) =>
+              prev.map((a) => (a.id === attachment.id ? { ...a, frameRef } : a))
+            );
+          }
+        );
       }
       setDraftAttachments((prev) => [...prev, attachment]);
       setIsCircleFrameActive(false);
@@ -5091,6 +5351,7 @@ Caption changes will be applied when you approve this plan.`
           <VideoPlayer
             videoUrl={activeVideoUrl}
             videoRef={videoRef}
+            trackOrderIds={timelineTracks.map((t) => t.id)}
             mediaType={activeMediaItem?.type || "video"}
             mediaName={activeMediaItem?.name}
             clips={clips}
@@ -5159,6 +5420,8 @@ Caption changes will be applied when you approve this plan.`
               }}
               onOpenSettings={() => navigate({ to: "/settings" })}
               onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
+              onCommitPlaygroundTimeline={(d) => handleCommitPlayground(d, false)}
+              onCommitPlaygroundTemplate={(d) => handleCommitPlayground(d, true)}
             />
           ) : (
             <CopilotPanel
@@ -5209,8 +5472,33 @@ Caption changes will be applied when you approve this plan.`
             selectedRange={selectedRange}
             onSelectRange={setSelectedRange}
             onAddToChat={handleAddToChatFromTimeline}
+            onMoveTrack={handleMoveTrack}
+            trackOrderIds={timelineTracks.map((t) => t.id)}
             isCircleFrameActive={isCircleFrameActive}
             onToggleCircleFrame={handleToggleCircleFrame}
+            onSaveEffectTemplate={(clip) => {
+              const ec = clip.effectConfig;
+              if (!ec) return;
+              const previewFilter = computeDynamicEffectFilterCss(
+                ec.params ?? {},
+                typeof (ec.params as Record<string, unknown>)?.filterCss === "string"
+                  ? String((ec.params as Record<string, unknown>).filterCss)
+                  : undefined
+              );
+              const schema = (ec.paramsSchema ?? []).map((p) => ({
+                ...p,
+                defaultValue: Number(ec.params?.[p.key] ?? p.defaultValue),
+              }));
+              registerCustomVideoEffect({
+                name: ec.name.endsWith("(Custom)") ? ec.name : `${ec.name} (Custom)`,
+                category: "custom",
+                code: ec.code,
+                previewFilter: previewFilter || undefined,
+                params: schema,
+                source: "user",
+              });
+              toast.success(`Saved "${ec.name}" to Templates.`);
+            }}
             timelineComments={timelineComments}
             onAddComment={(c) => {
               setTimelineComments((prev) => [
