@@ -77,8 +77,8 @@ export class MatteEdgeRefiner {
   ): number {
     // edgeShift (-1..1) shifts the 0.5 threshold by -0.18..+0.18 (contract/expand)
     const center = 0.5 - params.edgeShift * 0.18;
-    // edgeFeather (0..1) controls transition width (0.18 .. 0.56)
-    const halfWidth = 0.14 + clamp01(params.edgeFeather) * 0.22;
+    // edgeFeather (0..1) controls transition width (0.06 .. 0.30 half-width)
+    const halfWidth = 0.06 + clamp01(params.edgeFeather) * 0.24;
     const low = clamp01(center - halfWidth);
     const high = Math.max(low + 0.02, clamp01(center + halfWidth));
 

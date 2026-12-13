@@ -34,7 +34,7 @@ out vec4 fragColor;
 
 float evalAlpha(float conf) {
   float center = 0.5 - u_edgeShift * 0.18;
-  float halfW = 0.14 + u_edgeFeather * 0.22;
+  float halfW = 0.06 + u_edgeFeather * 0.24;
   float lo = clamp(center - halfW, 0.0, 0.98);
   float hi = max(lo + 0.02, clamp(center + halfW, 0.02, 1.0));
   float t = clamp((conf - lo) / (hi - lo), 0.0, 1.0);
@@ -46,13 +46,15 @@ void main() {
   vec4 src = texture(u_source, v_uv);
   float baseConf = texture(u_matte, v_uv).a;
 
-  // Joint-bilateral guided upsampling snaps low-res matte to high-res RGB edges
+  // Multi-scale joint-bilateral guided upsampling snaps low-res matte to high-res RGB edges
   float refinedConf = baseConf;
   if (u_edgeRefinement > 0.01) {
-    vec2 texel = 1.5 / max(u_resolution, vec2(1.0));
-    float sumC = baseConf * 2.0;
-    float sumW = 2.0;
-    float invSigmaC2 = 1.0 / (0.04 + (1.0 - u_edgeRefinement) * 0.12);
+    vec2 rgbTexel = 1.5 / max(u_resolution, vec2(1.0));
+    vec2 matteTexel = 0.65 / max(u_matteResolution, vec2(1.0));
+    vec2 texel = max(rgbTexel, matteTexel);
+    float sumC = baseConf * 2.2;
+    float sumW = 2.2;
+    float invSigmaC2 = 1.0 / (0.025 + (1.0 - u_edgeRefinement) * 0.10);
 
     for (int dy = -1; dy <= 1; dy++) {
       for (int dx = -1; dx <= 1; dx++) {
@@ -61,12 +63,26 @@ void main() {
         vec3 nRgb = texture(u_source, v_uv + off).rgb;
         float nConf = texture(u_matte, v_uv + off).a;
         vec3 dRgb = nRgb - src.rgb;
-        float w = exp(-dot(dRgb, dRgb) * invSigmaC2);
+        float spatialW = (dx == 0 || dy == 0) ? 1.0 : 0.707;
+        float w = spatialW * exp(-dot(dRgb, dRgb) * invSigmaC2);
         sumC += nConf * w;
         sumW += w;
       }
     }
-    refinedConf = mix(baseConf, sumC / sumW, u_edgeRefinement * 0.85);
+    // Fine high-res pass for hair & shoulder contours
+    for (int dy = -1; dy <= 1; dy++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        if (dx == 0 && dy == 0) continue;
+        vec2 off = vec2(float(dx), float(dy)) * rgbTexel;
+        vec3 nRgb = texture(u_source, v_uv + off).rgb;
+        float nConf = texture(u_matte, v_uv + off).a;
+        vec3 dRgb = nRgb - src.rgb;
+        float w = 0.65 * exp(-dot(dRgb, dRgb) * invSigmaC2 * 1.4);
+        sumC += nConf * w;
+        sumW += w;
+      }
+    }
+    refinedConf = mix(baseConf, sumC / sumW, u_edgeRefinement * 0.9);
   }
 
   float alpha = evalAlpha(refinedConf);
@@ -83,10 +99,10 @@ void main() {
 
   alpha *= u_maskOpacity;
 
-  // Foreground color decontamination (removes green/dark halos on semi-transparent edges)
+  // Foreground color decontamination (removes green/dark/background halos on semi-transparent edges)
   vec3 fgColor = src.rgb;
   if (u_spillRemoval > 0.01 && alpha > 0.02 && alpha < 0.96) {
-    vec2 stepUv = 3.0 / max(u_resolution, vec2(1.0));
+    vec2 stepUv = max(4.0 / max(u_resolution, vec2(1.0)), 0.75 / max(u_matteResolution, vec2(1.0)));
     vec3 accColor = vec3(0.0);
     float accW = 0.0;
     for (int dy = -1; dy <= 1; dy++) {
