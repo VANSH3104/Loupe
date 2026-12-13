@@ -1,8 +1,14 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
-import { SlidersHorizontal, HardDrive } from "lucide-react";
+import { SlidersHorizontal, Folder } from "lucide-react";
 import { getCustomSaveDirectory, DEFAULT_DISK_PATH } from "@/lib/project-store";
 import { useIsMacOS } from "@/lib/platform";
+
+function formatShortFolder(dir: string): string {
+  const cleaned = dir.replace(/\/+$/, "");
+  const parts = cleaned.split("/").filter(Boolean);
+  return parts[parts.length - 1] || "Projects";
+}
 
 export function AppHeader() {
   const [currentSaveDir, setCurrentSaveDir] = useState(DEFAULT_DISK_PATH);
@@ -16,17 +22,17 @@ export function AppHeader() {
     <header
       data-tauri-drag-region
       suppressHydrationWarning
-      className={`h-[40px] border-b border-[#1b1e2a] bg-[#0c0d12] pr-3.5 flex items-center justify-between text-xs shrink-0 z-30 select-none titlebar-drag font-sans transition-all duration-75 ${
+      className={`h-[44px] border-b border-[#24252d] bg-[#0e0f13] pr-3.5 flex items-center justify-between text-xs shrink-0 z-30 select-none titlebar-drag font-sans ${
         isMac ? "pl-[82px]" : "pl-3.5"
       }`}
     >
       {/* Left: App Identity */}
       <div className="flex items-center gap-3 titlebar-no-drag">
-        <Link to="/" className="flex items-center gap-2 group" title="Loupe Studio — One space. Infinite ways to create.">
-          <div className="w-5 h-5 rounded bg-white flex items-center justify-center text-[#090a0f] font-extrabold text-[10px] tracking-tighter shadow-sm font-sans group-hover:scale-105 transition-transform">
+        <Link to="/" className="flex items-center gap-2 group" title="Loupe Studio">
+          <div className="w-6 h-6 rounded-md bg-zinc-100 flex items-center justify-center text-[#0e0f13] font-bold text-[11px] tracking-tight font-sans group-hover:bg-white transition-colors">
             L
           </div>
-          <span className="font-semibold text-white text-xs tracking-wide">
+          <span className="font-semibold text-zinc-100 text-xs tracking-tight">
             Loupe Studio
           </span>
         </Link>
@@ -36,18 +42,20 @@ export function AppHeader() {
       <div className="flex-1 h-full titlebar-drag" />
 
       {/* Right: Storage Directory Badge & Settings */}
-      <div className="flex items-center gap-2.5 titlebar-no-drag">
+      <div className="flex items-center gap-2 titlebar-no-drag">
         <div
-          className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 bg-[#141622] px-2.5 py-1 rounded-md border border-white/5"
-          title="Current Projects Storage Directory"
+          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-300"
+          title={`Library folder: ${currentSaveDir}`}
         >
-          <HardDrive className="w-3 h-3 text-indigo-400" />
-          <span>{currentSaveDir}</span>
+          <Folder className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          <span className="font-medium truncate max-w-[140px]">
+            {formatShortFolder(currentSaveDir)}
+          </span>
         </div>
 
         <Link
           to="/settings"
-          className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition"
+          className="p-1.5 rounded-md bg-[#14151a] border border-[#24252d] hover:bg-[#1e2028] text-zinc-400 hover:text-zinc-100 transition-colors"
           title="Studio Preferences (Cmd+,)"
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
