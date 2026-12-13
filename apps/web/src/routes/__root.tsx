@@ -1,3 +1,4 @@
+import { useEffect, useState, type ComponentType } from 'react'
 import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
@@ -52,6 +53,29 @@ export const Route = createRootRoute({
   shellComponent: RootDocument,
 })
 
+function DevAgentation() {
+  const [AgentationComponent, setAgentationComponent] =
+    useState<ComponentType<{ endpoint?: string }> | null>(null)
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    let active = true
+    import('agentation')
+      .then((mod) => {
+        if (active && mod.Agentation) {
+          setAgentationComponent(() => mod.Agentation)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  if (!import.meta.env.DEV || !AgentationComponent) return null
+  return <AgentationComponent endpoint="http://localhost:4747" />
+}
+
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
@@ -63,6 +87,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           {children}
           <Toaster position="top-right" richColors />
         </TooltipProvider>
+        <DevAgentation />
         <TanStackDevtools
           config={{
             position: 'bottom-right',
