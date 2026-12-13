@@ -305,9 +305,20 @@ function parseAttributes(raw: string): Record<string, unknown> {
       } else {
         let depth = 1;
         const start = i;
+        let inQuote: string | null = null;
         while (i < n && depth > 0) {
-          if (raw[i] === "{") depth++;
-          else if (raw[i] === "}") depth--;
+          const ch = raw[i];
+          if (inQuote) {
+            if (ch === "\\" && i + 1 < n) {
+              i += 2;
+              continue;
+            }
+            if (ch === inQuote) inQuote = null;
+          } else {
+            if (ch === '"' || ch === "'" || ch === "`") inQuote = ch;
+            else if (ch === "{") depth++;
+            else if (ch === "}") depth--;
+          }
           i++;
         }
         const expr = raw.slice(start, i - 1).trim();
@@ -322,6 +333,71 @@ function parseAttributes(raw: string): Record<string, unknown> {
     }
   }
   return out;
+}
+
+const ALLOWED_ITEM_TAGS = new Set([
+  "clip",
+  "video",
+  "image",
+  "audio",
+  "text",
+  "caption",
+  "code",
+  "shader",
+  "effect",
+  "stage",
+  "adjustment",
+]);
+
+function scanSelfClosingItemTags(body: string): Array<{ tag: string; rawAttrs: string }> {
+  const results: Array<{ tag: string; rawAttrs: string }> = [];
+  let i = 0;
+  const n = body.length;
+  while (i < n) {
+    const openIdx = body.indexOf("<", i);
+    if (openIdx < 0) break;
+    let j = openIdx + 1;
+    while (j < n && /[A-Za-z0-9_-]/.test(body[j])) j++;
+    const tag = body.slice(openIdx + 1, j);
+    if (!ALLOWED_ITEM_TAGS.has(tag) || (j < n && !/\s|\/|>/.test(body[j]))) {
+      i = openIdx + 1;
+      continue;
+    }
+    const attrStart = j;
+    let braceDepth = 0;
+    let inQuote: string | null = null;
+    let foundClose = false;
+    while (j < n) {
+      const ch = body[j];
+      if (inQuote) {
+        if (ch === "\\" && j + 1 < n) {
+          j += 2;
+          continue;
+        }
+        if (ch === inQuote) inQuote = null;
+      } else {
+        if (ch === '"' || ch === "'" || ch === "`") {
+          inQuote = ch;
+        } else if (ch === "{") {
+          braceDepth++;
+        } else if (ch === "}") {
+          if (braceDepth > 0) braceDepth--;
+        } else if (braceDepth === 0 && ch === "/" && body[j + 1] === ">") {
+          results.push({ tag, rawAttrs: body.slice(attrStart, j) });
+          j += 2;
+          foundClose = true;
+          break;
+        } else if (braceDepth === 0 && ch === ">") {
+          j++;
+          foundClose = true;
+          break;
+        }
+      }
+      j++;
+    }
+    i = foundClose ? j : openIdx + 1;
+  }
+  return results;
 }
 
 export function parseTimelineTsx(
@@ -358,11 +434,8 @@ export function parseTimelineTsx(
     });
 
     const body = trackMatch[2];
-    const itemRegex = /<(clip|video|image|audio|text|caption|code|shader|effect|stage|adjustment)\b([^>]*?)\/>/g;
-    let itemMatch: RegExpExecArray | null;
-    while ((itemMatch = itemRegex.exec(body)) !== null) {
-      const tag = itemMatch[1];
-      const attrs = parseAttributes(itemMatch[2]);
+    for (const { tag, rawAttrs } of scanSelfClosingItemTags(body)) {
+      const attrs = parseAttributes(rawAttrs);
       const id = String(attrs.id || `${tag}_${clips.length + 1}`);
       const prev = existingById.get(id);
       const clipType = clipTypeFromTag(tag);
