@@ -8,6 +8,7 @@
 
 import type { StudioProject } from "./project-store";
 import { serializeTimelineToTsx } from "./timeline-jsx";
+import { getAgentMode } from "./ai/playground-store";
 import {
   buildTemplateLibrarySnapshot,
   type TemplateCategory,
@@ -460,61 +461,47 @@ export function generateAgentsMd(options: {
     ? `Project: **${proj.name}** (\`${proj.id}\`) · Aspect: \`${proj.aspectRatio}\` · Revision: \`${proj.revision ?? 1}\` · Clips: \`${proj.clips?.length ?? 0}\``
     : "Active Loupe Video Project Bundle";
 
-  const defaultMcpTools = [
-    "transcribe",
-    "inspect_frame",
-    "get_playback_state",
-    "playback_control",
-    "verify_timeline",
-    "inspect_bundle",
-    "source_print",
-    "source_apply",
-  ];
-  const toolList = options.toolNames?.length ? options.toolNames : defaultMcpTools;
-  const toolsLine = `\n## Available MCP Tools\n${toolList.map((t) => `- \`${t}\``).join("\n")}\n`;
-
   return [
     "# AGENTS.md — Loupe Project Operating Guide",
     "",
     projectHeader,
     "",
     "## 1. Orientation (Read Before Editing)",
-    "1. Read `timeline.tsx` and `timeline.d.ts` first. Every JSX tag and prop you write in `timeline.tsx` MUST match `timeline.d.ts`.",
-    "2. Check `cache/manifest.json` (if present) for existing `transcript`, `thumbnail`, `waveform`, and `matte` caches before running heavy operations.",
-    `3. Check \`${templatesPath}/manifest.json\` before creating any new visual effect, motion, caption style, text animation, LUT, or stage layout.`,
+    "1. Read `project.json`, `timeline.tsx`, `timeline.d.ts`, and `cache/manifest.json` first. Every JSX tag and prop in `timeline.tsx` must match `timeline.d.ts`.",
+    "2. Read `.mcp.json` to discover configured MCP servers and available tools. Do not assume tool names without reading `.mcp.json`.",
     "",
-    "## 2. Project Boundaries",
-    `- **Allowed write scope:** This active \`.loupe/\` bundle (primarily \`timeline.tsx\`, \`.scratch/\`, and \`cache/attachments/\`) and **custom** templates inside \`${templatesPath}/<category>/custom/\` (only with user confirmation).`,
-    "- **Read-only / managed by Loupe (DO NOT hand-edit):** `media/`, `.revs/`, `project.json`, and `timeline.d.ts`.",
-    "- **Strict isolation:** Never modify unrelated applications, repositories, or files outside `.loupe/` and the Templates Library (unless the user explicitly names an export destination).",
+    "## 2. Project Boundaries & Safe Cleanup",
+    `- **Allowed write scope:** This active \`.loupe/\` bundle (\`timeline.tsx\`, \`cache/\`, \`proxies/\`, \`.scratch/\`) and **custom** templates inside \`${templatesPath}/<category>/custom/\` (only with user confirmation).`,
+    "- **Protected paths (NEVER delete in cleanup):** `media/`, `cache/attachments/`, `project.json`, `cache/manifest.json`, and `timeline.d.ts`.",
+    "- **Cleanup rule:** Only manifest-registered derived artifacts under `cache/` (excluding `cache/attachments/` and `cache/manifest.json`) or `proxies/` may be deleted during invalidation.",
+    "- **Strict isolation:** Never modify unrelated applications, repositories, or files outside `.loupe/` and the Templates Library unless explicitly instructed.",
     "",
-    "## 3. Template-First Workflow (STRICTLY ENFORCED)",
-    `- **Discover first:** Inspect \`${templatesPath}/manifest.json\` and the category manifest (\`effects/manifest.json\`, \`motion/manifest.json\`, \`captions/manifest.json\`, \`text-animations/manifest.json\`, \`color-luts/manifest.json\`, \`stages/manifest.json\`).`,
-    "- **ONLY use internal Loupe templates:** Reference ONLY preset IDs that already exist in the Templates Library (`effectConfig={{ effectId: \"...\" }}`, `motionTransition={{ in: \"...\" }}`, `colorGrade={{ lutName: \"...\" }}`, `stagePresetId=\"...\"`).",
-    "- **STRICTLY PROHIBITED without user approval:** NEVER invent custom inline `<code>`, `<shader>`, `effectConfig.code`, or unregistered preset IDs in `timeline.tsx` on your own.",
-    "- **Protect built-ins:** NEVER modify, overwrite, or delete any entry with `\"source\": \"builtin\"`.",
-    "- **Ask before creating:** If no existing internal template fits, STOP and ask the user first before creating any custom template or custom effect/motion code.",
+    "## 3. Cache Manifest, Hashing & Dependency Graph",
+    "- **Atomic writes:** Write JSON/binary updates to a unique `.tmp` file in the same directory and rename into place.",
+    "- **Manifest merge:** Re-read `cache/manifest.json` immediately before writing, merge only your entries while preserving unknown fields, and write atomically.",
+    "- **Fast `inputHash`:** Computed from `size + mtimeMs + head/tail bytes + params + generatorVersion` (never a full-file hash). Skip regeneration when `status === \"done\"`, `inputHash` matches, and the target file exists.",
+    "- **Dependency graph:**",
+    "  - `audio -> peaks -> waveform` (`cache/peaks/<assetId>.json` stores raw peaks; `cache/waveforms/<assetId>.json` stores derived UI waveform bars).",
+    "  - `audio -> transcript` (`cache/transcripts/<assetId>.json` depends on `audio`, not on `waveform`).",
+    "- **On-demand transcripts:** Stored at `cache/transcripts/<assetId>.json` with `status: \"pending\" | \"running\" | \"done\" | \"failed\"`. Both the app UI and CLI agents read/write this folder.",
     "",
-    "## 4. Timeline Safety & Live Sync",
-    "- **Two-way sync:** Loupe watches `timeline.tsx` and syncs valid edits live into the editor and video canvas. Loupe regenerates `timeline.tsx` on save, so JSX comments are not preserved.",
-    "- **Preserve untouched content:** Keep all unrelated `<track>`, `<clip>`, `<audio>`, `<text>`, `<caption>`, and `<effect>` nodes and their `id`, `src`, `start`, `duration`, and `offset` attributes intact.",
-    "- **Targeted context:** When the user sends a selection/range from the timeline or drops an image into `cache/attachments/`, scope edits strictly to those clip IDs, tracks, and timestamps unless asked otherwise.",
-    "- **Small steps:** Make minimal, valid JSX edits and verify immediately.",
+    "## 4. Common Artifact JSON Envelope",
+    "All cache artifact JSON files use 2-space indentation, millisecond timestamps, stable key order (`schema`, `kind`, `id`, `source { assetId, hash }`, `generator { name, version }`, `origin`, `status`, `createdAt`, `updatedAt`, `data`), and must preserve unknown extra fields on read/write.",
     "",
-    "## 5. Runtime Interaction (MCP Server)",
-    "Loupe's MCP server (`ws://127.0.0.1:9876`) is pre-configured for this bundle (`.mcp.json`, `.agents/mcp_config.json`, `opencode.json`). Use MCP tools for all runtime actions:",
-    "- **Speech & Captions:** Call `transcribe` to get word-level timestamps before authoring `<caption>` or `<text>` nodes.",
-    "- **Visual Inspection:** After visual edits (effects, text, captions, framing, color), call `inspect_frame` at affected timestamps and verify safe margins, legibility, and compositing.",
-    "- **Validation:** Always run `verify_timeline` after editing `timeline.tsx` to catch overlaps, gaps, missing media, or export incompatibilities.",
-    "- **Playback:** Use `get_playback_state` and `playback_control` (`play`, `pause`, `seek`) when previewing.",
-    "- **Honest reporting:** If any MCP tool or validation fails, report the exact error and stop—never claim an edit succeeded without verification.",
+    "## 5. Attachments & Timeline Frame References",
+    "- **Timeline frames:** Reference existing frames in `cache/thumbnails/<assetId>/frame-<sourceTimeMs>ms.jpg` using `{ assetId, sourceTimeMs, path }` keyed by source time (never timeline position). If missing, regenerate deterministically at that same path.",
+    "- **`cache/attachments/`:** Reserved exclusively for files attached from outside the project.",
     "",
-    "## 6. Bundle Layout",
+    "## 6. Timeline Safety & Live Sync",
+    "- **Two-way sync:** Loupe watches `timeline.tsx` and syncs valid edits into the editor. Keep `timeline.tsx` valid against `timeline.d.ts`.",
+    "- **Preserve untouched content:** Keep unrelated `<track>`, `<clip>`, `<audio>`, `<text>`, `<caption>`, and `<effect>` nodes intact.",
+    `- **Active Mode:** \`${getAgentMode().toUpperCase()}\``,
+    "",
+    "## 7. Bundle Layout",
     dirLines,
     "",
-    "## 7. Supported Timeline JSX Elements",
+    "## 8. Supported Timeline JSX Elements",
     tagList,
-    toolsLine,
   ]
     .filter(Boolean)
     .join("\n");
