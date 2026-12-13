@@ -590,6 +590,23 @@ export function registerCustomVideoEffect(input: {
   return entry;
 }
 
+export function deleteCustomVideoEffect(id: string): boolean {
+  const existing = readCustomVideoEffects();
+  const next = existing.filter((e) => e.id !== id);
+  if (next.length === existing.length) return false;
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(CUSTOM_VIDEO_EFFECTS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("custom-video-effects-updated", { detail: { id, deleted: true } }));
+  }
+  return true;
+}
+
 export function exportVideoEffectsJson(): string {
   return JSON.stringify(readCustomVideoEffects(), null, 2);
 }
