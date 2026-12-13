@@ -109,23 +109,23 @@ export function EditorHeader({
     <header
       data-tauri-drag-region
       suppressHydrationWarning
-      className={`h-[44px] border-b border-[#181a24] bg-[#090a0f] pr-3 flex items-center justify-between text-xs shrink-0 relative z-50 titlebar-drag select-none ${
+      className={`h-[44px] border-b border-[#24252d] bg-[#0e0f13] pr-3 flex items-center justify-between text-xs shrink-0 relative z-50 titlebar-drag select-none ${
         isMac ? "pl-[82px]" : "pl-3"
       }`}
     >
-      {/* Left: Back to Projects + Avatar Pill + Editable Project Name */}
-      <div className="flex items-center gap-2.5 titlebar-no-drag">
+      {/* Left: Back to Projects + Studio Badge + Editable Project Name */}
+      <div className="flex items-center gap-2 titlebar-no-drag">
         <Link
           to="/"
-          className="p-1.5 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white transition"
+          className="p-1.5 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 transition"
           title="Back to Projects Dashboard"
         >
           <LayoutGrid className="w-3.5 h-3.5" />
         </Link>
 
-        {/* User / Studio Badge: VK with cyan gradient */}
+        {/* Studio Badge */}
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-[#06b6d4] via-[#3b82f6] to-[#10b981] flex items-center justify-center text-black font-extrabold text-[10px] tracking-tight shadow-sm font-sans">
+          <div className="w-6 h-6 rounded-md bg-[#14151a] border border-[#24252d] flex items-center justify-center text-zinc-200 font-semibold text-[10px] tracking-tight font-sans">
             VK
           </div>
 
@@ -144,12 +144,12 @@ export function EditorHeader({
                   setIsEditingTitle(false);
                 }
               }}
-              className="bg-[#181b26] border border-indigo-500 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none font-medium"
+              className="bg-[#14151a] border border-zinc-500 rounded px-1.5 py-0.5 text-xs text-zinc-100 focus:outline-none font-medium"
             />
           ) : (
             <span
               onClick={() => setIsEditingTitle(true)}
-              className="font-medium text-xs text-slate-200 hover:text-white transition cursor-pointer px-1 py-0.5 rounded hover:bg-white/[0.04]"
+              className="font-medium text-xs text-zinc-200 hover:text-white transition cursor-pointer px-1.5 py-0.5 rounded hover:bg-white/[0.04]"
               title="Click to rename project"
             >
               {projectName}
@@ -158,8 +158,8 @@ export function EditorHeader({
         </div>
       </div>
 
-      {/* Center: Sleek Floating Island Toolbar */}
-      <div className="titlebar-no-drag flex items-center bg-[#13151f] border border-[#232738] rounded-xl px-2.5 py-1 gap-2.5 shadow-xl backdrop-blur-md">
+      {/* Center: Floating Toolbar */}
+      <div className="titlebar-no-drag flex items-center bg-[#14151a] border border-[#24252d] rounded-lg px-2 py-1 gap-2">
         {/* Undo / Redo */}
         <div className="flex items-center gap-1">
           <button
@@ -203,7 +203,7 @@ export function EditorHeader({
                 className="fixed inset-0 z-40 bg-transparent"
                 onClick={() => setAspectOpen(false)}
               />
-              <div className="absolute top-full left-0 mt-1.5 w-44 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
+              <div className="absolute top-full left-0 mt-1.5 w-44 bg-[#14151a] border border-[#24252d] rounded-xl shadow-2xl py-1 z-50">
                 {aspectOptions.map((opt) => (
                   <div
                     key={opt.id}
@@ -211,13 +211,13 @@ export function EditorHeader({
                       if (setAspectRatio) setAspectRatio(opt.id);
                       setAspectOpen(false);
                     }}
-                    className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
-                      aspectRatio === opt.id ? "text-indigo-400 font-semibold" : "text-slate-300"
+                    className={`px-3 py-1.5 hover:bg-white/[0.06] cursor-pointer flex items-center justify-between text-[11px] ${
+                      aspectRatio === opt.id ? "text-zinc-100 font-semibold" : "text-zinc-400"
                     }`}
                   >
                     <div>
                       <div>{opt.label}</div>
-                      <div className="text-[9px] text-slate-500 font-normal">{opt.desc}</div>
+                      <div className="text-[9px] text-zinc-500 font-normal">{opt.desc}</div>
                     </div>
                     {aspectRatio === opt.id && <Check className="w-3 h-3" />}
                   </div>
@@ -247,7 +247,7 @@ export function EditorHeader({
                 className="fixed inset-0 z-40 bg-transparent"
                 onClick={() => setQualityOpen(false)}
               />
-              <div className="absolute top-full left-0 mt-1.5 w-32 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
+              <div className="absolute top-full left-0 mt-1.5 w-32 bg-[#14151a] border border-[#24252d] rounded-xl shadow-2xl py-1 z-50">
                 {["Full (4K)", "High (1080p)", "Draft (720p)", "Proxy (540p)"].map((q) => (
                   <div
                     key={q}
@@ -255,8 +255,8 @@ export function EditorHeader({
                       setQuality(q.split(" ")[0]);
                       setQualityOpen(false);
                     }}
-                    className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
-                      quality === q.split(" ")[0] ? "text-indigo-400 font-semibold" : "text-slate-300"
+                    className={`px-3 py-1.5 hover:bg-white/[0.06] cursor-pointer flex items-center justify-between text-[11px] ${
+                      quality === q.split(" ")[0] ? "text-zinc-100 font-semibold" : "text-zinc-400"
                     }`}
                   >
                     <span>{q}</span>
@@ -288,7 +288,7 @@ export function EditorHeader({
                 className="fixed inset-0 z-40 bg-transparent"
                 onClick={() => setZoomOpen(false)}
               />
-              <div className="absolute top-full left-0 mt-1.5 w-28 bg-[#141724] border border-[#2a2e42] rounded-xl shadow-2xl py-1 z-50">
+              <div className="absolute top-full left-0 mt-1.5 w-28 bg-[#14151a] border border-[#24252d] rounded-xl shadow-2xl py-1 z-50">
                 {zoomOptions.map((z) => (
                   <div
                     key={z.label}
@@ -296,8 +296,8 @@ export function EditorHeader({
                       if (setVideoScale) setVideoScale(z.value);
                       setZoomOpen(false);
                     }}
-                    className={`px-3 py-1.5 hover:bg-white/[0.08] cursor-pointer flex items-center justify-between text-[11px] ${
-                      videoScale === z.value ? "text-indigo-400 font-semibold" : "text-slate-300"
+                    className={`px-3 py-1.5 hover:bg-white/[0.06] cursor-pointer flex items-center justify-between text-[11px] ${
+                      videoScale === z.value ? "text-zinc-100 font-semibold" : "text-zinc-400"
                     }`}
                   >
                     <span>{z.label}</span>
@@ -335,24 +335,24 @@ export function EditorHeader({
             navigator.clipboard.writeText(window.location.href);
             alert("Project share link copied to clipboard!");
           }}
-          className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 hover:text-white font-medium text-[11px] transition cursor-pointer flex items-center gap-1.5"
+          className="px-2.5 py-1 rounded-md bg-[#1c1e26] hover:bg-[#262934] border border-[#2f323f] text-zinc-200 hover:text-white font-medium text-[11px] transition cursor-pointer flex items-center gap-1.5"
         >
           <Share2 className="w-3 h-3" />
           <span>Share</span>
         </button>
 
-        {/* Export Button with Gradient Glow Border */}
-        <div className="flex items-center rounded-lg bg-gradient-to-r from-emerald-500/40 via-cyan-500/40 to-amber-500/40 p-[1px] shadow-[0_0_15px_rgba(16,185,129,0.18)]">
+        {/* Export Split Button */}
+        <div className="flex items-center rounded-md bg-gradient-to-b from-white to-zinc-200 text-[#0e0f13] shadow-xs overflow-hidden">
           <button
             onClick={onExport || (() => alert("Exporting master video..."))}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-[7px] bg-[#121622] hover:bg-[#181d2c] text-white font-semibold text-[11px] transition cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 hover:bg-white/60 text-[#0e0f13] font-semibold text-[11px] transition cursor-pointer"
           >
-            <Download className="w-3 h-3 text-emerald-400" />
+            <Download className="w-3 h-3" />
             <span>Export</span>
           </button>
           <button
             onClick={() => alert("Export formats: MP4 4K, ProRes 422, H.264 Web")}
-            className="px-1.5 py-1 hover:bg-white/[0.08] text-slate-300 hover:text-white transition rounded-r-[7px] cursor-pointer"
+            className="px-1.5 py-1 border-l border-black/15 hover:bg-white/60 text-[#0e0f13] transition cursor-pointer"
             title="Export options"
           >
             <ChevronDown className="w-3 h-3" />
@@ -360,27 +360,25 @@ export function EditorHeader({
         </div>
       </div>
 
-      {/* Right: VS Code Style Panel Layout Toggles */}
-      <div className="flex items-center gap-1.5 titlebar-no-drag">
-        {/* Toggle Left Sidebar */}
+      {/* Right: Panel Layout Toggles */}
+      <div className="flex items-center gap-1 titlebar-no-drag">
         <button
           onClick={onToggleLeftCollapse}
-          className={`p-1.5 rounded hover:bg-white/[0.08] transition cursor-pointer ${
-            !isLeftCollapsed ? "text-indigo-400" : "text-slate-500 hover:text-slate-300"
+          className={`p-1.5 rounded-md hover:bg-white/[0.06] transition cursor-pointer ${
+            !isLeftCollapsed ? "text-zinc-100 bg-[#1c1e26]" : "text-zinc-500 hover:text-zinc-300"
           }`}
           title="Toggle Primary Side Bar (Left Drawer)"
         >
           <ToggleLeftSidebarIcon active={!isLeftCollapsed} className="w-4 h-4" />
         </button>
 
-        {/* Toggle Extend Sidebar to Full Height (Spans past timeline) */}
         {onToggleSidebarFullHeight && (
           <button
             onClick={onToggleSidebarFullHeight}
-            className={`p-1.5 rounded hover:bg-white/[0.08] transition cursor-pointer ${
+            className={`p-1.5 rounded-md hover:bg-white/[0.06] transition cursor-pointer ${
               isSidebarFullHeight
-                ? "text-indigo-400 bg-indigo-500/15"
-                : "text-slate-500 hover:text-slate-300"
+                ? "text-zinc-100 bg-[#1c1e26]"
+                : "text-zinc-500 hover:text-zinc-300"
             }`}
             title={
               isSidebarFullHeight
@@ -392,22 +390,20 @@ export function EditorHeader({
           </button>
         )}
 
-        {/* Toggle Bottom Timeline Panel */}
         <button
           onClick={onToggleTimelineCollapse}
-          className={`p-1.5 rounded hover:bg-white/[0.08] transition cursor-pointer ${
-            !isTimelineCollapsed ? "text-indigo-400" : "text-slate-500 hover:text-slate-300"
+          className={`p-1.5 rounded-md hover:bg-white/[0.06] transition cursor-pointer ${
+            !isTimelineCollapsed ? "text-zinc-100 bg-[#1c1e26]" : "text-zinc-500 hover:text-zinc-300"
           }`}
           title="Toggle Timeline Panel"
         >
           <ToggleTimelineIcon active={!isTimelineCollapsed} className="w-4 h-4" />
         </button>
 
-        {/* Toggle Right Sidebar (AI Copilot) */}
         <button
           onClick={onToggleRightCollapse}
-          className={`p-1.5 rounded hover:bg-white/[0.08] transition cursor-pointer ${
-            !isRightCollapsed ? "text-indigo-400" : "text-slate-500 hover:text-slate-300"
+          className={`p-1.5 rounded-md hover:bg-white/[0.06] transition cursor-pointer ${
+            !isRightCollapsed ? "text-zinc-100 bg-[#1c1e26]" : "text-zinc-500 hover:text-zinc-300"
           }`}
           title="Toggle AI Copilot Panel"
         >
