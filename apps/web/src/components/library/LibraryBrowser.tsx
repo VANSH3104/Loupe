@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, Plus, Search } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import {
   LIBRARY_KIND_LABELS,
+  deleteLibraryEntry,
   libraryCategories,
   listLibrary,
   scoreLibraryEntry,
@@ -9,7 +12,6 @@ import {
 } from "@/lib/library/library-registry";
 import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
 import { LibraryCard } from "./LibraryCard";
-import { LibraryCodePanel } from "./LibraryCodePanel";
 
 const SECTION_LIMIT = 6;
 
@@ -102,24 +104,47 @@ export function LibraryBrowser({
     if (!disabledReason?.(entry)) onApply(entry, e);
   };
 
+  const handleRequestDelete = (entry: LibraryEntry) => {
+    if (entry.source === "builtin") return;
+    toast(`Delete "${entry.name}"?`, {
+      description: `Remove this custom ${kindLabel} from your library.`,
+      action: {
+        label: "Delete",
+        onClick: () => {
+          const removed = deleteLibraryEntry(entry);
+          if (removed) {
+            setEntries(listLibrary(kind));
+            toast.success(`Deleted "${entry.name}"`);
+          }
+        },
+      },
+      cancel: {
+        label: "Cancel",
+        onClick: () => {},
+      },
+    });
+  };
+
   return (
     <div className="space-y-3">
       {kind === "text-motion" && <style>{TEXT_MOTION_KEYFRAMES}</style>}
 
-      <div className="sticky top-0 z-30 -mx-1 px-1 pt-1 pb-2 space-y-2 bg-[#0c0d12]/95 backdrop-blur-sm border-b border-[#1b1c24]">
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <span className="text-[10px] text-zinc-500 truncate">
-          {scoped.length} {kindLabel} templates
+      <div className="-mx-3 -mt-3 px-3 pt-2.5 pb-2.5 space-y-2 bg-[#0e0f13] border-b border-[#24252d]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-zinc-400 truncate">
+          {scoped.length} {kindLabel}s
         </span>
         {onCreateWithAi && (
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="xs"
             onClick={() => onCreateWithAi(kind)}
-            className="px-2 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 focus-visible:ring-2 focus-visible:ring-violet-500 outline-none flex items-center gap-1 shrink-0 cursor-pointer"
+            className="h-7 px-2.5 rounded-md bg-[#14151a] border-[#24252d] text-[11px] font-medium text-zinc-200 hover:bg-[#1e2028] hover:text-white gap-1 shrink-0 cursor-pointer"
           >
-            <Plus className="w-2.5 h-2.5" />
+            <Plus className="w-3 h-3" />
             Create with AI
-          </button>
+          </Button>
         )}
       </div>
 
@@ -131,16 +156,16 @@ export function LibraryBrowser({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
-            placeholder={`Search ${kindLabel}s...`}
+            placeholder={`Search ${kindLabel}s`}
             aria-label={`Search ${kindLabel}s`}
-            className="w-full h-8 rounded-lg bg-[#14151a] border border-[#24252d] pl-8 pr-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
+            className="w-full h-8 rounded-lg bg-[#14151a] border border-[#24252d] pl-8 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500 transition"
           />
         </div>
         {headerSlot}
       </div>
 
       {drilldown ? (
-        <div className="flex items-center justify-between pb-1 border-b border-[#24252d]">
+        <div className="flex items-center justify-between pt-0.5">
           <button
             type="button"
             onClick={() => setDrilldown(null)}
@@ -149,13 +174,13 @@ export function LibraryBrowser({
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>{categories.find((c) => c.id === drilldown)?.label}</span>
           </button>
-          <span className="text-[10px] text-zinc-500">{counts.get(drilldown) ?? 0} templates</span>
+          <span className="text-[11px] text-zinc-500">{counts.get(drilldown) ?? 0}</span>
         </div>
       ) : (
         <div
           role="group"
           aria-label="Categories"
-          className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)] pr-6"
+          className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_90%,transparent)] pr-4"
         >
           {[{ id: "all", label: "All" }, ...categories]
             .filter((c) => c.id === "all" || c.id === activeCategory || (counts.get(c.id) ?? 0) > 0)
@@ -165,14 +190,14 @@ export function LibraryBrowser({
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
                 aria-pressed={activeCategory === cat.id}
-                className={`px-2 py-0.5 rounded-full text-[10px] border shrink-0 transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border shrink-0 transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
                   activeCategory === cat.id
-                    ? "bg-violet-600/25 border-violet-500 text-violet-100"
-                    : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
+                    ? "bg-zinc-100 border-zinc-100 text-zinc-950"
+                    : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200 hover:border-zinc-600"
                 }`}
               >
                 {cat.label}
-                <span className="ml-1 opacity-60">
+                <span className="ml-1 opacity-65">
                   {cat.id === "all" ? matching.length : counts.get(cat.id) ?? 0}
                 </span>
               </button>
@@ -197,7 +222,7 @@ export function LibraryBrowser({
                   <button
                     type="button"
                     onClick={() => setDrilldown(cat.id)}
-                    className="text-[10px] font-medium text-violet-300 hover:text-violet-200 outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded cursor-pointer"
+                    className="text-[10px] font-medium text-zinc-400 hover:text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded cursor-pointer"
                   >
                     See all {items.length} →
                   </button>
@@ -219,6 +244,7 @@ export function LibraryBrowser({
                   onDragStart={
                     onCardDragStart ? (e) => onCardDragStart(entry, e) : undefined
                   }
+                  onDelete={entry.source !== "builtin" ? () => handleRequestDelete(entry) : undefined}
                 />
               ))}
             </div>
@@ -230,20 +256,20 @@ export function LibraryBrowser({
         <div className="py-6 text-center text-[11px] text-zinc-500 space-y-1">
           <p>{isSearching ? `No ${kindLabel}s match "${query}"` : `No ${kindLabel}s yet`}</p>
           {onCreateWithAi && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="xs"
               onClick={() => onCreateWithAi(kind)}
-              className="mt-1 px-2 py-1 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 outline-none focus-visible:ring-2 focus-visible:ring-violet-500 inline-flex items-center gap-1 cursor-pointer"
+              className="mt-1 h-7 px-2.5 rounded-md bg-[#14151a] border-[#24252d] text-[11px] font-medium text-zinc-200 hover:bg-[#1e2028] hover:text-white inline-flex items-center gap-1 cursor-pointer"
             >
-              <Plus className="w-2.5 h-2.5" aria-hidden="true" />
-              Create one with AI
-            </button>
+              <Plus className="w-3 h-3" aria-hidden="true" />
+              Create with AI
+            </Button>
           )}
           {emptyHint}
         </div>
       )}
-
-      {selectedEntry && <LibraryCodePanel entry={selectedEntry} onEditWithAi={onEditWithAi} />}
     </div>
   );
 }
