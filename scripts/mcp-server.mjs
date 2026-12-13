@@ -14,6 +14,29 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SKILLS_PACK_DIR = path.resolve(__dirname, "..", "skills", "loupe");
+
+function loadLoupeSkillsPack() {
+  try {
+    const manifestRaw = fs.readFileSync(path.join(SKILLS_PACK_DIR, "manifest.json"), "utf-8");
+    const manifest = JSON.parse(manifestRaw);
+    const list = Array.isArray(manifest?.skills) ? manifest.skills : [];
+    return list.map((s) => {
+      let content = "";
+      try {
+        content = fs.readFileSync(path.join(SKILLS_PACK_DIR, s.file), "utf-8");
+      } catch {
+        content = "";
+      }
+      return { ...s, content };
+    });
+  } catch {
+    return [];
+  }
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -22,20 +45,32 @@ const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_NAME = "loupe-studio";
 const SERVER_VERSION = "1.0.0";
 
+function readExistingBridgeToken() {
+  try {
+    return fs.readFileSync(path.join(os.homedir(), ".loupe", "mcp-bridge.token"), "utf-8").trim();
+  } catch {
+    return "";
+  }
+}
+
 const MCP_BRIDGE_TOKEN =
   process.env.LOUPE_MCP_TOKEN ||
   process.env.FILMCRAFT_MCP_TOKEN ||
   crypto.randomBytes(32).toString("hex");
 
-try {
-  const tokenDir = path.join(os.homedir(), ".loupe");
-  fs.mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(tokenDir, "mcp-bridge.token"), MCP_BRIDGE_TOKEN, {
-    mode: 0o600,
-  });
-} catch {
-  // Non-fatal in read-only sandboxes
+function persistBridgeToken(token) {
+  try {
+    const tokenDir = path.join(os.homedir(), ".loupe");
+    fs.mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(tokenDir, "mcp-bridge.token"), token, {
+      mode: 0o600,
+    });
+  } catch {
+    // Non-fatal in read-only sandboxes
+  }
 }
+
+let isRelayMode = false;
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
@@ -96,6 +131,31 @@ const server = http.createServer((req, res) => {
   if (req.url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ status: "ok", editorConnected: !!activeEditorSocket }));
+    return;
+  }
+  if (req.url === "/bridge-rpc" && req.method === "POST") {
+    const headerToken = String(req.headers["x-loupe-token"] || "");
+    if (!timingSafeTokenMatch(headerToken)) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: false, error: "Unauthorized" }));
+      return;
+    }
+    let rawBody = "";
+    req.on("data", (chunk) => {
+      rawBody += chunk;
+      if (rawBody.length > 10 * 1024 * 1024) req.destroy();
+    });
+    req.on("end", async () => {
+      try {
+        const { action, payload = {}, timeoutMs = 10000 } = JSON.parse(rawBody || "{}");
+        const result = await sendToEditor(action, payload, timeoutMs);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: false, error: err?.message || "Invalid RPC body" }));
+      }
+    });
     return;
   }
   res.writeHead(404);
@@ -227,7 +287,17 @@ server.on("upgrade", (req, socket) => {
   });
 });
 
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    isRelayMode = true;
+    logErr(`[MCP Bridge] Port ${BRIDGE_PORT} already in use; relaying MCP calls to primary bridge.`);
+    return;
+  }
+  logErr(`[MCP Bridge] Server error: ${err?.message || err}`);
+});
+
 server.listen(BRIDGE_PORT, "127.0.0.1", () => {
+  persistBridgeToken(MCP_BRIDGE_TOKEN);
   logErr(`[MCP Bridge] Bridge server listening on ws://127.0.0.1:${BRIDGE_PORT}`);
 });
 
@@ -235,7 +305,27 @@ function logErr(msg) {
   process.stderr.write(`${msg}\n`);
 }
 
-function sendToEditor(action, payload = {}) {
+function sendToEditor(action, payload = {}, timeoutMs = 10000) {
+  if (isRelayMode) {
+    const token = readExistingBridgeToken() || MCP_BRIDGE_TOKEN;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs + 2000);
+    return fetch(`http://127.0.0.1:${BRIDGE_PORT}/bridge-rpc`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-loupe-token": token,
+      },
+      body: JSON.stringify({ action, payload, timeoutMs }),
+      signal: controller.signal,
+    })
+      .then((r) => r.json())
+      .catch((err) => ({
+        success: false,
+        error: `MCP bridge relay error: ${err?.message || err}`,
+      }))
+      .finally(() => clearTimeout(timer));
+  }
   return new Promise((resolve) => {
     if (!activeEditorSocket || activeEditorSocket.destroyed) {
       resolve({
@@ -252,7 +342,7 @@ function sendToEditor(action, payload = {}) {
         success: false,
         error: `Timed out waiting for editor response for action: ${action}`,
       });
-    }, 10000);
+    }, timeoutMs);
 
     pendingRequests.set(reqId, (result) => {
       clearTimeout(timeout);
@@ -645,6 +735,97 @@ const MCP_TOOLS = [
         editSessionId: { type: "string", description: "Session ID from begin_edit_session" },
       },
       required: ["editSessionId"],
+    },
+  },
+  {
+    name: "suggest_assets",
+    description: "Search the Loupe template library (video effects, text effects, text motions, camera motions) and show the user matching cards in the editor, with the best match marked recommended. Returns only the user's pick: {status:'chosen',key,kind,id,name} | 'create_new' | 'custom' | 'none_found' | 'dismissed'. Call this before creating or applying any effect or motion. Waits for the user, up to 10 minutes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Short search words, e.g. 'glow' or 'slow zoom'" },
+        kinds: { type: "array", items: { type: "string", enum: ["video-effect", "text-effect", "text-motion", "camera-motion"] }, description: "Limit to these kinds" },
+        limit: { type: "number", description: "Max cards, 1-6 (default 4)" },
+        recommendKey: { type: "string", description: "Optional library key to mark recommended instead of the top match" },
+        reason: { type: "string", description: "One short line on why it is recommended" },
+        question: { type: "string", description: "Optional card title" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "transcribe",
+    description:
+      "Transcribe speech in a video or audio clip using local Whisper, persist the transcript to .loupe/cache/transcripts/, and populate captions/transcript in the Loupe UI.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: {
+          type: "string",
+          description: "Optional clip ID (defaults to the primary video/audio clip on the timeline)",
+        },
+      },
+    },
+  },
+  {
+    name: "apply_video_effect",
+    description:
+      "Timeline-first tool: adds or updates a video effect clip directly on the fx1 timeline track (with 1-click Undo history) and selects it in the Effects Inspector. Supports GLSL ES 3.00 fragment shader code, CSS filter fallback, custom paramsSchema sliders, and All/Subject/Background scoping.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Display name for the effect" },
+        effectId: { type: "string", description: "Optional preset/custom effect ID" },
+        start: { type: "number", description: "Start time in seconds (defaults to playhead)" },
+        duration: { type: "number", description: "Duration in seconds (default 2.0)" },
+        amount: { type: "number", description: "Effect intensity 0-100 (default 100)" },
+        applyTo: { type: "string", enum: ["all", "subject", "background"], description: "Segmentation scope" },
+        code: { type: "string", description: "Optional GLSL ES 3.00 fragment shader source" },
+        filterCss: { type: "string", description: "Optional CSS filter fallback string" },
+        animateInOut: { type: "boolean", description: "Smoothly animate effect intensity on entry and exit" },
+        entryDuration: { type: "number", description: "Entry animation duration in seconds (default 0.8)" },
+        exitDuration: { type: "number", description: "Exit animation duration in seconds (default 0.6)" },
+        parameters: { type: "object", description: "Initial parameter values" },
+        paramsSchema: { type: "array", items: { type: "object" }, description: "Custom slider definitions ({ key, label, min, max, step, unit, defaultValue })" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "open_ai_playground",
+    description:
+      "Open a non-destructive AI Playground staging session after user approval (Interactive Mode only; blocked in Auto Mode). Never modifies timeline.tsx or .loupe/library/ until committed. For video-effect drafts, design custom paramsSchema controls and initial parameters tailored to the requested effect, plus clean code and a matching previewState.filterCss.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        assetType: { type: "string", enum: ["video-effect", "text-effect", "text-motion", "camera-motion", "color-grade", "caption-style", "transition", "template"] },
+        name: { type: "string", description: "Display name for the staged draft" },
+        description: { type: "string", description: "Short summary of what this draft does" },
+        targetClipId: { type: "string", description: "Optional target clip ID" },
+        assetId: { type: "string", description: "Optional existing/draft asset ID" },
+        code: { type: "string", description: "Optional shader/JS/CSS code for custom effects" },
+        parameters: { type: "object", description: "Initial effect-specific parameter values" },
+        paramsSchema: { type: "array", items: { type: "object" }, description: "Interactive parameter controls (slider, toggle, select, number)" },
+        previewState: { type: "object", description: "Preview CSS filter ({ filterCss }) and optional overlay metadata" },
+      },
+      required: ["assetType", "name"],
+    },
+  },
+  {
+    name: "update_playground_draft",
+    description: "Update an active temporary AI Playground draft with new parameters, code, or AI tweaks and push a new draft version.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        draftId: { type: "string", description: "Active Playground draftId" },
+        name: { type: "string" },
+        description: { type: "string" },
+        code: { type: "string" },
+        parameters: { type: "object" },
+        previewState: { type: "object" },
+        label: { type: "string", description: "Optional version label (e.g. 'Warmer glow')" },
+      },
+      required: ["draftId"],
     },
   },
   {
@@ -1053,6 +1234,8 @@ rl.on("line", async (line) => {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {
         tools: { listChanged: false },
+        prompts: { listChanged: false },
+        resources: { subscribe: false, listChanged: false },
       },
       serverInfo: {
         name: SERVER_NAME,
@@ -1076,6 +1259,69 @@ rl.on("line", async (line) => {
   // List Tools
   if (method === "tools/list") {
     sendMcpResponse(id, { tools: MCP_TOOLS });
+    return;
+  }
+
+  // List Resources / Prompts backed by portable skills/loupe/ pack
+  if (method === "resources/list") {
+    const skills = loadLoupeSkillsPack();
+    sendMcpResponse(id, {
+      resources: skills.map((s) => ({
+        uri: `loupe://skills/${s.id}`,
+        name: s.name,
+        description: s.description,
+        mimeType: "text/markdown",
+      })),
+    });
+    return;
+  }
+
+  if (method === "resources/read") {
+    const uri = String(params?.uri || "");
+    const skillId = uri.replace(/^loupe:\/\/skills\//, "");
+    const skill = loadLoupeSkillsPack().find((s) => s.id === skillId);
+    if (!skill) {
+      sendMcpResponse(id, null, { code: -32602, message: `Skill resource not found: ${uri}` });
+      return;
+    }
+    sendMcpResponse(id, {
+      contents: [{ uri, mimeType: "text/markdown", text: skill.content }],
+    });
+    return;
+  }
+
+  if (method === "resources/templates/list") {
+    sendMcpResponse(id, { resourceTemplates: [] });
+    return;
+  }
+
+  if (method === "prompts/list") {
+    const skills = loadLoupeSkillsPack();
+    sendMcpResponse(id, {
+      prompts: skills.map((s) => ({
+        name: s.id,
+        description: s.description,
+      })),
+    });
+    return;
+  }
+
+  if (method === "prompts/get") {
+    const promptName = String(params?.name || "");
+    const skill = loadLoupeSkillsPack().find((s) => s.id === promptName);
+    if (!skill) {
+      sendMcpResponse(id, null, { code: -32602, message: `Prompt/skill not found: ${promptName}` });
+      return;
+    }
+    sendMcpResponse(id, {
+      description: skill.description,
+      messages: [
+        {
+          role: "user",
+          content: { type: "text", text: skill.content },
+        },
+      ],
+    });
     return;
   }
 
@@ -1291,11 +1537,16 @@ rl.on("line", async (line) => {
         review_edit_session: "REVIEW_EDIT_SESSION",
         get_edit_session: "GET_EDIT_SESSION",
         ToolSearch: "TOOL_SEARCH",
+        suggest_assets: "SUGGEST_ASSETS",
+        open_ai_playground: "OPEN_AI_PLAYGROUND",
+        update_playground_draft: "UPDATE_PLAYGROUND_DRAFT",
+        apply_video_effect: "APPLY_VIDEO_EFFECT",
+        transcribe: "TRANSCRIBE",
       };
 
       const bridgeAction = bridgeToolMap[toolName];
       if (bridgeAction) {
-        const res = await sendToEditor(bridgeAction, args);
+        const res = await sendToEditor(bridgeAction, args, toolName === "suggest_assets" ? 600000 : 10000);
         if (toolName === "inspect_frame" && res?.success && res?.data?.dataUrl) {
           const match = String(res.data.dataUrl).match(/^data:([^;]+);base64,(.+)$/);
           if (match) {
@@ -1327,5 +1578,10 @@ rl.on("line", async (line) => {
         isError: true,
       });
     }
+    return;
+  }
+
+  if (id !== undefined && id !== null) {
+    sendMcpResponse(id, null, { code: -32601, message: `Method not found: ${method}` });
   }
 });

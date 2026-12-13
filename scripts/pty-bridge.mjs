@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 
 const PORT = Number(process.env.LOUPE_PTY_BRIDGE_PORT || 9877);
 const TOKEN =
@@ -154,6 +154,26 @@ server.on("upgrade", (req, socket) => {
       return;
     }
 
+    if (msg.type === "check") {
+      const { requestId, command } = msg;
+      const reply = (extra) =>
+        sendWsFrame(socket, JSON.stringify({ type: "checked", requestId, command, ...extra }));
+      if (typeof command !== "string" || !/^[A-Za-z0-9._-]+$/.test(command)) {
+        reply({ installed: false, resolvedPath: null, error: "Invalid command name" });
+        return;
+      }
+      const finder = process.platform === "win32" ? "where.exe" : "which";
+      execFile(finder, [command], { timeout: 5000, env: process.env }, (err, stdout) => {
+        const first = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+        if (err || !first) {
+          reply({ installed: false, resolvedPath: null, error: `${command} was not found on the PATH of the PTY bridge` });
+          return;
+        }
+        reply({ installed: true, resolvedPath: first, error: null });
+      });
+      return;
+    }
+
     if (msg.type === "spawn") {
       const { sessionId, projectId, customDir, command, args = [], extraEnv = {} } = msg;
       if (!sessionId || !command) return;
@@ -172,6 +192,20 @@ server.on("upgrade", (req, socket) => {
 
       sessions.set(sessionId, proc);
       ownedSessions.add(sessionId);
+
+      proc.on("error", (err) => {
+        sessions.delete(sessionId);
+        ownedSessions.delete(sessionId);
+        sendWsFrame(
+          socket,
+          JSON.stringify({
+            type: "data",
+            sessionId,
+            data: `\r\n[Loupe bridge] Could not start "${command}": ${err.message}\r\n`,
+          })
+        );
+        sendWsFrame(socket, JSON.stringify({ type: "exit", sessionId, code: 127 }));
+      });
 
       proc.stdout?.on("data", (chunk) => {
         sendWsFrame(
