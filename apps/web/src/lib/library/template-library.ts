@@ -886,9 +886,9 @@ export function findUnknownTemplateReferences(
     id: string;
     name: string;
     stagePresetId?: string;
-    effectConfig?: { effectId?: string };
+    effectConfig?: { effectId?: string; code?: string; paramsSchema?: unknown[] };
     colorGrade?: { lutName?: string };
-    motionTransition?: { presetId?: string; in?: string; out?: string };
+    motionTransition?: { presetId?: string; in?: string; out?: string; code?: string; paramsSchema?: unknown[] };
   }>
 ): UnknownTemplateRef[] {
   const snap = buildTemplateLibrarySnapshot();
@@ -903,7 +903,15 @@ export function findUnknownTemplateReferences(
 
   const unknown: UnknownTemplateRef[] = [];
   for (const c of clips) {
-    if (c.effectConfig?.effectId && !knownByCat.effects.has(c.effectConfig.effectId)) {
+    const isCustomInlineEffect =
+      Boolean(c.effectConfig?.code) ||
+      Boolean(c.effectConfig?.paramsSchema?.length) ||
+      Boolean(c.effectConfig?.effectId?.startsWith("custom_"));
+    if (
+      c.effectConfig?.effectId &&
+      !isCustomInlineEffect &&
+      !knownByCat.effects.has(c.effectConfig.effectId)
+    ) {
       unknown.push({
         clipId: c.id,
         clipName: c.name,
@@ -927,13 +935,16 @@ export function findUnknownTemplateReferences(
         presetId: c.colorGrade.lutName,
       });
     }
+    const isCustomInlineMotion =
+      Boolean(c.motionTransition?.code) ||
+      Boolean(c.motionTransition?.paramsSchema?.length);
     const motionIds = [
       c.motionTransition?.presetId,
       c.motionTransition?.in,
       c.motionTransition?.out,
     ].filter((id): id is string => Boolean(id));
     for (const mid of motionIds) {
-      if (!knownByCat.motion.has(mid)) {
+      if (!isCustomInlineMotion && !mid.startsWith("custom_") && !knownByCat.motion.has(mid)) {
         unknown.push({
           clipId: c.id,
           clipName: c.name,
