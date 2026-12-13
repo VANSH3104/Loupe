@@ -511,6 +511,17 @@ export function listCustomMotionPresets(): CustomAiMotionPreset[] {
   return Array.from(customAiPresetRegistry.values());
 }
 
+export function deleteCustomMotionPreset(presetId: string): boolean {
+  hydrateCustomMotionPresets();
+  const deleted = customAiPresetRegistry.delete(presetId);
+  if (!deleted) return false;
+  persistCustomMotionPresets();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("custom-motions-updated", { detail: { id: presetId, deleted: true } }));
+  }
+  return true;
+}
+
 export function clearCustomMotionPresets(): void {
   customAiPresetRegistry.clear();
   if (typeof localStorage !== "undefined") {
