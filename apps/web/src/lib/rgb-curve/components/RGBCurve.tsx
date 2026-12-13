@@ -4,7 +4,7 @@ import {
   useMemo,
   forwardRef,
   useImperativeHandle,
-  CSSProperties,
+  type CSSProperties,
 } from 'react';
 import type {
   RGBCurveProps,

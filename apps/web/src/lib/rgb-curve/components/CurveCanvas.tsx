@@ -3,7 +3,7 @@ import {
   useEffect,
   useCallback,
   memo,
-  CSSProperties,
+  type CSSProperties,
 } from 'react';
 import type {
   CurvePoint,

@@ -4,6 +4,22 @@
  * Allows external AI agents (Claude Code, Cursor, Antigravity) to inspect and edit the timeline in real time.
  */
 
+import { requestChoice, type ChoiceOption } from "@/lib/ai/agent-choice";
+import {
+  canCreateInCurrentMode,
+  getAgentMode,
+  handlePlaygroundBridgeDisconnect,
+  handlePlaygroundBridgeReconnect,
+  openPlayground,
+  PLAYGROUND_ASSET_TYPES,
+  PlaygroundParamFieldSchema,
+  updatePlaygroundDraft,
+  type PlaygroundAssetType,
+  type PlaygroundParamField,
+} from "@/lib/ai/playground-store";
+import { LIBRARY_KINDS, searchLibrary } from "@/lib/library/library-registry";
+import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
+
 import type { TimelineClip, ClipColorGrade, AspectRatio, EngineCommand } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import type { CaptionCue } from "@/lib/captions-engine";
@@ -62,7 +78,38 @@ export interface McpBridgeHandlers {
   onCreateTrack?: (type: "video" | "audio") => string;
   onDeleteTrack?: (trackId: string) => boolean | void;
   onAddClip?: (clip: Partial<TimelineClip>) => void;
+  onTranscriptReady?: (words: Array<{ word: string; start: number; end: number; confidence?: number }>, clipId: string) => void;
+  onApplyVideoEffect?: (params: {
+    name: string;
+    effectId?: string;
+    start?: number;
+    duration?: number;
+    amount?: number;
+    applyTo?: "all" | "subject" | "background";
+    code?: string;
+    filterCss?: string;
+    animateInOut?: boolean;
+    entryDuration?: number;
+    exitDuration?: number;
+    parameters?: Record<string, number | boolean>;
+    paramsSchema?: Array<{
+      key: string;
+      label: string;
+      min: number;
+      max: number;
+      step?: number;
+      unit?: string;
+      defaultValue: number;
+    }>;
+  }) => string | void;
 }
+
+const CHOICE_KIND_BY_LIBRARY_KIND: Record<LibraryKind, ChoiceOption["kind"]> = {
+  "video-effect": "effect",
+  "text-effect": "effect",
+  "text-motion": "motion",
+  "camera-motion": "motion",
+};
 
 export function validateMcpAction(
   action: string,
@@ -222,6 +269,21 @@ class McpBridgeClient {
     return this.isConnected;
   }
 
+  public getCurrentTargetClipId(): string | null {
+    return this.handlers?.getState().selectedClipId ?? null;
+  }
+
+  public async captureCurrentFrame(): Promise<string | undefined> {
+    if (!this.handlers?.onCaptureFrame) return undefined;
+    try {
+      const state = this.handlers.getState();
+      const cap = await this.handlers.onCaptureFrame(state.currentTime);
+      return cap?.dataUrl;
+    } catch {
+      return undefined;
+    }
+  }
+
   public notifyStateChange() {
     if (!this.isConnected || !this.ws || !this.handlers) return;
     try {
@@ -237,10 +299,25 @@ class McpBridgeClient {
     }
   }
 
-  private connect() {
+  private async refreshTauriAuthToken(): Promise<void> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const token = await invoke<string | null>("get_mcp_bridge_token");
+      if (typeof token === "string" && token.trim().length > 0) {
+        this.authToken = token.trim();
+      }
+    } catch {
+      // Ignore outside Tauri or if token file is not yet written
+    }
+  }
+
+  private async connect() {
     if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
       return;
     }
+
+    await this.refreshTauriAuthToken();
 
     try {
       this.ws = new WebSocket("ws://127.0.0.1:9876");
@@ -248,8 +325,10 @@ class McpBridgeClient {
       this.ws.onopen = () => {
         if (this.authToken && this.ws) {
           this.ws.send(JSON.stringify({ type: "AUTH", token: this.authToken }));
+          return;
         }
         this.isConnected = true;
+        handlePlaygroundBridgeReconnect();
         this.listeners.forEach((cb) => cb(true));
         this.notifyStateChange();
         console.log("[MCP Bridge] Connected to Loupe MCP Server on port 9876");
@@ -258,6 +337,20 @@ class McpBridgeClient {
       this.ws.onmessage = async (event) => {
         try {
           const msg = JSON.parse(event.data);
+          if (msg.type === "AUTH_OK") {
+            this.isConnected = true;
+            handlePlaygroundBridgeReconnect();
+            this.listeners.forEach((cb) => cb(true));
+            this.notifyStateChange();
+            console.log("[MCP Bridge] Authenticated with Loupe MCP Server on port 9876");
+            return;
+          }
+          if (msg.type === "AUTH_ERROR") {
+            this.authToken = null;
+            this.isConnected = false;
+            this.listeners.forEach((cb) => cb(false));
+            return;
+          }
           if (msg.type === "ACTION") {
             await this.handleAction(msg.action, msg.requestId, msg.payload);
           }
@@ -268,6 +361,7 @@ class McpBridgeClient {
 
       this.ws.onclose = () => {
         this.isConnected = false;
+        handlePlaygroundBridgeDisconnect();
         this.listeners.forEach((cb) => cb(false));
         this.scheduleReconnect();
       };
@@ -637,6 +731,280 @@ class McpBridgeClient {
           break;
         }
 
+        case "SUGGEST_ASSETS": {
+          const query = String(payload?.query ?? "").trim();
+          if (!query) {
+            response.success = false;
+            response.error = "suggest_assets requires a non-empty query";
+            break;
+          }
+          const kinds = Array.isArray(payload?.kinds)
+            ? (payload.kinds as LibraryKind[]).filter((k) => LIBRARY_KINDS.includes(k))
+            : undefined;
+          const limit = Math.min(Math.max(Number(payload?.limit) || 4, 1), 6);
+          const found = searchLibrary(query, { kinds, limit });
+          const mode = getAgentMode();
+
+          if (mode === "auto") {
+            if (found.length === 0) {
+              response.data = {
+                status: "none_found",
+                query,
+              };
+              break;
+            }
+            const best =
+              (typeof payload?.recommendKey === "string" &&
+                found.find((e) => e.key === payload.recommendKey)) ||
+              found[0];
+            response.data = {
+              status: "chosen",
+              key: best.key,
+              kind: best.kind,
+              id: best.id,
+              name: best.name,
+            };
+            break;
+          }
+
+          if (found.length === 0) {
+            response.data = { status: "none_found", query };
+            break;
+          }
+
+          const recommendKey =
+            typeof payload?.recommendKey === "string" && found.some((e) => e.key === payload.recommendKey)
+              ? payload.recommendKey
+              : found[0].key;
+          const entries: Record<string, LibraryEntry> = {};
+          const options: ChoiceOption[] = found.map((e) => {
+            entries[e.key] = e;
+            return {
+              id: e.key,
+              kind: CHOICE_KIND_BY_LIBRARY_KIND[e.kind],
+              name: e.name,
+              description: e.description,
+              recommended: e.key === recommendKey,
+              reason: e.key === recommendKey && typeof payload?.reason === "string" ? payload.reason : undefined,
+            };
+          });
+          options.push({ id: "__create_new__", kind: "new", name: "Create new with AI" });
+          const answer = await requestChoice(
+            { question: String(payload?.question || `Found in your library for "${query}". Use one?`), options, allowCustom: true },
+            entries
+          );
+          if (answer.status === "chosen" && answer.optionId === "__create_new__") {
+            response.data = { status: "create_new" };
+          } else if (answer.status === "chosen") {
+            const e = entries[answer.optionId];
+            response.data = { status: "chosen", key: e.key, kind: e.kind, id: e.id, name: e.name };
+          } else if (answer.status === "custom") {
+            response.data = { status: "custom", text: answer.text };
+          } else {
+            response.data = { status: "dismissed" };
+          }
+          break;
+        }
+
+        case "TRANSCRIBE": {
+          const allTools = createAgentToolCatalog();
+          const transcribeTool = allTools.find((t) => t.name === "transcribe");
+          if (!transcribeTool) {
+            response.success = false;
+            response.error = "Transcribe tool unavailable.";
+            break;
+          }
+          const stateSnapshot = this.handlers.getState();
+          const targetClip =
+            (payload?.clipId ? stateSnapshot.clips.find((c) => c.id === payload.clipId) : undefined) ??
+            (stateSnapshot.selectedClipId
+              ? stateSnapshot.clips.find((c) => c.id === stateSnapshot.selectedClipId)
+              : undefined) ??
+            stateSnapshot.clips.find((c) => c.type === "video" || c.type === "audio");
+          if (!targetClip) {
+            response.success = false;
+            response.error = "No video or audio clip found on timeline to transcribe.";
+            break;
+          }
+          const captionsSnapshot = this.handlers.getCaptions?.() ?? {};
+          const agentState = createInitialAgentState({
+            aspectRatio: stateSnapshot.aspectRatio,
+            currentTime: stateSnapshot.currentTime,
+            selectedClipId: stateSnapshot.selectedClipId,
+            tracks: [],
+            clips: stateSnapshot.clips,
+            timelineVersion: stateSnapshot.timelineVersion ?? 1,
+            registry: defaultResourceRegistry,
+            skillRegistry: defaultSkillRegistry,
+            captureFrame: (t) => this.handlers!.onCaptureFrame(t),
+            captionCues: captionsSnapshot.captionCues,
+            captionStyleId: captionsSnapshot.captionStyleId,
+          });
+          const res = await transcribeTool.execute({ clipId: targetClip.id }, agentState);
+          response.success = res.ok;
+          if (!res.ok) {
+            response.error = res.text;
+            break;
+          }
+          const words = Array.isArray((res.data as any)?.words) ? (res.data as any).words : [];
+          if (words.length > 0) {
+            this.handlers.onTranscriptReady?.(words, targetClip.id);
+          }
+          response.data = {
+            clipId: targetClip.id,
+            text: res.text,
+            ...(res.data ?? {}),
+          };
+          break;
+        }
+        case "APPLY_VIDEO_EFFECT": {
+          if (!this.handlers?.onApplyVideoEffect) {
+            response.success = false;
+            response.error = "onApplyVideoEffect handler not connected.";
+            break;
+          }
+          const clipId = this.handlers.onApplyVideoEffect({
+            name: String(payload?.name || "AI Effect"),
+            effectId: typeof payload?.effectId === "string" ? payload.effectId : undefined,
+            start: typeof payload?.start === "number" ? payload.start : undefined,
+            duration: typeof payload?.duration === "number" ? payload.duration : undefined,
+            amount: typeof payload?.amount === "number" ? payload.amount : undefined,
+            applyTo:
+              payload?.applyTo === "subject" || payload?.applyTo === "background"
+                ? payload.applyTo
+                : "all",
+            code: typeof payload?.code === "string" ? payload.code : undefined,
+            filterCss: typeof payload?.filterCss === "string" ? payload.filterCss : undefined,
+            animateInOut: typeof payload?.animateInOut === "boolean" ? payload.animateInOut : undefined,
+            entryDuration: typeof payload?.entryDuration === "number" ? payload.entryDuration : undefined,
+            exitDuration: typeof payload?.exitDuration === "number" ? payload.exitDuration : undefined,
+            parameters:
+              payload?.parameters && typeof payload.parameters === "object"
+                ? payload.parameters
+                : undefined,
+            paramsSchema: Array.isArray(payload?.paramsSchema) ? payload.paramsSchema : undefined,
+          });
+          response.success = true;
+          response.data = {
+            applied: true,
+            clipId: clipId || null,
+            trackId: "fx1",
+          };
+          break;
+        }
+        case "OPEN_AI_PLAYGROUND": {
+          if (!canCreateInCurrentMode()) {
+            response.success = false;
+            response.error = "open_ai_playground is disabled in Auto Mode (reuse-only).";
+            break;
+          }
+          const rawType = String(payload?.assetType || "video-effect") as PlaygroundAssetType;
+          if (!PLAYGROUND_ASSET_TYPES.includes(rawType)) {
+            response.success = false;
+            response.error = `Invalid assetType: ${rawType}`;
+            break;
+          }
+          const parsedSchema: PlaygroundParamField[] = [];
+          if (Array.isArray(payload?.paramsSchema)) {
+            for (const item of payload.paramsSchema) {
+              const res = PlaygroundParamFieldSchema.safeParse(item);
+              if (!res.success) {
+                response.success = false;
+                response.error = `Invalid paramsSchema field: ${res.error.issues[0]?.message ?? "invalid"}`;
+                break;
+              }
+              parsedSchema.push(res.data);
+            }
+            if (!response.success) break;
+          }
+          const state = this.handlers.getState();
+          let frameDataUrl: string | undefined =
+            typeof payload?.previewState?.frameDataUrl === "string"
+              ? payload.previewState.frameDataUrl
+              : undefined;
+          if (!frameDataUrl && this.handlers.onCaptureFrame) {
+            try {
+              const cap = await this.handlers.onCaptureFrame(state.currentTime);
+              frameDataUrl = cap?.dataUrl;
+            } catch {
+              // fallback to placeholder frame if capture unavailable
+            }
+          }
+          const opened = openPlayground({
+            projectId: String(payload?.projectId || "default_project"),
+            targetClipId: payload?.targetClipId ?? state.selectedClipId ?? null,
+            assetType: rawType,
+            assetId: typeof payload?.assetId === "string" ? payload.assetId : undefined,
+            name: String(payload?.name || "AI Draft"),
+            description: typeof payload?.description === "string" ? payload.description : "",
+            code: typeof payload?.code === "string" ? payload.code : undefined,
+            parameters:
+              payload?.parameters && typeof payload.parameters === "object" ? payload.parameters : {},
+            paramsSchema: parsedSchema,
+            previewState: {
+              ...(payload?.previewState && typeof payload.previewState === "object"
+                ? payload.previewState
+                : {}),
+              ...(frameDataUrl ? { frameDataUrl } : {}),
+            },
+          });
+          if (!opened.ok) {
+            response.success = false;
+            response.error = opened.error;
+            break;
+          }
+          response.data = {
+            draftId: opened.draft.draftId,
+            assetType: opened.draft.assetType,
+            assetId: opened.draft.assetId,
+            name: opened.draft.name,
+            version: opened.draft.version,
+            mode: getAgentMode(),
+          };
+          response.message = `Opened AI Playground draft ${opened.draft.draftId} (v${opened.draft.version})`;
+          break;
+        }
+
+        case "UPDATE_PLAYGROUND_DRAFT": {
+          if (!canCreateInCurrentMode()) {
+            response.success = false;
+            response.error = "update_playground_draft is disabled in Auto Mode (reuse-only).";
+            break;
+          }
+          const draftId = String(payload?.draftId || "").trim();
+          if (!draftId) {
+            response.success = false;
+            response.error = "update_playground_draft requires draftId";
+            break;
+          }
+          const updated = updatePlaygroundDraft(draftId, {
+            name: typeof payload?.name === "string" ? payload.name : undefined,
+            description: typeof payload?.description === "string" ? payload.description : undefined,
+            code: typeof payload?.code === "string" ? payload.code : undefined,
+            parameters:
+              payload?.parameters && typeof payload.parameters === "object"
+                ? payload.parameters
+                : undefined,
+            previewState:
+              payload?.previewState && typeof payload.previewState === "object"
+                ? payload.previewState
+                : undefined,
+            label: typeof payload?.label === "string" ? payload.label : undefined,
+          });
+          if (!updated.ok) {
+            response.success = false;
+            response.error = updated.error;
+            break;
+          }
+          response.data = {
+            draftId: updated.draft.draftId,
+            version: updated.draft.version,
+            updatedAt: updated.draft.updatedAt,
+          };
+          response.message = `Updated Playground draft ${updated.draft.draftId} to v${updated.draft.version}`;
+          break;
+        }
+
         case "GET_AGENT_GUIDE": {
           response.data = {
             guide: AGENT_CORE_SYSTEM_PROMPT,
@@ -741,6 +1109,11 @@ class McpBridgeClient {
             break;
           }
           const toolName = String(payload?.name || "");
+          if (!canCreateInCurrentMode() && toolName.startsWith("create_custom_")) {
+            response.success = false;
+            response.error = `Tool "${toolName}" is blocked in Auto Mode (reuse-only).`;
+            break;
+          }
           const allTools = createAgentToolCatalog();
           const tool = allTools.find((t) => t.name === toolName);
           if (!tool) {
@@ -748,7 +1121,7 @@ class McpBridgeClient {
             response.error = `Unknown agent tool: ${toolName}`;
             break;
           }
-          const parsed = tool.parseArgs(payload?.args ?? {});
+          const parsed = tool.parseArgs(payload?.args ?? payload?.arguments ?? {});
           if (!parsed.ok) {
             response.success = false;
             response.error = parsed.error;
@@ -783,6 +1156,12 @@ class McpBridgeClient {
             captionStyleId: agentState.captionStyleId,
           };
           const res = withPostEditDiff(await tool.execute(parsed.data, agentState), before, agentState);
+          if (toolName === "transcribe" && res.ok && Array.isArray((res.data as any)?.words)) {
+            const words = (res.data as any).words;
+            if (words.length > 0) {
+              handlers.onTranscriptReady?.(words, String((parsed.data as any)?.clipId || ""));
+            }
+          }
           const edits: McpAgentEdits = {
             commands: agentState.appliedCommands,
             ...(agentState.aspectRatio !== before.aspectRatio ? { aspectRatio: agentState.aspectRatio } : {}),
