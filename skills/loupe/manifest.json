@@ -1,0 +1,50 @@
+{
+  "id": "loupe",
+  "name": "Loupe Studio Skills",
+  "version": "1.0.0",
+  "masterSkill": "SKILL.md",
+  "skills": [
+    {
+      "id": "loupe",
+      "name": "Loupe",
+      "file": "SKILL.md",
+      "description": "Entry-point router that selects the right Loupe sub-skill for any editing task."
+    },
+    {
+      "id": "user-needs",
+      "name": "User Needs & Setup Discovery",
+      "file": "sub-skills/user-needs.md",
+      "description": "Asks concise setup/onboarding questions to understand platform, style, language, and editing goals."
+    },
+    {
+      "id": "video-effects",
+      "name": "Video Effects & GLSL Shaders",
+      "file": "sub-skills/video-effects.md",
+      "description": "Creates custom fx1 video effects with GLSL ES 3.00 shaders, CSS filter fallbacks, and custom paramsSchema."
+    },
+    {
+      "id": "segmentation-masking",
+      "name": "Subject & Background Segmentation",
+      "file": "sub-skills/segmentation-masking.md",
+      "description": "Scopes effects and text layers to All, Subject, or Background using Loupe's MediaPipe matte pipeline."
+    },
+    {
+      "id": "color-grading",
+      "name": "Color Grading & LUTs",
+      "file": "sub-skills/color-grading.md",
+      "description": "Applies color grades, LUTs, warmth, exposure, contrast, and saturation."
+    },
+    {
+      "id": "motion-effects",
+      "name": "Motion & Transitions",
+      "file": "sub-skills/motion-effects.md",
+      "description": "Applies camera motion, zoom/pan keyframes, and text animations."
+    },
+    {
+      "id": "captions-subtitles",
+      "name": "Captions & Subtitles",
+      "file": "sub-skills/captions-subtitles.md",
+      "description": "Transcribes audio first and authors timed, styled captions."
+    }
+  ]
+}
