@@ -28,6 +28,9 @@ const config = defineConfig({
     dedupe: ['react', 'react-dom'],
     alias: onnxCommonDir ? { 'onnxruntime-common': onnxCommonDir } : undefined,
   },
+  optimizeDeps: {
+    include: ['use-sync-external-store/shim/with-selector.js'],
+  },
   plugins: [
     ...(isVitest ? [] : [devtools(), tanstackStart()]),
     tailwindcss(),
