@@ -22,6 +22,7 @@ import type {
 import type { VideoEffectPreset } from "@/lib/video-effects-registry";
 import type { ClipTransform } from "@/types/models";
 import { X, Maximize2, Minimize2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type {
   SidebarTab,
   UploadedMedia,
@@ -102,6 +103,9 @@ interface SidebarContainerProps {
   onConvertCaptionsToTextClips?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onDeleteTextClip?: (clipId: string) => void;
+  textLibrarySubTab?: "titles" | "effects" | "animations";
+  onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
+  onBackToInspector?: () => void;
   onRequestAi?: (text: string) => void;
 }
 
@@ -171,6 +175,9 @@ export function SidebarContainer({
   onConvertCaptionsToTextClips,
   onApplyTextStyleToAll,
   onDeleteTextClip,
+  textLibrarySubTab,
+  onBrowseTextLibrary,
+  onBackToInspector,
   onRequestAi,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
@@ -190,40 +197,48 @@ export function SidebarContainer({
 
   return (
     <div className="w-full h-full flex flex-col bg-[#11131b] select-none">
-      {/* Top Header: Hidden for Clip Inspector so Inspector owns the top bar matching Image 1 & 2 */}
-      {activeTab !== "inspector" && (
-        <div className="h-10 px-3.5 border-b border-[#1f2230] flex items-center justify-between bg-[#0e1017] shrink-0">
-          <span className="font-semibold text-xs tracking-wide text-white uppercase font-mono">
-            {titles[activeTab]}
-          </span>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-mono text-slate-500">
-              {activeTab === "media" ? `${mediaList.length} clips` : null}
+      {/* Top Header: Hidden when an Inspector sub-view owns its own header */}
+      {activeTab !== "inspector" &&
+        !(activeTab === "effects" && Boolean(selectedClip?.effectConfig)) &&
+        !(activeTab === "stage" && Boolean(activeStageClip)) && (
+        <div className="px-3.5 py-2 border-b border-white/[0.06] flex items-center justify-between bg-[#11131b] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-sans font-semibold text-xs text-zinc-100 truncate">
+              {titles[activeTab]}
             </span>
+            {activeTab === "media" && (
+              <span className="text-[11px] font-mono text-zinc-500">
+                {mediaList.length} clips
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
             {onToggleFullHeight && (
               <button
+                type="button"
                 onClick={onToggleFullHeight}
-                className={`p-1 rounded transition cursor-pointer ${
+                className={`p-1.5 rounded-md transition cursor-pointer ${
                   isFullHeight
-                    ? "text-indigo-400 bg-indigo-500/15 hover:bg-indigo-500/25"
-                    : "text-slate-400 hover:text-white hover:bg-white/[0.08]"
+                    ? "text-zinc-100 bg-[#24252d] hover:bg-[#2c2e38]"
+                    : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
                 }`}
                 title={isFullHeight ? "Restore standard drawer height" : "Extend drawer to full height (span past timeline)"}
               >
                 {isFullHeight ? (
-                  <Minimize2 className="w-3.5 h-3.5" />
+                  <Minimize2 className="w-4 h-4" />
                 ) : (
-                  <Maximize2 className="w-3.5 h-3.5" />
+                  <Maximize2 className="w-4 h-4" />
                 )}
               </button>
             )}
             {onToggleCollapse && (
               <button
+                type="button"
                 onClick={onToggleCollapse}
-                className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-                title="Close drawer"
+                className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                title="Collapse sidebar"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -317,6 +332,10 @@ export function SidebarContainer({
               onClose={onCloseInspector}
               isExpanded={isFullHeight}
               onToggleExpand={onToggleFullHeight}
+              onUpdateTextOverlay={onUpdateTextOverlay}
+              onApplyTextStyleToAll={onApplyTextStyleToAll}
+              onPreviewTextClip={onPreviewTextClip}
+              onBrowseTextLibrary={onBrowseTextLibrary}
             />
           )
         )}
@@ -374,6 +393,8 @@ export function SidebarContainer({
             onPreviewTextClip={onPreviewTextClip}
             onApplyTextStyleToAll={onApplyTextStyleToAll}
             onDeleteTextClip={onDeleteTextClip}
+            initialSubTab={textLibrarySubTab}
+            onBackToInspector={onBackToInspector}
             onRequestAi={onRequestAi}
           />
         )}
