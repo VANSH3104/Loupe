@@ -1,6 +1,7 @@
 import { isDesktopApp } from "./platform";
 import {
   copyFileToLoupe,
+  persistPeaksToLoupe,
   persistWaveformToLoupe,
   sanitizeBundleFilename,
 } from "./loupe-bundle-fs";
@@ -39,7 +40,10 @@ export async function getAudioWaveform(
         pointsPerSecond,
       });
       if (peaks && peaks.length > 0) {
-        void persistWaveformToLoupe(mediaKeyFromPath(filePath, mediaId), peaks);
+        const key = mediaKeyFromPath(filePath, mediaId);
+        void persistPeaksToLoupe(key, peaks, { pointsPerSecond }).then(() =>
+          persistWaveformToLoupe(key, peaks)
+        );
         return peaks;
       }
     } catch (err) {

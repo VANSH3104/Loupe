@@ -1,12 +1,117 @@
 import type { UploadedMedia } from "@/types/editor";
 import { persistAssetBinary, setCachedObjectUrl } from "./media-storage";
 import {
+  computeFastFileFingerprint,
   copyFileToLoupe,
   isTauriRuntime,
   persistMediaToLoupeBundle,
+  persistPeaksToLoupe,
   persistProbeMetaToLoupe,
+  persistWaveformToLoupe,
   sanitizeBundleFilename,
+  updateCacheManifestEntry,
+  writeLoupeFile,
+  writeLoupeText,
 } from "./loupe-bundle-fs";
+import { computeInputHash } from "./loupe-cache-manifest";
+
+export async function extractAndPersistVideoAudioToLoupe(
+  mediaId: string,
+  sourceFilePath: string,
+  duration = 0,
+  sampleRate = 44100,
+  channels = 2
+): Promise<{ finalPath: string; mp3Url: string } | null> {
+  if (!isTauriRuntime() || !sourceFilePath || sourceFilePath.startsWith("blob:")) {
+    return null;
+  }
+  try {
+    const { convertFileSrc, invoke } = await import("@tauri-apps/api/core");
+    const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: sourceFilePath });
+    if (!mp3Path) return null;
+    const audioKey = sanitizeBundleFilename(mediaId, "audio");
+    const audioRelPath = `cache/audio/${audioKey}/track.mp3`;
+    const copied = await copyFileToLoupe(mp3Path, audioRelPath);
+    void writeLoupeText(
+      `cache/audio/${audioKey}/track.json`,
+      JSON.stringify(
+        {
+          file: "track.mp3",
+          duration,
+          sampleRate,
+          channels,
+          version: 2,
+          createdAt: new Date().toISOString(),
+        },
+        null,
+        2
+      )
+    );
+    const finalPath = copied || mp3Path;
+    const sourceHash = (await computeFastFileFingerprint(finalPath)) || "";
+    const now = Date.now();
+    if (copied) {
+      void updateCacheManifestEntry(mediaId, {
+        jobs: { audio: "done" },
+        paths: { audio: audioRelPath },
+        artifacts: {
+          [`audio:${mediaId}`]: {
+            kind: "audio",
+            path: audioRelPath,
+            sourceId: mediaId,
+            dependsOn: [],
+            inputHash: computeInputHash({ sourceHash, generatorVersion: "1.0.0" }),
+            version: "1.0.0",
+            status: "done",
+            createdAt: now,
+            updatedAt: now,
+            createdBy: "app",
+          },
+        },
+      });
+    }
+
+    // Auto-generate raw peaks -> derived waveform right after audio extraction
+    void invoke<number[]>("extract_media_waveform", {
+      filePath: finalPath,
+      pointsPerSecond: 10,
+    })
+      .then(async (peaks) => {
+        if (!peaks || peaks.length === 0) return;
+        await persistPeaksToLoupe(mediaId, peaks, { sourceHash, pointsPerSecond: 10 });
+        await persistWaveformToLoupe(mediaId, peaks, { sourceHash, targetBars: 128 });
+      })
+      .catch(() => {});
+
+    return { finalPath, mp3Url: convertFileSrc(finalPath) };
+  } catch (err) {
+    console.warn("[media-inspector] extractAndPersistVideoAudioToLoupe failed:", err);
+    return null;
+  }
+}
+
+async function persistDataUrlThumbnailToLoupe(mediaId: string, dataUrl?: string): Promise<void> {
+  if (!isTauriRuntime() || !dataUrl || !dataUrl.startsWith("data:")) return;
+  try {
+    const base64 = dataUrl.split(",")[1];
+    if (!base64) return;
+    const binStr = atob(base64);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    const thumbRelPath = `cache/thumbnails/${sanitizeBundleFilename(mediaId, "media")}/poster.jpg`;
+    const written = await writeLoupeFile(thumbRelPath, bytes);
+    if (written) {
+      void updateCacheManifestEntry(mediaId, {
+        jobs: { thumbnail: "done" },
+        paths: { thumbnail: thumbRelPath },
+      });
+    }
+  } catch {
+    // Non-fatal thumbnail persistence error
+  }
+}
 
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -48,11 +153,15 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
 
   // Persist binary Blob into IndexedDB asynchronously so large video imports never block UI
   let resolvedFilePath = filePath;
+  let browserBundlePersistPromise: Promise<string | null> | null = null;
   if (!filePath) {
     setCachedObjectUrl(id, url);
     void persistAssetBinary(id, file.name, type, file, mimeType).catch((err) =>
       console.warn("[media-inspector] IndexedDB persist skipped:", err)
     );
+    if (isTauriRuntime()) {
+      browserBundlePersistPromise = persistMediaToLoupeBundle(id, file.name, { blob: file });
+    }
   }
 
   if (isTauriRuntime() && resolvedFilePath) {
@@ -82,12 +191,23 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           setCachedObjectUrl(resolvedId, url);
         }
 
-        // Persist media + probe metadata + poster thumbnail into .loupe bundle without blocking UI
+        // Persist media + probe metadata + poster thumbnail + extracted audio into .loupe bundle without blocking UI
         const bundleMediaPath =
           (await persistMediaToLoupeBundle(resolvedId, asset.name || file.name, {
             filePath: resolvedFilePath,
+            blob: resolvedFilePath ? undefined : file,
           })) || resolvedFilePath;
         void persistProbeMetaToLoupe(resolvedId, meta);
+
+        if (asset.kind === "video" && bundleMediaPath && !bundleMediaPath.startsWith("blob:")) {
+          void extractAndPersistVideoAudioToLoupe(
+            resolvedId,
+            bundleMediaPath,
+            meta.duration > 0 ? Number(meta.duration.toFixed(2)) : 0,
+            sampleRate || 44100,
+            channels || 2
+          );
+        }
 
         let bundleThumbPath = asset.thumbnail_path as string | undefined;
         if (bundleThumbPath) {
@@ -139,11 +259,16 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
   if (type === "image") {
     return new Promise((resolve) => {
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
         const isSvg = format === "SVG";
         const dimensions = isSvg
           ? "Vector"
           : `${img.naturalWidth}×${img.naturalHeight}`;
+
+        const persistedPath = browserBundlePersistPromise
+          ? await browserBundlePersistPromise
+          : null;
+        const finalFilePath = persistedPath || resolvedFilePath;
 
         void persistProbeMetaToLoupe(id, {
           kind: "image",
@@ -164,7 +289,7 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           size,
           dimensions,
           thumbnailUrl: url,
-          filePath: resolvedFilePath,
+          filePath: finalFilePath,
           createdAt: Date.now(),
         });
       };
@@ -192,8 +317,12 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
     return new Promise((resolve) => {
       const audio = new Audio();
       audio.preload = "metadata";
-      audio.onloadedmetadata = () => {
+      audio.onloadedmetadata = async () => {
         const duration = Number.isFinite(audio.duration) ? Number(audio.duration.toFixed(2)) : 10.0;
+        const persistedPath = browserBundlePersistPromise
+          ? await browserBundlePersistPromise
+          : null;
+        const finalFilePath = persistedPath || resolvedFilePath;
         void persistProbeMetaToLoupe(id, {
           kind: "audio",
           format,
@@ -208,7 +337,7 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           format,
           duration,
           size,
-          filePath: resolvedFilePath,
+          filePath: finalFilePath,
           createdAt: Date.now(),
         });
       };
@@ -238,11 +367,15 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
 
     let hasResolved = false;
 
-    const finish = (thumbnailUrl?: string) => {
+    const finish = async (thumbnailUrl?: string) => {
       if (hasResolved) return;
       hasResolved = true;
       const duration = Number.isFinite(video.duration) && video.duration > 0 ? Number(video.duration.toFixed(2)) : 10.0;
       const dimensions = video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : "1920×1080";
+      const persistedPath = browserBundlePersistPromise
+        ? await browserBundlePersistPromise
+        : null;
+      const finalFilePath = persistedPath || resolvedFilePath;
       void persistProbeMetaToLoupe(id, {
         kind: "video",
         format,
@@ -251,6 +384,10 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
         height: video.videoHeight || 1080,
         fileName: file.name,
       });
+      void persistDataUrlThumbnailToLoupe(id, thumbnailUrl);
+      if (finalFilePath && !finalFilePath.startsWith("blob:")) {
+        void extractAndPersistVideoAudioToLoupe(id, finalFilePath, duration);
+      }
       resolve({
         id,
         name: file.name,
@@ -261,7 +398,7 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
         size,
         dimensions,
         thumbnailUrl: thumbnailUrl || undefined,
-        filePath: resolvedFilePath,
+        filePath: finalFilePath,
         createdAt: Date.now(),
       });
     };
