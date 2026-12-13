@@ -170,6 +170,24 @@ function ClipCanvas({
       }
     };
 
+    const drawContainedMask = (
+      ctx2d: CanvasRenderingContext2D,
+      maskEl: HTMLCanvasElement,
+      op: GlobalCompositeOperation
+    ) => {
+      const mw = maskEl.width;
+      const mh = maskEl.height;
+      if (mw <= 0 || mh <= 0 || width <= 0 || height <= 0) return;
+      const scale = Math.min(width / mw, height / mh);
+      const dw = mw * scale;
+      const dh = mh * scale;
+      const dx = (width - dw) * 0.5;
+      const dy = (height - dh) * 0.5;
+      ctx2d.globalCompositeOperation = op;
+      ctx2d.drawImage(maskEl, dx, dy, dw, dh);
+      ctx2d.globalCompositeOperation = "source-over";
+    };
+
     const blitToVisible2d = (
       sourceCanvas: HTMLCanvasElement,
       applyTo: string,
@@ -185,9 +203,7 @@ function ClipCanvas({
       ctx2d.globalCompositeOperation = "source-over";
       ctx2d.drawImage(sourceCanvas, 0, 0, width, height);
       if (maskEl && maskEl.width > 0 && maskEl.height > 0 && (applyTo === "subject" || applyTo === "background")) {
-        ctx2d.globalCompositeOperation = applyTo === "subject" ? "destination-in" : "destination-out";
-        ctx2d.drawImage(maskEl, 0, 0, width, height);
-        ctx2d.globalCompositeOperation = "source-over";
+        drawContainedMask(ctx2d, maskEl, applyTo === "subject" ? "destination-in" : "destination-out");
       }
     };
 
@@ -277,9 +293,7 @@ function ClipCanvas({
             });
           }
           if (maskEl && maskEl.width > 0 && maskEl.height > 0 && (applyTo === "subject" || applyTo === "background")) {
-            ctx.globalCompositeOperation = applyTo === "subject" ? "destination-in" : "destination-out";
-            ctx.drawImage(maskEl, 0, 0, width, height);
-            ctx.globalCompositeOperation = "source-over";
+            drawContainedMask(ctx, maskEl, applyTo === "subject" ? "destination-in" : "destination-out");
           }
           return !waitingForMask;
         }
@@ -301,7 +315,16 @@ function ClipCanvas({
       rafId = requestAnimationFrame(retry);
     }
 
+    const onMaskUpdated = () => {
+      const scope = clip.effectConfig?.applyTo ?? "all";
+      if (scope === "subject" || scope === "background") {
+        drawFrame();
+      }
+    };
+    window.addEventListener("subject-mask-updated", onMaskUpdated);
+
     return () => {
+      window.removeEventListener("subject-mask-updated", onMaskUpdated);
       if (rafId) cancelAnimationFrame(rafId);
       cleanupMediaListeners?.();
     };
