@@ -12,6 +12,7 @@ export interface SliderRowProps {
   labelWidth?: string;
   className?: string;
   onChange: (val: number) => void;
+  onCommit?: (val: number) => void;
 }
 
 export function SliderRow({
@@ -26,9 +27,11 @@ export function SliderRow({
   labelWidth = "w-16",
   className = "",
   onChange,
+  onCommit,
 }: SliderRowProps) {
   const [isEditing, setIsEditing] = useState(false);
-  const safeVal = Number.isFinite(value) ? value : defaultValue;
+  const clampedDefault = Math.max(min, Math.min(max, defaultValue));
+  const safeVal = Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : clampedDefault;
   const [inputVal, setInputVal] = useState(
     decimals > 0 ? safeVal.toFixed(decimals) : Math.round(safeVal).toString()
   );
@@ -46,15 +49,20 @@ export function SliderRow({
     const parsed = parseFloat(inputVal);
     if (!isNaN(parsed)) {
       const clamped = Math.max(min, Math.min(max, parsed));
-      onChange(Number(clamped.toFixed(decimals)));
+      const next = Number(clamped.toFixed(decimals));
+      onChange(next);
+      onCommit?.(next);
     }
     setIsEditing(false);
   };
 
-  const percentage = Math.max(0, Math.min(100, ((safeVal - min) / (max - min)) * 100));
+  const span = max - min;
+  const percentage = span > 0 ? Math.max(0, Math.min(100, ((safeVal - min) / span) * 100)) : 0;
 
   return (
-    <div className={`flex items-center justify-between gap-3 select-none ${className}`}>
+    <div
+      className={`flex items-center justify-between gap-3 select-none ${className}`}
+    >
       <span className={`text-xs text-zinc-300 font-medium ${labelWidth} shrink-0`}>
         {label}
       </span>
@@ -68,6 +76,9 @@ export function SliderRow({
           step={step}
           value={safeVal}
           onChange={(e) => onChange(parseFloat(e.target.value))}
+          onPointerUp={(e) => onCommit?.(parseFloat((e.target as HTMLInputElement).value))}
+          onKeyUp={(e) => onCommit?.(parseFloat((e.target as HTMLInputElement).value))}
+          onBlur={(e) => onCommit?.(parseFloat(e.target.value))}
           className="w-full h-1 bg-[#262832] rounded-full appearance-none cursor-pointer focus:outline-none accent-zinc-200"
           style={{
             background: `linear-gradient(to right, #a1a1aa 0%, #a1a1aa ${percentage}%, #262832 ${percentage}%, #262832 100%)`,
