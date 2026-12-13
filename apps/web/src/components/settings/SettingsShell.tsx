@@ -4,13 +4,12 @@ import {
   Cpu,
   Keyboard,
   RefreshCw,
-  CheckCircle2,
   Bot,
   Save,
   Check,
   Terminal,
-  AlertTriangle,
 } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import type { UserSettings } from "@/types/models";
 import { checkAgentCli, type CliCheckResult } from "@/lib/ai/cli-agent-service";
 import { listSupportedCliAdapters } from "@/lib/ai/cli-mcp-adapters";
@@ -96,27 +95,35 @@ export function SettingsShell() {
   ];
 
   return (
-    <div className="flex-1 flex flex-col bg-[#090a0f] text-[#f2f2f4] overflow-y-auto p-6 md:p-8 select-none font-sans">
+    <div
+      className="flex-1 flex flex-col bg-[#0e0f13] text-zinc-100 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8 select-none font-sans"
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255,255,255,0.045), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px)",
+        backgroundSize: "100% 100%, 48px 48px, 48px 48px",
+      }}
+    >
       <div className="max-w-4xl mx-auto w-full space-y-6">
         {/* Top Header */}
-        <div className="border-b border-[#1b1f2e] pb-4 flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight text-white flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-indigo-400" />
+        <div className="border-b border-[#24252d] pb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="text-xl font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-zinc-400" />
               <span>Studio Preferences</span>
             </h1>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Configure connected AI models, API keys, speech transcription, and engine pipeline.
+            <p className="text-xs text-zinc-400">
+              Configure connected AI agents, speech transcription, and rendering engine.
             </p>
           </div>
 
           <button
+            type="button"
             onClick={handleSaveSettings}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs shadow-xs transition cursor-pointer active:scale-95"
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer self-start sm:self-auto"
           >
             {isSaved ? (
               <>
-                <Check className="w-3.5 h-3.5 text-emerald-300" />
+                <Check className="w-3.5 h-3.5" />
                 <span>Saved</span>
               </>
             ) : (
@@ -128,41 +135,44 @@ export function SettingsShell() {
           </button>
         </div>
 
-        {/* Tab Navigation - Pro Segmented Control */}
-        <div className="flex items-center gap-1.5 border-b border-[#1b1f2e] pb-2">
+        {/* Tab Navigation */}
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#14151a] border border-[#24252d]">
           <button
+            type="button"
             onClick={() => setActiveTab("ai")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               activeTab === "ai"
-                ? "bg-[#181a28] text-white border border-[#262c3e] shadow-xs"
-                : "text-slate-400 hover:text-white hover:bg-white/[0.03]"
+                ? "bg-[#24252d] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
-            <Bot className="w-3.5 h-3.5 text-indigo-400" />
-            <span>AI Model & Copilot</span>
+            <Bot className="w-3.5 h-3.5" />
+            <span>AI Model &amp; Copilot</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab("performance")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               activeTab === "performance"
-                ? "bg-[#181a28] text-white border border-[#262c3e] shadow-xs"
-                : "text-slate-400 hover:text-white hover:bg-white/[0.03]"
+                ? "bg-[#24252d] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
-            <Cpu className="w-3.5 h-3.5 text-slate-400" />
-            <span>GPU & Engine</span>
+            <Cpu className="w-3.5 h-3.5" />
+            <span>GPU &amp; Engine</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab("shortcuts")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               activeTab === "shortcuts"
-                ? "bg-[#181a28] text-white border border-[#262c3e] shadow-xs"
-                : "text-slate-400 hover:text-white hover:bg-white/[0.03]"
+                ? "bg-[#24252d] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
-            <Keyboard className="w-3.5 h-3.5 text-slate-400" />
+            <Keyboard className="w-3.5 h-3.5" />
             <span>Keyboard Shortcuts</span>
           </button>
         </div>
@@ -171,14 +181,14 @@ export function SettingsShell() {
         {activeTab === "ai" && (
           <div className="space-y-4">
             {/* 1. Terminal-Native Agent CLI Selection */}
-            <div className="p-4 rounded-lg bg-[#0e1017] border border-[#1b1f2e] space-y-3">
-              <div className="flex items-center justify-between">
+            <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
+              <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="font-semibold text-xs text-slate-200 flex items-center gap-1.5">
-                    <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                  <h3 className="font-semibold text-sm text-zinc-100 flex items-center gap-2">
+                    <Terminal className="w-4 h-4 text-zinc-400" />
                     <span>Agent CLI Runtime</span>
                   </h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="text-xs text-zinc-400 mt-0.5">
                     Select which coding agent CLI runs inside each project&apos;s `.loupe/` directory.
                   </p>
                 </div>
@@ -186,14 +196,14 @@ export function SettingsShell() {
                   type="button"
                   onClick={() => void handleCheckCliStatus(selectedCliId, settings.cliCustomCommand)}
                   disabled={isCheckingCli}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#141622] hover:bg-[#1a1d2e] border border-[#22273a] text-xs font-medium text-slate-200 transition cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-[#1c1e26] hover:bg-[#262934] border border-[#2f323f] text-xs font-medium text-zinc-100 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                 >
-                  <RefreshCw className={`w-3 h-3 text-indigo-400 ${isCheckingCli ? "animate-spin" : ""}`} />
-                  <span>{isCheckingCli ? "Checking..." : "Check CLI"}</span>
+                  <RefreshCw className={`w-3 h-3 text-zinc-300 ${isCheckingCli ? "animate-spin" : ""}`} />
+                  <span>{isCheckingCli ? "Checking" : "Check CLI"}</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {listSupportedCliAdapters().map((adapter) => {
                   const isSelected = selectedCliId === adapter.id;
                   return (
@@ -207,14 +217,19 @@ export function SettingsShell() {
                           cliAgentId: adapter.id,
                         }));
                       }}
-                      className={`p-2.5 rounded-md border text-left transition flex flex-col justify-between cursor-pointer ${
+                      className={`p-3 rounded-xl border text-left transition-colors flex flex-col justify-between cursor-pointer ${
                         isSelected
-                          ? "bg-[#181a28] border-indigo-500/70 text-white shadow-xs"
-                          : "bg-[#11131c] border-[#1c202e] hover:border-[#2b3148] text-slate-300"
+                          ? "bg-[#1e2028] border-zinc-200 text-zinc-100"
+                          : "bg-[#0e0f13] border-[#24252d] hover:border-[#343642] text-zinc-300"
                       }`}
                     >
-                      <span className="font-semibold text-xs truncate">{adapter.displayName}</span>
-                      <span className="text-[9.5px] text-slate-400 font-mono truncate mt-0.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-medium text-xs truncate">{adapter.displayName}</span>
+                        {isSelected && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-zinc-100 shrink-0" />
+                        )}
+                      </div>
+                      <span className="text-[10.5px] text-zinc-500 font-mono truncate mt-1">
                         {adapter.binaryName || "custom binary"}
                       </span>
                     </button>
@@ -224,7 +239,7 @@ export function SettingsShell() {
 
               {selectedCliId === "custom" && (
                 <div className="space-y-1.5 pt-1">
-                  <label className="text-[10px] font-mono uppercase text-slate-400 tracking-wider">
+                  <label className="text-xs font-medium text-zinc-300 block">
                     Custom CLI Command
                   </label>
                   <input
@@ -234,56 +249,50 @@ export function SettingsShell() {
                     onChange={(e) =>
                       setSettings((s) => ({ ...s, cliCustomCommand: e.target.value, executionBackend: "cli" }))
                     }
-                    className="w-full bg-[#12141e] border border-[#1e2336] focus:border-indigo-500 rounded px-3 py-1.5 text-xs text-white font-mono focus:outline-none transition"
+                    className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 font-mono focus:outline-none transition-colors"
                   />
                 </div>
               )}
 
               {cliCheck && (
-                <div
-                  className={`p-2.5 rounded border text-xs space-y-1 font-mono ${
-                    cliCheck.installed
-                      ? "bg-emerald-950/30 border-emerald-500/30 text-emerald-300"
-                      : "bg-amber-950/30 border-amber-500/30 text-amber-300"
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    {cliCheck.installed ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    ) : (
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    )}
-                    <span className="truncate">
+                <div className="p-3 rounded-xl bg-[#0e0f13] border border-[#24252d] text-xs space-y-1">
+                  <div className="flex items-center gap-2 text-zinc-200">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        cliCheck.installed ? "bg-emerald-400" : "bg-amber-400"
+                      }`}
+                    />
+                    <span className="font-mono text-[11px] truncate">
                       {cliCheck.installed
                         ? `Installed: ${cliCheck.resolvedPath}${cliCheck.version ? ` (${cliCheck.version})` : ""}`
                         : cliCheck.error || `'${cliCheck.binary}' not found`}
                     </span>
                   </div>
-                  <div className="text-[10.5px] opacity-85 pl-5">
+                  <div className="text-[11px] text-zinc-400 pl-4">
                     Auth: {cliCheck.authenticated ? "Ready" : "Needs sign-in"} ({cliCheck.authDetail})
                   </div>
                 </div>
               )}
             </div>
 
-            {/* 3. Speech-to-Text Transcription Engine (Whisper) */}
-            <div className="p-4 rounded-lg bg-[#0e1017] border border-[#1b1f2e] space-y-3">
+            {/* 2. Speech-to-Text Transcription Engine (Whisper) */}
+            <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
               <div>
-                <h3 className="font-semibold text-xs text-white">
+                <h3 className="font-semibold text-sm text-zinc-100">
                   Speech-to-Text Engine (Whisper)
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   Powers text-based timeline editing, automatic subtitle generation, and pause trimming.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-mono uppercase text-slate-400 tracking-wider">Engine Type</label>
+                  <label className="text-xs font-medium text-zinc-300 block">Engine Type</label>
                   <select
                     value={settings.whisperProvider || "local"}
                     onChange={(e) => setSettings((s) => ({ ...s, whisperProvider: e.target.value as any }))}
-                    className="w-full bg-[#12141e] border border-[#1e2336] focus:border-indigo-500 rounded px-3 py-1.5 text-xs text-white font-mono focus:outline-none transition cursor-pointer"
+                    className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none transition-colors cursor-pointer"
                   >
                     <option value="local">Local Whisper C++ (Offline / Zero Cost)</option>
                     <option value="openai">OpenAI Whisper Cloud API</option>
@@ -292,7 +301,7 @@ export function SettingsShell() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-mono uppercase text-slate-400 tracking-wider">
+                  <label className="text-xs font-medium text-zinc-300 block">
                     {settings.whisperProvider === "local" ? "Local Whisper Service URL" : "Whisper API Key"}
                   </label>
                   <input
@@ -310,7 +319,7 @@ export function SettingsShell() {
                       )
                     }
                     placeholder={settings.whisperProvider === "local" ? "http://localhost:8000/v1/audio" : "sk-..."}
-                    className="w-full bg-[#12141e] border border-[#1e2336] focus:border-indigo-500 rounded px-3 py-1.5 text-xs text-white font-mono focus:outline-none transition"
+                    className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 font-mono focus:outline-none transition-colors"
                   />
                 </div>
               </div>
@@ -321,38 +330,38 @@ export function SettingsShell() {
         {/* PERFORMANCE TAB */}
         {activeTab === "performance" && (
           <div className="space-y-4">
-            <div className="p-4 rounded-lg bg-[#0e1017] border border-[#1b1f2e] space-y-4">
+            <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
               <div>
-                <h3 className="font-semibold text-xs text-white">GPU Pipeline & Performance</h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <h3 className="font-semibold text-sm text-zinc-100">GPU Pipeline &amp; Performance</h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
                   Configure hardware decoding acceleration and timeline cache preferences.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-3 rounded bg-[#12141e] border border-[#1e2336] flex items-center justify-between">
+                <div className="p-3.5 rounded-xl bg-[#0e0f13] border border-[#24252d] flex items-center justify-between gap-3">
                   <div>
-                    <span className="font-medium text-xs text-white block">Hardware Acceleration</span>
-                    <span className="text-[10px] text-slate-400 font-mono">Use Metal / CUDA for real-time video compositing</span>
+                    <span className="font-medium text-xs text-zinc-100 block">Hardware Acceleration</span>
+                    <span className="text-[11px] text-zinc-400">Use Metal / CUDA for real-time video compositing</span>
                   </div>
-                  <input
-                    type="checkbox"
+                  <Switch
                     checked={settings.hardwareAcceleration}
-                    onChange={(e) => setSettings((s) => ({ ...s, hardwareAcceleration: e.target.checked }))}
-                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                    onCheckedChange={(checked) =>
+                      setSettings((s) => ({ ...s, hardwareAcceleration: checked }))
+                    }
                   />
                 </div>
 
-                <div className="p-3 rounded bg-[#12141e] border border-[#1e2336] space-y-1">
-                  <span className="font-medium text-xs text-white block">Auto-Save Interval</span>
+                <div className="p-3.5 rounded-xl bg-[#0e0f13] border border-[#24252d] space-y-1.5">
+                  <span className="font-medium text-xs text-zinc-100 block">Auto-Save Interval</span>
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
                       value={settings.autoSaveIntervalSeconds}
                       onChange={(e) => setSettings((s) => ({ ...s, autoSaveIntervalSeconds: parseInt(e.target.value) || 30 }))}
-                      className="w-20 bg-[#0e1017] border border-[#1e2336] rounded px-2 py-1 text-xs text-white font-mono"
+                      className="w-20 bg-[#14151a] border border-[#24252d] rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 font-mono tabular-nums focus:outline-none focus:border-zinc-400"
                     />
-                    <span className="text-[11px] text-slate-400">seconds</span>
+                    <span className="text-xs text-zinc-400">seconds</span>
                   </div>
                 </div>
               </div>
@@ -362,22 +371,22 @@ export function SettingsShell() {
 
         {/* SHORTCUTS TAB */}
         {activeTab === "shortcuts" && (
-          <div className="p-4 rounded-lg bg-[#0e1017] border border-[#1b1f2e] space-y-3">
+          <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
             <div>
-              <h3 className="font-semibold text-xs text-white">Keyboard Shortcuts</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Industry-standard NLE playback and razor edit keybindings.
+              <h3 className="font-semibold text-sm text-zinc-100">Keyboard Shortcuts</h3>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Standard NLE playback and razor edit keybindings.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {shortcuts.map((sc, i) => (
                 <div
                   key={i}
-                  className="p-2.5 rounded bg-[#12141e] border border-[#1e2336] flex items-center justify-between text-xs"
+                  className="p-3 rounded-xl bg-[#0e0f13] border border-[#24252d] flex items-center justify-between gap-2 text-xs"
                 >
-                  <span className="text-slate-300 text-[11px]">{sc.action}</span>
-                  <kbd className="px-2 py-0.5 rounded bg-black/50 border border-white/10 text-[10px] font-mono text-slate-300">
+                  <span className="text-zinc-300 text-xs">{sc.action}</span>
+                  <kbd className="px-2 py-0.5 rounded-md bg-[#1c1e26] border border-[#2c2e3a] text-[10.5px] font-mono text-zinc-200 shrink-0">
                     {sc.key}
                   </kbd>
                 </div>
