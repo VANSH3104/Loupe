@@ -14,9 +14,10 @@ Loupe is an AI-powered video editor and motion studio built with **Rust**, **Tau
 - **Text, Motion & Effects**:
   - **Text & Titles**: Typography controls, background & layout options, `Behind Person (AI Mask)`, and title presets.
   - **Effects Panel (`Video` | `Text` | `Motion`)**: Trackable Video Effects (`Light & Film`, `Stylize`, `Distort`, `Backgrounds`, `Custom`) with an interactive **Effect Inspector** (`Amount`, `Fade in/out`, `Apply to`, dynamic `Parameters`, `Animate In & Out`, and editable GLSL shader code), plus Sucrase-compiled **Text Effects** and **Text Motions** (`In`, `Loop`, `Out`) with JSON import/export.
-- **AI Director (Agent V2 & MCP)**:
-  - Resource-first multi-turn agent loop (`apps/web/src/lib/intelligence/agent/`) with full control over timeline edits, captions, motions, text effects, video effects, and custom preset creation.
-  - Model Context Protocol bridge (`scripts/mcp-server.mjs`).
+- **AI Director, Playground & MCP (`scripts/mcp-server.mjs`)**:
+  - **Interactive Mode**: Searches existing presets via `suggest_assets` and displays visual cards in `AgentChoiceOverlay`. If a new custom asset is needed, asks permission first and stages it inside the non-destructive **AI Playground** (`open_ai_playground` / `update_playground_draft`) with live frame preview, Before/After comparison, parameter sliders, draft undo/redo history, and explicit **Add to Timeline**, **Save to Template (+ Apply)**, or **Discard** actions.
+  - **Auto Mode**: Strictly reuse-only—automatically applies the best matching existing preset without interrupting, and blocks all custom asset creation and Playground sessions.
+  - **Safe Disconnect Cleanup**: Uncommitted Playground drafts are isolated from `timeline.tsx`, `project.json`, and `.loupe/library/`, and are automatically cleaned up if the MCP bridge (`ws://127.0.0.1:9876`) session is abandoned.
 
 ## Project Structure
 
