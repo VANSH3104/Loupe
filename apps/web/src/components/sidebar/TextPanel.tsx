@@ -1,6 +1,7 @@
 import { createWithAi } from "@/lib/ai/create-with-ai";
 import { useEffect, useMemo, useState } from "react";
-import { BookmarkPlus, Code2, Layers, Play, RotateCcw, Sparkles, Trash2, Type, Undo2, Redo2, Wand2, X } from "lucide-react";
+import { toast } from "sonner";
+import { ArrowLeft, BookmarkPlus, Code2, Layers, Play, RotateCcw, Sparkles, Trash2, Type, Undo2, Redo2, Wand2, X } from "lucide-react";
 import {
   TITLE_CARD_PRESETS,
   type TitleCardPreset,
@@ -13,13 +14,21 @@ import {
 import {
   compileTextEffectCode,
   deleteCustomTextEffect,
+  exportTextEffectsJson,
+  importTextEffectsJson,
+  listCustomTextEffects,
   registerCustomTextEffect,
 } from "@/lib/text-effect-runner";
+import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
+import { listTextMotions, type TextMotionPresetEntry } from "@/lib/text-motion-registry";
+import { LibraryBrowser } from "@/components/library/LibraryBrowser";
+import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
 import {
+  buildEditWithAiPrompt,
   listLibrary,
   subscribeLibrary,
 } from "@/lib/library/library-registry";
-import type { LibraryEntry } from "@/lib/library/library-types";
+import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
 import {
   createDefaultClipMatteState,
   normalizeMatteParams,
@@ -72,6 +81,8 @@ export interface TextPanelProps {
   onPreviewTextClip?: (startTime: number) => void;
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onDeleteTextClip?: (clipId: string) => void;
+  initialSubTab?: "titles" | "effects" | "animations";
+  onBackToInspector?: () => void;
   /** Prefills the chat composer with a template request (never auto-sent). */
   onRequestAi?: (text: string) => void;
 }
@@ -90,6 +101,8 @@ export function TextPanel({
   onPreviewTextClip,
   onApplyTextStyleToAll,
   onDeleteTextClip,
+  initialSubTab,
+  onBackToInspector,
   onRequestAi,
 }: TextPanelProps) {
   const [mattePrompt, setMattePrompt] = useState("");
@@ -118,6 +131,20 @@ export function TextPanel({
     }
   });
   const [selectedPresetFolder, setSelectedPresetFolder] = useState<string>("All");
+  const [subTab, setSubTab] = useState<"titles" | "effects" | "animations">(initialSubTab ?? "titles");
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+  const [motionPhase, setMotionPhase] = useState<"in" | "loop" | "out">("in");
+  const [selectedMotionId, setSelectedMotionId] = useState<string>("pop-in");
+  const [textEffectKey, setTextEffectKey] = useState<string | null>(null);
+  const motionCatalog = useMemo(() => listTextMotions(), []);
+  const motionById = useMemo(
+    () => new Map<string, TextMotionPresetEntry>(motionCatalog.map((m) => [m.id, m])),
+    [motionCatalog]
+  );
 
   useEffect(() => {
     const sync = () => {
@@ -151,7 +178,6 @@ export function TextPanel({
       // invalid effect code is not saved
     }
   };
-  const [subTab, setSubTab] = useState<TextPanelSubTab>("titles");
 
   const filteredTitlePresets = useMemo(() => {
     const q = titleSearch.trim().toLowerCase();
@@ -172,81 +198,30 @@ export function TextPanel({
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden select-none text-xs bg-[#0e0f13]">
-      {/* Segmented Switcher: Titles | Motion */}
-      <div className="p-2.5 border-b border-[#24252d] bg-[#14151a]">
-        <Tabs
-          value={subTab}
-          onValueChange={(v) => setSubTab(v as TextPanelSubTab)}
-        >
-          <TabsList className="grid grid-cols-2 w-full h-8 p-0.5 rounded-lg bg-[#0e0f13] border border-[#24252d]">
-            {(
-              [
-                { id: "titles", label: "Titles", icon: Type },
-                { id: "animations", label: "Motion", icon: Wand2 },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => (
-              <TabsTrigger
-                key={id}
-                value={id}
-                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-[#24252d] data-active:text-white data-active:border-transparent cursor-pointer"
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{label}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      </div>
-
-      {/* Sub-tab Content */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {selectedTextClip?.textOverlay && onUpdateTextOverlay && (
-          <div className="p-2.5 rounded-lg bg-[#14151a] border border-[#24252d] space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider">
-                Selected Text
-              </span>
-              <div className="flex items-center gap-2">
-                {onApplyTextStyleToAll && (
-                  <button
-                    type="button"
-                    onClick={() => onApplyTextStyleToAll(selectedTextClip.id)}
-                    className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.14] text-[9.5px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
-                  >
-                    Apply to All
-                  </button>
-                )}
-                {onDeleteTextClip && (
-                  <button
-                    type="button"
-                    title="Delete selected text clip"
-                    onClick={() => onDeleteTextClip(selectedTextClip.id)}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 text-[9.5px] font-medium text-red-300 hover:text-red-100 border border-red-500/30 transition cursor-pointer"
-                  >
-                    <Trash2 className="w-2.5 h-2.5" />
-                    <span>Delete</span>
-                  </button>
-                )}
-                <span className="text-[10px] font-mono text-zinc-500">
-                  {selectedTextClip.duration.toFixed(1)}s
-                </span>
-              </div>
-            </div>
-            <textarea
-              rows={2}
-              value={selectedTextClip.textOverlay.text}
-              onChange={(e) =>
-                onUpdateTextOverlay(selectedTextClip.id, { text: e.target.value })
+      {/* Sub-view Back Header (shown only when routed from Text Clip Inspector to Effects or Motion) */}
+      {subTab !== "titles" && (
+        <div className="px-3 py-2 border-b border-[#24252d] bg-[#0e0f13] flex items-center justify-between shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (onBackToInspector) {
+                onBackToInspector();
+              } else {
+                setSubTab("titles");
               }
-              onKeyDown={(e) => e.stopPropagation()}
-              className="w-full rounded-md bg-[#0e0f13] border border-[#24252d] px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500 resize-none"
-              placeholder="Type title text..."
-            />
-          </div>
-        )}
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16171f] border border-[#282a36] text-xs font-medium text-zinc-100 hover:bg-[#1e202b] hover:border-[#363948] transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-zinc-300" />
+            <span>{subTab === "effects" ? "Back to Text · Effects" : "Back to Text · Motion"}</span>
+          </button>
+        </div>
+      )}
 
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3">
         {subTab === "titles" && (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {savedStylePresets.length > 0 && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -340,45 +315,45 @@ export function TextPanel({
               </div>
             )}
 
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider">
-                Title Presets ({filteredTitlePresets.length})
-              </span>
-              <span className="text-[10px] font-mono text-zinc-500">
-                {selectedTextClip ? "Apply template" : `@${currentTime.toFixed(1)}s`}
-              </span>
-            </div>
+            <div className="-mx-3 -mt-3 px-3 pt-2.5 pb-2.5 space-y-2 bg-[#0e0f13] border-b border-[#24252d]">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-zinc-400">
+                  {filteredTitlePresets.length} title presets
+                </span>
+              </div>
 
-            <input
-              type="text"
-              value={titleSearch}
-              onChange={(e) => setTitleSearch(e.target.value)}
-              placeholder="Search titles, hooks, lower thirds..."
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#14151a] border border-[#24252d] text-[11px] text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition"
-            />
+              <input
+                type="text"
+                value={titleSearch}
+                onChange={(e) => setTitleSearch(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                placeholder="Search titles"
+                className="w-full h-8 px-2.5 rounded-lg bg-[#14151a] border border-[#24252d] text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500 transition"
+              />
 
-            <div className="flex items-center gap-1 flex-wrap">
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "title", label: "Titles" },
-                  { id: "lower-third", label: "Lower Thirds" },
-                  { id: "callout", label: "Callouts" },
-                ] as const
-              ).map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setTitleCategory(cat.id)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-medium border transition cursor-pointer ${
-                    titleCategory === cat.id
-                      ? "bg-[#24252d] border-zinc-400 text-white"
-                      : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "title", label: "Titles" },
+                    { id: "lower-third", label: "Lower Thirds" },
+                    { id: "callout", label: "Callouts" },
+                  ] as const
+                ).map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setTitleCategory(cat.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                      titleCategory === cat.id
+                        ? "bg-zinc-100 border-zinc-100 text-zinc-950"
+                        : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200 hover:border-zinc-600"
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -464,7 +439,145 @@ export function TextPanel({
           </div>
         )}
 
+        {subTab === "effects" && (
+          <LibraryBrowser
+            kind="text-effect"
+            selectedKey={textEffectKey ?? undefined}
+            isEntryActive={(entry) =>
+              Boolean(
+                selectedTextClip?.textOverlay?.customEffectCode &&
+                  (selectedTextClip.textOverlay.customEffectName === entry.name ||
+                    textEffectKey === entry.key)
+              )
+            }
+            onSelect={(entry) => {
+              setTextEffectKey(entry.key);
+              if (!selectedTextClip) {
+                toast.info("Select a text clip on the timeline first");
+              }
+            }}
+            onApply={(entry) => {
+              if (!selectedTextClip || !onUpdateTextOverlay) return;
+              const builtin = BUILTIN_TEXT_EFFECT_TEMPLATES.find((t) => t.id === entry.id);
+              if (builtin) {
+                onUpdateTextOverlay(selectedTextClip.id, {
+                  color: builtin.defaultColor,
+                  customEffectCode: builtin.buildCode(
+                    builtin.defaultColor,
+                    builtin.defaultIntensity,
+                    builtin.defaultSpread
+                  ),
+                  customEffectName: builtin.name,
+                  customEffectParams: {
+                    color: builtin.defaultColor,
+                    intensity: builtin.defaultIntensity,
+                    spread: builtin.defaultSpread,
+                  },
+                  animationIn: builtin.animationId,
+                });
+                onPreviewTextClip?.(selectedTextClip.start);
+                onBackToInspector?.();
+                return;
+              }
+              const custom = listCustomTextEffects().find((c) => c.id === entry.id);
+              if (custom) {
+                onUpdateTextOverlay(selectedTextClip.id, {
+                  customEffectCode: custom.code,
+                  customEffectName: custom.name,
+                  customEffectParams: selectedTextClip.textOverlay?.customEffectParams ?? {
+                    color: "#a855f7",
+                    intensity: 80,
+                    spread: 14,
+                  },
+                });
+                onPreviewTextClip?.(selectedTextClip.start);
+                onBackToInspector?.();
+              }
+            }}
+            disabledReason={() => (selectedTextClip ? undefined : "Select a text clip first")}
+            onCreateWithAi={(kind: LibraryKind) => createWithAi({ kind, onRequestAi })}
+            onEditWithAi={(entry) => onRequestAi?.(buildEditWithAiPrompt(entry))}
+            headerSlot={
+              <LibraryJsonButtons
+                onImport={(raw) => importTextEffectsJson(raw)}
+                exportJson={exportTextEffectsJson}
+                exportFileName="loupe-text-effects.json"
+                importTitle="Import Text Effects JSON"
+                exportTitle="Export Custom Text Effects JSON"
+              />
+            }
+          />
+        )}
+
         {subTab === "animations" && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#14151a] border border-[#24252d]">
+              {(
+                [
+                  { id: "in", label: "In" },
+                  { id: "loop", label: "Loop" },
+                  { id: "out", label: "Out" },
+                ] as const
+              ).map((phase) => (
+                <button
+                  key={phase.id}
+                  type="button"
+                  onClick={() => setMotionPhase(phase.id)}
+                  className={`py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                    motionPhase === phase.id
+                      ? "bg-[#24252d] text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {phase.label}
+                </button>
+              ))}
+            </div>
+
+            <LibraryBrowser
+              key={motionPhase}
+              kind="text-motion"
+              selectedKey={`text-motion:${selectedMotionId}`}
+              filter={(entry) => motionById.get(entry.id)?.phase === motionPhase}
+              isEntryActive={(entry) => {
+                const m = motionById.get(entry.id);
+                if (!m || !selectedTextClip?.textOverlay) return false;
+                return m.phase === "out"
+                  ? selectedTextClip.textOverlay.animationOut === m.animationId
+                  : selectedTextClip.textOverlay.animationIn === m.animationId;
+              }}
+              disabledReason={() => (selectedTextClip ? undefined : "Select a text clip first")}
+              onSelect={(entry) => {
+                setSelectedMotionId(entry.id);
+                if (!selectedTextClip) {
+                  toast.info("Select a text clip on the timeline first");
+                }
+              }}
+              onApply={(entry) => {
+                if (!selectedTextClip || !onUpdateTextOverlay) return;
+                const m = motionById.get(entry.id);
+                if (!m) return;
+                if (m.phase === "out") {
+                  onUpdateTextOverlay(selectedTextClip.id, {
+                    animationOut: m.animationId,
+                    outDuration: m.defaultDuration || selectedTextClip.textOverlay?.outDuration || 0.4,
+                  });
+                } else {
+                  onUpdateTextOverlay(selectedTextClip.id, {
+                    animationIn: m.animationId,
+                    animationDuration: m.defaultDuration || selectedTextClip.textOverlay?.animationDuration || 0.45,
+                  });
+                }
+                onPreviewTextClip?.(selectedTextClip.start);
+                onBackToInspector?.();
+              }}
+              onCreateWithAi={(kind: LibraryKind) => createWithAi({ kind, onRequestAi })}
+              onEditWithAi={(entry) => onRequestAi?.(buildEditWithAiPrompt(entry))}
+            />
+          </div>
+        )}
+
+        {false && subTab === "animations" && (
           <div className="space-y-4">
             {!selectedTextClip && (
               <div className="px-2.5 py-2 rounded-lg bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-400">
