@@ -33,6 +33,12 @@ import {
   ChevronUp,
   ChevronDown,
 } from "lucide-react";
+import {
+  getDefaultTrackIdForKind,
+  getTrackKindForClipType,
+  resolveClipGroupMove,
+  resolveCompatibleTrackId,
+} from "../../lib/timeline-placement";
 import type { TimelineClip, TimelineComment, TimelineRangeSelection } from "@/types/editor";
 import { AudioWaveformCanvas } from "./AudioWaveformCanvas";
 import {
@@ -91,6 +97,7 @@ export interface TimelineProps {
   onAddAIRegion?: () => void;
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onUpdateClips?: (updates: Array<{ id: string; updates: Partial<TimelineClip> }>) => void;
+  onBeginClipDrag?: () => void;
   onAddMediaClipAt?: (media: any, trackId: string, time: number) => void;
   onDropMotionPreset?: (preset: any, timeSec: number, trackId: string) => void;
   onSelectMotionTransition?: (clipId: string) => void;
@@ -226,6 +233,7 @@ export const Timeline = memo(function Timeline({
   onAddBlock: _onAddBlock,
   onUpdateClip,
   onUpdateClips,
+  onBeginClipDrag,
   onAddMediaClipAt,
   onDropMotionPreset,
   onSelectMotionTransition,
@@ -437,6 +445,13 @@ export const Timeline = memo(function Timeline({
         return numB - numA;
       });
 
+      // Sort effect tracks descending (fx2, fx1)
+      effectTracks.sort((a, b) => {
+        const numA = parseInt(a.id.replace(/\D/g, ""), 10) || 0;
+        const numB = parseInt(b.id.replace(/\D/g, ""), 10) || 0;
+        return numB - numA;
+      });
+
       // Sort videos descending (v3, v2, v1)
       allVideos.sort((a, b) => {
         const numA = parseInt(a.id.replace("v", ""), 10) || 0;
@@ -484,23 +499,27 @@ export const Timeline = memo(function Timeline({
   useEffect(() => {
     if (!trackOrderIds || trackOrderIds.length === 0) return;
     setTracks((prev) => {
-      const sorted = [...prev].sort((a, b) => {
-        const ia = trackOrderIds.indexOf(a.id);
-        const ib = trackOrderIds.indexOf(b.id);
-        if (ia === -1 && ib === -1) return 0;
-        if (ia === -1) return 1;
-        if (ib === -1) return -1;
-        return ia - ib;
-      });
+      const orderIndex = (track: TimelineTrack): number => {
+        const direct = trackOrderIds.indexOf(track.id);
+        if (direct !== -1) return direct;
+        const firstSiblingIdx = trackOrderIds.findIndex((id) => {
+          const sib = prev.find((t) => t.id === id);
+          return sib?.type === track.type;
+        });
+        return firstSiblingIdx !== -1 ? firstSiblingIdx - 0.5 : trackOrderIds.length;
+      };
+      const sorted = [...prev].sort((a, b) => orderIndex(a) - orderIndex(b));
       const changed = sorted.some((t, i) => t.id !== prev[i]?.id);
       return changed ? sorted : prev;
     });
   }, [trackOrderIds]);
 
   const tracksScrollRef = useRef<HTMLDivElement | null>(null);
+  const headersScrollRef = useRef<HTMLDivElement | null>(null);
   const lanesContainerRef = useRef<HTMLDivElement | null>(null);
+  const syncingVerticalScrollRef = useRef(false);
 
-  const HEADER_WIDTH = 175;
+  const HEADER_WIDTH = 212;
   const VIDEO_LANE_HEIGHT = 60;
   const AUDIO_LANE_HEIGHT = 44;
 
@@ -724,74 +743,117 @@ export const Timeline = memo(function Timeline({
 
   // Resolve which track lane pointer is hovering over, or auto-allocate a new track if hovered at boundary
   const resolveTrackAndHover = useCallback(
-    (clientY: number, mediaType: "video" | "audio" | "image" | "caption" | "text" | "effect" = "video") => {
+    (
+      clientY: number,
+      mediaType: "video" | "audio" | "image" | "caption" | "text" | "effect" | "adjustment" | "stage" | "code" | "shader" = "video"
+    ) => {
+      const requiredKind = getTrackKindForClipType(mediaType);
       if (!lanesContainerRef.current) {
+        const defaultId = getDefaultTrackIdForKind(requiredKind);
+        const existing = tracks.find((t) => t.id === defaultId) ?? tracks.find((t) => t.type === requiredKind);
         return {
-          trackId: mediaType === "audio" ? "a1" : mediaType === "caption" ? "captions1" : "v1",
+          trackId: existing?.id ?? defaultId,
           isNew: false,
-          label: mediaType === "audio" ? "Audio 1" : mediaType === "caption" ? "Captions" : "Track 1",
+          label: existing?.name ?? (requiredKind === "audio" ? "Audio 1" : requiredKind === "caption" ? "Captions" : requiredKind === "text" ? "Text" : requiredKind === "effect" ? "Effects" : "Track 1"),
         };
       }
       const containerRect = lanesContainerRef.current.getBoundingClientRect();
       const relativeY = clientY - containerRect.top;
-      const isAudio = mediaType === "audio";
 
-      if (mediaType === "caption") {
-        const captionTracks = tracks.filter((t) => t.type === "caption" || t.id.startsWith("caption"));
-        if (captionTracks.length === 0) {
-          return { trackId: "captions1", isNew: false, label: "Captions" };
+      if (requiredKind === "caption" || requiredKind === "text" || requiredKind === "effect") {
+        const matchingTracks = tracks.filter((t) => t.type === requiredKind);
+        if (matchingTracks.length === 0) {
+          return {
+            trackId: getDefaultTrackIdForKind(requiredKind),
+            isNew: false,
+            label: requiredKind === "caption" ? "Captions" : requiredKind === "text" ? "Text" : "Effects",
+          };
         }
-        const firstCapIdx = tracks.findIndex((t) => t.type === "caption" || t.id.startsWith("caption"));
+        const firstIdx = tracks.findIndex((t) => t.type === requiredKind);
         let topOffset = 0;
-        for (let i = 0; i < firstCapIdx; i++) {
+        for (let i = 0; i < firstIdx; i++) {
           topOffset += tracks[i].type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
         }
-        const relCapY = relativeY - topOffset;
+        const relY = relativeY - topOffset;
+        if (relY < -8) {
+          const prefix = requiredKind === "caption" ? "captions" : requiredKind === "text" ? "text" : "fx";
+          const nextNum = matchingTracks.length + 1;
+          return {
+            trackId: `new-${requiredKind}`,
+            isNew: true,
+            label: requiredKind === "caption" ? `Captions ${nextNum}` : requiredKind === "text" ? `Text ${nextNum}` : `Effects ${nextNum}`,
+            resolvedNewTrackId: `${prefix}${nextNum}`,
+          } as any;
+        }
         const idx = Math.min(
-          captionTracks.length - 1,
-          Math.max(0, Math.floor(relCapY / AUDIO_LANE_HEIGHT))
+          matchingTracks.length - 1,
+          Math.max(0, Math.floor(relY / AUDIO_LANE_HEIGHT))
         );
-        const target = captionTracks[idx];
+        const target = matchingTracks[idx];
         return { trackId: target.id, isNew: false, label: target.name };
       }
 
-      const visualTracks = tracks.filter((t) => t.type === "video" || t.type === "text");
-      const audioTracks = tracks.filter((t) => t.type === "audio");
-
-      if (!isAudio) {
-        // Video / Text / Image: hover near very top edge (above first track) or negative relativeY
-        if (relativeY < 6) {
-          const nextNum = tracks.filter((t) => t.type === "video").length + 1;
+      if (requiredKind === "video") {
+        const videoTracks = tracks.filter((t) => t.type === "video");
+        const firstVideoIdx = tracks.findIndex((t) => t.type === "video");
+        let videoTopOffset = 0;
+        for (let i = 0; i < (firstVideoIdx >= 0 ? firstVideoIdx : 0); i++) {
+          videoTopOffset += tracks[i].type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
+        }
+        if (videoTracks.length === 0) {
+          const nextNum = 1;
           return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
         }
-        const visualTotalHeight = visualTracks.length * VIDEO_LANE_HEIGHT;
-        if (relativeY >= 6 && relativeY < visualTotalHeight) {
-          const idx = Math.min(visualTracks.length - 1, Math.floor(relativeY / VIDEO_LANE_HEIGHT));
-          const target = visualTracks[idx];
+        if (relativeY >= videoTopOffset - 18 && relativeY < videoTopOffset + 6) {
+          const nextNum = videoTracks.length + 1;
+          return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
+        }
+        if (relativeY < videoTopOffset - 18) {
+          const topTarget = videoTracks[0];
+          return { trackId: topTarget.id, isNew: false, label: topTarget.name };
+        }
+        const videoTotalHeight = videoTracks.length * VIDEO_LANE_HEIGHT;
+        if (relativeY >= videoTopOffset + 6 && relativeY < videoTopOffset + videoTotalHeight) {
+          const idx = Math.min(
+            videoTracks.length - 1,
+            Math.max(0, Math.floor((relativeY - videoTopOffset) / VIDEO_LANE_HEIGHT))
+          );
+          const target = videoTracks[idx];
           return { trackId: target.id, isNew: false, label: target.name };
         }
-        // Below visual lanes (e.g. over audio or bottom empty space)
-        const nextNum = tracks.filter((t) => t.type === "video").length + 1;
-        return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
-      } else {
-        // Audio
-        const visualTotalHeight = visualTracks.length * VIDEO_LANE_HEIGHT;
-        const audioTotalHeight = audioTracks.length * AUDIO_LANE_HEIGHT;
-        const totalHeight = visualTotalHeight + audioTotalHeight;
-
-        // Hovering near bottom of audio tracks or below
-        if (relativeY >= totalHeight - 16 || relativeY >= totalHeight) {
-          const nextNum = audioTracks.length + 1;
-          return { trackId: "new-audio", isNew: true, label: `Audio ${nextNum}` };
+        if (relativeY >= videoTopOffset + videoTotalHeight && relativeY < videoTopOffset + videoTotalHeight + 12) {
+          const nextNum = videoTracks.length + 1;
+          return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
         }
-        if (relativeY >= visualTotalHeight && relativeY < totalHeight) {
-          const relAudioY = relativeY - visualTotalHeight;
-          const idx = Math.min(audioTracks.length - 1, Math.floor(relAudioY / AUDIO_LANE_HEIGHT));
-          const target = audioTracks[idx];
-          return { trackId: target.id, isNew: false, label: target.name };
-        }
-        return { trackId: audioTracks[0]?.id || "a1", isNew: false, label: audioTracks[0]?.name || "Audio 1" };
+        const bottomTarget = videoTracks[videoTracks.length - 1];
+        return { trackId: bottomTarget.id, isNew: false, label: bottomTarget.name };
       }
+
+      // Audio
+      const audioTracks = tracks.filter((t) => t.type === "audio");
+      const firstAudioIdx = tracks.findIndex((t) => t.type === "audio");
+      let audioTopOffset = 0;
+      for (let i = 0; i < (firstAudioIdx >= 0 ? firstAudioIdx : tracks.length); i++) {
+        audioTopOffset += tracks[i].type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
+      }
+      const audioTotalHeight = audioTracks.length * AUDIO_LANE_HEIGHT;
+      const totalHeight = audioTopOffset + audioTotalHeight;
+
+      if (audioTracks.length === 0 || relativeY >= totalHeight - 16) {
+        const nextNum = audioTracks.length + 1;
+        return { trackId: "new-audio", isNew: true, label: `Audio ${nextNum}` };
+      }
+      if (relativeY >= audioTopOffset && relativeY < totalHeight) {
+        const relAudioY = relativeY - audioTopOffset;
+        const idx = Math.min(audioTracks.length - 1, Math.max(0, Math.floor(relAudioY / AUDIO_LANE_HEIGHT)));
+        const target = audioTracks[idx];
+        return { trackId: target.id, isNew: false, label: target.name };
+      }
+      return {
+        trackId: audioTracks[0]?.id || "a1",
+        isNew: false,
+        label: audioTracks[0]?.name || "Audio 1",
+      };
     },
     [tracks]
   );
@@ -799,6 +861,7 @@ export const Timeline = memo(function Timeline({
   // Backward compatibility wrapper
   const getTrackFromPointerY = useCallback(
     (clientY: number, fallbackType?: string) => {
+      const kind = getTrackKindForClipType(fallbackType);
       const res = resolveTrackAndHover(clientY, (fallbackType || "video") as any);
       if (res.isNew) {
         const nextId =
@@ -808,7 +871,13 @@ export const Timeline = memo(function Timeline({
         ensureTrackExists(nextId, res.trackId === "new-video" ? "video" : "audio");
         return nextId;
       }
-      return res.trackId;
+      const resolved = resolveCompatibleTrackId({
+        nodeType: fallbackType,
+        preferredTrackId: res.trackId,
+        tracks,
+      });
+      ensureTrackExists(resolved, kind);
+      return resolved;
     },
     [resolveTrackAndHover, tracks, ensureTrackExists]
   );
@@ -1042,22 +1111,26 @@ export const Timeline = memo(function Timeline({
     setActiveDragClipId(clip.id);
 
     const startX = e.clientX;
+    const startY = e.clientY;
     const initialStart = clip.start;
+    const minGroupStart = Math.min(...dragGroup.map((c) => initialStarts.get(c.id) ?? c.start));
     const initialScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
-    const clipType = clip.type === "caption" ? "caption" : clip.type === "text" ? "text" : clip.type === "audio" ? "audio" : "video";
+    const clipTrackKind = getTrackKindForClipType(clip.type);
     let rafId: number | null = null;
     let hasMoved = false;
+    let didRecordHistory = false;
     let pendingUpdates: Array<{ id: string; updates: Partial<TimelineClip> }> | null = null;
     let pendingPrimaryTrackId: string | undefined = undefined;
 
     const buildGroupUpdates = (deltaSec: number, resolvedTrackId: string): Array<{ id: string; updates: Partial<TimelineClip> }> => {
-      return dragGroup.map((c) => {
-        const origStart = initialStarts.get(c.id) ?? c.start;
-        const movedStart = Math.max(0, Number((origStart + deltaSec).toFixed(3)));
-        if (c.id === clip.id) {
-          return { id: c.id, updates: { start: movedStart, trackId: resolvedTrackId } };
-        }
-        return { id: c.id, updates: { start: movedStart } };
+      return resolveClipGroupMove({
+        clips,
+        tracks,
+        movingClips: dragGroup,
+        initialStarts,
+        primaryClipId: clip.id,
+        deltaSec,
+        hoveredTrackId: resolvedTrackId,
       });
     };
 
@@ -1065,7 +1138,14 @@ export const Timeline = memo(function Timeline({
       const currentScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
       const scrollDiff = currentScrollLeft - initialScrollLeft;
       const deltaX = (ev.clientX - startX) + scrollDiff;
-      if (Math.abs(deltaX) > 2) hasMoved = true;
+      const deltaY = ev.clientY - startY;
+      if (!hasMoved && (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2)) {
+        hasMoved = true;
+        if (!didRecordHistory) {
+          didRecordHistory = true;
+          onBeginClipDrag?.();
+        }
+      }
       const deltaSec = deltaX / pixelsPerSecond;
       let nextStart = Math.max(0, Number((initialStart + deltaSec).toFixed(3)));
       let currentSnapGuide: number | null = null;
@@ -1120,20 +1200,27 @@ export const Timeline = memo(function Timeline({
 
       setSnapGuideTime(currentSnapGuide);
 
-      // Resolve hover track lane with boundary awareness (drag to create new track)
-      const res = resolveTrackAndHover(ev.clientY, (clip.type ?? clipType) as any);
+      // Resolve hover track lane with boundary awareness (drag to create new track for video/audio only)
+      const res = resolveTrackAndHover(ev.clientY, (clip.type ?? clipTrackKind) as any);
       setHoverDropTrackId(res.trackId);
 
       const resolvedTrackId = res.isNew
-        ? res.trackId === "new-caption"
-          ? `captions${tracks.filter((t) => t.type === "caption" || t.id.startsWith("caption")).length + 1}`
-          : clipType === "audio"
+        ? (res as any).resolvedNewTrackId
+          ? (res as any).resolvedNewTrackId
+          : clipTrackKind === "audio"
           ? `a${tracks.filter((t) => t.type === "audio").length + 1}`
-          : `v${tracks.filter((t) => t.type === "video").length + 1}`
-        : res.trackId;
+          : clipTrackKind === "video"
+          ? `v${tracks.filter((t) => t.type === "video").length + 1}`
+          : resolveCompatibleTrackId({ nodeType: clip.type, fallbackTrackId: clip.trackId, tracks })
+        : resolveCompatibleTrackId({
+            nodeType: clip.type,
+            preferredTrackId: res.trackId,
+            fallbackTrackId: clip.trackId,
+            tracks,
+          });
 
       pendingPrimaryTrackId = resolvedTrackId;
-      const effectiveDelta = nextStart - initialStart;
+      const effectiveDelta = Math.max(-minGroupStart, nextStart - initialStart);
       pendingUpdates = buildGroupUpdates(effectiveDelta, resolvedTrackId);
 
       if (!rafId) {
@@ -1160,7 +1247,13 @@ export const Timeline = memo(function Timeline({
 
       if (pendingUpdates && hasMoved) {
         if (pendingPrimaryTrackId) {
-          ensureTrackExists(pendingPrimaryTrackId, clipType);
+          ensureTrackExists(pendingPrimaryTrackId, clipTrackKind);
+        }
+        for (const item of pendingUpdates) {
+          if (item.updates.trackId) {
+            const movedClip = dragGroup.find((c) => c.id === item.id);
+            ensureTrackExists(item.updates.trackId, getTrackKindForClipType(movedClip?.type));
+          }
         }
         if (onUpdateClips) {
           onUpdateClips(pendingUpdates);
@@ -1901,11 +1994,23 @@ export const Timeline = memo(function Timeline({
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         {/* Left Track Headers Column */}
         <div
+          ref={headersScrollRef}
+          onScroll={(e) => {
+            if (syncingVerticalScrollRef.current) return;
+            const target = e.currentTarget;
+            if (tracksScrollRef.current) {
+              syncingVerticalScrollRef.current = true;
+              tracksScrollRef.current.scrollTop = target.scrollTop;
+              requestAnimationFrame(() => {
+                syncingVerticalScrollRef.current = false;
+              });
+            }
+          }}
           style={{ width: `${HEADER_WIDTH}px` }}
-          className="h-full shrink-0 border-r border-[#181a24] bg-[#0c0d14] flex flex-col z-20 overflow-y-auto"
+          className="h-full shrink-0 border-r border-[#181a24] bg-[#0c0d14] flex flex-col z-20 overflow-y-auto scrollbar-none"
         >
           {/* Ruler Corner: Ultra-Crisp SMPTE / Millisecond Timecode (Image 1: 00:00:10.933) */}
-          <div className="h-7 border-b border-[#181a24] bg-[#090a0f] px-3 flex items-center justify-start">
+          <div className="h-7 shrink-0 sticky top-0 z-30 border-b border-[#181a24] bg-[#090a0f] px-3 flex items-center justify-start">
             <span ref={highPrecisionRef} className="font-mono text-xs font-semibold tracking-tight text-white/90">
               {formatHighPrecision(currentTime)}
             </span>
@@ -1951,17 +2056,23 @@ export const Timeline = memo(function Timeline({
                   e.stopPropagation();
                   const item = parseDropItem(e);
                   if (item) {
-                    onAddMediaClipAt?.(item, track.id, currentTimeRef.current);
+                    const targetTrack = resolveCompatibleTrackId({
+                      nodeType: item.type,
+                      preferredTrackId: track.id,
+                      tracks,
+                    });
+                    ensureTrackExists(targetTrack, getTrackKindForClipType(item.type));
+                    onAddMediaClipAt?.(item, targetTrack, currentTimeRef.current);
                     return;
                   }
                   if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                     onDropFiles?.(e.dataTransfer.files);
                   }
                 }}
-                className="border-b border-[#181a24] px-3 py-1.5 flex items-center justify-between transition select-none bg-[#0c0d14] hover:bg-[#11131c]"
+                className="shrink-0 border-b border-[#181a24] px-2.5 py-1.5 flex items-center justify-between gap-1.5 transition select-none bg-[#0c0d14] hover:bg-[#11131c]"
               >
-                {/* Track Icon & Full Clean Name (No truncation) */}
-                <div className="flex items-center gap-2 min-w-0 flex-1">
+                {/* Track Icon & Clean Name */}
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                   {isCaption ? (
                     <Type className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                   ) : isEffect ? (
@@ -1973,7 +2084,7 @@ export const Timeline = memo(function Timeline({
                   ) : (
                     <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   )}
-                  <span className="text-xs font-semibold text-slate-200 whitespace-nowrap select-none">
+                  <span className="text-xs font-semibold text-slate-200 truncate select-none">
                     {track.name}
                   </span>
                 </div>
@@ -2087,6 +2198,17 @@ export const Timeline = memo(function Timeline({
         <div
           ref={tracksScrollRef}
           data-timeline-canvas="true"
+          onScroll={(e) => {
+            if (syncingVerticalScrollRef.current) return;
+            const target = e.currentTarget;
+            if (headersScrollRef.current) {
+              syncingVerticalScrollRef.current = true;
+              headersScrollRef.current.scrollTop = target.scrollTop;
+              requestAnimationFrame(() => {
+                syncingVerticalScrollRef.current = false;
+              });
+            }
+          }}
           onPointerMove={(e) => {
             const time = getTimeFromPointer(e.clientX);
             setSkimmerTime(time);
@@ -2124,11 +2246,11 @@ export const Timeline = memo(function Timeline({
           }}
           className="flex-1 h-full overflow-x-auto overflow-y-auto relative bg-[#090a0f] scrollbar-thin"
         >
-          <div style={{ width: `${timelineContentWidth}px` }} className="h-full relative flex flex-col">
+          <div style={{ width: `${timelineContentWidth}px` }} className="min-h-full relative flex flex-col">
             {/* TIME RULER (28px) */}
             <div
               onPointerDown={handleRulerPointerDown}
-              className="h-7 border-b border-[#181a24] relative text-[10px] font-mono text-slate-500 cursor-pointer select-none bg-[#090a0f] shrink-0"
+              className="h-7 sticky top-0 z-30 border-b border-[#181a24] relative text-[10px] font-mono text-slate-500 cursor-pointer select-none bg-[#090a0f] shrink-0"
             >
               {Array.from({ length: numMarkers }).map((_, idx) => {
                 const sec = idx * rulerStep;
@@ -2283,12 +2405,17 @@ export const Timeline = memo(function Timeline({
                 if (item) {
                   const dropTime = getTimeFromPointer(e.clientX);
                   const res = resolveTrackAndHover(e.clientY, item.type);
-                  const targetTrackId = res.isNew
+                  const rawTrackId = res.isNew
                     ? item.type === "audio"
                       ? `a${tracks.filter((t) => t.type === "audio").length + 1}`
                       : `v${tracks.filter((t) => t.type === "video").length + 1}`
                     : res.trackId;
-                  ensureTrackExists(targetTrackId, item.type === "audio" ? "audio" : "video");
+                  const targetTrackId = resolveCompatibleTrackId({
+                    nodeType: item.type,
+                    preferredTrackId: rawTrackId,
+                    tracks,
+                  });
+                  ensureTrackExists(targetTrackId, getTrackKindForClipType(item.type));
                   onAddMediaClipAt?.(item, targetTrackId, dropTime);
                   return;
                 }
@@ -2344,7 +2471,13 @@ export const Timeline = memo(function Timeline({
                       const item = parseDropItem(e);
                       if (item) {
                         const dropTime = getTimeFromPointer(e.clientX);
-                        onAddMediaClipAt?.(item, track.id, dropTime);
+                        const targetTrack = resolveCompatibleTrackId({
+                          nodeType: item.type,
+                          preferredTrackId: track.id,
+                          tracks,
+                        });
+                        ensureTrackExists(targetTrack, getTrackKindForClipType(item.type));
+                        onAddMediaClipAt?.(item, targetTrack, dropTime);
                         return;
                       }
                       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -2352,7 +2485,7 @@ export const Timeline = memo(function Timeline({
                       }
                     }}
                     style={{ height: `${laneHeight}px` }}
-                    className={`border-b border-[#141622] relative flex items-center transition-colors ${
+                    className={`shrink-0 border-b border-[#141622] relative flex items-center transition-colors ${
                       hoverDropTrackId === track.id
                         ? "bg-indigo-950/40 ring-1 ring-indigo-500/80"
                         : "bg-[#090a0f]"
@@ -2404,7 +2537,13 @@ export const Timeline = memo(function Timeline({
                             const item = parseDropItem(e);
                             if (item) {
                               const dropTime = getTimeFromPointer(e.clientX);
-                              onAddMediaClipAt?.(item, track.id, dropTime);
+                              const targetTrack = resolveCompatibleTrackId({
+                                nodeType: item.type,
+                                preferredTrackId: track.id,
+                                tracks,
+                              });
+                              ensureTrackExists(targetTrack, getTrackKindForClipType(item.type));
+                              onAddMediaClipAt?.(item, targetTrack, dropTime);
                               return;
                             }
                             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -2449,7 +2588,7 @@ export const Timeline = memo(function Timeline({
                           {/* Left Trim Handle */}
                           <div
                             onPointerDown={(e) => handleTrimStart(e, clip, "left")}
-                            className="absolute left-0 top-0 bottom-0 w-2.5 z-20 cursor-ew-resize hover:bg-white/15 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
+                            className="absolute left-0 top-0 bottom-0 w-1.5 z-20 cursor-ew-resize hover:bg-white/15 transition flex items-center justify-center opacity-0 group-hover:opacity-100"
                           >
                             <div className="w-0.5 h-3 bg-slate-300 rounded-full" />
                           </div>

@@ -30,6 +30,10 @@ import {
   resolveTimelineTimeFromSourceTime,
 } from "@/lib/matting";
 import { timelineSync, findPrimaryVideoClip } from "@/lib/timeline-sync";
+import {
+  resolveCompatibleTrackId,
+  resolveNonOverlappingTrackAndStart,
+} from "@/lib/timeline-placement";
 import { coalescedSeekVideo, videoFrameCache } from "@/lib/video-frame-cache";
 import { resolveMediaIdentity } from "@/lib/matting";
 import { clearSubjectMaskCache } from "@/lib/subject-segmentation";
@@ -1928,12 +1932,20 @@ function StudioEditorPage() {
     handleSeek(insertTime);
   };
 
-  const handleAddMediaClipAt = (m: UploadedMedia, trackId: string, time: number) => {
+  const handleAddMediaClipAt = (m: UploadedMedia | any, trackId: string, time: number) => {
+    const validTime = Number.isFinite(time) && time >= 0 ? Number(time.toFixed(2)) : 0;
+    if (m?.kind === "effect-preset" && m.preset) {
+      handleAddEffectClip(m.preset, { startTime: validTime, trackId });
+      return;
+    }
+    if (m?.kind === "text-preset" && m.preset) {
+      handleAddTextClip(m.preset, { startTime: validTime, trackId });
+      return;
+    }
     recordHistory("Add Clip to Timeline");
     const isVideo = m.type === "video";
     const isAudio = m.type === "audio";
     const isImage = m.type === "image";
-    const validTime = Number.isFinite(time) && time >= 0 ? Number(time.toFixed(2)) : 0;
     const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : (isAudio ? 10.0 : 5.0);
 
     // Resolve dynamic track names like "new-video" or "new-audio"
@@ -1959,46 +1971,79 @@ function StudioEditorPage() {
     const createdClips: TimelineClip[] = [];
 
     if (isVideo) {
-      const vTrack = resolvedTrackId.startsWith("v") ? resolvedTrackId : "v1";
-      const vNum = vTrack.replace("v", "") || "1";
-      const aTrack = `a${vNum}`;
+      const preferredVTrack = resolveCompatibleTrackId({
+        nodeType: "video",
+        preferredTrackId: resolvedTrackId,
+        tracks: timelineTracks,
+      });
       const vidId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const shouldSeparateAudio = m.hasAudio !== false;
       const audId = shouldSeparateAudio
         ? `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
         : undefined;
 
-      createdClips.push({
-        id: vidId,
-        name: m.name,
-        start: validTime,
-        duration: clipDuration,
-        trackId: vTrack,
-        color: "#3b82f6",
-        url: m.url,
-        thumbnailUrl: m.thumbnailUrl,
-        filePath: m.filePath,
-        muted: shouldSeparateAudio,
-        ...(audId ? { linkedClipId: audId } : {}),
-        type: "video",
-      });
-
-      if (shouldSeparateAudio && audId) {
-        const audioUrl = m.extractedAudioUrl || m.url;
-        const audioPath = m.extractedAudioPath || m.filePath;
-        createdClips.push({
-          id: audId,
-          name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
-          start: validTime,
+      let resolvedStart = validTime;
+      setClips((prev) => {
+        const placedVideo = resolveNonOverlappingTrackAndStart({
+          clips: prev,
+          tracks: timelineTracks,
+          nodeType: "video",
+          preferredTrackId: preferredVTrack,
+          desiredStart: validTime,
           duration: clipDuration,
-          trackId: aTrack,
-          color: "#10b981",
-          url: audioUrl,
-          filePath: audioPath,
-          linkedClipId: vidId,
-          type: "audio",
         });
-      }
+        resolvedStart = placedVideo.start;
+        const vTrack = placedVideo.trackId;
+        const vNum = vTrack.replace("v", "") || "1";
+        const preferredATrack = `a${vNum}`;
+        const placedAudio = shouldSeparateAudio
+          ? resolveNonOverlappingTrackAndStart({
+              clips: prev,
+              tracks: timelineTracks,
+              nodeType: "audio",
+              preferredTrackId: preferredATrack,
+              desiredStart: resolvedStart,
+              duration: clipDuration,
+            })
+          : null;
+        const nextBatch: TimelineClip[] = [
+          {
+            id: vidId,
+            name: m.name,
+            start: resolvedStart,
+            duration: clipDuration,
+            trackId: vTrack,
+            color: "#3b82f6",
+            url: m.url,
+            thumbnailUrl: m.thumbnailUrl,
+            filePath: m.filePath,
+            muted: shouldSeparateAudio,
+            ...(audId ? { linkedClipId: audId } : {}),
+            type: "video",
+          },
+        ];
+        if (shouldSeparateAudio && audId && placedAudio) {
+          const audioUrl = m.extractedAudioUrl || m.url;
+          const audioPath = m.extractedAudioPath || m.filePath;
+          nextBatch.push({
+            id: audId,
+            name: `${m.name.replace(/\.[^/.]+$/, "")} (Audio MP3)`,
+            start: placedAudio.start,
+            duration: clipDuration,
+            trackId: placedAudio.trackId,
+            color: "#10b981",
+            url: audioUrl,
+            filePath: audioPath,
+            linkedClipId: vidId,
+            type: "audio",
+          });
+        }
+        return [...prev, ...nextBatch];
+      });
+      setSelectedClipId(vidId);
+      setActiveVideoUrl(m.url);
+      setActiveMediaItem(m);
+      handleSeek(resolvedStart);
 
       // Extract MP3 in background if not already extracted
       if (shouldSeparateAudio && audId && !m.extractedAudioUrl && typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
@@ -2046,29 +2091,44 @@ function StudioEditorPage() {
         })();
       }
     } else {
-      const targetTrack = isAudio
-        ? resolvedTrackId.startsWith("a") ? resolvedTrackId : "a1"
-        : resolvedTrackId.startsWith("v") ? resolvedTrackId : "v1";
-
-      createdClips.push({
-        id: `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        name: m.name,
-        start: validTime,
-        duration: clipDuration,
-        trackId: targetTrack,
-        color: isAudio ? "#10b981" : isImage ? "#8b5cf6" : "#3b82f6",
-        url: m.url,
-        thumbnailUrl: m.thumbnailUrl,
-        filePath: m.filePath,
-        type: m.type,
+      const preferredTrack = resolveCompatibleTrackId({
+        nodeType: m.type,
+        preferredTrackId: resolvedTrackId,
+        tracks: timelineTracks,
       });
+      const clipId = `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      let resolvedStart = validTime;
+      setClips((prev) => {
+        const placed = resolveNonOverlappingTrackAndStart({
+          clips: prev,
+          tracks: timelineTracks,
+          nodeType: m.type,
+          preferredTrackId: preferredTrack,
+          desiredStart: validTime,
+          duration: clipDuration,
+        });
+        resolvedStart = placed.start;
+        return [
+          ...prev,
+          {
+            id: clipId,
+            name: m.name,
+            start: placed.start,
+            duration: clipDuration,
+            trackId: placed.trackId,
+            color: isAudio ? "#10b981" : isImage ? "#8b5cf6" : "#3b82f6",
+            url: m.url,
+            thumbnailUrl: m.thumbnailUrl,
+            filePath: m.filePath,
+            type: m.type,
+          },
+        ];
+      });
+      setSelectedClipId(clipId);
+      setActiveVideoUrl(m.url);
+      setActiveMediaItem(m);
+      handleSeek(resolvedStart);
     }
-
-    setClips((prev) => [...prev, ...createdClips]);
-    setSelectedClipId(createdClips[0].id);
-    setActiveVideoUrl(m.url);
-    setActiveMediaItem(m);
-    handleSeek(validTime);
   };
 
   const handleAddMediaClipAtClientX = (m: UploadedMedia, trackId: string, clientX: number) => {
@@ -2877,22 +2937,27 @@ function StudioEditorPage() {
     ) {
       effectTrackIds.unshift("fx1");
     }
-    const effectTracks: TimelineTrack[] = effectTrackIds.map((id) => ({
-      id,
-      name: id === "fx1" ? "Effects" : `Effects ${id.replace(/\D/g, "")}`,
-      type: "effect" as const,
-    }));
+    const effectTracks: TimelineTrack[] = effectTrackIds
+      .sort((a, b) => parseInt(b.replace(/\D/g, "") || "1", 10) - parseInt(a.replace(/\D/g, "") || "1", 10))
+      .map((id) => ({
+        id,
+        name: id === "fx1" ? "Effects" : `Effects ${id.replace(/\D/g, "")}`,
+        type: "effect" as const,
+      }));
 
     const defaultVisual = [...captionTracks, ...textTracks, ...effectTracks, ...gridTracks, ...vTracks];
     if (visualTrackOrder.length > 0) {
-      defaultVisual.sort((a, b) => {
-        const ia = visualTrackOrder.indexOf(a.id);
-        const ib = visualTrackOrder.indexOf(b.id);
-        if (ia === -1 && ib === -1) return 0;
-        if (ia === -1) return 1;
-        if (ib === -1) return -1;
-        return ia - ib;
-      });
+      const orderIndex = (track: TimelineTrack): number => {
+        const direct = visualTrackOrder.indexOf(track.id);
+        if (direct !== -1) return direct;
+        // Place newly stacked tracks (e.g. fx2, text2, v2) immediately ABOVE their same-type sibling
+        const firstSiblingIdx = visualTrackOrder.findIndex((id) => {
+          const sib = defaultVisual.find((t) => t.id === id);
+          return sib?.type === track.type;
+        });
+        return firstSiblingIdx !== -1 ? firstSiblingIdx - 0.5 : visualTrackOrder.length;
+      };
+      defaultVisual.sort((a, b) => orderIndex(a) - orderIndex(b));
     }
 
     return [...defaultVisual, ...aTracks];
@@ -3695,26 +3760,41 @@ function StudioEditorPage() {
     ({ text, startTime, duration = 3, fontSize = 36, color = "#ffffff" }: any) => {
       recordHistory("Add Text: " + text);
       const start = startTime !== undefined ? startTime : currentTime;
-      const newClip: TimelineClip = {
-        id: `txt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        trackId: "v2",
-        type: "video",
-        color: "#6366f1",
-        name: text.length > 20 ? `${text.substring(0, 18)}...` : text,
-        start,
-        duration,
-        offset: 0,
-        textOverlay: {
-          text,
-          fontSize,
-          color,
-          position: "bottom",
-        },
-      };
-      setClips((prev) => [...prev, newClip]);
-      setSelectedClipId(newClip.id);
+      const textTrackId = resolveCompatibleTrackId({
+        nodeType: "text",
+        tracks: timelineTracks,
+      });
+      const newId = `txt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      setClips((prev) => {
+        const placed = resolveNonOverlappingTrackAndStart({
+          clips: prev,
+          tracks: timelineTracks,
+          nodeType: "text",
+          preferredTrackId: textTrackId,
+          desiredStart: start,
+          duration,
+        });
+        const newClip: TimelineClip = {
+          id: newId,
+          trackId: placed.trackId,
+          type: "text",
+          color: "#6366f1",
+          name: text.length > 20 ? `${text.substring(0, 18)}...` : text,
+          start: placed.start,
+          duration,
+          offset: 0,
+          textOverlay: {
+            text,
+            fontSize,
+            color,
+            position: "bottom",
+          },
+        };
+        return [...prev, newClip];
+      });
+      setSelectedClipId(newId);
     },
-    [currentTime, recordHistory]
+    [currentTime, recordHistory, timelineTracks]
   );
 
   const selectedTextClip = useMemo(() => {
@@ -3747,10 +3827,17 @@ function StudioEditorPage() {
   );
 
   const handleAddTextClip = useCallback(
-    (preset: TitleCardPreset) => {
+    (preset: TitleCardPreset, options?: { startTime?: number; trackId?: string }) => {
       recordHistory(`Add Title: ${preset.name}`);
-      const existingTextTrack = timelineTracks.find((t) => t.type === "text");
-      const textTrackId = existingTextTrack?.id || "text1";
+      const textTrackId = resolveCompatibleTrackId({
+        nodeType: "text",
+        preferredTrackId: options?.trackId,
+        tracks: timelineTracks,
+      });
+      const desiredStart =
+        typeof options?.startTime === "number" && Number.isFinite(options.startTime)
+          ? Math.max(0, options.startTime)
+          : currentTime;
       const parsedWeight =
         typeof preset.fontWeight === "number"
           ? preset.fontWeight
@@ -3758,34 +3845,45 @@ function StudioEditorPage() {
             ? parseInt(preset.fontWeight, 10) || 700
             : 700;
       const animationIn: TextAnimationId = "none";
+      const newId = `txt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
-      const newClip: TimelineClip = {
-        id: `txt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        trackId: textTrackId,
-        type: "text",
-        color: "#6366f1",
-        name: preset.name,
-        start: currentTime,
-        duration: preset.defaultDuration,
-        offset: 0,
-        textOverlay: {
-          text: preset.defaultText,
-          fontSize: preset.fontSize,
-          color: preset.color,
-          position: preset.position,
-          fontFamily: preset.fontFamily || "'Inter', system-ui, sans-serif",
-          fontWeight: parsedWeight,
-          italic: preset.italic,
-          backgroundColor: preset.backgroundColor,
-          textAlign: "center",
-          animationIn,
-          animationOut: "none",
-          animationDuration: 0.5,
-          outDuration: 0.4,
-        },
-      };
-      setClips((prev) => [...prev, newClip]);
-      setSelectedClipId(newClip.id);
+      setClips((prev) => {
+        const placed = resolveNonOverlappingTrackAndStart({
+          clips: prev,
+          tracks: timelineTracks,
+          nodeType: "text",
+          preferredTrackId: textTrackId,
+          desiredStart,
+          duration: preset.defaultDuration,
+        });
+        const newClip: TimelineClip = {
+          id: newId,
+          trackId: placed.trackId,
+          type: "text",
+          color: "#6366f1",
+          name: preset.name,
+          start: placed.start,
+          duration: preset.defaultDuration,
+          offset: 0,
+          textOverlay: {
+            text: preset.defaultText,
+            fontSize: preset.fontSize,
+            color: preset.color,
+            position: preset.position,
+            fontFamily: preset.fontFamily || "'Inter', system-ui, sans-serif",
+            fontWeight: parsedWeight,
+            italic: preset.italic,
+            backgroundColor: preset.backgroundColor,
+            textAlign: "center",
+            animationIn,
+            animationOut: "none",
+            animationDuration: 0.5,
+            outDuration: 0.4,
+          },
+        };
+        return [...prev, newClip];
+      });
+      setSelectedClipId(newId);
     },
     [currentTime, recordHistory, timelineTracks]
   );
@@ -3846,38 +3944,59 @@ function StudioEditorPage() {
   );
 
   const handleAddEffectClip = useCallback(
-    (preset: VideoEffectPreset) => {
+    (preset: VideoEffectPreset, options?: { startTime?: number; trackId?: string }) => {
       recordHistory(`Add Effect: ${preset.name}`);
       const params: Record<string, number | boolean> = {};
       for (const p of preset.params) {
         params[p.key] = p.defaultValue;
       }
-      const newClip: TimelineClip = {
-        id: `fx_${Date.now()}`,
-        name: preset.name,
-        type: "effect",
-        trackId: "fx1",
-        start: Number(currentTime.toFixed(2)),
-        duration: preset.defaultDuration || 2.0,
-        color: "bg-violet-950/70 border-violet-400/50",
-        effectConfig: {
-          effectId: preset.id,
+      const effectTrackId = resolveCompatibleTrackId({
+        nodeType: "effect",
+        preferredTrackId: options?.trackId,
+        tracks: timelineTracks,
+      });
+      const desiredStart =
+        typeof options?.startTime === "number" && Number.isFinite(options.startTime)
+          ? Math.max(0, Number(options.startTime.toFixed(2)))
+          : Number(currentTime.toFixed(2));
+      const duration = preset.defaultDuration || 2.0;
+      const newId = `fx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setClips((prev) => {
+        const placed = resolveNonOverlappingTrackAndStart({
+          clips: prev,
+          tracks: timelineTracks,
+          nodeType: "effect",
+          preferredTrackId: effectTrackId,
+          desiredStart,
+          duration,
+        });
+        const newClip: TimelineClip = {
+          id: newId,
           name: preset.name,
-          amount: 100,
-          fadeIn: 0,
-          fadeOut: 0,
-          applyTo: "all",
-          params,
-          animateInOut: false,
-          entryDuration: 0.8,
-          exitDuration: 0.6,
-          code: preset.code,
-        },
-      };
-      setClips((prev) => [...prev, newClip]);
-      setSelectedClipId(newClip.id);
+          type: "effect",
+          trackId: placed.trackId,
+          start: placed.start,
+          duration,
+          color: "bg-violet-950/70 border-violet-400/50",
+          effectConfig: {
+            effectId: preset.id,
+            name: preset.name,
+            amount: 100,
+            fadeIn: 0,
+            fadeOut: 0,
+            applyTo: "all",
+            params,
+            animateInOut: false,
+            entryDuration: 0.8,
+            exitDuration: 0.6,
+            code: preset.code,
+          },
+        };
+        return [...prev, newClip];
+      });
+      setSelectedClipId(newId);
     },
-    [currentTime, recordHistory, setSelectedClipId]
+    [currentTime, recordHistory, setSelectedClipId, timelineTracks]
   );
 
   const handleApplyTranscriptKeepRanges = useCallback(
@@ -3963,22 +4082,40 @@ function StudioEditorPage() {
     (clipData: Partial<TimelineClip>) => {
       recordHistory("AI Add Clip");
       const id = clipData.id || `ai_clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const newClip: TimelineClip = {
-        id,
-        name: clipData.name || "AI Clip",
-        start: typeof clipData.start === "number" ? clipData.start : currentTime,
-        duration: typeof clipData.duration === "number" ? clipData.duration : 5.0,
-        trackId: clipData.trackId || (clipData.type === "audio" ? "a1" : "v1"),
-        color: clipData.color || (clipData.type === "audio" ? "#10b981" : "#3b82f6"),
-        url: clipData.url || "",
-        thumbnailUrl: clipData.thumbnailUrl,
-        type: clipData.type || "video",
-        ...clipData,
-      };
-      setClips((prev) => [...prev, newClip]);
+      const nodeType = clipData.type || "video";
+      const targetTrackId = resolveCompatibleTrackId({
+        nodeType,
+        preferredTrackId: clipData.trackId,
+        tracks: timelineTracks,
+      });
+      const desiredStart = typeof clipData.start === "number" ? clipData.start : currentTime;
+      const duration = typeof clipData.duration === "number" ? clipData.duration : 5.0;
+      setClips((prev) => {
+        const placed = resolveNonOverlappingTrackAndStart({
+          clips: prev,
+          tracks: timelineTracks,
+          nodeType,
+          preferredTrackId: targetTrackId,
+          desiredStart,
+          duration,
+        });
+        const newClip: TimelineClip = {
+          id,
+          name: clipData.name || "AI Clip",
+          url: clipData.url || "",
+          thumbnailUrl: clipData.thumbnailUrl,
+          color: clipData.color || (nodeType === "audio" ? "#10b981" : "#3b82f6"),
+          ...clipData,
+          type: nodeType,
+          trackId: placed.trackId,
+          start: placed.start,
+          duration,
+        };
+        return [...prev, newClip];
+      });
       setSelectedClipId(id);
     },
-    [currentTime, recordHistory]
+    [currentTime, recordHistory, timelineTracks]
   );
 
   // Expose AI Timeline Control globally
@@ -4162,30 +4299,44 @@ function StudioEditorPage() {
         if (p.filterCss) {
           (effectParams as Record<string, unknown>).filterCss = p.filterCss;
         }
-        const newClip: TimelineClip = {
-          id: newId,
-          name: p.name,
-          type: "effect",
-          trackId: "fx1",
-          start: Number(safeStart.toFixed(2)),
-          duration: safeDuration,
-          color: "bg-violet-950/70 border-violet-400/50",
-          effectConfig: {
-            effectId: (p.effectId || `custom_${Date.now()}`) as any,
+        const effectTrackId = resolveCompatibleTrackId({
+          nodeType: "effect",
+          tracks: timelineTracks,
+        });
+        setClips((prev) => {
+          const placed = resolveNonOverlappingTrackAndStart({
+            clips: prev,
+            tracks: timelineTracks,
+            nodeType: "effect",
+            preferredTrackId: effectTrackId,
+            desiredStart: safeStart,
+            duration: safeDuration,
+          });
+          const newClip: TimelineClip = {
+            id: newId,
             name: p.name,
-            amount: safeAmount,
-            fadeIn: 0,
-            fadeOut: 0,
-            applyTo: p.applyTo ?? "all",
-            params: effectParams,
-            paramsSchema: p.paramsSchema,
-            animateInOut: Boolean(p.animateInOut),
-            entryDuration: p.entryDuration ?? 0.8,
-            exitDuration: p.exitDuration ?? 0.6,
-            code: p.code,
-          },
-        };
-        setClips((prev) => [...prev, newClip]);
+            type: "effect",
+            trackId: placed.trackId,
+            start: placed.start,
+            duration: safeDuration,
+            color: "bg-violet-950/70 border-violet-400/50",
+            effectConfig: {
+              effectId: (p.effectId || `custom_${Date.now()}`) as any,
+              name: p.name,
+              amount: safeAmount,
+              fadeIn: 0,
+              fadeOut: 0,
+              applyTo: p.applyTo ?? "all",
+              params: effectParams,
+              paramsSchema: p.paramsSchema,
+              animateInOut: Boolean(p.animateInOut),
+              entryDuration: p.entryDuration ?? 0.8,
+              exitDuration: p.exitDuration ?? 0.6,
+              code: p.code,
+            },
+          };
+          return [...prev, newClip];
+        });
         setSelectedClipId(newId);
         return newId;
       },
@@ -5537,6 +5688,7 @@ Caption changes will be applied when you approve this plan.`
                 })
               );
             }}
+            onBeginClipDrag={() => recordHistory("Move Clip")}
             onAddMediaClipAt={handleAddMediaClipAt}
             onDropMotionPreset={(preset, timeSec, trackId) =>
               handleApplyCameraMotion(preset, { startTime: timeSec, trackId })
