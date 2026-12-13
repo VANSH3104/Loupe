@@ -7,9 +7,18 @@ import {
   FolderOpen,
   ArrowRight,
   Trash2,
-  HardDrive,
-  Calendar,
+  Folder,
+  Clock,
+  Layers,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type { AspectRatio } from "@/types/editor";
 import {
   getSavedProjects,
@@ -160,8 +169,34 @@ export function DashboardShell() {
     }
   };
 
+  const shortFolderName =
+    projectLocation.replace(/\/+$/, "").split("/").filter(Boolean).pop() || "Projects";
+
+  const renderAspectFrame = (ratio: AspectRatio) => {
+    const dims =
+      ratio === "9:16"
+        ? "w-7 h-12"
+        : ratio === "1:1"
+          ? "w-10 h-10"
+          : ratio === "21:9"
+            ? "w-14 h-6"
+            : "w-12 h-7";
+    return (
+      <div className={`${dims} rounded border border-white/15 bg-white/[0.03] flex items-center justify-center`}>
+        <span className="text-[9px] font-mono text-zinc-500">{ratio}</span>
+      </div>
+    );
+  };
+
   return (
-    <div className="flex-1 flex flex-col bg-[#090a0f] text-[#f2f2f4] overflow-y-auto p-6 select-none font-sans">
+    <div
+      className="flex-1 flex flex-col bg-[#0e0f13] text-zinc-100 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8 select-none font-sans relative"
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255,255,255,0.045), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px)",
+        backgroundSize: "100% 100%, 48px 48px, 48px 48px",
+      }}
+    >
       <div className="max-w-6xl mx-auto w-full space-y-6">
         {/* Hidden File Input for Open Project */}
         <input
@@ -172,51 +207,60 @@ export function DashboardShell() {
           className="hidden"
         />
 
-        {/* Clean Pro Desktop Action Bar */}
-        <div className="flex items-center justify-between border-b border-[#1b1e2a] pb-4">
-          <div>
-            <h1 className="text-lg font-semibold text-white tracking-tight">Projects Library</h1>
-            <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-400 font-mono">
-              <HardDrive className="w-3 h-3 text-indigo-400" />
-              <span>Storage location:</span>
+        {/* Header & Action Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#24252d] pb-5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">
+                Projects
+              </h1>
+              <span className="px-2 py-0.5 rounded-md bg-[#14151a] border border-[#24252d] text-[11px] font-mono text-zinc-400 tabular-nums">
+                {projects.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+              <span>Saved in</span>
               <button
                 type="button"
                 onClick={handlePickLibraryFolder}
-                className="text-slate-300 bg-[#141622] hover:bg-[#1a1e2b] px-1.5 py-0.5 rounded border border-white/5 transition cursor-pointer"
-                title="Click to choose your projects folder or a .loupe bundle"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-zinc-200 text-[11px] font-medium transition-colors cursor-pointer"
+                title={`Library folder: ${projectLocation}`}
               >
-                {projectLocation}
+                <Folder className="w-3 h-3 text-zinc-400" />
+                <span>{shortFolderName}</span>
               </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Search Input */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+            <div className="relative flex-1 sm:flex-initial">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search projects..."
+                placeholder="Search projects"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-56 bg-[#11131b] border border-[#1f2230] rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition"
+                className="w-full sm:w-56 h-8 bg-[#14151a] border border-[#24252d] rounded-lg pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
               />
             </div>
 
             {/* Open Project or .loupe Folder from Disk */}
             <button
+              type="button"
               onClick={handlePickLibraryFolder}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141620] hover:bg-[#1a1e2b] border border-[#222637] text-slate-300 hover:text-white font-medium text-xs transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-zinc-200 hover:text-white font-medium text-xs transition-colors cursor-pointer"
               title="Open a .loupe project folder or scan a projects directory"
             >
-              <FolderOpen className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Open Folder...</span>
+              <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
+              <span>Open Folder</span>
             </button>
 
             {/* New Project Button */}
             <button
+              type="button"
               onClick={() => setIsCreateModalOpen(true)}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/25 transition active:scale-[0.98] cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Project</span>
@@ -226,232 +270,233 @@ export function DashboardShell() {
 
         {/* Projects Grid or Clean Empty State */}
         {filteredProjects.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-16 rounded-2xl border border-dashed border-[#1f2232] bg-[#0c0d14] text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-950/40 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shadow-lg">
-              <Film className="w-7 h-7" />
+          <div className="flex flex-col items-center justify-center p-12 sm:p-16 rounded-2xl border border-dashed border-[#24252d] bg-[#14151a]/70 text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-[#181920] border border-[#2a2c38] flex items-center justify-center text-zinc-300">
+              <Film className="w-6 h-6" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-white">No saved projects found</h3>
-              <p className="text-xs text-slate-400 max-w-sm">
-                Create a new project with your chosen title, aspect ratio and disk location to start editing.
+              <h3 className="text-sm font-semibold text-zinc-100">No projects yet</h3>
+              <p className="text-xs text-zinc-400 max-w-sm">
+                Create a new timeline with your preferred aspect ratio or open an existing project folder.
               </p>
             </div>
-            <div className="flex items-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
               <button
+                type="button"
                 onClick={() => setIsCreateModalOpen(true)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/30 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
-                <span>Create New Project</span>
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Project</span>
               </button>
               <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#141622] hover:bg-[#1a1e2d] border border-[#222638] text-slate-300 font-medium text-xs transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-zinc-200 font-medium text-xs transition-colors cursor-pointer"
               >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span>Browse Project File...</span>
+                <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
+                <span>Browse File</span>
               </button>
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-5">
-            {filteredProjects.map((proj) => (
-              <div
-                key={proj.id}
-                onClick={() => handleOpenExistingProject(proj)}
-                className="group rounded-xl bg-[#0e1017] border border-[#1f2230] hover:border-indigo-500/50 transition-all overflow-hidden flex flex-col justify-between cursor-pointer shadow-md hover:shadow-indigo-500/10"
-              >
-                {/* Thumbnail Container */}
-                <div className="relative aspect-video w-full bg-[#12141c] overflow-hidden flex items-center justify-center">
-                  {proj.clips.find((c) => c.url)?.url ? (
-                    <img
-                      src={proj.clips.find((c) => c.url)?.url}
-                      alt={proj.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300 opacity-80 group-hover:opacity-100"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-600 bg-gradient-to-br from-[#10121c] to-[#0a0b10]">
-                      <Film className="w-8 h-8 text-slate-600 group-hover:text-indigo-400 transition" />
-                      <span className="text-[10px] font-mono text-slate-500 mt-2">
-                        {proj.clips.length} clip{proj.clips.length === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                  )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredProjects.map((proj) => {
+              const firstMedia = proj.clips.find(
+                (c) => (c.type === "video" || c.type === "image") && (c.url || c.thumbnailUrl)
+              );
+              const isVideoMedia = firstMedia?.type === "video" && Boolean(firstMedia.url);
+              const thumbUrl = firstMedia?.thumbnailUrl || firstMedia?.url;
+              const formattedDuration =
+                proj.duration > 0 ? `${proj.duration.toFixed(1)}s` : "0:00";
+              return (
+                <div
+                  key={proj.id}
+                  onClick={() => handleOpenExistingProject(proj)}
+                  onMouseEnter={(e) => {
+                    const vid = e.currentTarget.querySelector("video");
+                    if (vid) void vid.play().catch(() => {});
+                  }}
+                  onMouseLeave={(e) => {
+                    const vid = e.currentTarget.querySelector("video");
+                    if (vid) {
+                      vid.pause();
+                      vid.currentTime = 0;
+                    }
+                  }}
+                  className="group rounded-2xl bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] transition-all overflow-hidden flex flex-col justify-between cursor-pointer"
+                >
+                  {/* Thumbnail Container */}
+                  <div className="relative aspect-video w-full bg-[#0b0c10] overflow-hidden flex items-center justify-center border-b border-[#24252d]">
+                    {isVideoMedia && firstMedia?.url ? (
+                      <video
+                        src={firstMedia.url}
+                        poster={firstMedia.thumbnailUrl}
+                        muted
+                        loop
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 opacity-90 group-hover:opacity-100 pointer-events-none"
+                      />
+                    ) : thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={proj.name}
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 opacity-90 group-hover:opacity-100"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#101116]">
+                        {renderAspectFrame(proj.aspectRatio)}
+                      </div>
+                    )}
 
-                  {/* Badges */}
-                  <div className="absolute top-2 left-2 flex items-center gap-1">
-                    <span className="px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-sm text-[10px] font-mono text-slate-200 border border-white/10">
+                    {/* Subtle gradient legibility scrim */}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/70 to-transparent" />
+
+                    {/* Top-left Aspect Badge */}
+                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#0e0f13]/85 backdrop-blur-sm text-[10px] font-mono text-zinc-200 border border-white/10">
                       {proj.aspectRatio}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-sm text-[10px] font-mono text-indigo-300 border border-white/10">
-                      {proj.clips.length} tracks
-                    </span>
+
+                    {/* Bottom Metadata */}
+                    <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between text-[10px] font-mono text-zinc-300">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0e0f13]/80 border border-white/10">
+                        <Layers className="w-2.5 h-2.5 text-zinc-400" />
+                        {proj.clips.length} clip{proj.clips.length === 1 ? "" : "s"}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#0e0f13]/80 border border-white/10 tabular-nums">
+                        {formattedDuration}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-sm text-[10px] font-mono text-slate-300">
-                    {proj.duration > 0 ? `${proj.duration.toFixed(1)}s` : "0:00"}
-                  </div>
-                </div>
-
-                {/* Details & Actions */}
-                <div className="p-3.5 flex-1 flex flex-col justify-between space-y-3">
-                  <div>
-                    <h3 className="font-semibold text-xs text-white group-hover:text-indigo-300 transition truncate">
-                      {proj.name}
-                    </h3>
-                    <p className="text-[10px] font-mono text-slate-500 mt-0.5 truncate" title={proj.location}>
-                      {proj.location}
-                    </p>
-                  </div>
-
-                  <div className="pt-2.5 border-t border-[#171a24] flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-1 text-[10px] font-mono text-slate-500">
-                      <Calendar className="w-3 h-3" />
-                      <span>{proj.updatedAt}</span>
+                  {/* Details & Actions */}
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <h3 className="font-semibold text-sm text-zinc-100 group-hover:text-white transition-colors truncate">
+                        {proj.name}
+                      </h3>
+                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                        <Clock className="w-3 h-3 text-zinc-500 shrink-0" />
+                        <span className="truncate">Updated {proj.updatedAt}</span>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="pt-3 border-t border-[#20222b] flex items-center justify-between">
                       <button
+                        type="button"
                         onClick={(e) => handleDeleteProject(e, proj.id)}
-                        className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+                        className="p-1.5 rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                         title="Delete project"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
 
-                      <div className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#161822] group-hover:bg-indigo-600 text-slate-200 group-hover:text-white font-medium text-xs transition">
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#1c1e26] border border-[#2c2e3a] group-hover:bg-zinc-100 group-hover:border-zinc-100 text-zinc-200 group-hover:text-[#0e0f13] font-medium text-xs transition-colors">
                         <span>Open</span>
                         <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                       </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
-        {/* Modal: New Project Creation with Name & Details */}
-        {isCreateModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-            <div className="w-full max-w-md rounded-2xl bg-[#0e1017] border border-[#262c3e] p-6 shadow-2xl space-y-5 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between border-b border-[#1b1e2a] pb-3">
-                <div>
-                  <span className="text-sm font-semibold text-white">Create New Project</span>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Configure your project parameters and target disk location.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setIsCreateModalOpen(false)}
-                  className="text-slate-400 hover:text-white p-1 rounded transition text-xs"
-                >
-                  ✕
-                </button>
+        {/* Modal: New Project Creation */}
+        <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
+          <DialogContent
+            showCloseButton={false}
+            className="bg-[#14151a] border border-[#24252d] text-zinc-100 ring-0 sm:max-w-md p-5"
+          >
+            <form onSubmit={handleCreateProject} className="space-y-4">
+              <DialogHeader className="border-b border-[#24252d] pb-3">
+                <DialogTitle className="text-sm font-semibold text-zinc-100">
+                  Create New Project
+                </DialogTitle>
+                <DialogDescription className="text-xs text-zinc-400">
+                  Choose a title, aspect ratio, and library folder.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium text-zinc-300">Project Name</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="e.g. YouTube Podcast Cut #1"
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none transition-colors"
+                />
               </div>
 
-              <form onSubmit={handleCreateProject} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium text-slate-300">Project Name</label>
-                  <input
-                    type="text"
-                    required
-                    autoFocus
-                    placeholder="e.g. YouTube Podcast Cut #1"
-                    value={newProjectName}
-                    onChange={(e) => setNewProjectName(e.target.value)}
-                    className="w-full bg-[#12141c] border border-[#222738] focus:border-indigo-500 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none transition"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium text-slate-300">Aspect Ratio</label>
-                  <div className="grid grid-cols-4 gap-2">
-                    {(["16:9", "9:16", "1:1", "21:9"] as const).map((ratio) => (
-                      <button
-                        key={ratio}
-                        type="button"
-                        onClick={() => setNewProjectAspect(ratio)}
-                        className={`py-2 rounded-lg text-xs font-mono border transition cursor-pointer ${
-                          newProjectAspect === ratio
-                            ? "bg-indigo-600 border-indigo-400 text-white font-semibold shadow-xs"
-                            : "bg-[#12141c] border-[#1f2230] text-slate-400 hover:text-white"
-                        }`}
-                      >
-                        {ratio}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Save Location (Clean macOS/Desktop Style) */}
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium text-slate-300">Where</label>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 flex items-center gap-2 bg-[#12141c] border border-[#222738] focus-within:border-indigo-500 rounded-lg px-2.5 py-1.5 transition">
-                      <FolderOpen className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                      <input
-                        type="text"
-                        value={projectLocation}
-                        onChange={(e) => setProjectLocation(e.target.value)}
-                        placeholder="~/.ai-editor/projects"
-                        className="w-full bg-transparent text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none"
-                      />
-                    </div>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium text-zinc-300">Aspect Ratio</label>
+                <div className="grid grid-cols-4 gap-2">
+                  {(["16:9", "9:16", "1:1", "21:9"] as const).map((ratio) => (
                     <button
+                      key={ratio}
                       type="button"
-                      onClick={async () => {
-                        if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-                          try {
-                            const { invoke } = await import("@tauri-apps/api/core");
-                            const chosen = await invoke<string | null>("pick_directory", {
-                              defaultPath: projectLocation,
-                            });
-                            if (chosen) {
-                              setProjectLocation(chosen);
-                              setCustomSaveDirectory(chosen);
-                            }
-                          } catch (err) {
-                            console.warn("Folder picker failed:", err);
-                          }
-                        }
-                      }}
-                      className="bg-[#151722] hover:bg-[#1a1d2c] border border-[#262c3e] text-slate-200 text-xs rounded-lg px-2.5 py-2 transition cursor-pointer shrink-0"
+                      onClick={() => setNewProjectAspect(ratio)}
+                      className={`py-2 rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
+                        newProjectAspect === ratio
+                          ? "bg-zinc-100 border-zinc-100 text-[#0e0f13] font-semibold"
+                          : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:text-zinc-100 hover:border-[#343642]"
+                      }`}
                     >
-                      Browse...
+                      {ratio}
                     </button>
-                    <select
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium text-zinc-300">Where</label>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 flex items-center gap-2 bg-[#0e0f13] border border-[#24252d] focus-within:border-zinc-400 rounded-lg px-2.5 py-1.5 transition-colors">
+                    <FolderOpen className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                    <input
+                      type="text"
                       value={projectLocation}
                       onChange={(e) => setProjectLocation(e.target.value)}
-                      className="bg-[#151722] hover:bg-[#1a1d2c] border border-[#262c3e] text-slate-300 text-xs rounded-lg px-2.5 py-2 focus:outline-none transition cursor-pointer"
-                    >
-                      <option value={DEFAULT_DISK_PATH}>Default</option>
-                      <option value="~/Movies/Projects">Movies</option>
-                      <option value="~/Documents/Projects">Documents</option>
-                      <option value="~/Desktop/Projects">Desktop</option>
-                    </select>
+                      placeholder="~/.ai-editor/projects"
+                      className="w-full bg-transparent text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none"
+                    />
                   </div>
+                  <select
+                    value={projectLocation}
+                    onChange={(e) => setProjectLocation(e.target.value)}
+                    className="bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-zinc-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none transition-colors cursor-pointer"
+                  >
+                    <option value={DEFAULT_DISK_PATH}>Default</option>
+                    <option value="~/Movies/Projects">Movies</option>
+                    <option value="~/Documents/Projects">Documents</option>
+                    <option value="~/Desktop/Projects">Desktop</option>
+                  </select>
                 </div>
+              </div>
 
-                <div className="pt-2 flex items-center justify-end gap-2 border-t border-[#1b1e2a]">
-                  <button
-                    type="button"
-                    onClick={() => setIsCreateModalOpen(false)}
-                    className="px-3.5 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-md shadow-indigo-600/30 transition cursor-pointer"
-                  >
-                    Create & Open Timeline
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+              <DialogFooter className="pt-3 border-t border-[#24252d] flex-row justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="h-8 px-3 rounded-lg bg-[#1c1e26] border border-[#2f323f] text-xs font-medium text-zinc-200 hover:bg-[#262934] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-8 px-4 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  Create &amp; Open
+                </button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
   );
