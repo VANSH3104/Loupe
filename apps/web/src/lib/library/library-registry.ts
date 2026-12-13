@@ -13,11 +13,19 @@ import {
   getMotionPresetCategory,
   type CameraMotionPreset,
 } from "@/lib/stage-presets";
-import { listCustomMotionPresets, type CustomAiMotionPreset } from "@/lib/motion-engine";
+import {
+  deleteCustomMotionPreset,
+  listCustomMotionPresets,
+  type CustomAiMotionPreset,
+} from "@/lib/motion-engine";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES, TEXT_EFFECT_CATEGORIES } from "@/lib/text-effects-catalog";
-import { listCustomTextEffects } from "@/lib/text-effect-runner";
+import { deleteCustomTextEffect, listCustomTextEffects } from "@/lib/text-effect-runner";
 import { listTextMotions, TEXT_MOTION_CATEGORIES } from "@/lib/text-motion-registry";
-import { listVideoEffects, VIDEO_EFFECT_CATEGORIES } from "@/lib/video-effects-registry";
+import {
+  deleteCustomVideoEffect,
+  listVideoEffects,
+  VIDEO_EFFECT_CATEGORIES,
+} from "@/lib/video-effects-registry";
 import type {
   LibraryAdapter,
   LibraryCategory,
@@ -335,4 +343,22 @@ export function buildCreateWithAiPrompt(kind: LibraryKind): string {
 
 export function buildEditWithAiPrompt(entry: LibraryEntry): string {
   return `Edit the ${LIBRARY_KIND_LABELS[entry.kind]} template "${entry.name}" (${entry.id}): <describe the change>. Keep its id unless you create a copy.`;
+}
+
+/** Deletes a user/AI/imported custom library entry; returns true if removed. */
+export function deleteLibraryEntry(entry: LibraryEntry): boolean {
+  if (entry.source === "builtin") return false;
+  switch (entry.kind) {
+    case "video-effect":
+      return deleteCustomVideoEffect(entry.id);
+    case "text-effect": {
+      const before = listCustomTextEffects().length;
+      const after = deleteCustomTextEffect(entry.id).length;
+      return after < before;
+    }
+    case "camera-motion":
+      return deleteCustomMotionPreset(entry.id);
+    case "text-motion":
+      return false;
+  }
 }
