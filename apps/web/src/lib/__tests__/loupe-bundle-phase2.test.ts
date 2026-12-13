@@ -19,20 +19,18 @@ describe("Phase 2: Bundle, timeline.d.ts, AGENTS.md, and CLI MCP adapters", () =
     expect(dts).toContain("interface EffectProps");
   });
 
-  it("generates centralized AGENTS.md with boundaries, template-first rules, and MCP tools", () => {
+  it("generates centralized AGENTS.md with boundaries, cache rules, and .mcp.json discovery", () => {
     const md = generateAgentsMd({ templatesDir: "/tmp/Loupe/Templates" });
     expect(md).toContain("## 1. Orientation (Read Before Editing)");
-    expect(md).toContain("## 2. Project Boundaries");
+    expect(md).toContain("## 2. Project Boundaries & Safe Cleanup");
     expect(md).toContain("/tmp/Loupe/Templates");
-    expect(md).toContain("## 3. Template-First Workflow");
-    expect(md).toContain("NEVER modify, overwrite, or delete any entry with `\"source\": \"builtin\"`");
-    expect(md).toContain("## 4. Timeline Safety & Live Sync");
-    expect(md).toContain("## 5. Runtime Interaction (MCP Server)");
-    expect(md).toContain("`transcribe`");
-    expect(md).toContain("`inspect_frame`");
-    expect(md).toContain("`get_playback_state`");
-    expect(md).toContain("`playback_control`");
-    expect(md).toContain("`verify_timeline`");
+    expect(md).toContain("## 3. Cache Manifest, Hashing & Dependency Graph");
+    expect(md).toContain("## 4. Common Artifact JSON Envelope");
+    expect(md).toContain("## 5. Attachments & Timeline Frame References");
+    expect(md).toContain(".mcp.json");
+    expect(md).not.toContain("Available MCP Tools");
+    expect(md).not.toContain("`inspect_frame`");
+    expect(md).not.toContain("`verify_timeline`");
     expect(md).toContain("cache/attachments/");
   });
 

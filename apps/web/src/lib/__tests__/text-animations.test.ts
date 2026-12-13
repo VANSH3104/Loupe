@@ -8,8 +8,8 @@ import {
 } from "../text-animations";
 
 describe("TEXT_ANIMATION_PRESETS", () => {
-  it("contains all 20 animations across the 4 categories", () => {
-    expect(TEXT_ANIMATION_PRESETS).toHaveLength(20);
+  it("contains every animation across the 4 categories", () => {
+    expect(TEXT_ANIMATION_PRESETS).toHaveLength(27);
 
     const categories = new Set<TextAnimationCategory>(
       TEXT_ANIMATION_PRESETS.map((preset) => preset.category),
@@ -39,6 +39,13 @@ describe("TEXT_ANIMATION_PRESETS", () => {
       "rotate-in",
       "bounce",
       "pulse",
+      "slam",
+      "swing-in",
+      "elastic-pop",
+      "whip-left",
+      "whip-right",
+      "cinematic-rise",
+      "float",
     ];
 
     const actualIds = TEXT_ANIMATION_PRESETS.map((preset) => preset.id);
@@ -255,5 +262,47 @@ describe("evaluateTextAnimation", () => {
       4,
     );
     expect(pulsePeak.scale).toBeGreaterThan(1);
+  });
+});
+
+describe("new text animations render", () => {
+  const NEW_IDS: TextAnimationId[] = [
+    "slam",
+    "swing-in",
+    "elastic-pop",
+    "whip-left",
+    "whip-right",
+    "cinematic-rise",
+    "float",
+  ];
+
+  for (const id of NEW_IDS) {
+    it(`${id}: starts off-identity, settles to identity, stays finite when scrubbed, and plays out`, () => {
+      const cfg = { animationIn: id, animationOut: id, animationDuration: 0.6, outDuration: 0.6, easing: "ease-out" };
+      const frames = Array.from({ length: 41 }, (_, i) => evaluateTextAnimation(cfg, (i / 40) * 3, 3));
+      for (const f of frames) {
+        for (const v of Object.values(f)) expect(Number.isFinite(v)).toBe(true);
+      }
+      const start = frames[0];
+      const moved =
+        start.opacity < 1 || start.scale !== 1 || start.translateX !== 0 || start.translateY !== 0 || start.rotation !== 0 || start.blurPx > 0;
+      expect(moved).toBe(true);
+      const settled = evaluateTextAnimation(cfg, 1.5, 3);
+      expect(settled.opacity).toBe(1);
+      expect(settled.scale).toBe(1);
+      expect(settled.translateX).toBe(0);
+      expect(settled.rotation).toBe(0);
+      const end = frames[frames.length - 1];
+      expect(end.opacity).toBeLessThan(1);
+    });
+  }
+
+  it("float keeps drifting while held, others hold still", () => {
+    const f1 = evaluateTextAnimation({ animationIn: "float", animationDuration: 0.5 }, 1.0, 4);
+    const f2 = evaluateTextAnimation({ animationIn: "float", animationDuration: 0.5 }, 2.0, 4);
+    expect(f1.translateY).not.toBe(f2.translateY);
+    const s1 = evaluateTextAnimation({ animationIn: "slam", animationDuration: 0.3 }, 1.0, 4);
+    const s2 = evaluateTextAnimation({ animationIn: "slam", animationDuration: 0.3 }, 2.0, 4);
+    expect(s1).toEqual(s2);
   });
 });

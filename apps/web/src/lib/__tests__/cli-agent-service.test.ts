@@ -21,7 +21,7 @@ describe("Phase 3: CLI Agent Service & Launch Specs", () => {
       templatesDir: "/tmp/Loupe/Templates",
     });
     expect(claude.command).toBe("claude");
-    expect(claude.args).toEqual(["--add-dir", "/tmp/Loupe/Templates"]);
+    expect(claude.args).toEqual([]);
     expect(claude.extraEnv?.LOUPE_TEMPLATES_DIR).toBe("/tmp/Loupe/Templates");
 
     const agy = buildCliLaunchSpec({ agentId: "agy", templatesDir: "/tmp/Loupe/Templates" });
