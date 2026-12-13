@@ -33,8 +33,8 @@ uniform float u_maskOpacity;
 out vec4 fragColor;
 
 float evalAlpha(float conf) {
-  float center = 0.5 - u_edgeShift * 0.18;
-  float halfW = 0.06 + u_edgeFeather * 0.24;
+  float center = 0.55 - u_edgeShift * 0.18;
+  float halfW = 0.045 + u_edgeFeather * 0.20;
   float lo = clamp(center - halfW, 0.0, 0.98);
   float hi = max(lo + 0.02, clamp(center + halfW, 0.02, 1.0));
   float t = clamp((conf - lo) / (hi - lo), 0.0, 1.0);
@@ -50,11 +50,11 @@ void main() {
   float refinedConf = baseConf;
   if (u_edgeRefinement > 0.01) {
     vec2 rgbTexel = 1.5 / max(u_resolution, vec2(1.0));
-    vec2 matteTexel = 0.65 / max(u_matteResolution, vec2(1.0));
+    vec2 matteTexel = 1.5 / max(u_matteResolution, vec2(1.0));
     vec2 texel = max(rgbTexel, matteTexel);
-    float sumC = baseConf * 2.2;
-    float sumW = 2.2;
-    float invSigmaC2 = 1.0 / (0.025 + (1.0 - u_edgeRefinement) * 0.10);
+    float sumC = baseConf * 1.8;
+    float sumW = 1.8;
+    float invSigmaC2 = 1.0 / (0.014 + (1.0 - u_edgeRefinement) * 0.07);
 
     for (int dy = -1; dy <= 1; dy++) {
       for (int dx = -1; dx <= 1; dx++) {
@@ -69,7 +69,7 @@ void main() {
         sumW += w;
       }
     }
-    // Fine high-res pass for hair & shoulder contours
+    // Fine high-res pass for hair, glasses & facial contours
     for (int dy = -1; dy <= 1; dy++) {
       for (int dx = -1; dx <= 1; dx++) {
         if (dx == 0 && dy == 0) continue;
@@ -77,12 +77,12 @@ void main() {
         vec3 nRgb = texture(u_source, v_uv + off).rgb;
         float nConf = texture(u_matte, v_uv + off).a;
         vec3 dRgb = nRgb - src.rgb;
-        float w = 0.65 * exp(-dot(dRgb, dRgb) * invSigmaC2 * 1.4);
+        float w = 0.8 * exp(-dot(dRgb, dRgb) * invSigmaC2 * 1.6);
         sumC += nConf * w;
         sumW += w;
       }
     }
-    refinedConf = mix(baseConf, sumC / sumW, u_edgeRefinement * 0.9);
+    refinedConf = mix(baseConf, sumC / sumW, u_edgeRefinement * 0.94);
   }
 
   float alpha = evalAlpha(refinedConf);
