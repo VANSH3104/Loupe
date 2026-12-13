@@ -1142,6 +1142,7 @@ export function VideoPlayer({
   const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrubPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const subjectMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageCompositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeSubjectSourceRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const [subjectSourceEpoch, setSubjectSourceEpoch] = useState(0);
   useEffect(() => {
@@ -1164,6 +1165,18 @@ export function VideoPlayer({
   // When hovering on timeline, effective preview time tracks cursor point by point; otherwise tracks playhead
   const activeTime = isPlaying ? playbackTime : currentTime;
   const effectiveTime = !isPlaying && skimmerTime !== null && skimmerTime !== undefined ? skimmerTime : activeTime;
+
+  const maxActiveMediaZ = useMemo(() => {
+    let maxZ = 10;
+    for (let i = 0; i < (clips?.length ?? 0); i++) {
+      const c = clips[i];
+      if (c.type !== "video" && c.type !== "image") continue;
+      if (effectiveTime < c.start || effectiveTime >= c.start + c.duration) continue;
+      const z = getTrackLayerZIndex(c.trackId, trackOrderIds, 10 + i);
+      if (z > maxZ) maxZ = z;
+    }
+    return maxZ;
+  }, [clips, effectiveTime, trackOrderIds]);
 
   const hasBehindSubjectText = useMemo(
     () =>
@@ -1278,18 +1291,18 @@ export function VideoPlayer({
         : "subject";
 
       const effectiveMatteState =
-        hasScopedTrackEffect && !activeVisualClip?.matte
+        needsSubjectMask && !activeVisualClip?.matte
           ? {
               enabled: true,
               modelId: "mediapipe-selfie-v1",
               version: 1,
               strokes: [],
               params: {
-                edgeRefinement: 0.8,
-                edgeFeather: 0.05,
-                edgeShift: 0.35,
+                edgeRefinement: 0.92,
+                edgeFeather: 0.08,
+                edgeShift: 0,
                 hairDetail: 0.85,
-                spillRemoval: 0.75,
+                spillRemoval: hasBehindSubjectText && !hasScopedTrackEffect ? 0.2 : 0.75,
                 temporalSmoothing: 0.65,
                 matteStrength: 1.0,
                 maskOpacity: 1.0,
@@ -1308,7 +1321,9 @@ export function VideoPlayer({
         quality: "preview",
         matteState: effectiveMatteState,
       }).then((drew) => {
-        if (!drew && !disposed) {
+        if (drew && !disposed) {
+          window.dispatchEvent(new CustomEvent("subject-mask-updated"));
+        } else if (!drew && !disposed) {
           retryTimer = setTimeout(() => {
             if (!disposed) syncMaskFromState(timelineSync.getSnapshot());
           }, 180);
@@ -1344,7 +1359,7 @@ export function VideoPlayer({
       }
       unsubscribe();
     };
-  }, [needsSubjectMask, hasScopedTrackEffect, activeTrackEffectFilter, activeSubjectEffectFilter, subjectSourceEpoch, videoRef]);
+  }, [needsSubjectMask, hasBehindSubjectText, hasScopedTrackEffect, activeTrackEffectFilter, activeSubjectEffectFilter, subjectSourceEpoch, videoRef]);
 
   // Instant cached-frame preview layer during paused hover/scrubbing while <video> seeks
   useEffect(() => {
@@ -1508,6 +1523,80 @@ export function VideoPlayer({
     );
   }, [clips, effectiveTime]);
 
+  // Composite active Grid slots into an offscreen canvas so Effects above Grid act on the full Grid output
+  const compositeStageToCanvas = useCallback((): HTMLCanvasElement | null => {
+    if (!activeStageClip?.stageSlots?.length) return null;
+    const w = Math.max(1, Math.round(stageSize.width || 800));
+    const h = Math.max(1, Math.round(stageSize.height || 450));
+    if (!stageCompositeCanvasRef.current) {
+      stageCompositeCanvasRef.current = document.createElement("canvas");
+    }
+    const offscreen = stageCompositeCanvasRef.current;
+    if (offscreen.width !== w || offscreen.height !== h) {
+      offscreen.width = w;
+      offscreen.height = h;
+    }
+    const ctx = offscreen.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, w, h);
+
+    const sorted = [...activeStageClip.stageSlots]
+      .map((slot, idx) => ({ slot, originalIndex: idx }))
+      .filter(({ slot }) => slot.visible !== false)
+      .sort((a, b) => (a.slot.zIndex ?? a.originalIndex) - (b.slot.zIndex ?? b.originalIndex));
+
+    let drewAny = false;
+    for (const { slot } of sorted) {
+      const slotDom = slotRefs.current[slot.slotId];
+      if (!slotDom) continue;
+      const vid = slotDom.querySelector("video") as HTMLVideoElement | null;
+      const img = slotDom.querySelector("img") as HTMLImageElement | null;
+      const mediaEl = vid && vid.readyState >= 2 && vid.videoWidth > 0
+        ? vid
+        : img && img.complete && img.naturalWidth > 0
+          ? img
+          : null;
+      if (!mediaEl) continue;
+
+      const natW = mediaEl instanceof HTMLVideoElement ? mediaEl.videoWidth : mediaEl.naturalWidth;
+      const natH = mediaEl instanceof HTMLVideoElement ? mediaEl.videoHeight : mediaEl.naturalHeight;
+      const cellX = (slot.rect.x / 100) * w;
+      const cellY = (slot.rect.y / 100) * h;
+      const cellW = (slot.rect.width / 100) * w;
+      const cellH = (slot.rect.height / 100) * h;
+      const fitMode = (slot.cropMode || slot.fit_mode || "cover") as "cover" | "contain" | "stretch";
+      const contentScale = slot.content_scale ?? (slot.user_scale ?? 1.0);
+      const offsetX = slot.content_offset_x ?? (slot.offset_x ?? (slot.contentOffsetX ? slot.contentOffsetX / 100 : 0));
+      const offsetY = slot.content_offset_y ?? (slot.offset_y ?? (slot.contentOffsetY ? slot.contentOffsetY / 100 : 0));
+
+      const tr = compute_slot_draw_rect(
+        { width: natW, height: natH },
+        { x: cellX, y: cellY, width: cellW, height: cellH },
+        fitMode,
+        contentScale,
+        { x: offsetX, y: offsetY }
+      );
+
+      ctx.save();
+      ctx.globalAlpha = slot.opacity ?? 1;
+      ctx.beginPath();
+      ctx.rect(cellX, cellY, cellW, cellH);
+      ctx.clip();
+      ctx.drawImage(
+        mediaEl,
+        tr.draw_rect.x,
+        tr.draw_rect.y,
+        tr.draw_rect.width,
+        tr.draw_rect.height
+      );
+      ctx.restore();
+      drewAny = true;
+    }
+
+    return drewAny ? offscreen : null;
+  }, [activeStageClip, stageSize.width, stageSize.height]);
+
   // Active Camera Motion Clip at effectiveTime (motion_ clip or clip with motionPresetId)
   const activeMotionClip = useMemo(() => {
     return clips.find(
@@ -1579,60 +1668,9 @@ export function VideoPlayer({
   }, [isFullscreen, isHoveringControls]);
 
   const toggleFullscreen = useCallback(() => {
-    setIsFullscreen((prev) => {
-      const nextState = !prev;
-
-      // Tauri desktop fullscreen
-      if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-        import("@tauri-apps/api/window")
-          .then(({ getCurrentWindow }) => {
-            const win = getCurrentWindow();
-            win.setFullscreen(nextState).catch(() => {});
-          })
-          .catch(() => {});
-      }
-
-      // Standard HTML5 Fullscreen API on document
-      try {
-        if (nextState) {
-          if (!document.fullscreenElement) {
-            const docEl = document.documentElement as any;
-            if (docEl.requestFullscreen) {
-              docEl.requestFullscreen().catch(() => {});
-            } else if (docEl.webkitRequestFullscreen) {
-              docEl.webkitRequestFullscreen();
-            }
-          }
-        } else {
-          if (document.fullscreenElement) {
-            const doc = document as any;
-            if (doc.exitFullscreen) {
-              doc.exitFullscreen().catch(() => {});
-            } else if (doc.webkitExitFullscreen) {
-              doc.webkitExitFullscreen();
-            }
-          }
-        }
-      } catch {}
-
-      return nextState;
-    });
+    // Expand only the final composed video stage in-window (theater view) without triggering OS full-app fullscreen
+    setIsFullscreen((prev) => !prev);
   }, []);
-
-  // Listen for browser fullscreen change events (e.g. Esc pressed natively)
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement && isFullscreen) {
-        setIsFullscreen(false);
-      }
-    };
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
-    return () => {
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
-      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
-    };
-  }, [isFullscreen]);
 
   // Reset or clear auto-hide timer when entering/exiting full view
   useEffect(() => {
@@ -2171,14 +2209,14 @@ export function VideoPlayer({
   const getFullscreenAspectClass = () => {
     switch (aspectRatio) {
       case "9:16":
-        return "h-full w-auto max-w-full max-h-full aspect-[9/16]";
+        return "h-[min(100vh,calc(100vw*16/9))] w-auto max-w-full max-h-full aspect-[9/16]";
       case "1:1":
-        return "h-full w-auto max-w-full max-h-full aspect-square";
+        return "h-[min(100vh,100vw)] w-auto max-w-full max-h-full aspect-square";
       case "21:9":
-        return "w-full h-auto max-w-full max-h-full aspect-[21/9]";
+        return "w-[min(100vw,calc(100vh*21/9))] h-auto max-w-full max-h-full aspect-[21/9]";
       case "16:9":
       default:
-        return "w-full h-auto max-w-full max-h-full aspect-video";
+        return "w-[min(100vw,calc(100vh*16/9))] h-auto max-w-full max-h-full aspect-video";
     }
   };
 
@@ -2191,7 +2229,7 @@ export function VideoPlayer({
         e.preventDefault();
         onDropFiles(e.dataTransfer.files);
       }}
-      className={`w-full select-none transition-all duration-150 ${
+      className={`w-full select-none ${
         isFullscreen
           ? `fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center overflow-hidden ${
               showControls ? "cursor-default" : "cursor-none"
@@ -2201,18 +2239,18 @@ export function VideoPlayer({
     >
       {/* Normal Editor Mode Top Utility Bar */}
       {!isFullscreen && (
-        <div className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-mono text-slate-400 shrink-0 relative z-10">
+        <div className="w-full flex items-center justify-between px-1 py-1 text-[11px] font-mono text-zinc-400 shrink-0 relative z-10">
           {/* Left: Guides & Grid Overlays */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 setShowGrid((prev) => !prev);
               }}
-              className={`p-1.5 rounded transition cursor-pointer ${
+              className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
                 showGrid
-                  ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
-                  : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                  ? "bg-[#24252d] text-zinc-100 border-[#3a3d4d]"
+                  : "border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26]"
               }`}
               title="Toggle Rule-of-Thirds Grid"
             >
@@ -2224,10 +2262,10 @@ export function VideoPlayer({
                 e.stopPropagation();
                 setShowSafeAreas((prev) => !prev);
               }}
-              className={`p-1.5 rounded transition cursor-pointer ${
+              className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
                 showSafeAreas
-                  ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
-                  : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                  ? "bg-[#24252d] text-zinc-100 border-[#3a3d4d]"
+                  : "border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26]"
               }`}
               title="Toggle Action & Title Safe Areas"
             >
@@ -2236,12 +2274,12 @@ export function VideoPlayer({
           </div>
 
           {/* Center: Clean Timecode & Active Playback Speed */}
-          <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-slate-300 tracking-wider">
-            <span className={skimmerTime !== null && skimmerTime !== undefined ? "text-sky-400 font-bold" : "text-[#f0b75e]"}>
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#14151a] border border-[#24252d] text-[11px] font-mono font-medium text-zinc-300 tabular-nums">
+            <span className={skimmerTime !== null && skimmerTime !== undefined ? "text-sky-400 font-semibold" : "text-zinc-100"}>
               {formatTimecode(effectiveTime)}
             </span>
-            <span className="text-slate-600 mx-1">/</span>
-            <span className="text-slate-500 text-[10px]">{formatTimecode(totalDuration)}</span>
+            <span className="text-zinc-600">/</span>
+            <span className="text-zinc-500">{formatTimecode(totalDuration)}</span>
             {(() => {
               const activeSpeedClip = selectedClipId ? clips.find((c) => c.id === selectedClipId) : activeVisualClips[activeVisualClips.length - 1];
               if (activeSpeedClip?.speed && activeSpeedClip.speed !== 1.0) {
@@ -2260,18 +2298,21 @@ export function VideoPlayer({
           </div>
 
           {/* Right: Full View Button */}
-          <div className="flex items-center gap-1.5 text-[10px] font-mono">
+          <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 toggleFullscreen();
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#14151a] border border-[#24252d] text-zinc-300 hover:text-white hover:bg-[#24252d] transition cursor-pointer text-[11px] font-sans font-medium shadow-xs"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-zinc-100 hover:border-[#3a3d4d] transition-colors cursor-pointer text-[11px] font-sans font-medium"
               title="Full View Video Preview (F)"
             >
-              <Maximize className="w-3 h-3 text-zinc-400" />
+              <Maximize className="w-3.5 h-3.5 text-zinc-300" />
               <span>Full View</span>
-              <kbd className="px-1 py-0.2 rounded bg-zinc-800 border border-zinc-700 text-[9px] font-mono text-zinc-400">F</kbd>
+              <kbd className="px-1.5 py-0.5 rounded bg-[#0e0f13] border border-[#2a2c38] text-[9.5px] font-mono text-zinc-400 leading-none">
+                F
+              </kbd>
             </button>
           </div>
         </div>
@@ -2392,7 +2433,7 @@ export function VideoPlayer({
           />
 
           {/* STAGE COMPOSITOR: Interactive Visual Composition Canvas with Moveable */}
-          {activeStageClip && activeStageClip.stageSlots && activeStageClip.stageSlots.length > 0 ? (
+          {activeStageClip && activeStageClip.stageSlots && activeStageClip.stageSlots.length > 0 && (
             (() => {
               const allSlots = activeStageClip.stageSlots || [];
               const sortedSlots = [...allSlots]
@@ -2476,9 +2517,11 @@ export function VideoPlayer({
                 requestAnimationFrame(() => moveableRef.current?.updateRect());
               };
 
+              const stageZ = getTrackLayerZIndex(activeStageClip.trackId, trackOrderIds, 10);
               return (
                 <div
-                  className="absolute inset-0 z-20 flex flex-col items-center justify-center"
+                  className="absolute inset-0 flex flex-col items-center justify-center"
+                  style={{ zIndex: stageZ }}
                   onMouseDown={(e) => {
                     if (e.target === e.currentTarget || e.target === stageContainerRef.current) {
                       onSelectSlotIds?.([]);
@@ -3274,8 +3317,19 @@ export function VideoPlayer({
                 </div>
               );
             })()
-          ) : activeVisualClips.length > 0 ? (
+          )}
+          {activeVisualClips.length > 0 ? (
             (() => {
+              const hasActiveStage = Boolean(
+                activeStageClip && activeStageClip.stageSlots && activeStageClip.stageSlots.length > 0
+              );
+              const stageSlotTrackIds = hasActiveStage
+                ? new Set(activeStageClip!.stageSlots!.map((s) => s.trackId).filter(Boolean))
+                : null;
+              const stageTrackIdx =
+                hasActiveStage && trackOrderIds
+                  ? trackOrderIds.indexOf(activeStageClip!.trackId)
+                  : -1;
               const topVideoClip =
                 [...activeVisualClips]
                   .reverse()
@@ -3288,6 +3342,19 @@ export function VideoPlayer({
                   ) || [...activeVisualClips].reverse().find((c) => c.url && c.type === "video");
 
               return activeVisualClips.map((clip, idx) => {
+                if (hasActiveStage) {
+                  const clipIdx = trackOrderIds ? trackOrderIds.indexOf(clip.trackId) : -1;
+                  // Only layers strictly ABOVE the Grid track in hierarchy render on top of the Grid;
+                  // layers at/below the Grid (and media already bound to Grid slots) are hidden behind it.
+                  if (
+                    stageTrackIdx < 0 ||
+                    clipIdx < 0 ||
+                    clipIdx >= stageTrackIdx ||
+                    ((clip.type === "video" || clip.type === "image") && stageSlotTrackIds?.has(clip.trackId))
+                  ) {
+                    return null;
+                  }
+                }
                 const isSelected = selectedClipId === clip.id;
                 const isOffline = (clip.url && failedUrls.has(clip.url)) || clip.offline;
 
@@ -3835,7 +3902,9 @@ export function VideoPlayer({
                       }}
                       style={{
                         ...visualStyle,
-                        zIndex: overlay.behindSubject ? 15 : visualStyle.zIndex,
+                        zIndex: overlay.behindSubject
+                          ? maxActiveMediaZ + 1
+                          : Math.max(Number(visualStyle.zIndex) || 10, maxActiveMediaZ + 3),
                         mixBlendMode:
                           currentBlendMode !== "normal"
                             ? (currentBlendMode as any)
@@ -4080,7 +4149,7 @@ export function VideoPlayer({
                 );
               });
             })()
-          ) : videoUrl && clips.length === 0 ? (
+          ) : !(activeStageClip && activeStageClip.stageSlots && activeStageClip.stageSlots.length > 0) && videoUrl && clips.length === 0 ? (
             /* Fallback single media preview when timeline has 0 clips */
             (() => {
               const { filterCss: fbFilterCss, imageFilterCss: fbImgFilterCss, matrixValues: fbMatrix, filterId: fbFilterId, curveTables: fbCurveTables } = computeGrading(colorGrade, "fallback");
@@ -4173,7 +4242,7 @@ export function VideoPlayer({
             <canvas
               ref={subjectMaskCanvasRef}
               className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
-              style={{ zIndex: hasBehindSubjectText ? 22 : 18 }}
+              style={{ zIndex: hasBehindSubjectText ? maxActiveMediaZ + 2 : maxActiveMediaZ + 1 }}
             />
           )}
 
@@ -4213,7 +4282,11 @@ export function VideoPlayer({
             width={stageSize.width}
             height={stageSize.height}
             sourceElement={activeSubjectSourceRef.current ?? videoRef.current}
-            getSourceElement={() => activeSubjectSourceRef.current ?? videoRef.current}
+            getSourceElement={() =>
+              activeStageClip?.stageSlots?.length
+                ? compositeStageToCanvas() ?? activeSubjectSourceRef.current ?? videoRef.current
+                : activeSubjectSourceRef.current ?? videoRef.current
+            }
             getMaskElement={() => subjectMaskCanvasRef.current}
             trackOrderIds={trackOrderIds}
           />
@@ -4697,7 +4770,7 @@ export function VideoPlayer({
               <div
                 onClick={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
-                className="bg-[#12141c]/95 backdrop-blur-md border border-[#2b2e40] px-2.5 py-1.5 rounded-full flex items-center gap-1.5 text-slate-300 shadow-2xl max-w-[calc(100%-12px)] flex-nowrap whitespace-nowrap"
+                className="bg-[#14151a]/95 backdrop-blur-md border border-[#24252d] px-2.5 py-1.5 rounded-full flex items-center gap-1.5 text-zinc-200 shadow-2xl max-w-[calc(100%-12px)] flex-nowrap whitespace-nowrap"
               >
                 <Popover>
                   <Tooltip>
@@ -5106,7 +5179,7 @@ export function VideoPlayer({
           })()}
 
           {/* Floating Bottom Transport Bar (Normal mode) */}
-          <div className="bg-[#11131c]/95 backdrop-blur-md border border-[#1f2230] px-4 py-1.5 rounded-full flex items-center gap-3.5 text-slate-300 shadow-xl shrink-0 z-30">
+          <div className="bg-[#14151a]/95 backdrop-blur-md border border-[#24252d] px-4 py-1.5 rounded-full flex items-center gap-3.5 text-zinc-200 shadow-xl shrink-0 z-30">
           <button
             onClick={(e) => {
               e.stopPropagation();
