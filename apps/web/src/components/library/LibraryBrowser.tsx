@@ -104,6 +104,7 @@ export function LibraryBrowser({
     <div className="space-y-3">
       {kind === "text-motion" && <style>{TEXT_MOTION_KEYFRAMES}</style>}
 
+      <div className="sticky top-0 z-30 -mx-1 px-1 pt-1 pb-2 space-y-2 bg-[#0c0d12]/95 backdrop-blur-sm border-b border-[#1b1c24]">
       <div className="flex items-center justify-between gap-2 px-0.5">
         <span className="text-[10px] text-zinc-500 truncate">
           {scoped.length} {kindLabel} templates
@@ -112,7 +113,7 @@ export function LibraryBrowser({
           <button
             type="button"
             onClick={() => onCreateWithAi(kind)}
-            className="px-2 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 flex items-center gap-1 shrink-0 cursor-pointer"
+            className="px-2 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 focus-visible:ring-2 focus-visible:ring-violet-500 outline-none flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <Plus className="w-2.5 h-2.5" />
             Create with AI
@@ -129,6 +130,7 @@ export function LibraryBrowser({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
             placeholder={`Search ${kindLabel}s...`}
+            aria-label={`Search ${kindLabel}s`}
             className="w-full h-8 rounded-lg bg-[#14151a] border border-[#24252d] pl-8 pr-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
           />
         </div>
@@ -148,7 +150,11 @@ export function LibraryBrowser({
           <span className="text-[10px] text-zinc-500">{counts.get(drilldown) ?? 0} templates</span>
         </div>
       ) : (
-        <div className="flex items-center gap-1 overflow-x-auto pb-1">
+        <div
+          role="group"
+          aria-label="Categories"
+          className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)] pr-6"
+        >
           {[{ id: "all", label: "All" }, ...categories]
             .filter((c) => c.id === "all" || c.id === activeCategory || (counts.get(c.id) ?? 0) > 0)
             .map((cat) => (
@@ -156,7 +162,8 @@ export function LibraryBrowser({
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
-                className={`px-2 py-0.5 rounded-full text-[10px] border shrink-0 transition cursor-pointer ${
+                aria-pressed={activeCategory === cat.id}
+                className={`px-2 py-0.5 rounded-full text-[10px] border shrink-0 transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
                   activeCategory === cat.id
                     ? "bg-violet-600/25 border-violet-500 text-violet-100"
                     : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200"
@@ -170,6 +177,7 @@ export function LibraryBrowser({
             ))}
         </div>
       )}
+      </div>
 
       {visibleCategories.map((cat) => {
         const items = matching.filter((e) => e.category === cat.id);
@@ -179,15 +187,17 @@ export function LibraryBrowser({
         return (
           <div key={cat.id} className="space-y-2">
             {!isDrilldown && (
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <span className="text-[11px] font-semibold text-zinc-200">{cat.label}</span>
+                <span className="text-[10px] text-zinc-600">{items.length}</span>
+                <span className="h-px flex-1 bg-[#1b1c24]" aria-hidden="true" />
                 {items.length > SECTION_LIMIT && !isSearching && (
                   <button
                     type="button"
                     onClick={() => setDrilldown(cat.id)}
-                    className="text-[10px] font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
+                    className="text-[10px] font-medium text-violet-300 hover:text-violet-200 outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded cursor-pointer"
                   >
-                    Show More ({items.length}) →
+                    See all {items.length} →
                   </button>
                 )}
               </div>
@@ -214,6 +224,16 @@ export function LibraryBrowser({
       {matching.length === 0 && (
         <div className="py-6 text-center text-[11px] text-zinc-500 space-y-1">
           <p>{isSearching ? `No ${kindLabel}s match "${query}"` : `No ${kindLabel}s yet`}</p>
+          {onCreateWithAi && (
+            <button
+              type="button"
+              onClick={() => onCreateWithAi(kind)}
+              className="mt-1 px-2 py-1 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 outline-none focus-visible:ring-2 focus-visible:ring-violet-500 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-2.5 h-2.5" aria-hidden="true" />
+              Create one with AI
+            </button>
+          )}
           {emptyHint}
         </div>
       )}

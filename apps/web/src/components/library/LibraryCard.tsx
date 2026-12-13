@@ -87,7 +87,7 @@ export function LibraryCard({
       onMouseLeave={() => setIsHovered(false)}
       onPointerDown={onPointerDown}
       onClick={onClick}
-      className={`relative flex flex-col overflow-hidden rounded-xl border transition text-left ${
+      className={`relative flex flex-col overflow-hidden rounded-xl border transition text-left outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
         disabledReason ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
       } ${
         isSelected
