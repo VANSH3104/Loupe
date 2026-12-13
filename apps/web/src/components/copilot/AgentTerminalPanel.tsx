@@ -501,9 +501,9 @@ export function AgentTerminalPanel({
       }}
     >
       {/* Hybrid Header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.06] bg-[#0d0f17] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[#222430] bg-[#11131b] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <TerminalIcon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+          <TerminalIcon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           <span className="text-xs font-medium text-zinc-100 truncate">
             {activeDisplayName}
           </span>
@@ -585,9 +585,9 @@ export function AgentTerminalPanel({
             type="button"
             onClick={() => setRawMode((v) => !v)}
             title={rawMode ? "Show Hybrid Controls" : "Raw Terminal Mode"}
-            className={`p-1.5 rounded transition cursor-pointer ${
+            className={`p-1.5 rounded-md transition cursor-pointer ${
               rawMode
-                ? "bg-indigo-500/20 text-indigo-300"
+                ? "bg-[#24252d] text-zinc-100"
                 : "hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100"
             }`}
           >
@@ -626,9 +626,9 @@ export function AgentTerminalPanel({
       <div className="relative flex-1 min-h-0 p-2">
         <div ref={containerRef} className="w-full h-full" />
         {isDragOver && (
-          <div className="absolute inset-2 rounded border-2 border-dashed border-indigo-400/70 bg-indigo-950/40 flex items-center justify-center pointer-events-none">
-            <span className="text-xs font-medium text-indigo-200 flex items-center gap-1.5">
-              <ImagePlus className="w-4 h-4" />
+          <div className="absolute inset-2 rounded-lg border-2 border-dashed border-zinc-400/70 bg-[#14151a]/90 flex items-center justify-center pointer-events-none">
+            <span className="text-xs font-medium text-zinc-100 flex items-center gap-1.5">
+              <ImagePlus className="w-4 h-4 text-zinc-300" />
               Drop image to save to .loupe/cache/attachments/
             </span>
           </div>
@@ -637,7 +637,7 @@ export function AgentTerminalPanel({
 
       {/* Hybrid Context & Prompt Bar (hidden in Raw Terminal Mode) */}
       {!rawMode && (
-        <div className="relative border-t border-white/[0.06] bg-[#0d0f17] p-2 space-y-1.5 shrink-0">
+        <div className="relative border-t border-[#222430] bg-[#11131b] p-2.5 space-y-2 shrink-0">
           <SlashSkillMenu
             open={slashMenuOpen}
             onClose={() => setSlashMenuOpen(false)}
@@ -660,15 +660,15 @@ export function AgentTerminalPanel({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={() => void handleSendTimelineContext()}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-[11px] font-medium text-indigo-200 transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white text-[11px] font-semibold text-[#0e0f13] transition cursor-pointer shrink-0"
                 title="Capture full preview (video + text + overlays) & send selected clips/playhead to the CLI"
               >
-                <Sparkles className="w-3 h-3 text-indigo-400" />
+                <Sparkles className="w-3 h-3 text-[#0e0f13]" />
                 <span>
                   Send to Agent
                   {selectedClips.length > 0 ? ` (${selectedClips.length})` : ""}
@@ -677,15 +677,15 @@ export function AgentTerminalPanel({
               <button
                 type="button"
                 onClick={() => setSlashMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] font-mono text-zinc-200 transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-[11px] font-mono text-zinc-200 transition cursor-pointer shrink-0"
                 title="Insert a Loupe skill or saved template (/)"
               >
-                <span className="text-indigo-300">/</span>
+                <span className="text-zinc-400">/</span>
                 <span>Skills</span>
               </button>
               {selectedClips[0] && (
                 <span
-                  className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] text-[10px] font-mono text-zinc-400 truncate max-w-[150px]"
+                  className="px-2 py-0.5 rounded-md bg-[#14151a] border border-[#24252d] text-[10px] font-mono text-zinc-400 truncate max-w-[140px]"
                   title={`${selectedClips[0].name} (${selectedClips[0].start.toFixed(2)}s–${(selectedClips[0].start + selectedClips[0].duration).toFixed(2)}s)`}
                 >
                   {selectedClips[0].start.toFixed(1)}s–{(selectedClips[0].start + selectedClips[0].duration).toFixed(1)}s · {selectedClips[0].name}
@@ -693,12 +693,12 @@ export function AgentTerminalPanel({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {/* Interactive vs Auto Mode Toggle */}
               <div
                 role="group"
                 aria-label="AI Agent Mode"
-                className="inline-flex items-center rounded-md bg-white/[0.04] border border-white/[0.08] p-0.5"
+                className="inline-flex items-center rounded-md bg-[#14151a] border border-[#24252d] p-0.5"
                 title={
                   agentMode === "interactive"
                     ? "Interactive Mode: shows cards and opens AI Playground before creating new assets"
@@ -712,9 +712,7 @@ export function AgentTerminalPanel({
                     onClick={() => setAgentMode(m)}
                     className={`px-2 py-0.5 rounded text-[10.5px] capitalize transition cursor-pointer ${
                       agentMode === m
-                        ? m === "interactive"
-                          ? "bg-indigo-500/25 text-indigo-200 font-medium"
-                          : "bg-emerald-500/20 text-emerald-200 font-medium"
+                        ? "bg-[#262834] text-zinc-100 font-medium"
                         : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
@@ -723,7 +721,7 @@ export function AgentTerminalPanel({
                 ))}
               </div>
 
-              <label className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11px] text-zinc-300 transition cursor-pointer">
+              <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-[11px] text-zinc-200 transition cursor-pointer shrink-0">
                 <ImagePlus className="w-3 h-3 text-zinc-400" />
                 <span>Attach Image</span>
                 <input
