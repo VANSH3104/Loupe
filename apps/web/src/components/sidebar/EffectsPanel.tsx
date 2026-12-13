@@ -351,77 +351,9 @@ export function EffectsPanel({
   };
   return (
     <div className="flex-1 flex flex-col overflow-hidden select-none text-xs bg-[#0e0f13]">
-      {/* Top Switcher: Video | Text */}
-      <div className="p-2.5 border-b border-[#24252d] bg-[#14151a] space-y-2 shrink-0">
-        <div className="flex items-center justify-between px-0.5">
-          <div className="min-w-0">
-            <h3 className="text-xs font-semibold text-zinc-100 leading-tight">
-              Effects
-            </h3>
-            <p className="text-[10px] text-zinc-500 truncate">
-              {targetTab === "text"
-                ? selectedTextClip?.textOverlay
-                  ? `"${selectedTextClip.textOverlay.text.slice(0, 26)}"`
-                  : "Select a text clip"
-                : selectedVisualClip
-                ? selectedVisualClip.name || "Video clip selected"
-                : "Select a video or image clip"}
-            </p>
-          </div>
-          {targetTab === "text" && selectedTextClip && (
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateTextOverlay?.(selectedTextClip.id, {
-                  customEffectCode: undefined,
-                  customEffectName: undefined,
-                  customEffectPrompt: undefined,
-                  shadowBlur: 12,
-                  shadowColor: "rgba(0,0,0,0.85)",
-                })
-              }
-              title="Reset text effect"
-              className="px-2 py-1 rounded-md bg-[#0e0f13] border border-[#24252d] hover:border-zinc-500 text-[10px] text-zinc-400 hover:text-zinc-100 flex items-center gap-1 transition cursor-pointer"
-            >
-              <RotateCcw className="w-2.5 h-2.5" />
-              Reset
-            </button>
-          )}
-        </div>
-
-        <Tabs
-          value={targetTab}
-          onValueChange={(v) => setTargetTab(v as EffectsTargetTab)}
-        >
-          <TabsList className="grid grid-cols-3 w-full h-8 p-0.5 rounded-lg bg-[#0e0f13] border border-[#24252d]">
-            <TabsTrigger
-              value="video"
-              className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-violet-600/25 data-active:text-violet-100 data-active:border-violet-500/40 cursor-pointer"
-            >
-              <Film className="w-3.5 h-3.5 shrink-0" />
-              <span>Video</span>
-            </TabsTrigger>
-            <TabsTrigger
-              value="text"
-              className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-violet-600/25 data-active:text-violet-100 data-active:border-violet-500/40 cursor-pointer"
-            >
-              <Type className="w-3.5 h-3.5 shrink-0" />
-              <span>Text</span>
-            </TabsTrigger>
-            <TabsTrigger
-              value="motion"
-              className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-violet-600/25 data-active:text-violet-100 data-active:border-violet-500/40 cursor-pointer"
-            >
-              <Wand2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Motion</span>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
-
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3 custom-scrollbar">
-        {targetTab === "text" && (
+        {false && targetTab === "text" && (
           <div className="space-y-3">
             {/* Behind Person (AI Mask) */}
             <div className="p-2.5 rounded-xl bg-[#14151a] border border-[#24252d] flex items-center justify-between gap-2">
@@ -776,7 +708,6 @@ export function EffectsPanel({
             </div>
           </div>
         )}
-
         {targetTab === "video" && (
           <div className="space-y-3">
             {selectedEffectClip?.effectConfig ? (
@@ -792,13 +723,13 @@ export function EffectsPanel({
                 };
                 return (
                   <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#24252d]">
-                      <div>
-                        <div className="text-[11px] font-semibold text-zinc-100">
-                          <span className="text-zinc-400">Effects / </span>
-                          {ec.name}
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#24252d]">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100 truncate">
+                          <span className="text-zinc-400">Effects /</span>
+                          <span className="truncate">{ec.name}</span>
                         </div>
-                        <div className="text-[10px] text-zinc-500 mt-0.5">
+                        <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
                           Effect · {selectedEffectClip.duration.toFixed(1)}s
                         </div>
                       </div>
@@ -806,14 +737,14 @@ export function EffectsPanel({
                         type="button"
                         onClick={() => onSelectClip?.("")}
                         title="Back to Effects"
-                        className="p-1 rounded hover:bg-[#1b1c24] text-zinc-400 hover:text-white cursor-pointer"
+                        className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer shrink-0"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-4 h-4" />
                       </button>
                     </div>
 
-                    <div className="p-2.5 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2">
-                      <span className="text-[10.5px] font-semibold text-zinc-300 block">
+                    <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
+                      <span className="text-[11px] font-semibold text-zinc-200 block">
                         Effect
                       </span>
                       <SliderRow
@@ -848,23 +779,16 @@ export function EffectsPanel({
                         onChange={(v) => updateEffectConfig({ fadeOut: v })}
                       />
                       <div className="flex items-center justify-between gap-2 pt-1">
-                        <div className="flex flex-col">
-                          <span className="text-xs text-zinc-300 font-medium">Apply to</span>
-                          {(ec.applyTo === "subject" || ec.applyTo === "background") && (
-                            <span className="text-[9.5px] text-indigo-300/90">
-                              AI Subject Mask active
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-md border border-[#24252d]">
+                        <span className="text-xs text-zinc-300 font-medium">Apply to</span>
+                        <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d]">
                           {(["all", "subject", "background"] as const).map((target) => (
                             <button
                               key={target}
                               type="button"
                               onClick={() => updateEffectConfig({ applyTo: target })}
-                              className={`px-2 py-0.5 rounded text-[10.5px] capitalize cursor-pointer ${
+                              className={`px-2.5 py-1 rounded-md text-[11px] capitalize transition-colors cursor-pointer ${
                                 (ec.applyTo ?? "all") === target
-                                  ? "bg-[#24252d] text-white font-medium"
+                                  ? "bg-[#24252d] text-zinc-100 font-medium"
                                   : "text-zinc-400 hover:text-zinc-200"
                               }`}
                             >
@@ -944,7 +868,7 @@ export function EffectsPanel({
                       <button
                         type="button"
                         onClick={() => setShowVideoAdvanced((v) => !v)}
-                        className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
+                        className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-medium text-zinc-200 hover:text-white cursor-pointer"
                       >
                         <span className="flex items-center gap-1.5">
                           {showVideoAdvanced ? (
@@ -952,15 +876,15 @@ export function EffectsPanel({
                           ) : (
                             <ChevronRight className="w-3.5 h-3.5" />
                           )}
-                          Code
+                          Effect Code
                         </span>
-                        <Code2 className="w-3.5 h-3.5 text-zinc-500" />
+                        <Code2 className="w-3.5 h-3.5 text-zinc-400" />
                       </button>
                       {showVideoAdvanced && (
-                        <div className="px-3 pb-3 pt-2 border-t border-[#24252d] space-y-2">
+                        <div className="px-3 pb-3 pt-2 border-t border-[#24252d] space-y-2 bg-[#0e0f13]">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[10px] font-mono text-zinc-400">
-                              Effect Shader (GLSL)
+                              GLSL Fragment Shader
                             </span>
                             <button
                               type="button"
@@ -988,9 +912,9 @@ export function EffectsPanel({
                                 setSavedVideoToast(true);
                                 setTimeout(() => setSavedVideoToast(false), 1400);
                               }}
-                              className="px-2 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 cursor-pointer"
+                              className="h-6 px-2.5 rounded-md bg-[#1c1e26] border border-[#2f323f] text-[10px] font-medium text-zinc-100 hover:bg-[#262934] hover:border-[#3e4252] transition-colors cursor-pointer"
                             >
-                              {savedVideoToast ? "Saved!" : "Save to Templates"}
+                              {savedVideoToast ? "Saved" : "Save Custom"}
                             </button>
                           </div>
                           <textarea
@@ -999,7 +923,7 @@ export function EffectsPanel({
                             spellCheck={false}
                             onChange={(e) => updateEffectConfig({ code: e.target.value })}
                             onKeyDown={(e) => e.stopPropagation()}
-                            className="w-full rounded-md bg-[#090a0e] border border-[#262730] p-2 font-mono text-[10px] leading-relaxed text-zinc-100 focus:outline-none focus:border-violet-500/60 resize-y"
+                            className="w-full rounded-md bg-[#090a0e] border border-[#24252d] p-2 font-mono text-[10px] leading-relaxed text-zinc-100 focus:outline-none focus:border-zinc-500 resize-y"
                           />
                         </div>
                       )}
@@ -1073,7 +997,7 @@ export function EffectsPanel({
           </div>
         )}
 
-        {targetTab === "motion" && (
+        {false && targetTab === "motion" && (
           <div className="space-y-3">
             {!selectedTextClip && (
               <div className="px-3 py-2 rounded-xl bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-400">
