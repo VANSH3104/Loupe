@@ -40,6 +40,8 @@ export interface PtyTransport {
   kill(sessionId: string): Promise<void>;
   onData(cb: (evt: { sessionId: string; data: string }) => void): Promise<() => void>;
   onExit(cb: (evt: { sessionId: string; code: number }) => void): Promise<() => void>;
+  /** Browser bridge only: asks the local bridge whether `command` is on its PATH. */
+  check?(command: string): Promise<{ installed: boolean; resolvedPath: string | null; error: string | null }>;
 }
 
 export function parseCommandString(raw: string): { command: string; args: string[] } {
@@ -88,10 +90,7 @@ export function buildCliLaunchSpec(options: {
         agentId: "claude",
         displayName: "Claude Code",
         command: "claude",
-        args: [
-          ...(options.templatesDir ? ["--add-dir", options.templatesDir] : []),
-          ...resumeArgs,
-        ],
+        args: [...resumeArgs],
         extraEnv: env,
       };
     case "agy":
@@ -99,7 +98,7 @@ export function buildCliLaunchSpec(options: {
         agentId: "agy",
         displayName: "Antigravity CLI",
         command: "agy",
-        args: resumeArgs,
+        args: [...resumeArgs],
         extraEnv: env,
       };
     case "opencode":
@@ -126,8 +125,36 @@ export function buildCliLaunchSpec(options: {
 
 export async function checkAgentCli(
   agentId: string,
-  customCommand?: string
+  customCommand?: string,
+  transport?: PtyTransport
 ): Promise<CliCheckResult> {
+  if (!isTauriRuntime() && transport?.check) {
+    const binary = agentId === "custom" ? parseCommandString(customCommand || "").command : agentId;
+    try {
+      const res = await transport.check(binary);
+      return {
+        agentId,
+        binary,
+        installed: res.installed,
+        resolvedPath: res.resolvedPath,
+        version: null,
+        authenticated: res.installed,
+        authDetail: res.installed ? "Found by local PTY bridge" : "Not found by local PTY bridge",
+        error: res.error,
+      };
+    } catch (err) {
+      return {
+        agentId,
+        binary,
+        installed: false,
+        resolvedPath: null,
+        version: null,
+        authenticated: false,
+        authDetail: "Local PTY bridge unreachable",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
   if (!isTauriRuntime()) {
     return {
       agentId,
@@ -191,6 +218,7 @@ export function createWebSocketPtyTransport(token: string, port = 9877): PtyTran
   const dataListeners = new Set<(evt: { sessionId: string; data: string }) => void>();
   const exitListeners = new Set<(evt: { sessionId: string; code: number }) => void>();
   const pendingSpawn = new Map<string, (info: PtySessionInfo) => void>();
+  const pendingCheck = new Map<string, (r: { installed: boolean; resolvedPath: string | null; error: string | null }) => void>();
 
   const ensureSocket = (): Promise<WebSocket> => {
     if (ws && ws.readyState === WebSocket.OPEN) return Promise.resolve(ws);
@@ -217,6 +245,12 @@ export function createWebSocketPtyTransport(token: string, port = 9877): PtyTran
             dataListeners.forEach((cb) => cb({ sessionId: msg.sessionId, data: msg.data }));
           } else if (msg.type === "exit") {
             exitListeners.forEach((cb) => cb({ sessionId: msg.sessionId, code: msg.code }));
+          } else if (msg.type === "checked") {
+            const resolver = pendingCheck.get(msg.requestId);
+            if (resolver) {
+              pendingCheck.delete(msg.requestId);
+              resolver({ installed: Boolean(msg.installed), resolvedPath: msg.resolvedPath ?? null, error: msg.error ?? null });
+            }
           } else if (msg.type === "spawned") {
             const resolver = pendingSpawn.get(msg.sessionId);
             if (resolver) {
@@ -233,6 +267,21 @@ export function createWebSocketPtyTransport(token: string, port = 9877): PtyTran
   };
 
   return {
+    async check(command) {
+      const sock = await ensureSocket();
+      const requestId = `check_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingCheck.delete(requestId);
+          reject(new Error("PTY bridge did not answer the binary check. Restart `pnpm pty-bridge`."));
+        }, 6000);
+        pendingCheck.set(requestId, (r) => {
+          clearTimeout(timer);
+          resolve(r);
+        });
+        sock.send(JSON.stringify({ type: "check", requestId, command }));
+      });
+    },
     async spawn({ sessionId, projectId, customDir, spec, cols, rows }) {
       const sock = await ensureSocket();
       return new Promise<PtySessionInfo>((resolve) => {
