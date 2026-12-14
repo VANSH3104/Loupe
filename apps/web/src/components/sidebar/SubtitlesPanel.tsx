@@ -11,11 +11,12 @@ import {
   Languages,
   List,
   Loader2,
+  Mic,
   Play,
   Plus,
   Replace,
-  Sparkles,
   Trash2,
+  Type,
   Upload,
   User,
   X,
@@ -505,22 +506,22 @@ export function SubtitlesPanel({
     <TooltipProvider delay={200}>
       <div className="flex-1 flex flex-col min-h-0 bg-[#0e0f13]">
         {/* Top Switcher: Presets | Transcript */}
-        <div className="p-2.5 border-b border-[#24252d] bg-[#14151a] shrink-0">
+        <div className="p-3 border-b border-[#24252d] bg-[#0e0f13] shrink-0">
           <Tabs
             value={capTab}
             onValueChange={(v) => setCapTab(v as "presets" | "transcript")}
           >
-            <TabsList className="grid grid-cols-2 w-full h-8 p-0.5 rounded-lg bg-[#0e0f13] border border-[#24252d]">
+            <TabsList className="grid grid-cols-2 w-full h-8 p-0.5 rounded-lg bg-[#14151a] border border-[#24252d]">
               <TabsTrigger
                 value="presets"
-                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-violet-600/25 data-active:text-violet-100 data-active:border-violet-500/40 cursor-pointer"
+                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-[#24252d] data-active:text-zinc-100 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <Type className="w-3.5 h-3.5 shrink-0" />
                 <span>Presets</span>
               </TabsTrigger>
               <TabsTrigger
                 value="transcript"
-                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-violet-600/25 data-active:text-violet-100 data-active:border-violet-500/40 cursor-pointer"
+                className="flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 data-active:bg-[#24252d] data-active:text-zinc-100 cursor-pointer"
               >
                 <List className="w-3.5 h-3.5 shrink-0" />
                 <span>Transcript</span>
@@ -538,8 +539,8 @@ export function SubtitlesPanel({
                 value={presetSearch}
                 onChange={(e) => setPresetSearch(e.target.value)}
                 onKeyDown={(e) => e.stopPropagation()}
-                placeholder="Search caption presets..."
-                className="flex-1 h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/60"
+                placeholder="Search presets"
+                className="flex-1 h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500"
               />
               <input
                 ref={presetImportRef}
@@ -629,9 +630,9 @@ export function SubtitlesPanel({
                         <button
                           type="button"
                           onClick={() => setActivePresetCategoryPage(cat.id)}
-                          className="text-[10px] font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
+                          className="text-[10.5px] font-medium text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
                         >
-                          Show More ({items.length}) →
+                          Show all ({items.length})
                         </button>
                       )}
                     </div>
@@ -647,8 +648,8 @@ export function SubtitlesPanel({
                           onClick={() => onChangeCaptionStyle?.(preset.id)}
                           className={`group relative flex flex-col overflow-hidden rounded-xl border transition cursor-pointer text-left ${
                             isActive
-                              ? "border-violet-500 bg-violet-600/10"
-                              : "border-[#24252d] bg-[#14151a] hover:border-zinc-500"
+                              ? "border-zinc-200 ring-1 ring-white/40 bg-[#1a1c24]"
+                              : "border-[#24252d] bg-[#14151a] hover:border-[#3a3d4d]"
                           }`}
                         >
                           {isActive && (
@@ -829,10 +830,10 @@ export function SubtitlesPanel({
                     <button
                       type="button"
                       onClick={() => setOptUppercase((u) => !u)}
-                      className={`h-7 px-2 rounded-md border text-[10px] font-semibold cursor-pointer ${
+                      className={`h-7 px-2 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
                         optUppercase
-                          ? "bg-violet-600/25 border-violet-500/60 text-violet-100"
-                          : "bg-[#0e0f13] border-[#24252d] text-zinc-400"
+                          ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
+                          : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
                       AA
@@ -879,7 +880,7 @@ export function SubtitlesPanel({
                           setSavedPresetToast(true);
                           setTimeout(() => setSavedPresetToast(false), 1400);
                         }}
-                        className="px-1.5 py-0.5 rounded bg-violet-600/20 border border-violet-500/40 text-[10px] text-violet-200 hover:bg-violet-600/35 cursor-pointer"
+                        className="px-2 py-0.5 rounded-md bg-zinc-100 hover:bg-white text-[10px] font-medium text-[#0e0f13] transition cursor-pointer"
                       >
                         {savedPresetToast ? "Saved" : "Save Custom"}
                       </button>
@@ -894,7 +895,7 @@ export function SubtitlesPanel({
                             // ignore
                           }
                         }}
-                        className="px-1.5 py-0.5 rounded bg-[#0e0f13] border border-[#24252d] text-[10px] text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-0.5 rounded-md bg-[#0e0f13] border border-[#24252d] hover:border-[#3a3d4d] text-[10px] text-zinc-300 hover:text-white flex items-center gap-1 transition cursor-pointer"
                       >
                         {copiedPresetJson ? (
                           <Check className="w-2.5 h-2.5 text-emerald-400" />
@@ -911,7 +912,7 @@ export function SubtitlesPanel({
                     spellCheck={false}
                     onChange={(e) => setPresetJsonDraft(e.target.value)}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="w-full rounded-md bg-[#090a0e] border border-[#262730] p-2 font-mono text-[10px] leading-relaxed text-zinc-100 focus:outline-none focus:border-violet-500/60 resize-y"
+                    className="w-full rounded-md bg-[#0b0c10] border border-[#24252d] p-2 font-mono text-[10px] leading-relaxed text-zinc-100 focus:outline-none focus:border-zinc-500 resize-y"
                   />
                 </div>
               )}
@@ -920,8 +921,8 @@ export function SubtitlesPanel({
         ) : (
           <>
             {/* TRANSCRIPT TAB (No "To Text" button — captions stay Caption nodes) */}
-            <div className="p-3 border-b border-[#24252d] space-y-2 shrink-0">
-              <div className="grid grid-cols-3 gap-1.5">
+            <div className="p-3 border-b border-[#24252d] bg-[#0e0f13] space-y-2 shrink-0">
+              <div className="grid grid-cols-3 gap-2">
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -929,14 +930,14 @@ export function SubtitlesPanel({
                         type="button"
                         disabled={isTranscribing}
                         onClick={handleAutoTranscribe}
-                        className="h-9 rounded-lg bg-[#1a1c24] hover:bg-[#24252d] border border-white/15 hover:border-zinc-400 disabled:opacity-50 text-zinc-100 flex flex-col items-center justify-center gap-0.5 transition cursor-pointer"
+                        className="h-10 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] hover:border-[#3a3d4d] disabled:opacity-50 text-zinc-100 flex flex-col items-center justify-center gap-1 transition cursor-pointer"
                       >
                         {isTranscribing ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Sparkles className="w-3.5 h-3.5" />
+                          <Mic className="w-3.5 h-3.5 text-zinc-300" />
                         )}
-                        <span className="text-[9px] font-semibold leading-none">Auto</span>
+                        <span className="text-[10px] font-medium leading-none">Auto</span>
                       </button>
                     }
                   />
@@ -949,14 +950,14 @@ export function SubtitlesPanel({
                       <button
                         type="button"
                         onClick={() => setShowManualLoader((v) => !v)}
-                        className={`h-9 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition cursor-pointer ${
+                        className={`h-10 rounded-lg border flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
                           showManualLoader
-                            ? "bg-[#24252d] border-zinc-400 text-white"
-                            : "bg-[#14151a] border-[#24252d] text-zinc-300 hover:text-white hover:border-zinc-500"
+                            ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
+                            : "bg-[#14151a] hover:bg-[#1c1e26] border-[#24252d] hover:border-[#3a3d4d] text-zinc-300 hover:text-zinc-100"
                         }`}
                       >
                         <Keyboard className="w-3.5 h-3.5" />
-                        <span className="text-[9px] font-medium leading-none">Manual</span>
+                        <span className="text-[10px] font-medium leading-none">Manual</span>
                       </button>
                     }
                   />
@@ -969,10 +970,10 @@ export function SubtitlesPanel({
                       <button
                         type="button"
                         onClick={() => srtInputRef.current?.click()}
-                        className="h-9 rounded-lg bg-[#14151a] border border-[#24252d] text-zinc-300 hover:text-white hover:border-zinc-500 flex flex-col items-center justify-center gap-0.5 transition cursor-pointer"
+                        className="h-10 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] hover:border-[#3a3d4d] text-zinc-300 hover:text-zinc-100 flex flex-col items-center justify-center gap-1 transition cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        <span className="text-[9px] font-medium leading-none">Import</span>
+                        <span className="text-[10px] font-medium leading-none">Import</span>
                       </button>
                     }
                   />
@@ -1034,14 +1035,14 @@ export function SubtitlesPanel({
             {/* Timestamped Editable Cue List */}
             <div className="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase font-semibold text-zinc-400 font-mono tracking-wider">
+                <span className="text-xs font-medium text-zinc-400">
                   Captions ({captionCues.length})
                 </span>
                 {captionCues.length > 0 && (
                   <button
                     type="button"
                     onClick={() => onSetTranscriptData?.([], [])}
-                    className="text-[10px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                    className="text-[11px] text-zinc-500 hover:text-zinc-200 transition cursor-pointer"
                   >
                     Clear
                   </button>
@@ -1053,20 +1054,21 @@ export function SubtitlesPanel({
                 return (
                   <div
                     key={cue.id}
-                    className={`p-2 rounded-lg border transition space-y-1 ${
+                    className={`p-2.5 rounded-lg border transition space-y-1.5 ${
                       isActive
-                        ? "bg-sky-500/10 border-sky-400/50"
-                        : "bg-[#14151a] border-[#24252d] hover:border-zinc-600"
+                        ? "bg-[#1a1c24] border-[#3a3d4d]"
+                        : "bg-[#14151a] border-[#24252d] hover:border-[#323440]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => onSeekToTime?.(cue.start)}
-                        className={`text-[10px] font-mono tabular-nums cursor-pointer ${
-                          isActive ? "text-sky-300" : "text-zinc-500 hover:text-zinc-300"
+                        className={`inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums cursor-pointer ${
+                          isActive ? "text-zinc-100 font-medium" : "text-zinc-500 hover:text-zinc-300"
                         }`}
                       >
+                        {isActive && <span className="w-1.5 h-1.5 rounded-full bg-zinc-100" />}
                         {formatCueTime(cue.start)} - {formatCueTime(cue.end)}
                       </button>
                       <div className="flex items-center gap-1">
@@ -1257,7 +1259,7 @@ export function SubtitlesPanel({
             )}
 
             {/* Bottom Bar: Download | Translate | Search & Replace */}
-            <div className="p-2.5 border-t border-[#24252d] bg-[#0b0c10] flex items-center justify-end gap-1.5 shrink-0">
+            <div className="px-3 py-2.5 border-t border-[#24252d] bg-[#14151a] flex items-center justify-end gap-1.5 shrink-0">
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -1267,8 +1269,8 @@ export function SubtitlesPanel({
                       onClick={() => setBottomDrawer((d) => (d === "export" ? null : "export"))}
                       className={`h-8 w-8 rounded-lg border flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
                         bottomDrawer === "export"
-                          ? "bg-[#24252d] border-zinc-400 text-white"
-                          : "bg-[#14151a] border-[#24252d] text-zinc-300 hover:text-white"
+                          ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
+                          : "bg-[#0e0f13] border-[#24252d] hover:border-[#3a3d4d] text-zinc-300 hover:text-zinc-100"
                       }`}
                     >
                       <Download className="w-4 h-4" />
@@ -1287,8 +1289,8 @@ export function SubtitlesPanel({
                       onClick={() => setBottomDrawer((d) => (d === "translate" ? null : "translate"))}
                       className={`h-8 w-8 rounded-lg border flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
                         bottomDrawer === "translate"
-                          ? "bg-[#24252d] border-zinc-400 text-white"
-                          : "bg-[#14151a] border-[#24252d] text-zinc-300 hover:text-white"
+                          ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
+                          : "bg-[#0e0f13] border-[#24252d] hover:border-[#3a3d4d] text-zinc-300 hover:text-zinc-100"
                       }`}
                     >
                       <Languages className="w-4 h-4" />
@@ -1307,8 +1309,8 @@ export function SubtitlesPanel({
                       onClick={() => setBottomDrawer((d) => (d === "replace" ? null : "replace"))}
                       className={`h-8 w-8 rounded-lg border flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
                         bottomDrawer === "replace"
-                          ? "bg-[#24252d] border-zinc-400 text-white"
-                          : "bg-[#14151a] border-[#24252d] text-zinc-300 hover:text-white"
+                          ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
+                          : "bg-[#0e0f13] border-[#24252d] hover:border-[#3a3d4d] text-zinc-300 hover:text-zinc-100"
                       }`}
                     >
                       <Replace className="w-4 h-4" />
