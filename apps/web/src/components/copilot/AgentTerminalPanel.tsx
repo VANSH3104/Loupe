@@ -20,7 +20,7 @@ import {
   Terminal as TerminalIcon,
   Settings,
   ImagePlus,
-  Sparkles,
+  Send,
   Maximize2,
   Minimize2,
 } from "lucide-react";
@@ -477,7 +477,7 @@ export function AgentTerminalPanel({
   return (
     <div
       className={`relative flex flex-col h-full bg-[#090a0f] text-zinc-200 select-none ${
-        isDragOver ? "ring-2 ring-indigo-500/70 ring-inset" : ""
+        isDragOver ? "ring-1 ring-zinc-300/60 ring-inset" : ""
       }`}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
@@ -501,21 +501,21 @@ export function AgentTerminalPanel({
       }}
     >
       {/* Hybrid Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[#222430] bg-[#11131b] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[#24252d] bg-[#14151a] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <TerminalIcon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           <span className="text-xs font-medium text-zinc-100 truncate">
             {activeDisplayName}
           </span>
           <span
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono ${
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-mono tabular-nums ${
               status === "running"
-                ? "bg-emerald-500/15 text-emerald-300"
+                ? "bg-[#19221d] border-emerald-500/25 text-emerald-300"
                 : status === "starting"
-                  ? "bg-amber-500/15 text-amber-300"
+                  ? "bg-[#221e16] border-amber-500/25 text-amber-300"
                   : status === "error"
-                    ? "bg-red-500/15 text-red-300"
-                    : "bg-zinc-700/40 text-zinc-400"
+                    ? "bg-[#26181a] border-red-500/30 text-red-300"
+                    : "bg-[#1a1c22] border-[#24252d] text-zinc-400"
             }`}
           >
             <span
@@ -523,16 +523,16 @@ export function AgentTerminalPanel({
                 status === "running"
                   ? "bg-emerald-400"
                   : status === "starting"
-                    ? "bg-amber-400 animate-pulse"
+                    ? "bg-amber-400"
                     : status === "error"
                       ? "bg-red-400"
-                      : "bg-zinc-400"
+                      : "bg-zinc-500"
               }`}
             />
             {status}
           </span>
           <span
-            className="inline-flex items-center gap-1 text-[10px] font-mono text-zinc-400"
+            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md bg-[#0e0f13] border border-[#24252d] text-[10px] font-mono text-zinc-400"
             title={
               mcpConnected
                 ? "Loupe MCP Bridge Connected (ws://127.0.0.1:9876)"
@@ -541,7 +541,7 @@ export function AgentTerminalPanel({
           >
             <span
               className={`w-1.5 h-1.5 rounded-full ${
-                mcpConnected ? "bg-emerald-400" : "bg-amber-400/70"
+                mcpConnected ? "bg-emerald-400" : "bg-zinc-600"
               }`}
             />
             MCP
@@ -553,7 +553,7 @@ export function AgentTerminalPanel({
             type="button"
             onClick={() => void startSession(false)}
             title="New Chat Session"
-            className="p-1.5 rounded hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
+            className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[#1c1e26] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -561,7 +561,7 @@ export function AgentTerminalPanel({
             type="button"
             onClick={() => void writeToPty("/resume\r")}
             title="Switch Previous Session (/resume)"
-            className="p-1.5 rounded hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
+            className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[#1c1e26] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
           >
             <History className="w-3.5 h-3.5" />
           </button>
@@ -569,7 +569,7 @@ export function AgentTerminalPanel({
             type="button"
             onClick={() => void startSession(true)}
             title="Restart & Resume Last Session"
-            className="p-1.5 rounded hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
+            className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[#1c1e26] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -577,18 +577,19 @@ export function AgentTerminalPanel({
             type="button"
             onClick={() => termRef.current?.clear()}
             title="Clear Terminal"
-            className="p-1.5 rounded hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
+            className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[#1c1e26] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
+          <div className="w-px h-4 bg-[#24252d] mx-0.5" />
           <button
             type="button"
             onClick={() => setRawMode((v) => !v)}
             title={rawMode ? "Show Hybrid Controls" : "Raw Terminal Mode"}
-            className={`p-1.5 rounded-md transition cursor-pointer ${
+            className={`w-7 h-7 flex items-center justify-center rounded-md border transition cursor-pointer ${
               rawMode
-                ? "bg-[#24252d] text-zinc-100"
-                : "hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100"
+                ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
+                : "border-transparent hover:bg-[#1c1e26] text-zinc-400 hover:text-zinc-100"
             }`}
           >
             {rawMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -598,7 +599,7 @@ export function AgentTerminalPanel({
               type="button"
               onClick={onOpenSettings}
               title="Agent CLI Settings"
-              className="p-1.5 rounded hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
+              className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-[#1c1e26] text-zinc-400 hover:text-zinc-100 transition cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
@@ -637,7 +638,7 @@ export function AgentTerminalPanel({
 
       {/* Hybrid Context & Prompt Bar (hidden in Raw Terminal Mode) */}
       {!rawMode && (
-        <div className="relative border-t border-[#222430] bg-[#11131b] p-2.5 space-y-2 shrink-0">
+        <div className="relative border-t border-[#24252d] bg-[#14151a] px-3 py-2.5 space-y-2 shrink-0">
           <SlashSkillMenu
             open={slashMenuOpen}
             onClose={() => setSlashMenuOpen(false)}
@@ -647,11 +648,11 @@ export function AgentTerminalPanel({
             }}
           />
           {recentAttachments.length > 0 && (
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {recentAttachments.map((refPath) => (
                 <span
                   key={refPath}
-                  className="px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-mono text-zinc-400 truncate max-w-[180px]"
+                  className="px-2 py-0.5 rounded-md bg-[#0e0f13] border border-[#24252d] text-[10px] font-mono text-zinc-400 truncate max-w-[180px]"
                   title={refPath}
                 >
                   {refPath.split("/").pop()}
@@ -665,10 +666,10 @@ export function AgentTerminalPanel({
               <button
                 type="button"
                 onClick={() => void handleSendTimelineContext()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white text-[11px] font-semibold text-[#0e0f13] transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-zinc-100 hover:bg-white text-[11px] font-medium text-[#0e0f13] transition cursor-pointer shrink-0"
                 title="Capture full preview (video + text + overlays) & send selected clips/playhead to the CLI"
               >
-                <Sparkles className="w-3 h-3 text-[#0e0f13]" />
+                <Send className="w-3 h-3 text-[#0e0f13]" />
                 <span>
                   Send to Agent
                   {selectedClips.length > 0 ? ` (${selectedClips.length})` : ""}
@@ -677,7 +678,11 @@ export function AgentTerminalPanel({
               <button
                 type="button"
                 onClick={() => setSlashMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-[11px] font-mono text-zinc-200 transition cursor-pointer shrink-0"
+                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-[11px] font-mono transition cursor-pointer shrink-0 ${
+                  slashMenuOpen
+                    ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
+                    : "bg-[#1a1c22] hover:bg-[#24252d] border-[#24252d] hover:border-[#3a3d4d] text-zinc-200"
+                }`}
                 title="Insert a Loupe skill or saved template (/)"
               >
                 <span className="text-zinc-400">/</span>
@@ -685,7 +690,7 @@ export function AgentTerminalPanel({
               </button>
               {selectedClips[0] && (
                 <span
-                  className="px-2 py-0.5 rounded-md bg-[#14151a] border border-[#24252d] text-[10px] font-mono text-zinc-400 truncate max-w-[140px]"
+                  className="h-7 inline-flex items-center px-2 rounded-md bg-[#0e0f13] border border-[#24252d] text-[10px] font-mono tabular-nums text-zinc-400 truncate max-w-[140px]"
                   title={`${selectedClips[0].name} (${selectedClips[0].start.toFixed(2)}s–${(selectedClips[0].start + selectedClips[0].duration).toFixed(2)}s)`}
                 >
                   {selectedClips[0].start.toFixed(1)}s–{(selectedClips[0].start + selectedClips[0].duration).toFixed(1)}s · {selectedClips[0].name}
@@ -698,7 +703,7 @@ export function AgentTerminalPanel({
               <div
                 role="group"
                 aria-label="AI Agent Mode"
-                className="inline-flex items-center rounded-md bg-[#14151a] border border-[#24252d] p-0.5"
+                className="inline-flex items-center h-7 rounded-md bg-[#0e0f13] border border-[#24252d] p-0.5"
                 title={
                   agentMode === "interactive"
                     ? "Interactive Mode: shows cards and opens AI Playground before creating new assets"
@@ -710,9 +715,9 @@ export function AgentTerminalPanel({
                     key={m}
                     type="button"
                     onClick={() => setAgentMode(m)}
-                    className={`px-2 py-0.5 rounded text-[10.5px] capitalize transition cursor-pointer ${
+                    className={`h-full px-2 rounded text-[10.5px] capitalize transition cursor-pointer ${
                       agentMode === m
-                        ? "bg-[#262834] text-zinc-100 font-medium"
+                        ? "bg-[#24252d] text-zinc-100 font-medium"
                         : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
@@ -721,7 +726,7 @@ export function AgentTerminalPanel({
                 ))}
               </div>
 
-              <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-[11px] text-zinc-200 transition cursor-pointer shrink-0">
+              <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#1a1c22] hover:bg-[#24252d] border border-[#24252d] hover:border-[#3a3d4d] text-[11px] font-medium text-zinc-200 transition cursor-pointer shrink-0">
                 <ImagePlus className="w-3 h-3 text-zinc-400" />
                 <span>Attach Image</span>
                 <input
