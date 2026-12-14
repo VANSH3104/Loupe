@@ -35,6 +35,8 @@ import { prewarmSubjectSegmenter } from "@/lib/subject-segmentation";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
 import { TEXT_ANIMATION_PRESETS } from "@/lib/text-animations";
 import { listTextMotions, type TextMotionPresetEntry } from "@/lib/text-motion-registry";
+import { listCaptionPresets } from "@/lib/caption-presets-registry";
+import type { CaptionStyleId } from "@/lib/captions-engine";
 import type { TimelineClip } from "@/types/editor";
 import { toast } from "sonner";
 
@@ -56,6 +58,8 @@ export interface TextInspectorTabsProps {
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onPreviewTextClip?: (startTime: number) => void;
   onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
+  captionStyleId?: CaptionStyleId;
+  onOpenCaptionThemes?: () => void;
 }
 
 export function TextInspectorTabs({
@@ -64,6 +68,8 @@ export function TextInspectorTabs({
   onApplyTextStyleToAll,
   onPreviewTextClip,
   onBrowseTextLibrary,
+  captionStyleId,
+  onOpenCaptionThemes,
 }: TextInspectorTabsProps) {
   const overlay = clip.textOverlay ?? { text: clip.name || "Text" };
   const [showAdvancedCode, setShowAdvancedCode] = useState(false);
@@ -170,6 +176,29 @@ export function TextInspectorTabs({
           placeholder="Type text..."
         />
       </div>
+
+      {/* Caption Theme Switcher (shown when inspecting a caption clip) */}
+      {clip.type === "caption" && onOpenCaptionThemes && (
+        <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[11px] font-medium text-zinc-200 block truncate">
+              Caption Theme
+            </span>
+            <span className="text-[10px] text-zinc-400 truncate block">
+              {listCaptionPresets().find((p) => p.id === captionStyleId)?.name ??
+                captionStyleId ??
+                "Clean"}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCaptionThemes}
+            className="h-7 px-2.5 rounded-md bg-[#1a1c22] hover:bg-[#24252d] border border-[#24252d] hover:border-[#3a3d4d] text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer shrink-0"
+          >
+            Change Theme
+          </button>
+        </div>
+      )}
 
       {/* Behind Person (AI Mask) */}
       <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] flex items-center justify-between gap-2">

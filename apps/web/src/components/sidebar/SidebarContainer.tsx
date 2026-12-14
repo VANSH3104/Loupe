@@ -336,6 +336,8 @@ export function SidebarContainer({
               onApplyTextStyleToAll={onApplyTextStyleToAll}
               onPreviewTextClip={onPreviewTextClip}
               onBrowseTextLibrary={onBrowseTextLibrary}
+              captionStyleId={captionStyleId}
+              onOpenCaptionThemes={() => setActiveTab("subtitles")}
             />
           )
         )}

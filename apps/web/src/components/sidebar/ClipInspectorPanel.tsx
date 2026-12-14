@@ -66,6 +66,8 @@ export interface ClipInspectorPanelProps {
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onPreviewTextClip?: (startTime: number) => void;
   onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
+  captionStyleId?: string;
+  onOpenCaptionThemes?: () => void;
 }
 
 export function ClipInspectorPanel({
@@ -86,6 +88,8 @@ export function ClipInspectorPanel({
   onApplyTextStyleToAll,
   onPreviewTextClip,
   onBrowseTextLibrary,
+  captionStyleId,
+  onOpenCaptionThemes,
 }: ClipInspectorPanelProps) {
   // Primary tabs: "general" | "color" for visual clips
   const [activeMode, setActiveMode] = useState<"general" | "color">("general");
@@ -500,14 +504,22 @@ export function ClipInspectorPanel({
           {onClose && (
             <button
               onClick={() => {
-                if (isText && onBrowseTextLibrary) {
+                if (selectedClip.type === "caption" && onOpenCaptionThemes) {
+                  onOpenCaptionThemes();
+                } else if (isText && onBrowseTextLibrary) {
                   onBrowseTextLibrary("titles");
                 } else {
                   onClose();
                 }
               }}
               className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-              title={isText ? "Back to Text Library" : "Close Inspector"}
+              title={
+                selectedClip.type === "caption" && onOpenCaptionThemes
+                  ? "Back to Caption Themes"
+                  : isText
+                  ? "Back to Text Library"
+                  : "Close Inspector"
+              }
             >
               <X className="w-4 h-4" />
             </button>
@@ -561,6 +573,8 @@ export function ClipInspectorPanel({
             onApplyTextStyleToAll={onApplyTextStyleToAll}
             onPreviewTextClip={onPreviewTextClip}
             onBrowseTextLibrary={onBrowseTextLibrary}
+            captionStyleId={captionStyleId}
+            onOpenCaptionThemes={onOpenCaptionThemes}
           />
         </div>
       ) : activeMode === "general" ? (
