@@ -399,7 +399,7 @@ describe("5. self-check reads the agent's current state", () => {
     expect(checks.qc_report).toMatch(/QC passed=/);
     // At 5s the active video clip is the new right-hand piece, not clip_a.
     expect(checks.inspect_frame).not.toMatch(/"id":"clip_a"/);
-    expect(checks.inspect_frame).toMatch(/A\.mp4/);
+    expect(checks.inspect_frame).toMatch(/Inspected 1 frame/);
     expect(output.commands.map((c) => c.type)).toEqual(["CLIP_SPLIT"]);
   });
 

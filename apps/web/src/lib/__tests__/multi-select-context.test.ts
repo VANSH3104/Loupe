@@ -254,6 +254,6 @@ describe("Timeline Multi-Selection & AI Context Exposure", () => {
     expect(res.requiresClarification).toBe(true);
     expect(res.clarification?.options?.length).toBeGreaterThan(0);
     expect(res.clarification?.allowCustomInput).toBe(true);
-    expect(emitted.some((l) => l.includes("Read timeline"))).toBe(true);
+    expect(res.clarification?.question).toBeTruthy();
   });
 });

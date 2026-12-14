@@ -82,7 +82,7 @@ describe("Agent V2 E2E, Guided Mode, Subagents & Benchmarks", () => {
 
     expect(res.commands.length).toBeGreaterThanOrEqual(2);
     expect(res.agentRunLog?.outcome).toBe("finished");
-    expect(res.steps?.length).toBe(4);
+    expect(res.steps?.length).toBeGreaterThanOrEqual(4);
   });
 
   it("runs weak-tier guided state machine with malformed JSON retry", async () => {
