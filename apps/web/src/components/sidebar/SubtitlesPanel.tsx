@@ -2,10 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
-  ChevronRight,
-  Code2,
-  Copy,
   Download,
   Keyboard,
   Languages,
@@ -35,15 +31,9 @@ import {
   exportCaptionPresetsJson,
   importCaptionPresetsJson,
   listCaptionPresets,
-  registerCustomCaptionPreset,
-  type CaptionBackgroundMode,
-  type CaptionEntranceMode,
-  type CaptionExitMode,
-  type CaptionHighlightMode,
   type CaptionPresetCategory,
   type ExtendedCaptionPreset,
 } from "@/lib/caption-presets-registry";
-import { EDITOR_FONT_FAMILIES } from "@/lib/text-animations";
 import { isDesktopApp } from "@/lib/platform";
 import { transcribeMediaInBrowser } from "@/lib/browser-whisper";
 import { getStoredUserSettings } from "@/lib/ai-service";
@@ -148,16 +138,6 @@ export function SubtitlesPanel({
   const [presetSearch, setPresetSearch] = useState("");
   const [activePresetCategoryPage, setActivePresetCategoryPage] =
     useState<CaptionPresetCategory | null>(null);
-  const [showPresetAdvanced, setShowPresetAdvanced] = useState(false);
-  const [optEntrance, setOptEntrance] = useState<CaptionEntranceMode>("pop");
-  const [optHighlight, setOptHighlight] = useState<CaptionHighlightMode>("current-word");
-  const [optUppercase, setOptUppercase] = useState(false);
-  const [optFont, setOptFont] = useState<string>(EDITOR_FONT_FAMILIES[0].family);
-  const [optBackground, setOptBackground] = useState<CaptionBackgroundMode>("none");
-  const [optExit, setOptExit] = useState<CaptionExitMode>("fade");
-  const [presetJsonDraft, setPresetJsonDraft] = useState("");
-  const [copiedPresetJson, setCopiedPresetJson] = useState(false);
-  const [savedPresetToast, setSavedPresetToast] = useState(false);
   const presetImportRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -165,35 +145,6 @@ export function SubtitlesPanel({
     window.addEventListener("custom-caption-presets-updated", sync);
     return () => window.removeEventListener("custom-caption-presets-updated", sync);
   }, []);
-
-  const activePresetObj = useMemo(
-    () => allPresets.find((p) => p.id === captionStyleId) ?? allPresets[0],
-    [allPresets, captionStyleId]
-  );
-
-  useEffect(() => {
-    if (activePresetObj) {
-      setOptEntrance(activePresetObj.entrance ?? "pop");
-      setOptHighlight(activePresetObj.highlightMode ?? "none");
-      setOptUppercase(Boolean(activePresetObj.uppercase));
-      setOptFont(activePresetObj.fontFamily || EDITOR_FONT_FAMILIES[0].family);
-      setOptBackground(activePresetObj.backgroundMode ?? "none");
-      setOptExit(activePresetObj.exitMode ?? "fade");
-      setPresetJsonDraft(
-        activePresetObj.code ||
-          `function renderCaption(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.5));
-  return {
-    color: "${activePresetObj.color}",
-    highlight: "${activePresetObj.highlightColor}",
-    scale: ${activePresetObj.animation === "pop" ? "0.92 + 0.08 * p" : "1.0"},
-    opacity: p,
-    behindSubject: ${Boolean(activePresetObj.behindSubject)},
-  };
-}`
-      );
-    }
-  }, [activePresetObj]);
 
   const [manualText, setManualText] = useState("");
   const [showManualLoader, setShowManualLoader] = useState(false);
@@ -741,182 +692,6 @@ export function SubtitlesPanel({
               );
             })}
 
-            {/* Collapsible Advanced Options (Editable Caption Preset JSON/Config) */}
-            <div className="rounded-xl bg-[#14151a] border border-[#24252d] overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowPresetAdvanced((v) => !v)}
-                className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
-              >
-                <span className="flex items-center gap-1.5">
-                  {showPresetAdvanced ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  )}
-                  Advanced Options
-                </span>
-                <Code2 className="w-3.5 h-3.5 text-zinc-500" />
-              </button>
-              {showPresetAdvanced && (
-                <div className="px-3 pb-3 pt-2 border-t border-[#24252d] space-y-2.5">
-                  {/* Independent Composable Options */}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div className="space-y-1">
-                      <span className="text-[10px] text-zinc-400 block">Entrance</span>
-                      <select
-                        value={optEntrance}
-                        onChange={(e) => setOptEntrance(e.target.value as CaptionEntranceMode)}
-                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
-                      >
-                        <option value="fade">Fade</option>
-                        <option value="slide">Slide</option>
-                        <option value="pop">Pop</option>
-                        <option value="blur">Blur</option>
-                        <option value="typewriter">Typewriter</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-[10px] text-zinc-400 block">Highlight Mode</span>
-                      <select
-                        value={optHighlight}
-                        onChange={(e) => setOptHighlight(e.target.value as CaptionHighlightMode)}
-                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
-                      >
-                        <option value="none">None</option>
-                        <option value="current-word">Current Word</option>
-                        <option value="keywords">Keywords (AI)</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-[10px] text-zinc-400 block">Background</span>
-                      <select
-                        value={optBackground}
-                        onChange={(e) => setOptBackground(e.target.value as CaptionBackgroundMode)}
-                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
-                      >
-                        <option value="none">None</option>
-                        <option value="box">Box</option>
-                        <option value="highlighter">Highlighter</option>
-                        <option value="outline">Outline</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-[10px] text-zinc-400 block">Exit</span>
-                      <select
-                        value={optExit}
-                        onChange={(e) => setOptExit(e.target.value as CaptionExitMode)}
-                        className="w-full h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
-                      >
-                        <option value="fade">Fade</option>
-                        <option value="cut">Cut</option>
-                        <option value="slide">Slide</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <select
-                      value={optFont}
-                      onChange={(e) => setOptFont(e.target.value)}
-                      className="flex-1 h-7 rounded-md bg-[#0e0f13] border border-[#24252d] px-1.5 text-[10.5px] text-zinc-200 focus:outline-none"
-                    >
-                      {EDITOR_FONT_FAMILIES.map((f) => (
-                        <option key={f.id} value={f.family}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setOptUppercase((u) => !u)}
-                      className={`h-7 px-2 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
-                        optUppercase
-                          ? "bg-[#24252d] border-[#3a3d4d] text-zinc-100"
-                          : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      AA
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono text-zinc-400 truncate">
-                      {activePresetObj?.name || "Preset"} (Editable Function)
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!activePresetObj) return;
-                          const saved = registerCustomCaptionPreset({
-                            ...activePresetObj,
-                            id: undefined,
-                            name: `${activePresetObj.name} (Custom)`,
-                            category: "custom",
-                            entrance: optEntrance,
-                            highlightMode: optHighlight,
-                            uppercase: optUppercase,
-                            fontFamily: optFont,
-                            backgroundMode: optBackground,
-                            backgroundColor:
-                              optBackground === "box"
-                                ? "rgba(15, 23, 42, 0.85)"
-                                : optBackground === "highlighter"
-                                ? "#A3E635"
-                                : "rgba(0, 0, 0, 0)",
-                            exitMode: optExit,
-                            animation:
-                              optEntrance === "pop"
-                                ? "pop"
-                                : optEntrance === "slide"
-                                ? "slide-up"
-                                : "fade",
-                            code: presetJsonDraft,
-                            source: "user",
-                          });
-                          setAllPresets(listCaptionPresets());
-                          onChangeCaptionStyle?.(saved.id);
-                          setSavedPresetToast(true);
-                          setTimeout(() => setSavedPresetToast(false), 1400);
-                        }}
-                        className="px-2 py-0.5 rounded-md bg-zinc-100 hover:bg-white text-[10px] font-medium text-[#0e0f13] transition cursor-pointer"
-                      >
-                        {savedPresetToast ? "Saved" : "Save Custom"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(presetJsonDraft);
-                            setCopiedPresetJson(true);
-                            setTimeout(() => setCopiedPresetJson(false), 1200);
-                          } catch {
-                            // ignore
-                          }
-                        }}
-                        className="px-2 py-0.5 rounded-md bg-[#0e0f13] border border-[#24252d] hover:border-[#3a3d4d] text-[10px] text-zinc-300 hover:text-white flex items-center gap-1 transition cursor-pointer"
-                      >
-                        {copiedPresetJson ? (
-                          <Check className="w-2.5 h-2.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-2.5 h-2.5" />
-                        )}
-                        {copiedPresetJson ? "Copied" : "Copy"}
-                      </button>
-                    </div>
-                  </div>
-                  <textarea
-                    rows={7}
-                    value={presetJsonDraft}
-                    spellCheck={false}
-                    onChange={(e) => setPresetJsonDraft(e.target.value)}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    className="w-full rounded-md bg-[#0b0c10] border border-[#24252d] p-2 font-mono text-[10px] leading-relaxed text-zinc-100 focus:outline-none focus:border-zinc-500 resize-y"
-                  />
-                </div>
-              )}
-            </div>
           </div>
         ) : (
           <>
