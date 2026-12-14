@@ -383,6 +383,25 @@ pub fn render_timeline_job(
             }
         }
     }
+    // Feed optional per-clip matte mask inputs (for alphamerge cutout / erase-subject)
+    for vc in &video_clips {
+        if let Some(ref mask_path) = vc.matte_mask_path {
+            if Path::new(mask_path).exists() {
+                let lower = mask_path.to_lowercase();
+                if lower.ends_with(".png")
+                    || lower.ends_with(".jpg")
+                    || lower.ends_with(".jpeg")
+                    || lower.ends_with(".webp")
+                {
+                    cmd.arg("-loop")
+                        .arg("1")
+                        .arg("-t")
+                        .arg(format!("{:.3}", total_duration));
+                }
+                cmd.arg("-i").arg(mask_path);
+            }
+        }
+    }
 
     let fg = match build_composition_filtergraph(
         &video_clips,

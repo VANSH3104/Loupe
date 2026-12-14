@@ -125,7 +125,9 @@ export interface TimelineProps {
   timelineComments?: TimelineComment[];
   isCircleFrameActive?: boolean;
   onToggleCircleFrame?: () => void;
+  hasAnnotatedRegion?: boolean;
   onSaveEffectTemplate?: (clip: TimelineClip) => void;
+  onToggleTrackProperty?: (trackId: string, prop: "muted" | "locked" | "hidden") => void;
 }
 
 // Accessible, dark-themed hover action tooltip powered by shadcn Tooltip
@@ -256,7 +258,9 @@ export const Timeline = memo(function Timeline({
   timelineComments = [],
   isCircleFrameActive = false,
   onToggleCircleFrame,
+  hasAnnotatedRegion = false,
   onSaveEffectTemplate,
+  onToggleTrackProperty,
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 45px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(45);
@@ -1541,6 +1545,7 @@ export const Timeline = memo(function Timeline({
     setTracks((prev) =>
       prev.map((t) => (t.id === trackId ? { ...t, [prop]: !t[prop] } : t))
     );
+    onToggleTrackProperty?.(trackId, prop);
   };
 
   // Pre-group clips by track via useMemo to avoid O(tracks * clips) filtering on every render
@@ -1764,19 +1769,30 @@ export const Timeline = memo(function Timeline({
             {onToggleCircleFrame && (
               <>
                 <Separator orientation="vertical" className="h-4 bg-[#24252d] mx-1" />
-                <ActionTooltip title={isCircleFrameActive ? "Exit frame annotation" : "Annotate frame for AI"}>
+                <ActionTooltip
+                  title={
+                    isCircleFrameActive
+                      ? "Exit frame annotation"
+                      : hasAnnotatedRegion
+                      ? "Frame area attached — click to draw another"
+                      : "Annotate frame for AI"
+                  }
+                >
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={onToggleCircleFrame}
                     className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition active:scale-95 cursor-pointer ${
-                      isCircleFrameActive
-                        ? "bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/30"
+                      isCircleFrameActive || hasAnnotatedRegion
+                        ? "bg-amber-500/15 border-amber-400/55 text-amber-200 hover:bg-amber-500/25"
                         : "bg-[#181920] hover:bg-[#22242e] border-[#2a2c38] text-zinc-100 hover:text-white"
                     }`}
                   >
-                    <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                    <Pencil className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />
                     <span>Draw</span>
+                    {hasAnnotatedRegion && !isCircleFrameActive && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                    )}
                   </Button>
                 </ActionTooltip>
               </>

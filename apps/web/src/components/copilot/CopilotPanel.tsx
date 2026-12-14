@@ -1310,34 +1310,97 @@ export function CopilotPanel({
               {/* Composer Input Box — Powered by @assistant-ui/react ComposerPrimitive */}
               <div className="p-2.5 border-t border-white/[0.07] bg-[#141518] shrink-0">
                 <ComposerPrimitive.Root className="flex flex-col gap-1.5 p-2 rounded-xl bg-[#1a1b1f] border border-white/[0.08] focus-within:border-white/20 transition">
-                  {/* Attached Timeline Selection Badges */}
+                  {/* Attached Timeline & Annotated Frame Selections */}
                   {attachments.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                      {attachments.map((att) => (
-                        <Badge
-                          key={att.id}
-                          variant="outline"
-                          onClick={() => onFocusAttachment?.(att)}
-                          className="group/chip bg-[#3b82f6]/15 text-[#93c5fd] border-[#3b82f6]/30 hover:bg-[#3b82f6]/25 text-[11px] font-mono tabular-nums px-2 py-0.5 h-6 cursor-pointer transition gap-1.5"
-                          title={`${att.clips.length} clip(s) · Click to locate on timeline`}
-                        >
-                          <SquareDashedMousePointer className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-                          <span>{att.label}</span>
-                          {onRemoveAttachment && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRemoveAttachment(att.id);
-                              }}
-                              className="ml-0.5 opacity-60 group-hover/chip:opacity-100 hover:text-white transition cursor-pointer"
-                              title="Remove attachment"
-                            >
-                              <X className="w-2.5 h-2.5" />
-                            </button>
-                          )}
-                        </Badge>
-                      ))}
+                    <div className="flex flex-col gap-1.5 pb-1">
+                      {attachments.map((att) =>
+                        att.frameImageDataUrl || att.region ? (
+                          <div
+                            key={att.id}
+                            onClick={() => onFocusAttachment?.(att)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onFocusAttachment?.(att);
+                              }
+                            }}
+                            title="Click to jump to frame & highlight area"
+                            className="group/card flex items-center gap-2.5 p-1.5 rounded-lg bg-[#141519] border border-amber-400/30 hover:border-amber-400/55 transition cursor-pointer"
+                          >
+                            {att.frameImageDataUrl && (
+                              <div className="relative w-16 h-10 rounded overflow-hidden border border-white/10 bg-black shrink-0">
+                                <img
+                                  src={att.frameImageDataUrl}
+                                  alt={att.label}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-100 truncate">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                                <span className="truncate">
+                                  Frame {att.startTime.toFixed(2)}s
+                                </span>
+                                {att.region && (
+                                  <span className="text-[10px] font-mono text-amber-300/90 tabular-nums">
+                                    {att.region.quadrant}
+                                  </span>
+                                )}
+                              </div>
+                              {att.region && (
+                                <div className="text-[10px] font-mono text-zinc-400 tabular-nums truncate mt-0.5">
+                                  x {att.region.xPct}% · y {att.region.yPct}% · {att.region.wPct}×{att.region.hPct}% · center ({att.region.centerXPct}%,{att.region.centerYPct}%)
+                                </div>
+                              )}
+                              {att.clips.length > 0 && (
+                                <div className="text-[10px] text-zinc-500 truncate mt-0.5">
+                                  {att.clips.map((c) => c.name).join(", ")}
+                                </div>
+                              )}
+                            </div>
+                            {onRemoveAttachment && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRemoveAttachment(att.id);
+                                }}
+                                className="p-1 rounded text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.06] transition cursor-pointer shrink-0"
+                                title="Remove attachment"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <Badge
+                            key={att.id}
+                            variant="outline"
+                            onClick={() => onFocusAttachment?.(att)}
+                            className="group/chip w-fit bg-[#3b82f6]/15 text-[#93c5fd] border-[#3b82f6]/30 hover:bg-[#3b82f6]/25 text-[11px] font-mono tabular-nums px-2 py-0.5 h-6 cursor-pointer transition gap-1.5"
+                            title={`${att.clips.length} clip(s) · Click to locate on timeline`}
+                          >
+                            <SquareDashedMousePointer className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+                            <span>{att.label}</span>
+                            {onRemoveAttachment && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRemoveAttachment(att.id);
+                                }}
+                                className="ml-0.5 opacity-60 group-hover/chip:opacity-100 hover:text-white transition cursor-pointer"
+                                title="Remove attachment"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                          </Badge>
+                        )
+                      )}
                     </div>
                   )}
 
@@ -1380,8 +1443,8 @@ export function CopilotPanel({
                           size="icon-xs"
                           onClick={() => onToggleCircleFrame?.()}
                           className={`cursor-pointer ${
-                            isCircleFrameActive
-                              ? "bg-amber-500/20 text-amber-300 border border-amber-400/50"
+                            isCircleFrameActive || attachments.some((a) => Boolean(a.region || a.frameImageDataUrl))
+                              ? "bg-amber-500/15 text-amber-200 border border-amber-400/50"
                               : "text-slate-400 hover:text-[#f2f2f4] hover:bg-[#181c28]"
                           }`}
                         />

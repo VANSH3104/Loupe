@@ -107,6 +107,14 @@ interface SidebarContainerProps {
   onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
   onBackToInspector?: () => void;
   onRequestAi?: (text: string) => void;
+  activeMatteBrush?: {
+    clipId: string;
+    mode: "add" | "remove" | "restore";
+    radius: number;
+  } | null;
+  onChangeMatteBrush?: (
+    brush: { clipId: string; mode: "add" | "remove" | "restore"; radius: number } | null
+  ) => void;
 }
 
 export function SidebarContainer({
@@ -179,6 +187,8 @@ export function SidebarContainer({
   onBrowseTextLibrary,
   onBackToInspector,
   onRequestAi,
+  activeMatteBrush,
+  onChangeMatteBrush,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
@@ -338,6 +348,8 @@ export function SidebarContainer({
               onBrowseTextLibrary={onBrowseTextLibrary}
               captionStyleId={captionStyleId}
               onOpenCaptionThemes={() => setActiveTab("subtitles")}
+              activeMatteBrush={activeMatteBrush}
+              onChangeMatteBrush={onChangeMatteBrush}
             />
           )
         )}

@@ -94,34 +94,40 @@ export class MatteEditor {
     const minDim = Math.min(width, height);
     for (const stroke of activeStrokes) {
       const rPx = Math.max(2, stroke.radius * minDim);
-      const color =
+      const rgb =
         stroke.mode === "add"
           ? "255,255,255"
           : stroke.mode === "remove"
           ? "0,0,0"
           : "128,128,128";
 
-      for (let i = 0; i < stroke.points.length; i++) {
-        const pt = stroke.points[i];
-        const cx = pt.x * width;
-        const cy = pt.y * height;
-
-        if (stroke.softness > 0.05) {
-          const innerR = rPx * (1 - stroke.softness * 0.85);
-          const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, rPx);
-          grad.addColorStop(0, `rgba(${color},1)`);
-          grad.addColorStop(1, `rgba(${color},0)`);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = `rgb(${color})`;
-          ctx.beginPath();
-          ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
-          ctx.fill();
-        }
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = rPx * 2;
+      ctx.strokeStyle = `rgb(${rgb})`;
+      ctx.fillStyle = `rgb(${rgb})`;
+      // Restore paints crisp neutral gray (128) so it cleanly resets add/remove back to the AI matte;
+      // Add/Remove use soft shadowBlur for smooth feathered edges.
+      if (stroke.mode !== "restore" && stroke.softness > 0.05) {
+        ctx.shadowColor = `rgb(${rgb})`;
+        ctx.shadowBlur = Math.max(1, rPx * stroke.softness * 0.65);
       }
+
+      if (stroke.points.length === 1) {
+        const pt = stroke.points[0];
+        ctx.beginPath();
+        ctx.arc(pt.x * width, pt.y * height, rPx, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(stroke.points[0].x * width, stroke.points[0].y * height);
+        for (let i = 1; i < stroke.points.length; i++) {
+          ctx.lineTo(stroke.points[i].x * width, stroke.points[i].y * height);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     return this.brushCanvas;

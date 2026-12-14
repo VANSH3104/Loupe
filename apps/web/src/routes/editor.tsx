@@ -707,6 +707,77 @@ function StudioEditorPage() {
   // Multi-Chat Session History & Timeline Context Attachments
   const [selectedRange, setSelectedRange] = useState<TimelineRangeSelection | null>(null);
   const [timelineComments, setTimelineComments] = useState<TimelineComment[]>([]);
+  const [hiddenTrackIds, setHiddenTrackIds] = useState<string[]>([]);
+  const [mutedTrackIds, setMutedTrackIds] = useState<string[]>([]);
+  const [activeMatteBrush, setActiveMatteBrush] = useState<{
+    clipId: string;
+    mode: "add" | "remove" | "restore";
+    radius: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (activeMatteBrush && selectedClipId !== activeMatteBrush.clipId) {
+      setActiveMatteBrush(null);
+    }
+  }, [activeMatteBrush, selectedClipId]);
+  const handleAddMatteBrushStroke = useCallback(
+    (
+      clipId: string,
+      stroke: {
+        id: string;
+        mode: "add" | "remove" | "restore";
+        points: Array<{ x: number; y: number }>;
+        radius: number;
+        softness: number;
+      }
+    ) => {
+      recordHistory("Refine Matte Brush");
+      setClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c;
+          const base = c.matte ?? {
+            enabled: true,
+            outputMode: "cutout" as const,
+            modelId: "mediapipe-selfie-segmenter-v1",
+            params: {
+              edgeRefinement: 0.65,
+              edgeFeather: 0.25,
+              edgeShift: 0,
+              hairDetail: 0.75,
+              spillRemoval: 0.75,
+              temporalSmoothing: 0.65,
+              matteStrength: 1.0,
+              maskOpacity: 1.0,
+            },
+            strokes: [],
+            version: 3,
+          };
+          return {
+            ...c,
+            matte: {
+              ...base,
+              strokes: [...(base.strokes ?? []), stroke],
+            },
+          };
+        })
+      );
+    },
+    [recordHistory, setClips]
+  );
+  const handleToggleTrackProperty = useCallback(
+    (trackId: string, prop: "muted" | "locked" | "hidden") => {
+      if (prop === "hidden") {
+        setHiddenTrackIds((prev) =>
+          prev.includes(trackId) ? prev.filter((id) => id !== trackId) : [...prev, trackId]
+        );
+      } else if (prop === "muted") {
+        setMutedTrackIds((prev) =>
+          prev.includes(trackId) ? prev.filter((id) => id !== trackId) : [...prev, trackId]
+        );
+      }
+    },
+    []
+  );
   const [copilotFocusSignal, setCopilotFocusSignal] = useState(0);
   const [copilotPrefill, setCopilotPrefill] = useState<{ id: number; text: string } | null>(null);
   const handleCommitPlayground = useCallback(
@@ -2873,6 +2944,33 @@ function StudioEditorPage() {
     [currentTime, clips, recordHistory, setSelectedClipId]
   );
 
+  const playerClips = useMemo(() => {
+    if (hiddenTrackIds.length === 0 && mutedTrackIds.length === 0) return clips;
+    const hiddenSet = new Set(hiddenTrackIds);
+    const mutedSet = new Set(mutedTrackIds);
+    return clips
+      .filter((c) => {
+        if (!hiddenSet.has(c.trackId)) return true;
+        // For audio tracks, keep clip entry with muted: true instead of dropping it
+        return c.type === "audio" || c.trackId.startsWith("a");
+      })
+      .map((c) => {
+        const isTrackAudioHidden =
+          (c.type === "audio" || c.trackId.startsWith("a")) && hiddenSet.has(c.trackId);
+        if (mutedSet.has(c.trackId) || isTrackAudioHidden) {
+          return { ...c, muted: true };
+        }
+        return c;
+      });
+  }, [clips, hiddenTrackIds, mutedTrackIds]);
+
+  const playerCaptionCues = useMemo(() => {
+    if (hiddenTrackIds.some((id) => id === "caption" || id.startsWith("caption"))) {
+      return [];
+    }
+    return captionCues;
+  }, [captionCues, hiddenTrackIds]);
+
   // Timeline Tracks derived from clips + base tracks, honoring user/AI visual track hierarchy
   const timelineTracks = useMemo<TimelineTrack[]>(() => {
     const trackIds = Array.from(new Set(clips.map((c) => c.trackId).filter(Boolean)));
@@ -4489,14 +4587,31 @@ function StudioEditorPage() {
       const trackIdxMap = new Map<string, number>();
       timelineTracks.forEach((t, idx) => trackIdxMap.set(t.id, t.index ?? idx));
 
+      const centerXPct = Number((region.xPct + region.wPct / 2).toFixed(1));
+      const centerYPct = Number((region.yPct + region.hPct / 2).toFixed(1));
+      const vZone = centerYPct < 33.3 ? "top" : centerYPct > 66.6 ? "bottom" : "middle";
+      const hZone = centerXPct < 33.3 ? "left" : centerXPct > 66.6 ? "right" : "center";
+      const quadrant = vZone === "middle" && hZone === "center" ? "center" : `${vZone}-${hZone}`;
+      const timeSecRounded = Number(region.timeSec.toFixed(3));
+
       const label = `Frame ${formatAttachmentTime(region.timeSec)} (${Math.round(region.xPct)}%,${Math.round(region.yPct)}% · ${Math.round(region.wPct)}×${Math.round(region.hPct)}%)`;
       const attachment: ChatContextAttachment = {
         id: `att_frame_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         kind: activeAtTime.length > 0 ? "clips" : "range",
         label,
-        startTime: Number(region.timeSec.toFixed(3)),
-        endTime: Number(region.timeSec.toFixed(3)),
+        startTime: timeSecRounded,
+        endTime: timeSecRounded,
         duration: 0,
+        region: {
+          xPct: Number(region.xPct.toFixed(1)),
+          yPct: Number(region.yPct.toFixed(1)),
+          wPct: Number(region.wPct.toFixed(1)),
+          hPct: Number(region.hPct.toFixed(1)),
+          centerXPct,
+          centerYPct,
+          quadrant,
+          timeSec: timeSecRounded,
+        },
         frameImageDataUrl: region.frameImageDataUrl,
         clips: activeAtTime.map((c) => ({
           id: c.id,
@@ -5465,7 +5580,7 @@ Caption changes will be applied when you approve this plan.`
             onReorderElement={handleReorderElement}
             activeVisualClip={activeVisualClip}
             selectedTextClip={selectedTextClip}
-            captionCues={captionCues}
+            captionCues={playerCaptionCues}
             transcriptWords={transcriptWords}
             captionStyleId={captionStyleId}
             onChangeCaptionStyle={handleChangeCaptionStyle}
@@ -5508,6 +5623,8 @@ Caption changes will be applied when you approve this plan.`
               setSelectedClipIds((prev) => prev.filter((id) => id !== clipId));
               if (selectedClipId === clipId) setSelectedClipId(null);
             }}
+            activeMatteBrush={activeMatteBrush}
+            onChangeMatteBrush={setActiveMatteBrush}
           />
         }
         centerCanvas={
@@ -5517,7 +5634,7 @@ Caption changes will be applied when you approve this plan.`
             trackOrderIds={timelineTracks.map((t) => t.id)}
             mediaType={activeMediaItem?.type || "video"}
             mediaName={activeMediaItem?.name}
-            clips={clips}
+            clips={playerClips}
             selectedClipId={selectedClipId}
             isPlaying={isPlaying}
             setIsPlaying={setIsPlaying}
@@ -5557,12 +5674,17 @@ Caption changes will be applied when you approve this plan.`
             onGroupSelected={handleGroupSelected}
             onUngroupElement={handleUngroupElement}
             onReorderElement={handleReorderElement}
-            captionCues={captionCues}
+            captionCues={playerCaptionCues}
             captionStyleId={captionStyleId}
             onUpdateTextOverlay={handleUpdateTextOverlay}
             onApplyTextStyleToAll={handleApplyTextStyleToAll}
             isCircleFrameActive={isCircleFrameActive}
             onCircleFrameRegion={handleCircleFrameRegion}
+            annotatedRegions={draftAttachments
+              .map((a) => a.region)
+              .filter((r): r is NonNullable<typeof r> => Boolean(r))}
+            activeMatteBrush={activeMatteBrush}
+            onAddMatteBrushStroke={handleAddMatteBrushStroke}
           />
         }
         rightPanel={
@@ -5621,12 +5743,13 @@ Caption changes will be applied when you approve this plan.`
               onDiscardProposedPlan={handleDiscardProposedPlan}
               isCircleFrameActive={isCircleFrameActive}
               onToggleCircleFrame={handleToggleCircleFrame}
+              hasAnnotatedRegion={draftAttachments.some((a) => Boolean(a.region || a.frameImageDataUrl))}
             />
           )
         }
         timeline={
           <Timeline
-            clips={clips}
+            clips={playerClips}
             selectedClipId={selectedClipId}
             selectedClipIds={selectedClipIds}
             onSelectClip={(id) => setSelectedClipId(id)}
@@ -5636,6 +5759,7 @@ Caption changes will be applied when you approve this plan.`
             onSelectRange={setSelectedRange}
             onAddToChat={handleAddToChatFromTimeline}
             onMoveTrack={handleMoveTrack}
+            onToggleTrackProperty={handleToggleTrackProperty}
             trackOrderIds={timelineTracks.map((t) => t.id)}
             isCircleFrameActive={isCircleFrameActive}
             onToggleCircleFrame={handleToggleCircleFrame}

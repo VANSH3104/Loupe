@@ -12,6 +12,14 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::Ordering;
 
+fn ffmpeg_has_drawtext(ffmpeg: &str) -> bool {
+    Command::new(ffmpeg)
+        .args(["-hide_banner", "-filters"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains(" drawtext "))
+        .unwrap_or(false)
+}
+
 #[test]
 fn test_export_job_lifecycle_cleanup_and_duplicate_rejection() {
     // 1. Unique ID generation under rapid calls
@@ -171,17 +179,23 @@ fn test_real_media_export_and_ffprobe_validation() {
             tint: None,
             lut_name: None,
         }),
-        text_overlay: Some(ExportTextOverlay {
-            text: "Loupe M7".to_string(),
-            font_size: Some(24.0),
-            color: Some("white".to_string()),
-            position: Some("bottom".to_string()),
-        }),
+        text_overlay: if ffmpeg_has_drawtext(&ffmpeg) {
+            Some(ExportTextOverlay {
+                text: "Loupe M7".to_string(),
+                font_size: Some(24.0),
+                color: Some("white".to_string()),
+                position: Some("bottom".to_string()),
+            })
+        } else {
+            None
+        },
         fade_in: Some(0.3),
         fade_out: None,
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
 
     tl.add_clip(TimelineClip {
@@ -207,6 +221,8 @@ fn test_real_media_export_and_ffprobe_validation() {
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
 
     tl.add_clip(TimelineClip {
@@ -232,6 +248,8 @@ fn test_real_media_export_and_ffprobe_validation() {
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
 
     // 3. Execute real export job
@@ -329,6 +347,8 @@ fn test_concurrent_exports_and_isolated_cancellation() {
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
 
     let out_cancel = work_dir.join("out_cancel.mp4");
@@ -427,6 +447,8 @@ fn test_concurrent_exports_and_isolated_cancellation() {
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
     let out_bad = work_dir.join("out_bad.mp4");
     let bad_res = render_timeline_job(
@@ -551,34 +573,36 @@ fn test_composition_flatten_overlays_real_ffmpeg_export() {
         text_align: None,
         content_hash: None,
     });
-    tl.overlays.push(FlattenedOverlay {
-        id: "txt-m11".to_string(),
-        kind: FlattenedOverlayKind::Text,
-        start: 0.0,
-        duration: 1.5,
-        z_order: 3,
-        x: 0.0,
-        y: 60.0,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: 0.0,
-        opacity: 1.0,
-        src: None,
-        fit: None,
-        shape_kind: None,
-        width: None,
-        height: None,
-        fill: None,
-        stroke: None,
-        stroke_width: None,
-        corner_radius: None,
-        text: Some("M11 Parity".to_string()),
-        font_family: Some("Inter".to_string()),
-        font_size: Some(32.0),
-        color: Some("#ffffff".to_string()),
-        text_align: Some("center".to_string()),
-        content_hash: None,
-    });
+    if ffmpeg_has_drawtext(&ffmpeg) {
+        tl.overlays.push(FlattenedOverlay {
+            id: "txt-m11".to_string(),
+            kind: FlattenedOverlayKind::Text,
+            start: 0.0,
+            duration: 1.5,
+            z_order: 3,
+            x: 0.0,
+            y: 60.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation: 0.0,
+            opacity: 1.0,
+            src: None,
+            fit: None,
+            shape_kind: None,
+            width: None,
+            height: None,
+            fill: None,
+            stroke: None,
+            stroke_width: None,
+            corner_radius: None,
+            text: Some("M11 Parity".to_string()),
+            font_family: Some("Inter".to_string()),
+            font_size: Some(32.0),
+            color: Some("#ffffff".to_string()),
+            text_align: Some("center".to_string()),
+            content_hash: None,
+        });
+    }
 
     let out_mp4 = test_dir.join("m11_composition.mp4");
     let t0 = std::time::Instant::now();
@@ -678,6 +702,8 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
     tl.add_clip(TimelineClip {
         id: "vc2".to_string(),
@@ -702,6 +728,8 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
     tl.add_clip(TimelineClip {
         id: "ac1".to_string(),
@@ -726,6 +754,8 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         resolved_composition: None,
         slot_placement: None,
         stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
     });
 
     // Rotated rectangle (+30 deg) & ellipse (-45 deg) + transparent PNG + standalone text
@@ -813,34 +843,39 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         text_align: None,
         content_hash: None,
     });
-    tl.overlays.push(FlattenedOverlay {
-        id: "txt-special".to_string(),
-        kind: FlattenedOverlayKind::Text,
-        start: 0.0,
-        duration: 2.2,
-        z_order: 5,
-        x: 0.0,
-        y: 0.0,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: 0.0,
-        opacity: 0.95,
-        src: None,
-        fit: None,
-        shape_kind: None,
-        width: None,
-        height: None,
-        fill: None,
-        stroke: None,
-        stroke_width: None,
-        corner_radius: None,
-        text: Some("Loupe: 100% & Ready!".to_string()),
-        font_family: Some("Sans".to_string()),
-        font_size: Some(36.0),
-        color: Some("#ffffff".to_string()),
-        text_align: Some("center".to_string()),
-        content_hash: None,
-    });
+    let has_drawtext = ffmpeg_has_drawtext(&ffmpeg);
+    if has_drawtext {
+        tl.overlays.push(FlattenedOverlay {
+            id: "txt-special".to_string(),
+            kind: FlattenedOverlayKind::Text,
+            start: 0.0,
+            duration: 2.2,
+            z_order: 5,
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation: 0.0,
+            opacity: 0.95,
+            src: None,
+            fit: None,
+            shape_kind: None,
+            width: None,
+            height: None,
+            fill: None,
+            stroke: None,
+            stroke_width: None,
+            corner_radius: None,
+            text: Some("Loupe: 100% & Ready!".to_string()),
+            font_family: Some("Sans".to_string()),
+            font_size: Some(36.0),
+            color: Some("#ffffff".to_string()),
+            text_align: Some("center".to_string()),
+            content_hash: None,
+        });
+    } else {
+        eprintln!("NOTE test_m11_1_representative_project_real_ffmpeg_export: skipping drawtext overlay (host FFmpeg built without libfreetype/drawtext)");
+    }
 
     let out_mp4 = test_dir.join("representative_m11_1.mp4");
     let exported = render_timeline_job(

@@ -308,9 +308,12 @@ export async function executeAiEditorPrompt({
   const attachmentContextLines = (attachments ?? []).map((a) => {
     const clipDesc =
       a.clips.length > 0
-        ? `clips: ${a.clips.map((c) => `${c.name} (${c.type}, ${c.startTime}s+${c.duration}s)`).join(", ")}`
+        ? `clips: ${a.clips.map((c) => `${c.id} "${c.name}" (${c.type}, track=${c.trackId}, ${c.startTime}s+${c.duration}s)`).join(", ")}`
         : "no clips";
-    return `- ${a.label} (${clipDesc})`;
+    const regionDesc = a.region
+      ? ` | selectedRegion: x=${a.region.xPct}%, y=${a.region.yPct}%, w=${a.region.wPct}%, h=${a.region.hPct}%, center=(${a.region.centerXPct}%, ${a.region.centerYPct}%), quadrant=${a.region.quadrant}, frameTime=${a.region.timeSec}s`
+      : "";
+    return `- ${a.label} (${clipDesc}${regionDesc})`;
   });
 
   const enrichedPrompt =

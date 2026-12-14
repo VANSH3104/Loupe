@@ -266,8 +266,11 @@ export interface MatteBrushStroke {
   timeRange?: [number, number];
 }
 
+export type MatteOutputMode = "foreground-behind" | "cutout" | "erase-subject" | "manual";
+
 export interface ClipMatteState {
   enabled: boolean;
+  outputMode?: MatteOutputMode;
   modelId: string;
   params: MatteParams;
   strokes: MatteBrushStroke[];
@@ -475,6 +478,17 @@ export interface ChatAttachmentClip {
   duration: number;
 }
 
+export interface ChatAttachmentRegion {
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  centerXPct: number;
+  centerYPct: number;
+  quadrant: string;
+  timeSec: number;
+}
+
 export interface ChatContextAttachment {
   id: string;
   kind: "range" | "clips";
@@ -483,6 +497,7 @@ export interface ChatContextAttachment {
   endTime: number;
   duration: number;
   clips: ChatAttachmentClip[];
+  region?: ChatAttachmentRegion;
   frameImageDataUrl?: string;
   frameRef?: {
     assetId: string;

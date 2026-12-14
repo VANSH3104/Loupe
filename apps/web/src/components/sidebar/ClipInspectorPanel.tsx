@@ -34,7 +34,11 @@ import {
   FastForward,
   Type,
   Wand2,
+  Paintbrush,
 } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { createDefaultClipMatteState } from "@/lib/matting/types";
+import { prewarmSubjectSegmenter } from "@/lib/subject-segmentation";
 import { ColorWorkspace } from "@/components/color/ColorWorkspace";
 import { TextInspectorTabs } from "./TextInspectorTabs";
 import type {
@@ -68,6 +72,14 @@ export interface ClipInspectorPanelProps {
   onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
   captionStyleId?: string;
   onOpenCaptionThemes?: () => void;
+  activeMatteBrush?: {
+    clipId: string;
+    mode: "add" | "remove" | "restore";
+    radius: number;
+  } | null;
+  onChangeMatteBrush?: (
+    brush: { clipId: string; mode: "add" | "remove" | "restore"; radius: number } | null
+  ) => void;
 }
 
 export function ClipInspectorPanel({
@@ -90,6 +102,8 @@ export function ClipInspectorPanel({
   onBrowseTextLibrary,
   captionStyleId,
   onOpenCaptionThemes,
+  activeMatteBrush = null,
+  onChangeMatteBrush,
 }: ClipInspectorPanelProps) {
   // Primary tabs: "general" | "color" for visual clips
   const [activeMode, setActiveMode] = useState<"general" | "color">("general");
@@ -99,6 +113,8 @@ export function ClipInspectorPanel({
     transform: true,
     crop: true,
     compositing: false,
+    matte: false,
+    matteBrush: false,
     playback: false,
     audio: false,
   });
@@ -575,6 +591,8 @@ export function ClipInspectorPanel({
             onBrowseTextLibrary={onBrowseTextLibrary}
             captionStyleId={captionStyleId}
             onOpenCaptionThemes={onOpenCaptionThemes}
+            clips={clips}
+            onUpdateClip={onUpdateClip}
           />
         </div>
       ) : activeMode === "general" ? (
@@ -933,6 +951,367 @@ export function ClipInspectorPanel({
                 </div>
               )}
             </div>
+            )}
+
+            {/* --------------------------------------------------------------------- */}
+            {/* CARD 3.5: BACKGROUND & MATTE (Remove Background, Cutout, Brush)       */}
+            {/* --------------------------------------------------------------------- */}
+            {isVisual && (
+              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
+                <div
+                  onClick={() => toggleSection("matte")}
+                  className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
+                >
+                  <div className="flex items-center gap-2">
+                    <Wand2 className="w-3.5 h-3.5 text-zinc-300" />
+                    <span className="text-xs font-bold text-white tracking-tight">Background &amp; Matte</span>
+                  </div>
+                  <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <Switch
+                      checked={
+                        Boolean(selectedClip.matte?.enabled) &&
+                        (selectedClip.matte?.outputMode === "cutout" ||
+                          selectedClip.matte?.outputMode === "erase-subject")
+                      }
+                      onCheckedChange={(checked) => {
+                        if (checked) prewarmSubjectSegmenter();
+                        const base = selectedClip.matte ?? createDefaultClipMatteState(checked, "cutout");
+                        const hasBrushStrokes = (base.strokes?.length ?? 0) > 0;
+                        onUpdateClip?.(selectedClip.id, {
+                          matte: {
+                            ...base,
+                            enabled: checked || hasBrushStrokes,
+                            outputMode: checked
+                              ? base.outputMode === "erase-subject"
+                                ? "erase-subject"
+                                : "cutout"
+                              : hasBrushStrokes
+                                ? "manual"
+                                : "foreground-behind",
+                          },
+                        });
+                      }}
+                    />
+                    <ChevronDown
+                      onClick={() => toggleSection("matte")}
+                      className={`w-3.5 h-3.5 text-zinc-400 transition-transform cursor-pointer ${
+                        openSections.matte ? "" : "-rotate-90"
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {openSections.matte &&
+                  !(
+                    selectedClip.matte?.enabled &&
+                    (selectedClip.matte.outputMode === "cutout" ||
+                      selectedClip.matte.outputMode === "erase-subject")
+                  ) && (
+                    <div className="px-3.5 pb-3 pt-2 border-t border-[#1e1f27] flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-zinc-400">
+                        Isolate subject with transparent background
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          prewarmSubjectSegmenter();
+                          const base = selectedClip.matte ?? createDefaultClipMatteState(true, "cutout");
+                          onUpdateClip?.(selectedClip.id, {
+                            matte: { ...base, enabled: true, outputMode: "cutout" },
+                          });
+                        }}
+                        className="h-7 px-2.5 rounded-md bg-zinc-100 hover:bg-white text-[11px] font-medium text-[#0e0f13] transition cursor-pointer shrink-0"
+                      >
+                        Remove BG
+                      </button>
+                    </div>
+                  )}
+
+                {openSections.matte &&
+                  selectedClip.matte?.enabled &&
+                  (selectedClip.matte.outputMode === "cutout" ||
+                    selectedClip.matte.outputMode === "erase-subject") && (
+                    <div className="px-3.5 pb-3.5 pt-2 space-y-3 border-t border-[#1e1f27]">
+                      {/* Mode Switch: Keep Subject vs Erase Subject + Reset */}
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex-1 grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#0e0f13] border border-[#24252d]">
+                          {(
+                            [
+                              { id: "cutout", label: "Keep Subject" },
+                              { id: "erase-subject", label: "Erase Subject" },
+                            ] as const
+                          ).map((opt) => {
+                            const active = selectedClip.matte?.outputMode === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  const base = selectedClip.matte ?? createDefaultClipMatteState(true, opt.id);
+                                  onUpdateClip?.(selectedClip.id, {
+                                    matte: { ...base, enabled: true, outputMode: opt.id },
+                                  });
+                                }}
+                                className={`h-7 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                                  active
+                                    ? "bg-[#24252d] text-zinc-100"
+                                    : "text-zinc-400 hover:text-zinc-200"
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          title="Reset matte settings"
+                          onClick={() => {
+                            const fresh = createDefaultClipMatteState(true, selectedClip.matte?.outputMode ?? "cutout");
+                            onUpdateClip?.(selectedClip.id, {
+                              matte: { ...fresh, strokes: selectedClip.matte?.strokes ?? [] },
+                            });
+                          }}
+                          className="h-8 w-8 rounded-lg bg-[#0e0f13] hover:bg-[#1c1e26] border border-[#24252d] text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition cursor-pointer shrink-0"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <SliderRow
+                        label="Refine"
+                        value={Math.round((selectedClip.matte.params.edgeRefinement ?? 0.65) * 100)}
+                        unit="%"
+                        min={0}
+                        max={100}
+                        step={1}
+                        defaultValue={65}
+                        onChange={(val) =>
+                          onUpdateClip?.(selectedClip.id, {
+                            matte: {
+                              ...selectedClip.matte!,
+                              params: { ...selectedClip.matte!.params, edgeRefinement: val / 100 },
+                            },
+                          })
+                        }
+                      />
+
+                      <SliderRow
+                        label="Feather"
+                        value={Math.round((selectedClip.matte.params.edgeFeather ?? 0.25) * 100)}
+                        unit="%"
+                        min={0}
+                        max={100}
+                        step={1}
+                        defaultValue={25}
+                        onChange={(val) =>
+                          onUpdateClip?.(selectedClip.id, {
+                            matte: {
+                              ...selectedClip.matte!,
+                              params: { ...selectedClip.matte!.params, edgeFeather: val / 100 },
+                            },
+                          })
+                        }
+                      />
+
+                      <SliderRow
+                        label="Edge Shift"
+                        value={Math.round((selectedClip.matte.params.edgeShift ?? 0) * 100)}
+                        unit=""
+                        min={-100}
+                        max={100}
+                        step={2}
+                        defaultValue={0}
+                        onChange={(val) =>
+                          onUpdateClip?.(selectedClip.id, {
+                            matte: {
+                              ...selectedClip.matte!,
+                              params: { ...selectedClip.matte!.params, edgeShift: val / 100 },
+                            },
+                          })
+                        }
+                      />
+
+                      <SliderRow
+                        label="Spill Fix"
+                        value={Math.round((selectedClip.matte.params.spillRemoval ?? 0.75) * 100)}
+                        unit="%"
+                        min={0}
+                        max={100}
+                        step={1}
+                        defaultValue={75}
+                        onChange={(val) =>
+                          onUpdateClip?.(selectedClip.id, {
+                            matte: {
+                              ...selectedClip.matte!,
+                              params: { ...selectedClip.matte!.params, spillRemoval: val / 100 },
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+              </div>
+            )}
+
+            {/* --------------------------------------------------------------------- */}
+            {/* CARD 3.6: MASK & REFINE BRUSH (Independent of Background & Matte)     */}
+            {/* --------------------------------------------------------------------- */}
+            {isVisual && onChangeMatteBrush && (
+              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
+                <div
+                  onClick={() => toggleSection("matteBrush")}
+                  className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
+                >
+                  <div className="flex items-center gap-2">
+                    <Paintbrush className="w-3.5 h-3.5 text-zinc-300" />
+                    <span className="text-xs font-bold text-white tracking-tight">Mask &amp; Refine Brush</span>
+                    {activeMatteBrush?.clipId === selectedClip.id && (
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-[#0e0f13] text-[9.5px] font-semibold capitalize">
+                        {activeMatteBrush.mode}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    {(selectedClip.matte?.strokes?.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const isManualOnly = selectedClip.matte?.outputMode === "manual";
+                          onUpdateClip?.(selectedClip.id, {
+                            matte: {
+                              ...selectedClip.matte!,
+                              enabled: isManualOnly ? false : selectedClip.matte!.enabled,
+                              strokes: [],
+                            },
+                          });
+                        }}
+                        className="text-[10px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                      >
+                        Clear ({selectedClip.matte!.strokes.length})
+                      </button>
+                    )}
+                    <Switch
+                      checked={
+                        activeMatteBrush?.clipId === selectedClip.id ||
+                        (Boolean(selectedClip.matte?.enabled) &&
+                          selectedClip.matte?.outputMode === "manual")
+                      }
+                      onCheckedChange={(checked) => {
+                        const base = selectedClip.matte ?? createDefaultClipMatteState(checked, "manual");
+                        const isAiActive =
+                          Boolean(base.enabled) &&
+                          (base.outputMode === "cutout" || base.outputMode === "erase-subject");
+                        onUpdateClip?.(selectedClip.id, {
+                          matte: {
+                            ...base,
+                            enabled: checked || isAiActive,
+                            outputMode: checked
+                              ? isAiActive
+                                ? base.outputMode
+                                : "manual"
+                              : isAiActive
+                                ? base.outputMode
+                                : "foreground-behind",
+                          },
+                        });
+                        if (checked) {
+                          if (activeMatteBrush?.clipId !== selectedClip.id) {
+                            onChangeMatteBrush({
+                              clipId: selectedClip.id,
+                              mode: "remove",
+                              radius: 0.045,
+                            });
+                          }
+                          setOpenSections((prev) => ({ ...prev, matteBrush: true }));
+                        } else if (activeMatteBrush?.clipId === selectedClip.id) {
+                          onChangeMatteBrush(null);
+                        }
+                      }}
+                    />
+                    <ChevronDown
+                      onClick={() => toggleSection("matteBrush")}
+                      className={`w-3.5 h-3.5 text-zinc-400 transition-transform cursor-pointer ${
+                        openSections.matteBrush ? "" : "-rotate-90"
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {openSections.matteBrush && (
+                  <div className="px-3.5 pb-3.5 pt-2 space-y-2.5 border-t border-[#1e1f27]">
+                    <div className="grid grid-cols-3 gap-1">
+                      {(["add", "remove", "restore"] as const).map((mode) => {
+                        const isBrushActive =
+                          activeMatteBrush?.clipId === selectedClip.id &&
+                          activeMatteBrush.mode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              if (!isBrushActive && !selectedClip.matte?.enabled) {
+                                const base = selectedClip.matte ?? createDefaultClipMatteState(true, "manual");
+                                onUpdateClip?.(selectedClip.id, {
+                                  matte: {
+                                    ...base,
+                                    enabled: true,
+                                    outputMode: "manual",
+                                  },
+                                });
+                              }
+                              onChangeMatteBrush(
+                                isBrushActive
+                                  ? null
+                                  : {
+                                      clipId: selectedClip.id,
+                                      mode,
+                                      radius: activeMatteBrush?.radius ?? 0.035,
+                                    }
+                              );
+                            }}
+                            className={`h-7 rounded-md border text-[10.5px] font-medium capitalize transition cursor-pointer ${
+                              isBrushActive
+                                ? "bg-zinc-100 border-zinc-100 text-[#0e0f13]"
+                                : "bg-[#1a1c22] hover:bg-[#24252d] border-[#24252d] text-zinc-300"
+                            }`}
+                          >
+                            {mode}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <SliderRow
+                      label="Brush Size"
+                      value={Math.round(((activeMatteBrush?.radius ?? 0.035) * 1000) / 10)}
+                      unit="%"
+                      min={1}
+                      max={15}
+                      step={1}
+                      defaultValue={4}
+                      onChange={(val) => {
+                        if (activeMatteBrush?.clipId === selectedClip.id) {
+                          onChangeMatteBrush({
+                            ...activeMatteBrush,
+                            radius: val / 100,
+                          });
+                        }
+                      }}
+                    />
+
+                    {activeMatteBrush?.clipId === selectedClip.id && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeMatteBrush(null)}
+                        className="w-full h-7 rounded-md bg-[#24252d] hover:bg-[#2d303a] border border-[#3a3d4d] text-[11px] font-medium text-zinc-100 transition cursor-pointer"
+                      >
+                        Done Brushing
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             {/* --------------------------------------------------------------------- */}

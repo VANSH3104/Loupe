@@ -91,6 +91,17 @@ pub fn build_composition_filtergraph(
         ));
         let mut current_bg = "base_v".to_string();
 
+        let file_backed_overlay_count = overlays
+            .iter()
+            .filter(|prep| {
+                (prep.overlay.kind == FlattenedOverlayKind::Shape
+                    || prep.overlay.kind == FlattenedOverlayKind::Image)
+                    && prep.asset_path.is_some()
+            })
+            .count();
+        let mut next_matte_input_idx =
+            video_clips.len() + audio_clips.len() + file_backed_overlay_count;
+
         for (idx, clip) in video_clips.iter().enumerate() {
             let src_in = clip.source_range.start;
             if !src_in.is_finite() || src_in < 0.0 {
@@ -304,7 +315,42 @@ pub fn build_composition_filtergraph(
 
             let v_label = format!("v{}", idx);
             let next_bg = format!("bg{}", idx);
-            parts.push(format!("[{}:v]{}[{}]", idx, chain.join(","), v_label));
+            let has_matte = clip
+                .matte_mask_path
+                .as_deref()
+                .map(|p| std::path::Path::new(p).exists())
+                .unwrap_or(false);
+            if has_matte {
+                let matte_in_idx = next_matte_input_idx;
+                next_matte_input_idx += 1;
+                let v_raw_label = format!("v{}_raw", idx);
+                let v_scaled_label = format!("v{}_sc", idx);
+                let v_rgba_label = format!("v{}_rgba", idx);
+                let m_raw_label = format!("m{}_raw", idx);
+                let m_scaled_label = format!("m{}_sc", idx);
+                parts.push(format!("[{}:v]{}[{}]", idx, chain.join(","), v_raw_label));
+                let mut m_chain = vec!["format=gray".to_string()];
+                if clip.matte_invert {
+                    m_chain.push("negate".to_string());
+                }
+                m_chain.push(format!("setpts=PTS-STARTPTS+{:.3}/TB", tl_in));
+                m_chain.push(format!("fps={}", settings.fps));
+                parts.push(format!("[{}:v]{}[{}]", matte_in_idx, m_chain.join(","), m_raw_label));
+                parts.push(format!(
+                    "[{}][{}]scale2ref[{}][{}]",
+                    m_raw_label, v_raw_label, m_scaled_label, v_scaled_label
+                ));
+                parts.push(format!("[{}]format=rgba[{}]", v_scaled_label, v_rgba_label));
+                parts.push(format!(
+                    "[{rgba}][{mask}]alphamerge[{out}]",
+                    rgba = v_rgba_label,
+                    mask = m_scaled_label,
+                    out = v_label
+                ));
+                supported_ops.push("matte_alphamerge".to_string());
+            } else {
+                parts.push(format!("[{}:v]{}[{}]", idx, chain.join(","), v_label));
+            }
             parts.push(format!(
                 "[{}][{}]overlay=x={}:y={}:enable='between(t,{:.3},{:.3})'[{}]",
                 current_bg,
@@ -553,7 +599,34 @@ mod tests {
             slot_placement: None,
             resolved_composition: None,
             stage_slots: None,
+            matte_mask_path: None,
+            matte_invert: false,
         }
+    }
+
+    #[test]
+    fn test_filtergraph_matte_alphamerge_and_invert() {
+        let tmp = std::env::temp_dir().join("loupe_test_matte_mask.png");
+        std::fs::write(&tmp, b"png").expect("write temp mask");
+        let mut clip = dummy_video_clip("v_cutout");
+        clip.matte_mask_path = Some(tmp.to_string_lossy().to_string());
+        clip.matte_invert = true;
+        let settings = ExportSettings {
+            output_path: "/tmp/out.mp4".to_string(),
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            video_bitrate_kbps: None,
+            format: "mp4".to_string(),
+            codec: "h264".to_string(),
+        };
+        let fg = build_filtergraph(&[clip], &[], &settings, 5.0)
+            .expect("filtergraph should build");
+        let _ = std::fs::remove_file(&tmp);
+        assert!(fg.filter_complex.contains("alphamerge"));
+        assert!(fg.filter_complex.contains("scale2ref"));
+        assert!(fg.filter_complex.contains("negate"));
+        assert!(fg.supported_operations.iter().any(|op| op == "matte_alphamerge"));
     }
 
     #[test]

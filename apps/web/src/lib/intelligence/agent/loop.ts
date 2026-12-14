@@ -123,6 +123,8 @@ function describeToolExecution(
     case "set_motion_preset":
     case "create_custom_text_motion":
       return `Updating motion on timeline${clipHint}`;
+    case "set_clip_matte":
+      return `Updating background matte${clipHint}`;
     case "qc_report":
     case "validate":
     case "verify_timeline":

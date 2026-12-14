@@ -1,4 +1,4 @@
-import type { ClipMatteState, MatteBrushStroke, MatteParams } from "@/types/editor";
+import type { ClipMatteState, MatteBrushStroke, MatteOutputMode, MatteParams } from "@/types/editor";
 
 export const MATTING_MODEL_ID = "mediapipe-selfie-segmenter-v1";
 export const MATTING_PIPELINE_VERSION = 3;
@@ -27,9 +27,13 @@ export function normalizeMatteParams(partial?: Partial<MatteParams>): MatteParam
   };
 }
 
-export function createDefaultClipMatteState(enabled = true): ClipMatteState {
+export function createDefaultClipMatteState(
+  enabled = true,
+  outputMode: MatteOutputMode = "foreground-behind"
+): ClipMatteState {
   return {
     enabled,
+    outputMode,
     modelId: MATTING_MODEL_ID,
     params: { ...DEFAULT_MATTE_PARAMS },
     strokes: [],

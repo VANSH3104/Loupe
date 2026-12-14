@@ -254,7 +254,7 @@ export function composeForegroundCutout(
       maskData,
       mw,
       mh,
-      invertMask,
+      false,
       params.hairDetail
     );
     confidence = matteTemporalProcessor.stabilize(
@@ -277,7 +277,8 @@ export function composeForegroundCutout(
     maskCanvas,
     targetCanvas,
     params,
-    options?.brushCanvas ?? null
+    options?.brushCanvas ?? null,
+    invertMask
   );
 }
 
@@ -576,18 +577,39 @@ export async function renderForegroundPersonMask(
           (source instanceof HTMLVideoElement && source.readyState >= 2
             ? source.currentTime
             : nativeFallback?.timeSec ?? 0);
+    const quickTol =
+      previewMode === "playback" ? frameDurationSec * 2.5 : frameDurationSec * 0.55;
     const quickKey = effectiveClipKey
       ? matteCache.makeKey(effectiveClipKey, quickTimeSec, resolutionKey, fps)
       : "";
     const quickHit = quickKey
       ? matteCache.get(quickKey) ??
-        matteCache.getNearest(effectiveClipKey, quickTimeSec, resolutionKey, frameDurationSec * 0.55)
+        matteCache.getNearest(effectiveClipKey, quickTimeSec, resolutionKey, quickTol)
       : undefined;
-    if (!quickHit) {
-      telemetry.droppedInFlight++;
+    if (quickHit) {
+      const quickInvert = nativeFallback?.matteState?.outputMode === "erase-subject";
+      const quickBrush =
+        strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, quickTimeSec) : null;
+      snapCtx.clearRect(0, 0, outW, outH);
+      snapCtx.drawImage(source, 0, 0, outW, outH);
+      const ok = composeForegroundCutout(
+        frameSnapshotCanvas,
+        outW,
+        outH,
+        quickHit.maskData,
+        quickHit.mw,
+        quickHit.mh,
+        maskBufferCanvas,
+        targetCanvas,
+        quickInvert,
+        { cacheKey: effectiveClipKey, timeSec: quickTimeSec, alreadyStabilized: true, params, brushCanvas: quickBrush }
+      );
       pendingScrubTask = { source, targetCanvas, cacheKey: effectiveClipKey, nativeFallback };
-      return false;
+      return ok;
     }
+    telemetry.droppedInFlight++;
+    pendingScrubTask = { source, targetCanvas, cacheKey: effectiveClipKey, nativeFallback };
+    return false;
   }
 
   const { requestId } = matteRequestTracker.beginRequest(
@@ -614,12 +636,14 @@ export async function renderForegroundPersonMask(
           : nativeFallback?.timeSec ?? 0);
   const alignedFallback = nativeFallback ? { ...nativeFallback, timeSec } : undefined;
 
+  const invertMask = nativeFallback?.matteState?.outputMode === "erase-subject";
+  const cacheToleranceSec = previewMode === "playback" ? frameDurationSec * 1.15 : frameDurationSec * 0.55;
   const frameKey = effectiveClipKey
     ? matteCache.makeKey(effectiveClipKey, timeSec, resolutionKey, fps)
     : "";
   const cachedMask = frameKey
     ? matteCache.get(frameKey) ??
-      matteCache.getNearest(effectiveClipKey, timeSec, resolutionKey, frameDurationSec * 0.55)
+      matteCache.getNearest(effectiveClipKey, timeSec, resolutionKey, cacheToleranceSec)
     : undefined;
 
   // Never leave a stale matte visible while seeking/scrubbing to an uncached frame
@@ -643,6 +667,26 @@ export async function renderForegroundPersonMask(
   const brushCanvas =
     strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec) : null;
 
+  if (nativeFallback?.matteState?.outputMode === "manual") {
+    const solidMw = 64;
+    const solidMh = 64;
+    const solidMask = new Uint8Array(solidMw * solidMh);
+    solidMask.fill(255);
+    const ok = composeForegroundCutout(
+      frameSnapshotCanvas,
+      outW,
+      outH,
+      solidMask,
+      solidMw,
+      solidMh,
+      maskBufferCanvas,
+      targetCanvas,
+      false,
+      { cacheKey: effectiveClipKey, timeSec, alreadyStabilized: true, params, brushCanvas }
+    );
+    return ok;
+  }
+
   if (cachedMask) {
     telemetry.cacheHits++;
     const compStart = performance.now();
@@ -655,7 +699,7 @@ export async function renderForegroundPersonMask(
       cachedMask.mh,
       maskBufferCanvas,
       targetCanvas,
-      false,
+      invertMask,
       { cacheKey: effectiveClipKey, timeSec, alreadyStabilized: true, params, brushCanvas }
     );
     const compMs = performance.now() - compStart;
@@ -771,6 +815,17 @@ export async function renderForegroundPersonMask(
         });
       }
 
+      // Re-sample the live video frame after async inference so composited pixels
+      // stay 1:1 in sync with the presented <video> frame during playback.
+      if (
+        previewMode === "playback" &&
+        untaintedSource instanceof HTMLVideoElement &&
+        untaintedSource.readyState >= 2
+      ) {
+        snapCtx.clearRect(0, 0, outW, outH);
+        snapCtx.drawImage(untaintedSource, 0, 0, outW, outH);
+      }
+
       const compStart = performance.now();
       drewMask = composeForegroundCutout(
         frameSnapshotCanvas!,
@@ -781,7 +836,7 @@ export async function renderForegroundPersonMask(
         mh,
         maskBufferCanvas!,
         targetCanvas,
-        false,
+        invertMask,
         { cacheKey: effectiveClipKey, timeSec, alreadyStabilized: true, params, brushCanvas }
       );
       const compMs = performance.now() - compStart;

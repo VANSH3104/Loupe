@@ -45,7 +45,7 @@ function deriveClipId(baseId: string, kind: string, atSeconds: number, clips: Ti
 }
 
 /** Clip fields UPDATE_CLIP may change; command-validator enforces the ranges. */
-export const UPDATE_CLIP_KEYS = ["speed", "duration", "start", "volume", "muted", "effectConfig", "textOverlay"] as const;
+export const UPDATE_CLIP_KEYS = ["speed", "duration", "start", "volume", "muted", "effectConfig", "textOverlay", "matte"] as const;
 
 export type UpdateClipPatch = Partial<{
   speed: number;
@@ -55,6 +55,7 @@ export type UpdateClipPatch = Partial<{
   muted: boolean;
   effectConfig: Partial<NonNullable<TimelineClip["effectConfig"]>>;
   textOverlay: Partial<NonNullable<TimelineClip["textOverlay"]>>;
+  matte: TimelineClip["matte"];
 }>;
 
 /** Returns a new clip with the whitelisted patch keys merged; never mutates its inputs. */
@@ -75,6 +76,9 @@ function applyClipPatch(clip: TimelineClip, patch: UpdateClipPatch): TimelineCli
   }
   if (patch.textOverlay) {
     next.textOverlay = { ...clip.textOverlay, ...patch.textOverlay } as NonNullable<TimelineClip["textOverlay"]>;
+  }
+  if (patch.matte !== undefined) {
+    next.matte = patch.matte;
   }
   return next;
 }

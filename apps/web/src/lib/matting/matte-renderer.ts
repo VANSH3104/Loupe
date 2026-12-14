@@ -29,12 +29,13 @@ uniform float u_edgeShift;
 uniform float u_spillRemoval;
 uniform float u_matteStrength;
 uniform float u_maskOpacity;
+uniform int u_invertMask;
 
 out vec4 fragColor;
 
 float evalAlpha(float conf) {
-  float center = 0.55 - u_edgeShift * 0.18;
-  float halfW = 0.045 + u_edgeFeather * 0.20;
+  float center = 0.54 - u_edgeShift * 0.16;
+  float halfW = 0.065 + u_edgeFeather * 0.24;
   float lo = clamp(center - halfW, 0.0, 0.98);
   float hi = max(lo + 0.02, clamp(center + halfW, 0.02, 1.0));
   float t = clamp((conf - lo) / (hi - lo), 0.0, 1.0);
@@ -44,17 +45,30 @@ float evalAlpha(float conf) {
 
 void main() {
   vec4 src = texture(u_source, v_uv);
-  float baseConf = texture(u_matte, v_uv).a;
+  vec2 mTexel = 1.0 / max(u_matteResolution, vec2(1.0));
+  // 9-tap tent pre-filter eliminates blocky low-res MediaPipe confidence grid edges
+  float c0 = texture(u_matte, v_uv).a;
+  float cCard =
+    texture(u_matte, v_uv + vec2(mTexel.x, 0.0)).a +
+    texture(u_matte, v_uv - vec2(mTexel.x, 0.0)).a +
+    texture(u_matte, v_uv + vec2(0.0, mTexel.y)).a +
+    texture(u_matte, v_uv - vec2(0.0, mTexel.y)).a;
+  float cDiag =
+    texture(u_matte, v_uv + vec2(mTexel.x, mTexel.y)).a +
+    texture(u_matte, v_uv + vec2(-mTexel.x, mTexel.y)).a +
+    texture(u_matte, v_uv + vec2(mTexel.x, -mTexel.y)).a +
+    texture(u_matte, v_uv + vec2(-mTexel.x, -mTexel.y)).a;
+  float baseConf = c0 * 0.36 + cCard * 0.11 + cDiag * 0.05;
 
   // Multi-scale joint-bilateral guided upsampling snaps low-res matte to high-res RGB edges
   float refinedConf = baseConf;
   if (u_edgeRefinement > 0.01) {
-    vec2 rgbTexel = 1.5 / max(u_resolution, vec2(1.0));
+    vec2 rgbTexel = 1.75 / max(u_resolution, vec2(1.0));
     vec2 matteTexel = 1.5 / max(u_matteResolution, vec2(1.0));
     vec2 texel = max(rgbTexel, matteTexel);
-    float sumC = baseConf * 1.8;
-    float sumW = 1.8;
-    float invSigmaC2 = 1.0 / (0.014 + (1.0 - u_edgeRefinement) * 0.07);
+    float sumC = baseConf * 1.6;
+    float sumW = 1.6;
+    float invSigmaC2 = 1.0 / (0.012 + (1.0 - u_edgeRefinement) * 0.075);
 
     for (int dy = -1; dy <= 1; dy++) {
       for (int dx = -1; dx <= 1; dx++) {
@@ -77,15 +91,53 @@ void main() {
         vec3 nRgb = texture(u_source, v_uv + off).rgb;
         float nConf = texture(u_matte, v_uv + off).a;
         vec3 dRgb = nRgb - src.rgb;
-        float w = 0.8 * exp(-dot(dRgb, dRgb) * invSigmaC2 * 1.6);
+        float w = 0.85 * exp(-dot(dRgb, dRgb) * invSigmaC2 * 1.8);
         sumC += nConf * w;
         sumW += w;
       }
     }
-    refinedConf = mix(baseConf, sumC / sumW, u_edgeRefinement * 0.94);
+    refinedConf = mix(baseConf, sumC / sumW, u_edgeRefinement * 0.95);
+  }
+
+  // 8-neighbor smooth morphological Edge Shift: erode (< 0) or dilate (> 0) boundary cleanly
+  if (abs(u_edgeShift) > 0.01) {
+    vec2 shiftStep = max(2.0 / max(u_resolution, vec2(1.0)), 1.15 / max(u_matteResolution, vec2(1.0))) * (0.45 + abs(u_edgeShift) * 1.85);
+    float n1 = texture(u_matte, v_uv + vec2(shiftStep.x, 0.0)).a;
+    float n2 = texture(u_matte, v_uv - vec2(shiftStep.x, 0.0)).a;
+    float n3 = texture(u_matte, v_uv + vec2(0.0, shiftStep.y)).a;
+    float n4 = texture(u_matte, v_uv - vec2(0.0, shiftStep.y)).a;
+    float d1 = texture(u_matte, v_uv + vec2(shiftStep.x, shiftStep.y)).a;
+    float d2 = texture(u_matte, v_uv + vec2(-shiftStep.x, shiftStep.y)).a;
+    float d3 = texture(u_matte, v_uv + vec2(shiftStep.x, -shiftStep.y)).a;
+    float d4 = texture(u_matte, v_uv + vec2(-shiftStep.x, -shiftStep.y)).a;
+    if (u_edgeShift < 0.0) {
+      float minCard = min(min(n1, n2), min(n3, n4));
+      float minDiag = min(min(d1, d2), min(d3, d4));
+      float minN = mix(minCard, min(minCard, minDiag), 0.65);
+      refinedConf = mix(refinedConf, min(refinedConf, minN), clamp(-u_edgeShift, 0.0, 1.0) * 0.88);
+    } else {
+      float maxCard = max(max(n1, n2), max(n3, n4));
+      float maxDiag = max(max(d1, d2), max(d3, d4));
+      float maxN = mix(maxCard, max(maxCard, maxDiag), 0.65);
+      refinedConf = mix(refinedConf, max(refinedConf, maxN), clamp(u_edgeShift, 0.0, 1.0) * 0.88);
+    }
+  }
+
+  // Optical Feather pre-softening across RGB/matte edge when u_edgeFeather > 0.15
+  if (u_edgeFeather > 0.15) {
+    vec2 fStep = max(2.5 / max(u_resolution, vec2(1.0)), 1.25 / max(u_matteResolution, vec2(1.0))) * (u_edgeFeather * 1.4);
+    float fAvg =
+      (texture(u_matte, v_uv + vec2(fStep.x, 0.0)).a +
+       texture(u_matte, v_uv - vec2(fStep.x, 0.0)).a +
+       texture(u_matte, v_uv + vec2(0.0, fStep.y)).a +
+       texture(u_matte, v_uv - vec2(0.0, fStep.y)).a) * 0.25;
+    refinedConf = mix(refinedConf, fAvg, clamp((u_edgeFeather - 0.15) * 0.65, 0.0, 0.55));
   }
 
   float alpha = evalAlpha(refinedConf);
+  if (u_invertMask == 1) {
+    alpha = 1.0 - alpha;
+  }
 
   // Nondestructive brush layer: 0.5 = neutral, >0.5 = add, <0.5 = remove
   if (u_hasBrush == 1) {
@@ -177,7 +229,8 @@ export class MatteRenderer {
     maskCanvas: HTMLCanvasElement,
     targetCanvas: HTMLCanvasElement,
     params: MatteParams = DEFAULT_MATTE_PARAMS,
-    brushCanvas: HTMLCanvasElement | null = null
+    brushCanvas: HTMLCanvasElement | null = null,
+    invertMask = false
   ): boolean {
     if (srcW <= 0 || srcH <= 0 || mw <= 0 || mh <= 0) return false;
 
@@ -201,7 +254,8 @@ export class MatteRenderer {
         mw,
         mh,
         params,
-        brushCanvas
+        brushCanvas,
+        invertMask
       );
     }
 
@@ -215,7 +269,8 @@ export class MatteRenderer {
       maskCanvas,
       targetCanvas,
       params,
-      brushCanvas
+      brushCanvas,
+      invertMask
     );
   }
 
@@ -228,7 +283,8 @@ export class MatteRenderer {
     mw: number,
     mh: number,
     params: MatteParams,
-    brushCanvas: HTMLCanvasElement | null
+    brushCanvas: HTMLCanvasElement | null,
+    invertMask: boolean
   ): boolean {
     const { gl, program, vao, sourceTex, matteTex, brushTex, uniforms } = res;
     gl.viewport(0, 0, srcW, srcH);
@@ -290,6 +346,7 @@ export class MatteRenderer {
     gl.uniform1f(uniforms.u_spillRemoval, params.spillRemoval);
     gl.uniform1f(uniforms.u_matteStrength, params.matteStrength);
     gl.uniform1f(uniforms.u_maskOpacity, params.maskOpacity);
+    gl.uniform1i(uniforms.u_invertMask, invertMask ? 1 : 0);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
@@ -306,7 +363,8 @@ export class MatteRenderer {
     maskCanvas: HTMLCanvasElement,
     targetCanvas: HTMLCanvasElement,
     params: MatteParams,
-    brushCanvas: HTMLCanvasElement | null
+    brushCanvas: HTMLCanvasElement | null,
+    invertMask: boolean
   ): boolean {
     const ctx = targetCanvas.getContext("2d");
     const maskCtx = maskCanvas.getContext("2d");
@@ -319,7 +377,8 @@ export class MatteRenderer {
     for (let i = 0; i < len; i++) {
       const conf =
         confidenceData instanceof Uint8Array ? confidenceData[i] / 255 : confidenceData[i];
-      const alpha = this.edgeRefiner.confidenceToAlpha(conf, params);
+      const rawAlpha = this.edgeRefiner.confidenceToAlpha(conf, params);
+      const alpha = invertMask ? 255 - rawAlpha : rawAlpha;
       const o = i * 4;
       px[o] = 255;
       px[o + 1] = 255;
@@ -410,6 +469,7 @@ export class MatteRenderer {
         "u_spillRemoval",
         "u_matteStrength",
         "u_maskOpacity",
+        "u_invertMask",
       ]) {
         uniforms[name] = gl.getUniformLocation(program, name);
       }

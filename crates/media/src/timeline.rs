@@ -239,6 +239,12 @@ pub struct TimelineClip {
     pub resolved_composition: Option<Vec<ResolvedCompositionObject>>,
     #[serde(default, alias = "stageSlots", alias = "stage_slots")]
     pub stage_slots: Option<serde_json::Value>,
+    /// Optional path to a grayscale/alpha matte mask file (PNG or video) for cutout export
+    #[serde(default, alias = "matteMaskPath", alias = "matte_mask_path")]
+    pub matte_mask_path: Option<String>,
+    /// When true, inverts the matte mask (erase subject instead of keeping subject)
+    #[serde(default, alias = "matteInvert", alias = "matte_invert")]
+    pub matte_invert: bool,
 }
 
 impl TimelineClip {
@@ -401,6 +407,8 @@ impl NleTimeline {
             slot_placement: clip.slot_placement.clone(),
             resolved_composition: clip.resolved_composition.clone(),
             stage_slots: clip.stage_slots.clone(),
+            matte_mask_path: clip.matte_mask_path.clone(),
+            matte_invert: clip.matte_invert,
         };
 
         let part1_id = part1.id.clone();
@@ -524,6 +532,8 @@ impl NleTimeline {
             slot_placement: original.slot_placement,
             resolved_composition: original.resolved_composition,
             stage_slots: original.stage_slots,
+            matte_mask_path: original.matte_mask_path,
+            matte_invert: original.matte_invert,
         };
 
         self.clips.insert(new_id.clone(), copy);

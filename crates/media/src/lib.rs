@@ -128,6 +128,8 @@ mod tests {
             slot_placement: None,
             resolved_composition: None,
             stage_slots: None,
+            matte_mask_path: None,
+            matte_invert: false,
         };
 
         // Add linked 10s audio clip on A1
@@ -154,6 +156,8 @@ mod tests {
             slot_placement: None,
             resolved_composition: None,
             stage_slots: None,
+            matte_mask_path: None,
+            matte_invert: false,
         };
 
         tl.add_clip(vid_clip);

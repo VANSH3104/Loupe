@@ -231,28 +231,44 @@ export function captureStageCompositeDataUrl(
     ctx.restore();
   });
 
-  // 3. Draw optional amber Draw highlight on top
+  // 3. Draw optional amber Draw highlight on top (filled region + bounding frame)
   if (options.draw?.points && options.draw.points.length > 1) {
     ctx.save();
     ctx.strokeStyle = "#fbbf24";
-    ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
+    ctx.fillStyle = "rgba(251, 191, 36, 0.22)";
     ctx.lineWidth = Math.max(3, Math.round(cw * 0.005));
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.beginPath();
+    let minX = 1;
+    let minY = 1;
+    let maxX = 0;
+    let maxY = 0;
     options.draw.points.forEach((pt, idx) => {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y > maxY) maxY = pt.y;
       const px = pt.x * cw;
       const py = pt.y * ch;
       if (idx === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     });
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
+
+    // Dashed bounding box around the freehand selection for unambiguous spatial reference
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = Math.max(1.5, Math.round(cw * 0.0025));
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
+    ctx.strokeRect(minX * cw, minY * ch, Math.max(4, (maxX - minX) * cw), Math.max(4, (maxY - minY) * ch));
     ctx.restore();
   } else if (options.draw?.rectPct) {
     const { xPct, yPct, wPct, hPct } = options.draw.rectPct;
     ctx.save();
     ctx.strokeStyle = "#fbbf24";
-    ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
+    ctx.fillStyle = "rgba(251, 191, 36, 0.22)";
     ctx.lineWidth = Math.max(3, Math.round(cw * 0.005));
     ctx.fillRect((xPct / 100) * cw, (yPct / 100) * ch, (wPct / 100) * cw, (hPct / 100) * ch);
     ctx.strokeRect((xPct / 100) * cw, (yPct / 100) * ch, (wPct / 100) * cw, (hPct / 100) * ch);

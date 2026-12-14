@@ -1374,6 +1374,90 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
   };
 
+  const setClipMatteTool: AgentToolDefinition<{
+    clipId: string;
+    enabled: boolean;
+    outputMode?: "cutout" | "erase-subject" | "foreground-behind" | "manual";
+    edgeRefinement?: number;
+    edgeFeather?: number;
+    edgeShift?: number;
+    hairDetail?: number;
+    spillRemoval?: number;
+    dryRun?: boolean;
+  }> = {
+    name: "set_clip_matte",
+    description:
+      "Enables or updates AI background removal / subject matte on a video or image clip. Use outputMode='cutout' to isolate the person with a transparent background so layers below show through and the character can be moved/resized, 'erase-subject' to invert the mask, 'manual' for manual brush cutouts, or 'foreground-behind' for text/effects behind the person.",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        enabled: { type: "boolean" },
+        outputMode: {
+          type: "string",
+          enum: ["cutout", "erase-subject", "foreground-behind", "manual"],
+        },
+        edgeRefinement: { type: "number", minimum: 0, maximum: 1 },
+        edgeFeather: { type: "number", minimum: 0, maximum: 1 },
+        edgeShift: { type: "number", minimum: -1, maximum: 1 },
+        hairDetail: { type: "number", minimum: 0, maximum: 1 },
+        spillRemoval: { type: "number", minimum: 0, maximum: 1 },
+        dryRun: { type: "boolean" },
+      },
+      required: ["clipId", "enabled"],
+    },
+    parseArgs: makeParser(
+      z.object({
+        clipId: z.string().min(1),
+        enabled: z.boolean(),
+        outputMode: z.enum(["cutout", "erase-subject", "foreground-behind", "manual"]).optional(),
+        edgeRefinement: z.number().min(0).max(1).optional(),
+        edgeFeather: z.number().min(0).max(1).optional(),
+        edgeShift: z.number().min(-1).max(1).optional(),
+        hairDetail: z.number().min(0).max(1).optional(),
+        spillRemoval: z.number().min(0).max(1).optional(),
+        dryRun: z.boolean().optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const resolved = resolveClipId(args.clipId, state);
+      if ("error" in resolved) return { ok: false, text: resolved.error };
+      const { clip, shortId } = resolved;
+      if (isClipOrTrackLocked(clip, state)) {
+        return { ok: false, text: `Clip ${shortId} or its track is locked.` };
+      }
+      if (clip.type !== "video" && clip.type !== "image") {
+        return { ok: false, text: `Clip ${shortId} is "${clip.type}"; matte only applies to video or image clips.` };
+      }
+      const prev = clip.matte;
+      const nextMode = args.outputMode ?? (args.enabled ? prev?.outputMode ?? "cutout" : "foreground-behind");
+      const nextMatte = {
+        enabled: args.enabled,
+        outputMode: nextMode,
+        modelId: prev?.modelId ?? "mediapipe-selfie-segmenter-v1",
+        version: prev?.version ?? 3,
+        strokes: prev?.strokes ?? [],
+        params: {
+          edgeRefinement: args.edgeRefinement ?? prev?.params?.edgeRefinement ?? 0.65,
+          edgeFeather: args.edgeFeather ?? prev?.params?.edgeFeather ?? 0.25,
+          edgeShift: args.edgeShift ?? prev?.params?.edgeShift ?? 0,
+          hairDetail: args.hairDetail ?? prev?.params?.hairDetail ?? 0.75,
+          spillRemoval: args.spillRemoval ?? prev?.params?.spillRemoval ?? 0.75,
+          temporalSmoothing: prev?.params?.temporalSmoothing ?? 0.65,
+          matteStrength: prev?.params?.matteStrength ?? 1.0,
+          maskOpacity: prev?.params?.maskOpacity ?? 1.0,
+        },
+      };
+      return runBatchWithDiff(
+        [{ type: "UPDATE_CLIP", clipId: clip.id, patch: { matte: nextMatte } }],
+        `Updated background matte on ${shortId} (enabled=${args.enabled}, mode=${nextMode}).`,
+        args.dryRun,
+        state
+      );
+    },
+  };
+
   const reframeTool: AgentToolDefinition<{ aspect: AspectRatio; dryRun?: boolean }> = {
     name: "reframe",
     description: "Reframes the project aspect ratio (e.g. 9:16, 16:9, 1:1, 4:5).",
@@ -2684,6 +2768,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     addCaptionsTool,
     setColorGradeTool,
     setMotionPresetTool,
+    setClipMatteTool,
     reframeTool,
     setSpeedTool,
     loadSkillTool,

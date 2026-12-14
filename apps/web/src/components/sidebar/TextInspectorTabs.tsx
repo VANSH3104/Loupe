@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { compileTextEffectCode, registerCustomTextEffect } from "@/lib/text-effect-runner";
+import { createDefaultClipMatteState } from "@/lib/matting/types";
 import { prewarmSubjectSegmenter } from "@/lib/subject-segmentation";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
 import { TEXT_ANIMATION_PRESETS } from "@/lib/text-animations";
@@ -60,6 +61,8 @@ export interface TextInspectorTabsProps {
   onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
   captionStyleId?: CaptionStyleId;
   onOpenCaptionThemes?: () => void;
+  clips?: TimelineClip[];
+  onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
 }
 
 export function TextInspectorTabs({
@@ -70,6 +73,8 @@ export function TextInspectorTabs({
   onBrowseTextLibrary,
   captionStyleId,
   onOpenCaptionThemes,
+  clips = [],
+  onUpdateClip,
 }: TextInspectorTabsProps) {
   const overlay = clip.textOverlay ?? { text: clip.name || "Text" };
   const [showAdvancedCode, setShowAdvancedCode] = useState(false);
@@ -201,25 +206,121 @@ export function TextInspectorTabs({
       )}
 
       {/* Behind Person (AI Mask) */}
-      <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <span className="text-[11px] font-medium text-zinc-200 truncate">
-              Behind Person (AI Mask)
-            </span>
+      <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="text-[11px] font-medium text-zinc-200 truncate">
+                Behind Person (AI Mask)
+              </span>
+            </div>
+            <p className="text-[10px] text-zinc-500 truncate">
+              Place text behind detected subject
+            </p>
           </div>
-          <p className="text-[10px] text-zinc-500 truncate">
-            Place text behind detected subject
-          </p>
+          <Switch
+            checked={Boolean(overlay.behindSubject)}
+            onCheckedChange={(checked) => {
+              if (checked) prewarmSubjectSegmenter();
+              onUpdateTextOverlay(clip.id, { behindSubject: checked });
+            }}
+          />
         </div>
-        <Switch
-          checked={Boolean(overlay.behindSubject)}
-          onCheckedChange={(checked) => {
-            if (checked) prewarmSubjectSegmenter();
-            onUpdateTextOverlay(clip.id, { behindSubject: checked });
-          }}
-        />
+        {Boolean(overlay.behindSubject) &&
+          (() => {
+            const tMid = clip.start + Math.min(clip.duration * 0.5, 0.25);
+            const targetClip =
+              clips.find(
+                (c) =>
+                  (c.type === "video" || c.type === "image") &&
+                  tMid >= c.start &&
+                  tMid < c.start + c.duration
+              ) ?? clips.find((c) => c.type === "video" || c.type === "image");
+            if (!targetClip || !onUpdateClip) return null;
+            const matte = targetClip.matte ?? createDefaultClipMatteState(false, "foreground-behind");
+            const updateMatteParam = (key: keyof typeof matte.params, value: number) => {
+              onUpdateClip(targetClip.id, {
+                matte: {
+                  ...matte,
+                  params: {
+                    ...matte.params,
+                    [key]: value,
+                  },
+                },
+              });
+            };
+            return (
+              <div className="pt-2 border-t border-[#20222b] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-medium text-zinc-400">
+                    Subject Mask Tuning
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const defaults = createDefaultClipMatteState(
+                        matte.enabled,
+                        matte.outputMode ?? "foreground-behind"
+                      );
+                      onUpdateClip(targetClip.id, {
+                        matte: { ...matte, params: defaults.params },
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 text-[10px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    Reset
+                  </button>
+                </div>
+                <SliderRow
+                  label="Refine"
+                  value={Math.round(matte.params.edgeRefinement * 100)}
+                  min={0}
+                  max={100}
+                  step={1}
+                  unit="%"
+                  onChange={(v) => updateMatteParam("edgeRefinement", v / 100)}
+                />
+                <SliderRow
+                  label="Feather"
+                  value={Math.round(matte.params.edgeFeather * 100)}
+                  min={0}
+                  max={100}
+                  step={1}
+                  unit="%"
+                  onChange={(v) => updateMatteParam("edgeFeather", v / 100)}
+                />
+                <SliderRow
+                  label="Edge Shift"
+                  value={Math.round(matte.params.edgeShift * 100)}
+                  min={-50}
+                  max={50}
+                  step={1}
+                  unit="%"
+                  onChange={(v) => updateMatteParam("edgeShift", v / 100)}
+                />
+                <SliderRow
+                  label="Hair Detail"
+                  value={Math.round(matte.params.hairDetail * 100)}
+                  min={0}
+                  max={100}
+                  step={1}
+                  unit="%"
+                  onChange={(v) => updateMatteParam("hairDetail", v / 100)}
+                />
+                <SliderRow
+                  label="Spill Fix"
+                  value={Math.round(matte.params.spillRemoval * 100)}
+                  min={0}
+                  max={100}
+                  step={1}
+                  unit="%"
+                  onChange={(v) => updateMatteParam("spillRemoval", v / 100)}
+                />
+              </div>
+            );
+          })()}
       </div>
 
       {/* Text Effect Section */}

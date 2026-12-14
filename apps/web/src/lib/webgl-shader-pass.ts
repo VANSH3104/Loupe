@@ -178,7 +178,7 @@ function getOrBuildProgram(
   return { cached, error: null };
 }
 
-function isTexImageReady(source?: TexImageSource | null): source is TexImageSource {
+export function isTexImageReady(source?: TexImageSource | null): source is TexImageSource {
   if (!source) return false;
   if (typeof HTMLVideoElement !== "undefined" && source instanceof HTMLVideoElement) {
     return source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0;

@@ -4,6 +4,7 @@ import {
   compileCodeClip,
   DEFAULT_FRAGMENT_SHADER,
   isGlslShaderCode,
+  isTexImageReady,
   renderShaderToCanvas,
 } from "@/lib/webgl-shader-pass";
 
@@ -244,7 +245,7 @@ function ClipCanvas({
             console.warn("[CodeShaderOverlay] GLSL render error:", res.error);
           }
           blitToVisible2d(glCanvas, applyTo, maskEl);
-          return Boolean(src) && !waitingForMask;
+          return isTexImageReady(src) && !waitingForMask;
         }
         if (clip.type === "shader") {
           if (!offscreenGlRef.current) {
@@ -267,7 +268,7 @@ function ClipCanvas({
             console.warn("[CodeShaderOverlay] GLSL render error:", res.error);
           }
           blitToVisible2d(glCanvas, "all", null);
-          return Boolean(src);
+          return isTexImageReady(src);
         }
 
         if (clip.type === "code" || (clip.type === "effect" && clip.effectConfig?.code && !isGlslShaderCode(clip.effectConfig.code))) {
