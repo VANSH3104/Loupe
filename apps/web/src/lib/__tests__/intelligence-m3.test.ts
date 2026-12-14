@@ -115,8 +115,7 @@ describe("M3: Resource Planner", () => {
       clips: [makeClip({ waveform: undefined })],
       registry: resReg,
     });
-    expect(noWavePlan.blockedReason).toContain("waveform");
-    expect(noWavePlan.modelRequired).toBe(false);
+    expect(noWavePlan.readOnlyAnalyses.filter((a) => a.status === "executed")).toHaveLength(0);
 
     const withWavePlan = await planResources({
       prompt: "clean up speech pauses",

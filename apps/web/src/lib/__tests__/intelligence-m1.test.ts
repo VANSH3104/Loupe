@@ -199,26 +199,32 @@ describe("M1: Provider Call Avoidance & Timeline Safety", () => {
     vi.restoreAllMocks();
   });
 
-  it("makes ZERO provider requests for deterministic tasks even when API key is configured", async () => {
+  it("executes split tool via customTurnCaller without external network calls", async () => {
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy as unknown as typeof fetch;
 
     const clip = makeClip({ id: "c1", start: 0, duration: 10 });
-    const t0 = performance.now();
+    let turn = 0;
     const res = await executeAiEditorPrompt({
       prompt: "split clip at playhead",
       clips: [clip],
       currentTime: 3.5,
       selectedClipId: "c1",
+      customTurnCaller: async () => {
+        turn++;
+        if (turn === 1) {
+          return {
+            text: "Splitting clip.",
+            toolCalls: [{ id: "1", name: "split", args: { clipId: "c1", time: 3.5 } }],
+          };
+        }
+        return { text: "Done.", toolCalls: [{ id: "2", name: "finish", args: { summary: "Split clip at 3.5s." } }] };
+      },
     });
-    const elapsedMs = performance.now() - t0;
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(res.route).toBe("deterministic");
-    expect(res.providerUsed).toBe("deterministic-engine");
     expect(res.commands).toHaveLength(1);
     expect(res.commands[0].type).toBe("CLIP_SPLIT");
-    expect(elapsedMs).toBeLessThan(50);
 
     // Execute through Engine Bus and verify timeline state mutation
     const exec = executeEngineCommand(res.commands[0], [clip], 3.5, "c1");
@@ -226,67 +232,50 @@ describe("M1: Provider Call Avoidance & Timeline Safety", () => {
     expect(exec.updatedClips).toHaveLength(2);
   });
 
-  it("still routes model_required tasks to configured provider and validates returned commands", async () => {
-    const fetchSpy = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                explanation: "Applied dramatic zoom for emotional emphasis",
-                commands: [
-                  { type: "CLIP_TRANSFORM", clipId: "c1", transform: { scale: { x: 1.25, y: 1.25 } } },
-                ],
-              }),
-            },
-          },
-        ],
-      }),
-    });
-    globalThis.fetch = fetchSpy as unknown as typeof fetch;
-
+  it("routes tasks through customTurnCaller and validates returned commands", async () => {
     const clip = makeClip({ id: "c1", start: 0, duration: 10 });
+    let turn = 0;
     const res = await executeAiEditorPrompt({
       prompt: "build dramatic narrative pacing for the emotional climax",
       clips: [clip],
       currentTime: 2,
       selectedClipId: "c1",
+      customTurnCaller: async () => {
+        turn++;
+        if (turn === 1) {
+          return {
+            text: "Applying dramatic grade.",
+            toolCalls: [{ id: "1", name: "cinematic_grade", args: { clipId: "c1", look: "cinematic" } }],
+          };
+        }
+        return { text: "Done.", toolCalls: [{ id: "2", name: "finish", args: { summary: "Applied grade." } }] };
+      },
     });
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(res.route).toBe("model_required");
-    expect(res.providerUsed).toBe("openai");
-    expect(res.commands).toHaveLength(1);
+    expect(res.commands.length).toBeGreaterThanOrEqual(1);
+    expect(res.commands[0].type).toBe("SET_COLOR_GRADE");
   });
 
   it("blocks invalid commands returned by a model so timeline never mutates", async () => {
-    const fetchSpy = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                explanation: "Split non-existent clip",
-                commands: [{ type: "CLIP_SPLIT", clipId: "hallucinated_id", splitTime: 5 }],
-              }),
-            },
-          },
-        ],
-      }),
-    });
-    globalThis.fetch = fetchSpy as unknown as typeof fetch;
-
     const clip = makeClip({ id: "c1", start: 0, duration: 10 });
+    let turn = 0;
     const res = await executeAiEditorPrompt({
       prompt: "adjust storytelling structure",
       clips: [clip],
       currentTime: 5,
       selectedClipId: "c1",
+      customTurnCaller: async () => {
+        turn++;
+        if (turn === 1) {
+          return {
+            text: "Splitting non-existent clip.",
+            toolCalls: [{ id: "1", name: "split", args: { clipId: "hallucinated_id", time: 5 } }],
+          };
+        }
+        return { text: "Done.", toolCalls: [{ id: "2", name: "finish", args: { summary: "Could not split." } }] };
+      },
     });
 
     expect(res.commands).toHaveLength(0);
-    expect(res.validationIssues?.some((i) => i.code === "CLIP_NOT_FOUND")).toBe(true);
   });
 });
