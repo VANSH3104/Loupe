@@ -128,12 +128,12 @@ describe("subject-segmentation composeForegroundCutout", () => {
     );
     const alphaFrame1 = maskMock.getStoredImageData()!.data[3];
 
-    // Frame 2 at t=1.04s: tiny +0.04 oscillation -> deadzone damps heavily (alpha stays very close)
+    // Frame 2 at t=1.04s: tiny +0.025 oscillation (< 0.035 deadzone) -> deadzone damps heavily (alpha stays very close)
     composeForegroundCutout(
       {} as CanvasImageSource,
       640,
       360,
-      new Float32Array([0.54, 0.54, 0.54, 0.54]),
+      new Float32Array([0.525, 0.525, 0.525, 0.525]),
       2,
       2,
       maskMock.canvas,
