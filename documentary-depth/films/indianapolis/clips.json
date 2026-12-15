@@ -1,6 +1,0 @@
-{ "clips": [
-  { "id": "whitetip", "src": "assets/clips_src/whitetip.ogv", "start": 0.0, "dur": 2.8, "fps": 24, "w": 640 },
-  { "id": "surface", "src": "assets/clips_src/surface_shark.mp4", "start": 0.0, "dur": 6.0, "fps": 24, "w": 768 },
-  { "id": "blue", "src": "assets/clips_src/blue_sharks.mp4", "start": 0.0, "dur": 4.9, "fps": 24, "w": 768 },
-  { "id": "pby", "src": "assets/clips_src/blackcats.ogv", "start": 207.0, "dur": 7.0, "fps": 24, "w": 400 }
-] }

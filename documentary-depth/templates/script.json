@@ -1,9 +1,0 @@
-{
-  "title": "[TITLE OF THE FILM]",
-  "engine": "kokoro", "voice": "am_michael", "speed": 0.95, "start": 1.0,
-  "lines": [
-    { "id": "l1", "text": "[The year, written as words: Nineteen twenty-seven.]", "hero": "the year over the map", "on_screen": "[1927]", "gap": 0.5 },
-    { "id": "l2", "text": "[Who did what, and where. One sentence.]", "hero": "[the photograph of who, landing on where]", "on_screen": "[THEIR NAME]", "gap": 0.5 },
-    { "id": "l3", "text": "[What happened next, with the number in words.]", "hero": "[the document that proves it, its key line circled]", "on_screen": "[the circled line]" }
-  ]
-}
