@@ -145,6 +145,74 @@ export interface SpeedRampKeyframe {
   speed: number;
 }
 
+export type SceneRendererKind = "svg-canvas" | "canvas-2d" | "three-3d" | "glsl";
+export type SceneLayoutMode = "overlay" | "slide" | "panel" | "background";
+
+export interface SceneBeatTrigger {
+  id: string;
+  at: number;
+  anchor?: string;
+  action: "enter" | "exit" | "check" | "strike" | "circle" | "countUp" | "camera" | "custom";
+  targetBlockId?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface SceneParamField {
+  key: string;
+  label: string;
+  type: "text" | "textarea" | "number" | "color" | "select" | "boolean" | "list";
+  defaultValue: unknown;
+  unit?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  group?: string;
+  options?: string[];
+  itemSchema?: SceneParamField[];
+}
+
+export interface SceneTheme {
+  paletteId?: string;
+  bg?: string;
+  surface?: string;
+  accent?: string;
+  text?: string;
+  fontFamily?: string;
+}
+
+export interface SceneBlock {
+  id: string;
+  primitiveId: string;
+  props: Record<string, unknown>;
+  beats?: SceneBeatTrigger[];
+}
+
+export interface SceneNodeConfig {
+  schemaVersion: number;
+  templateRef: {
+    skillId: string;
+    templateId: string;
+    templateVersion: number;
+  };
+  renderer: SceneRendererKind;
+  mode: SceneLayoutMode;
+  theme: SceneTheme;
+  blocks: SceneBlock[];
+  props: Record<string, unknown>;
+  paramsSchema: SceneParamField[];
+  codeOverride?: string;
+  animationIn?: {
+    easing: string;
+    duration: number;
+    kind: "fade" | "pop" | "slide-up" | "slide-left" | "draw" | "none";
+  };
+  animationOut?: {
+    easing: string;
+    duration: number;
+    kind: "fade" | "pop" | "slide-down" | "none";
+  };
+}
+
 export interface TimelineClip {
   id: string;
   name: string;
@@ -153,7 +221,7 @@ export interface TimelineClip {
   trackId: string;
   color: string;
   url?: string;
-  type?: "video" | "audio" | "image" | "text" | "caption" | "effect" | "adjustment" | "stage" | "code" | "shader";
+  type?: "video" | "audio" | "image" | "text" | "caption" | "effect" | "adjustment" | "stage" | "code" | "shader" | "scene";
   captionCueId?: string;
   captionStyleId?: string;
   codeConfig?: {
@@ -166,6 +234,7 @@ export interface TimelineClip {
     composition?: string;
     uniforms?: Record<string, number | number[]>;
   };
+  sceneConfig?: SceneNodeConfig;
   effectConfig?: {
     effectId: string;
     name: string;
