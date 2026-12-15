@@ -3,6 +3,7 @@ import { defaultElementRegistry, ElementTypeRegistry } from "./element-registry"
 import type {
   AudioElement,
   CreativeElement,
+  CustomElement,
   ElementTransform,
   ImageElement,
   ShapeElement,
@@ -406,6 +407,22 @@ export function flattenComposition(
           size: t.fontSize,
           color: t.color,
           align: t.textAlign,
+        }),
+      });
+    } else if (el.type === "custom" && (el as CustomElement).customKind === "scene") {
+      // Scene nodes are software-composited in preview/export without blocking preflight.
+      visualLayers.push({
+        id: el.id,
+        elementType: "custom",
+        name: el.name,
+        start: effStart,
+        duration: effDuration,
+        zOrder: el.layer,
+        worldTransform: node.worldTransform,
+        opacity: node.effectiveOpacity,
+        contentHash: hashRenderPayload({
+          type: "scene",
+          payload: (el as CustomElement).payload,
         }),
       });
     } else {

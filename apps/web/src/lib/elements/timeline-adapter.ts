@@ -2,14 +2,17 @@ import {
   defaultClipTransform,
   type ClipColorGrade,
   type ClipTransform,
+  type SceneNodeConfig,
   type TimelineClip,
 } from "../../types/editor";
+import { migrateSceneConfig } from "../scene/scene-migrations";
 import { defaultElementRegistry, ElementTypeRegistry } from "./element-registry";
 import {
   DEFAULT_ELEMENT_TRANSFORM,
   type AudioElement,
   type CompositionElement,
   type CreativeElement,
+  type CustomElement,
   type EffectElement,
   type ElementTransform,
   type ImageElement,
@@ -48,6 +51,7 @@ const KNOWN_CLIP_KEYS = new Set<string>([
   "stagePresetId",
   "stagePresetName",
   "stageSlots",
+  "sceneConfig",
 ]);
 
 function clipTransformToElementTransform(t?: ClipTransform): ElementTransform {
@@ -203,6 +207,16 @@ export function timelineClipToElement(
       return registry.create<CompositionElement>("composition", {
         ...common,
         childIds: [],
+      });
+
+    case "scene":
+      return registry.create<CustomElement>("custom", {
+        ...common,
+        customKind: "scene",
+        schemaVersion: clip.sceneConfig?.schemaVersion ?? 1,
+        payload: {
+          sceneConfig: clip.sceneConfig ? structuredClone(clip.sceneConfig) : null,
+        },
       });
 
     case "video":
@@ -410,6 +424,22 @@ export function elementToTimelineClip(element: CreativeElement): TimelineClip | 
       stagePresetId: meta.stagePresetId as string | undefined,
       stagePresetName: meta.stagePresetName as string | undefined,
       stageSlots: meta.stageSlots as TimelineClip["stageSlots"],
+    };
+    return applySharedClipMetadata(base, element, meta);
+  }
+
+  if (element.type === "custom" && (element as CustomElement).customKind === "scene") {
+    const customEl = element as CustomElement;
+    const rawScene = customEl.payload?.sceneConfig as Record<string, unknown> | undefined;
+    const base: TimelineClip = {
+      id: element.id,
+      name: element.name,
+      start: element.start,
+      duration: element.duration,
+      trackId,
+      color: legacyColor,
+      type: "scene",
+      sceneConfig: rawScene ? migrateSceneConfig(rawScene) : undefined,
     };
     return applySharedClipMetadata(base, element, meta);
   }
