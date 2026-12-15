@@ -33,12 +33,15 @@ import type {
   LibraryKind,
   LibrarySource,
 } from "./library-types";
+import { sceneTemplateAdapter } from "./scene-template-adapter";
+import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
 
 export const LIBRARY_KINDS: readonly LibraryKind[] = [
   "video-effect",
   "text-effect",
   "text-motion",
   "camera-motion",
+  "scene-template",
 ];
 
 export const LIBRARY_KIND_LABELS: Record<LibraryKind, string> = {
@@ -46,6 +49,7 @@ export const LIBRARY_KIND_LABELS: Record<LibraryKind, string> = {
   "text-effect": "text effect",
   "text-motion": "text motion",
   "camera-motion": "camera motion",
+  "scene-template": "scene template",
 };
 
 const withoutAll = (cats: ReadonlyArray<{ id: string; label: string }>): LibraryCategory[] =>
@@ -270,6 +274,7 @@ const ADAPTERS: Record<LibraryKind, LibraryAdapter> = {
   "text-effect": textEffectAdapter,
   "text-motion": textMotionAdapter,
   "camera-motion": cameraMotionAdapter,
+  "scene-template": sceneTemplateAdapter,
 };
 
 export function listLibrary(kind?: LibraryKind): LibraryEntry[] {
@@ -358,6 +363,8 @@ export function deleteLibraryEntry(entry: LibraryEntry): boolean {
     }
     case "camera-motion":
       return deleteCustomMotionPreset(entry.id);
+    case "scene-template":
+      return skillPackRegistry.deleteUserTemplate(entry.id);
     case "text-motion":
       return false;
   }

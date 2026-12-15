@@ -1,4 +1,9 @@
-export type LibraryKind = "video-effect" | "text-effect" | "text-motion" | "camera-motion";
+export type LibraryKind =
+  | "video-effect"
+  | "text-effect"
+  | "text-motion"
+  | "camera-motion"
+  | "scene-template";
 
 export type LibrarySource = "builtin" | "ai" | "user" | "imported";
 

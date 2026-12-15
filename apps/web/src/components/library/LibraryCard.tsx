@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from "react";
-import { Check, Film, Trash2 } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Check, Trash2 } from "lucide-react";
 import type { LibraryEntry, LibrarySource } from "@/lib/library/library-types";
+import { isGlslShaderCode, renderShaderToCanvas } from "@/lib/webgl-shader-pass";
+import { listVideoEffects } from "@/lib/video-effects-registry";
 
 const SOURCE_BADGES: Record<LibrarySource, string | null> = {
   builtin: null,
@@ -76,6 +78,123 @@ function StudioReferenceFrame({ uid }: { uid: string }) {
   );
 }
 
+const shaderPreviewCache = new Map<string, string>();
+let sharedRefCanvas: HTMLCanvasElement | null = null;
+let sharedGlCanvas: HTMLCanvasElement | null = null;
+
+function getSharedReferenceCanvas(): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  if (sharedRefCanvas) return sharedRefCanvas;
+  const c = document.createElement("canvas");
+  c.width = 160;
+  c.height = 120;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+
+  // Studio backdrop
+  const bg = ctx.createLinearGradient(0, 0, 160, 120);
+  bg.addColorStop(0, "#1e222b");
+  bg.addColorStop(0.55, "#14161c");
+  bg.addColorStop(1, "#0c0d12");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 160, 120);
+
+  // Warm key light
+  const key = ctx.createRadialGradient(109, 38, 2, 109, 38, 72);
+  key.addColorStop(0, "rgba(244, 201, 155, 0.45)");
+  key.addColorStop(0.55, "rgba(148, 163, 184, 0.12)");
+  key.addColorStop(1, "rgba(12, 13, 18, 0)");
+  ctx.fillStyle = key;
+  ctx.fillRect(0, 0, 160, 120);
+
+  // Architectural panels
+  ctx.fillStyle = "rgba(38, 42, 54, 0.55)";
+  ctx.fillRect(14, 16, 28, 58);
+  ctx.fillStyle = "rgba(35, 39, 51, 0.45)";
+  ctx.fillRect(114, 22, 32, 48);
+
+  // Key lamp accent
+  ctx.fillStyle = "rgba(253, 230, 138, 0.85)";
+  ctx.beginPath();
+  ctx.arc(112, 34, 13, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Head & shoulders silhouette
+  ctx.fillStyle = "#272b36";
+  ctx.beginPath();
+  ctx.moveTo(38, 120);
+  ctx.bezierCurveTo(38, 88, 56, 78, 80, 78);
+  ctx.bezierCurveTo(104, 78, 122, 88, 122, 120);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#d4a373";
+  ctx.beginPath();
+  ctx.arc(80, 53, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#1c1e26";
+  ctx.beginPath();
+  ctx.arc(80, 48, 18, Math.PI, 0);
+  ctx.fill();
+
+  // Color-check strip
+  const swatches = ["#e2e8f0", "#f59e0b", "#10b981", "#3b82f6", "#475569"];
+  swatches.forEach((col, i) => {
+    ctx.fillStyle = col;
+    ctx.fillRect(16 + i * 26, 105, 21, 4);
+  });
+
+  sharedRefCanvas = c;
+  return c;
+}
+
+function renderShaderPreviewDataUrl(entry: LibraryEntry): string | null {
+  if (typeof document === "undefined") return null;
+  if (!entry.code || !isGlslShaderCode(entry.code)) return null;
+  const cacheKey = `${entry.id}:${entry.code}`;
+  const hit = shaderPreviewCache.get(cacheKey);
+  if (hit) return hit;
+
+  const refCanvas = getSharedReferenceCanvas();
+  if (!refCanvas) return null;
+  if (!sharedGlCanvas) {
+    sharedGlCanvas = document.createElement("canvas");
+    sharedGlCanvas.width = 160;
+    sharedGlCanvas.height = 120;
+  }
+
+  const uniforms: Record<string, number> = {
+    amount: 0.9,
+    intensity: 0.9,
+    strength: 0.9,
+  };
+  const preset = listVideoEffects().find((v) => v.id === entry.id);
+  if (preset) {
+    for (const p of preset.params) {
+      uniforms[p.key] = p.defaultValue;
+    }
+  }
+
+  const res = renderShaderToCanvas(sharedGlCanvas, entry.code, {
+    time: 0.85,
+    duration: 2.0,
+    width: 160,
+    height: 120,
+    uniforms,
+    sourceElement: refCanvas,
+  });
+  if (!res.ok) return null;
+
+  try {
+    const url = sharedGlCanvas.toDataURL("image/png");
+    shaderPreviewCache.set(cacheKey, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 function DefaultPreview({
   entry,
   animate,
@@ -84,32 +203,69 @@ function DefaultPreview({
   animate: boolean;
 }) {
   const p = entry.preview;
+  const shaderUrl = useMemo(
+    () => (p.kind === "filter" ? renderShaderPreviewDataUrl(entry) : null),
+    [p.kind, entry]
+  );
+
   switch (p.kind) {
     case "filter":
       return (
         <div className="aspect-[4/3] w-full relative overflow-hidden bg-[#101116]">
-          {/* Base unfiltered reference frame */}
-          <StudioReferenceFrame uid={`base-${entry.id}`} />
-          {/* Filtered layer: full frame at rest, splits on hover for live before/after */}
-          <div
-            className="absolute inset-0 pointer-events-none transition-[clip-path] duration-300 ease-out"
-            style={{
-              filter: p.filter || "contrast(1.12) saturate(1.18)",
-              clipPath: animate ? "inset(0 0 0 38%)" : "inset(0 0 0 0)",
-            }}
-          >
-            <StudioReferenceFrame uid={`fx-${entry.id}`} />
-          </div>
-          {/* Split divider line on hover */}
-          <div
-            className={`absolute inset-y-0 w-px bg-white/50 pointer-events-none transition-opacity duration-200 ${
-              animate ? "opacity-100" : "opacity-0"
-            }`}
-            style={{ left: "38%" }}
-          />
+          {shaderUrl ? (
+            <img
+              key={shaderUrl}
+              src={shaderUrl}
+              alt={entry.name}
+              className={`w-full h-full object-cover block will-change-transform transition-transform duration-150 ease-out ${
+                animate ? "scale-[1.03]" : "scale-100"
+              }`}
+            />
+          ) : (
+            <div
+              className={`w-full h-full will-change-transform transition-transform duration-150 ease-out ${
+                animate ? "scale-[1.03]" : "scale-100"
+              }`}
+              style={{
+                filter: p.filter || "contrast(1.12) saturate(1.18)",
+              }}
+            >
+              <StudioReferenceFrame uid={`fx-${entry.id}`} />
+            </div>
+          )}
         </div>
       );
     case "text-style":
+      if (entry.kind === "scene-template") {
+        const bg = String(p.style.backgroundColor ?? "#11131a");
+        const fg = String(p.style.color ?? "#f4f4f5");
+        const accent = String(p.style.borderColor ?? "#f59e0b");
+        return (
+          <div
+            className="aspect-[4/3] w-full relative overflow-hidden flex flex-col justify-between p-2.5"
+            style={{ backgroundColor: bg }}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className="h-1 w-6 rounded-full"
+                style={{ backgroundColor: accent }}
+              />
+              <span className="text-[8px] font-mono uppercase opacity-70" style={{ color: fg }}>
+                {entry.category}
+              </span>
+            </div>
+            <div className="space-y-1">
+              <div
+                className="text-[11px] font-semibold leading-tight line-clamp-2"
+                style={{ color: fg, fontFamily: String(p.style.fontFamily ?? "Inter, sans-serif") }}
+              >
+                {entry.name}
+              </div>
+              <div className="h-1 w-2/3 rounded-full opacity-25" style={{ backgroundColor: fg }} />
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="h-12 w-full bg-[#191a22] flex items-center justify-center overflow-hidden px-1">
           <span className="text-sm font-extrabold" style={p.style}>
