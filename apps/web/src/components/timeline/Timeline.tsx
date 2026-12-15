@@ -316,6 +316,9 @@ export const Timeline = memo(function Timeline({
     if (existingTrackIds.has("grid") || existingTrackIds.has("layout") || existingTrackIds.has("stage") || clips.some((c) => c.type === "stage" || c.trackId === "grid" || c.trackId === "layout" || c.trackId === "stage")) {
       initialTracks.push({ id: "grid", name: "Grid", type: "video" });
     }
+    if (existingTrackIds.has("scene") || clips.some((c) => c.type === "scene" || c.trackId === "scene")) {
+      initialTracks.push({ id: "scene", name: "Scene", type: "video" });
+    }
 
     // Caption tracks: placed above text & video tracks
     const captionIds = Array.from(existingTrackIds)
@@ -374,10 +377,11 @@ export const Timeline = memo(function Timeline({
     setTracks((prev) => {
       if (prev.some((t) => t.id === trackId)) return prev;
       const isGrid = trackId === "grid" || trackId === "layout" || trackId === "stage";
+      const isScene = trackId === "scene";
       const isCaption = trackType === "caption" || trackId.startsWith("caption");
       const isEffect = trackType === "effect" || trackId.startsWith("fx");
       const isText = !isCaption && !isEffect && (trackType === "text" || trackId.startsWith("text"));
-      const isVideo = !isCaption && !isEffect && !isText && (trackType === "video" || isGrid);
+      const isVideo = !isCaption && !isEffect && !isText && (trackType === "video" || isGrid || isScene);
       const trackNum = isCaption
         ? parseInt(trackId.replace(/\D/g, ""), 10) ||
           prev.filter((t) => t.type === "caption" || t.id.startsWith("caption")).length + 1
@@ -389,10 +393,12 @@ export const Timeline = memo(function Timeline({
           prev.filter((t) => t.type === "text" || t.id.startsWith("text")).length + 1
         : parseInt(trackId.replace(/^[va]/, ""), 10) ||
           (isVideo
-            ? prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage").length + 1
+            ? prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage" && t.id !== "scene").length + 1
             : prev.filter((t) => t.type === "audio").length + 1);
       const trackName = isGrid
         ? "Grid"
+        : isScene
+        ? "Scene"
         : isCaption
         ? trackNum === 1
           ? "Captions"
@@ -414,7 +420,7 @@ export const Timeline = memo(function Timeline({
         type: isCaption ? "caption" : isEffect ? "effect" : isText ? "text" : isVideo ? "video" : "audio",
       };
 
-      const gridTracks = prev.filter((t) => t.id === "grid" || t.id === "layout" || t.id === "stage");
+      const gridTracks = prev.filter((t) => t.id === "grid" || t.id === "layout" || t.id === "stage" || t.id === "scene");
       const captionTracks = [
         ...prev.filter((t) => t.type === "caption" || t.id.startsWith("caption")),
         ...(isCaption ? [newTrack] : []),
@@ -428,10 +434,10 @@ export const Timeline = memo(function Timeline({
         ...(isEffect ? [newTrack] : []),
       ];
       const allVideos = [
-        ...prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage"),
-        ...(isVideo && !isGrid ? [newTrack] : []),
+        ...prev.filter((t) => t.type === "video" && t.id !== "grid" && t.id !== "layout" && t.id !== "stage" && t.id !== "scene"),
+        ...(isVideo && !isGrid && !isScene ? [newTrack] : []),
       ];
-      if (isGrid) gridTracks.push(newTrack);
+      if (isGrid || isScene) gridTracks.push(newTrack);
       const allAudios = [
         ...prev.filter((t) => t.type === "audio"),
         ...(!isVideo && !isText && !isCaption && !isEffect ? [newTrack] : []),
@@ -491,13 +497,21 @@ export const Timeline = memo(function Timeline({
         const isCaption = tId.startsWith("caption");
         const isEffect = tId.startsWith("fx");
         const isText = !isCaption && !isEffect && tId.startsWith("text");
-        const isLayout = tId === "layout" || tId === "stage" || tId === "grid";
+        const isLayout = tId === "layout" || tId === "stage" || tId === "grid" || tId === "scene";
         const isVideo = isLayout || tId.startsWith("v");
         ensureTrackExists(
           tId,
           isCaption ? "caption" : isEffect ? "effect" : isText ? "text" : isVideo ? "video" : "audio"
         );
       }
+    }
+    const hasEmptyOptionalTrack = tracks.some(
+      (t) => (t.id === "scene" || t.id === "grid") && !existingTrackIds.has(t.id)
+    );
+    if (hasEmptyOptionalTrack) {
+      setTracks((prev) =>
+        prev.filter((t) => !((t.id === "scene" || t.id === "grid") && !existingTrackIds.has(t.id)))
+      );
     }
   }, [clips, tracks, ensureTrackExists]);
 
@@ -791,8 +805,15 @@ export const Timeline = memo(function Timeline({
   const resolveTrackAndHover = useCallback(
     (
       clientY: number,
-      mediaType: "video" | "audio" | "image" | "caption" | "text" | "effect" | "adjustment" | "stage" | "code" | "shader" = "video"
+      mediaType: "video" | "audio" | "image" | "caption" | "text" | "effect" | "adjustment" | "stage" | "code" | "shader" | "scene" = "video"
     ) => {
+      if (mediaType === "scene") {
+        const sceneTrack = tracks.find((t) => t.id === "scene");
+        if (!sceneTrack) {
+          return { trackId: "new-scene", isNew: true, label: "Scene", resolvedNewTrackId: "scene" } as any;
+        }
+        return { trackId: sceneTrack.id, isNew: false, label: sceneTrack.name };
+      }
       const requiredKind = getTrackKindForClipType(mediaType);
       if (!lanesContainerRef.current) {
         const defaultId = getDefaultTrackIdForKind(requiredKind);
@@ -857,15 +878,32 @@ export const Timeline = memo(function Timeline({
         }
         const videoTotalHeight = videoTracks.length * VIDEO_LANE_HEIGHT;
         if (relativeY >= videoTopOffset + 6 && relativeY < videoTopOffset + videoTotalHeight - 6) {
+          const relVideoY = relativeY - videoTopOffset;
           const idx = Math.min(
             videoTracks.length - 1,
-            Math.max(0, Math.floor((relativeY - videoTopOffset) / VIDEO_LANE_HEIGHT))
+            Math.max(0, Math.floor(relVideoY / VIDEO_LANE_HEIGHT))
           );
+          const localInLane = relVideoY - idx * VIDEO_LANE_HEIGHT;
+          // Seam between two video tracks -> offer creating a new track line right there
+          if (idx > 0 && localInLane <= 6) {
+            const nextNum = videoTracks.length + 1;
+            return {
+              trackId: "new-video",
+              isNew: true,
+              label: `Track ${nextNum}`,
+              resolvedNewTrackId: `v${nextNum}`,
+            } as any;
+          }
           const target = videoTracks[idx];
           return { trackId: target.id, isNew: false, label: target.name };
         }
         const nextNum = videoTracks.length + 1;
-        return { trackId: "new-video", isNew: true, label: `Track ${nextNum}` };
+        return {
+          trackId: "new-video-bottom",
+          isNew: true,
+          label: `Track ${nextNum}`,
+          resolvedNewTrackId: `v${nextNum}`,
+        } as any;
       }
 
       // Audio
@@ -904,10 +942,13 @@ export const Timeline = memo(function Timeline({
       const res = resolveTrackAndHover(clientY, (fallbackType || "video") as any);
       if (res.isNew) {
         const nextId =
-          res.trackId === "new-video"
+          (res as any).resolvedNewTrackId ||
+          (res.trackId === "new-video" || res.trackId === "new-video-bottom"
             ? `v${tracks.filter((t) => t.type === "video").length + 1}`
-            : `a${tracks.filter((t) => t.type === "audio").length + 1}`;
-        ensureTrackExists(nextId, res.trackId === "new-video" ? "video" : "audio");
+            : res.trackId === "new-scene"
+            ? "scene"
+            : `a${tracks.filter((t) => t.type === "audio").length + 1}`);
+        ensureTrackExists(nextId, kind);
         return nextId;
       }
       const resolved = resolveCompatibleTrackId({
@@ -2199,22 +2240,38 @@ export const Timeline = memo(function Timeline({
             </div>
           )}
 
-          {/* Standard Track Headers: Video (Track 1), Text, and Audio (Audio 1) */}
-          {tracks.map((track) => {
+          {/* Standard Track Headers: Visual/Overlay Tracks above, Audio Tracks strictly at bottom */}
+          {tracks.map((track, trackIdx) => {
             const isVideo = track.type === "video";
             const isText = track.type === "text" || track.id.startsWith("text");
             const isCaption = track.type === "caption" || track.id.startsWith("caption");
             const isEffect = track.type === "effect" || track.id.startsWith("fx");
             const isVisualTrack = isVideo || isText || isCaption || isEffect;
+            const isFirstAudio = track.type === "audio" && tracks[trackIdx - 1]?.type !== "audio";
             const visualTracks = tracks.filter((t) => t.type !== "audio");
             const visualIdx = visualTracks.findIndex((t) => t.id === track.id);
             const isFirstVisual = visualIdx === 0;
             const isLastVisual = visualIdx === visualTracks.length - 1;
             const height = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
+            const showVisualDropHeader =
+              isFirstAudio &&
+              (hoverDropTrackId === "new-video-bottom" ||
+                hoverDropTrackId === "new-effect" ||
+                hoverDropTrackId === "new-text" ||
+                hoverDropTrackId === "new-caption" ||
+                hoverDropTrackId === "new-scene");
 
             return (
+              <Fragment key={track.id}>
+                {showVisualDropHeader && (
+                  <div
+                    style={{ height: `${AUDIO_LANE_HEIGHT}px` }}
+                    className="shrink-0 border-b border-dashed border-indigo-400/80 bg-indigo-950/30 px-2.5 flex items-center text-[11px] font-semibold text-indigo-300 select-none"
+                  >
+                    <span>+ New Line</span>
+                  </div>
+                )}
               <div
-                key={track.id}
                 style={{ height: `${height}px` }}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -2239,7 +2296,9 @@ export const Timeline = memo(function Timeline({
                     onDropFiles?.(e.dataTransfer.files);
                   }
                 }}
-                className="shrink-0 border-b border-[#181a24] px-2.5 py-1.5 flex items-center justify-between gap-1.5 transition select-none bg-[#0c0d14] hover:bg-[#11131c]"
+                className={`shrink-0 border-b border-[#181a24] ${
+                  isFirstAudio ? "border-t-2 border-t-zinc-700/80" : ""
+                } px-2.5 py-1.5 flex items-center justify-between gap-1.5 transition select-none bg-[#0c0d14] hover:bg-[#11131c]`}
               >
                 {/* Track Icon & Clean Name */}
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
@@ -2349,6 +2408,7 @@ export const Timeline = memo(function Timeline({
                   )}
                 </div>
               </div>
+              </Fragment>
             );
           })}
 
@@ -2556,7 +2616,7 @@ export const Timeline = memo(function Timeline({
                   return;
                 }
                 const globalMedia = getGlobalDraggedMedia();
-                const mediaType = (globalMedia?.type || "video") as "video" | "audio" | "image";
+                const mediaType = (globalMedia?.type || "video") as any;
                 const res = resolveTrackAndHover(e.clientY, mediaType);
                 setHoverDropTrackId(res.trackId);
               }}
@@ -2578,9 +2638,12 @@ export const Timeline = memo(function Timeline({
                   const dropTime = getTimeFromPointer(e.clientX);
                   const res = resolveTrackAndHover(e.clientY, item.type);
                   const rawTrackId = res.isNew
-                    ? item.type === "audio"
-                      ? `a${tracks.filter((t) => t.type === "audio").length + 1}`
-                      : `v${tracks.filter((t) => t.type === "video").length + 1}`
+                    ? ((res as any).resolvedNewTrackId ||
+                        (item.type === "audio"
+                          ? `a${tracks.filter((t) => t.type === "audio").length + 1}`
+                          : item.type === "scene"
+                          ? "scene"
+                          : `v${tracks.filter((t) => t.type === "video").length + 1}`))
                     : res.trackId;
                   const targetTrackId = resolveCompatibleTrackId({
                     nodeType: item.type,
@@ -2607,14 +2670,40 @@ export const Timeline = memo(function Timeline({
                 </div>
               )}
 
-              {tracks.map((track) => {
+              {tracks.map((track, trackIdx) => {
                 const isVideo = track.type === "video";
+                const isFirstAudio = track.type === "audio" && tracks[trackIdx - 1]?.type !== "audio";
                 const laneHeight = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
                 const trackClips = clipsByTrackMap.get(track.id) ?? [];
+                const showVisualDropBeforeAudio =
+                  isFirstAudio &&
+                  (hoverDropTrackId === "new-video-bottom" ||
+                    hoverDropTrackId === "new-effect" ||
+                    hoverDropTrackId === "new-text" ||
+                    hoverDropTrackId === "new-caption" ||
+                    hoverDropTrackId === "new-scene");
 
                 return (
+                  <Fragment key={track.id}>
+                    {showVisualDropBeforeAudio && (
+                      <div
+                        style={{ height: `${AUDIO_LANE_HEIGHT}px` }}
+                        className="border-b-2 border-dashed border-indigo-400/80 bg-indigo-950/30 flex items-center justify-center text-xs text-indigo-300 font-semibold select-none pointer-events-none shrink-0 animate-pulse shadow-[0_0_15px_rgba(99,102,241,0.25)]"
+                      >
+                        <span>
+                          {hoverDropTrackId === "new-scene"
+                            ? "+ Drop here to create Scene track"
+                            : hoverDropTrackId === "new-effect"
+                            ? `+ Drop here to create Effects ${tracks.filter((t) => t.type === "effect").length + 1}`
+                            : hoverDropTrackId === "new-text"
+                            ? `+ Drop here to create Text ${tracks.filter((t) => t.type === "text").length + 1}`
+                            : hoverDropTrackId === "new-caption"
+                            ? `+ Drop here to create Captions ${tracks.filter((t) => t.type === "caption").length + 1}`
+                            : `+ Drop here to create Track ${tracks.filter((t) => t.type === "video").length + 1}`}
+                        </span>
+                      </div>
+                    )}
                   <div
-                    key={track.id}
                     data-track-lane-id={track.id}
                     data-track-lane-type={track.type}
                     onDragOver={(e) => {
@@ -2657,7 +2746,9 @@ export const Timeline = memo(function Timeline({
                       }
                     }}
                     style={{ height: `${laneHeight}px` }}
-                    className={`shrink-0 border-b border-[#141622] relative flex items-center transition-colors ${
+                    className={`shrink-0 border-b border-[#141622] ${
+                      isFirstAudio ? "border-t-2 border-t-zinc-700/80" : ""
+                    } relative flex items-center transition-colors ${
                       hoverDropTrackId === track.id
                         ? "bg-indigo-950/40 ring-1 ring-indigo-500/80"
                         : "bg-[#090a0f]"
@@ -2793,6 +2884,28 @@ export const Timeline = memo(function Timeline({
                               <span className="text-[11px] font-sans font-semibold text-white truncate drop-shadow-xs">
                                 {clip.name}
                               </span>
+                            </div>
+                          ) : clip.type === "scene" ? (
+                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-amber-600/90 via-amber-500/85 to-orange-600/90 border border-amber-400/60 rounded-md shadow-sm">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="px-1 py-0.2 rounded bg-black/35 text-[8.5px] font-mono font-bold text-amber-200 uppercase shrink-0">
+                                  {clip.sceneConfig?.renderer === "three-3d"
+                                    ? "3D"
+                                    : clip.sceneConfig?.renderer === "svg-canvas"
+                                    ? "SVG"
+                                    : clip.sceneConfig?.renderer === "glsl"
+                                    ? "GLSL"
+                                    : "2D"}
+                                </span>
+                                <span className="text-[11px] font-sans font-semibold text-white truncate drop-shadow-xs">
+                                  {clip.name}
+                                </span>
+                              </div>
+                              {clip.sceneConfig?.codeOverride?.trim() && (
+                                <span className="px-1 py-0.2 rounded bg-black/30 text-[8.5px] font-mono text-amber-100 shrink-0">
+                                  Code
+                                </span>
+                              )}
                             </div>
                           ) : isCaptionClip ? (
                             <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none">
@@ -2946,10 +3059,11 @@ export const Timeline = memo(function Timeline({
                       );
                     })}
                   </div>
+                  </Fragment>
                 );
               })}
 
-              {/* Dynamic Drop-to-Create Audio Track Zone (At bottom of audio tracks) */}
+              {/* Dynamic Drop-to-Create Audio Track Zone (Strictly at bottom below Audio) */}
               {hoverDropTrackId === "new-audio" && (
                 <div
                   style={{ height: `${AUDIO_LANE_HEIGHT}px` }}
