@@ -705,6 +705,104 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: "list_skill_packs",
+    description: "List all loaded Loupe Skill Packs (documentary-depth, animated-story-kit, 2d-whiteboard-explainer, ppt-deck-motion, 3d-product-showcase, podcast-social-clips, rea-video-overlays), their palettes, and scene template IDs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        skillId: { type: "string", description: "Optional Skill Pack ID filter" },
+      },
+    },
+  },
+  {
+    name: "add_scene_node",
+    description: "Add a universal Scene node (2D canvas, SVG, 3D, or GLSL) instantiated from a Skill Pack templateId or custom props onto the Scene track.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        templateId: { type: "string" },
+        name: { type: "string" },
+        trackId: { type: "string" },
+        start: { type: "number" },
+        duration: { type: "number" },
+        mode: { type: "string", enum: ["overlay", "slide", "panel", "background"] },
+        renderer: { type: "string", enum: ["svg-canvas", "canvas-2d", "three-3d", "glsl"] },
+        props: { type: "object" },
+        theme: { type: "object" },
+        codeOverride: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "update_scene_node",
+    description: "Patch props, theme, mode, or codeOverride on an existing Scene clip.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        mode: { type: "string", enum: ["overlay", "slide", "panel", "background"] },
+        props: { type: "object" },
+        theme: { type: "object" },
+        codeOverride: { type: "string" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "upgrade_scene_node",
+    description: "Upgrade a Scene node's schemaVersion and template defaults non-destructively while preserving instance props and codeOverride.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "save_scene_template",
+    description: "Save an existing Scene clip into the reusable Scene Template library.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        templateId: { type: "string" },
+        name: { type: "string" },
+        category: { type: "string" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "replace_clip_media",
+    description: "Replace the source media on one clip or all reference clips while preserving cuts, effects, color grades, motion presets, captions, and scene overlays.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        oldUrlOrPath: { type: "string" },
+        newUrl: { type: "string" },
+        newFilePath: { type: "string" },
+        newName: { type: "string" },
+        newDuration: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "import_video_url",
+    description: "Download a reference video or Instagram/YouTube/TikTok Reel URL to a local MP4 using yt-dlp so REA can analyze and recreate it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Video or reel URL to download" },
+        outputDir: { type: "string", description: "Optional destination directory (defaults to active project media/ or temp folder)" },
+        filename: { type: "string", description: "Optional output filename without extension" },
+        cookiesFromBrowser: { type: "string", description: "Optional browser name for gated links (e.g. chrome, safari)" },
+      },
+      required: ["url"],
+    },
+  },
+  {
     name: "begin_edit_session",
     description: "Start an isolated OpenChatCut-style edit session (manual or auto approvalMode) and return its editSessionId.",
     inputSchema: {
@@ -1543,6 +1641,196 @@ rl.on("line", async (line) => {
         apply_video_effect: "APPLY_VIDEO_EFFECT",
         transcribe: "TRANSCRIBE",
       };
+
+      if (toolName === "import_video_url") {
+        const execFileAsync = promisify(execFile);
+        const url = String(args?.url ?? "").trim();
+        if (!url) {
+          sendMcpResponse(id, {
+            isError: true,
+            content: [{ type: "text", text: "Missing required `url` argument." }],
+          });
+          return;
+        }
+        const isWin = process.platform === "win32";
+        const localBinDir = path.join(os.homedir(), ".loupe", "bin");
+        const localBinPath = path.join(localBinDir, isWin ? "yt-dlp.exe" : "yt-dlp");
+        const candidateBins = [
+          localBinPath,
+          "yt-dlp",
+          "/opt/homebrew/bin/yt-dlp",
+          "/usr/local/bin/yt-dlp",
+        ];
+        let ytDlpBin = null;
+        for (const bin of candidateBins) {
+          try {
+            await execFileAsync(bin, ["--version"], { timeout: 3000 });
+            ytDlpBin = bin;
+            break;
+          } catch {
+            // try next candidate
+          }
+        }
+        if (!ytDlpBin) {
+          try {
+            const assetName = isWin
+              ? "yt-dlp.exe"
+              : process.platform === "darwin"
+              ? "yt-dlp_macos"
+              : "yt-dlp_linux";
+            const dlUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${assetName}`;
+            const resp = await fetch(dlUrl, { redirect: "follow" });
+            if (!resp.ok) {
+              throw new Error(`HTTP ${resp.status} while downloading ${assetName}`);
+            }
+            const buf = Buffer.from(await resp.arrayBuffer());
+            fs.mkdirSync(localBinDir, { recursive: true });
+            fs.writeFileSync(localBinPath, buf);
+            if (!isWin) fs.chmodSync(localBinPath, 0o755);
+            ytDlpBin = localBinPath;
+          } catch (dlErr) {
+            sendMcpResponse(id, {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: `Auto-install of yt-dlp failed: ${dlErr?.message || String(dlErr)}. You can install it manually with \`brew install yt-dlp\` or upload the .mp4 to the Media panel.`,
+                },
+              ],
+            });
+            return;
+          }
+        }
+        let resolvedOutDir = args?.outputDir ? path.resolve(String(args.outputDir)) : null;
+        if (args?.outputDir && String(args.outputDir).includes("..")) {
+          sendMcpResponse(id, {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: `Rejected outputDir "${args.outputDir}": path traversal ("..") is not allowed.`,
+              },
+            ],
+          });
+          return;
+        }
+        if (!resolvedOutDir) {
+          try {
+            const bundleInfo = await sendToEditor("INSPECT_BUNDLE", {}, 3000);
+            const loc =
+              bundleInfo?.data?.project?.location ??
+              bundleInfo?.data?.bundleDir ??
+              bundleInfo?.data?.location;
+            if (typeof loc === "string" && loc.trim()) {
+              resolvedOutDir = path.join(loc.trim(), "media");
+            }
+          } catch {
+            // fallback to cwd check below
+          }
+        }
+        if (!resolvedOutDir) {
+          const cwd = process.cwd();
+          if (cwd.endsWith(".loupe") || fs.existsSync(path.join(cwd, "project.json"))) {
+            resolvedOutDir = path.join(cwd, "media");
+          }
+        }
+        if (!resolvedOutDir) {
+          sendMcpResponse(id, {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: "No active .loupe project folder found. Open a project in Loupe or pass outputDir='<project>.loupe/media' (never save to system temp).",
+              },
+            ],
+          });
+          return;
+        }
+        const destDir = resolvedOutDir;
+        fs.mkdirSync(destDir, { recursive: true });
+        const stem = args?.filename
+          ? String(args.filename).replace(/[^a-z0-9-_]/gi, "_")
+          : `rea_${Date.now()}`;
+        const outTemplate = path.join(destDir, `${stem}.%(ext)s`);
+        const dlArgs = [
+          "-f",
+          "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+          "--merge-output-format",
+          "mp4",
+          "--no-playlist",
+          "-o",
+          outTemplate,
+          "--print",
+          "after_move:filepath",
+        ];
+        if (args?.cookiesFromBrowser) {
+          dlArgs.push("--cookies-from-browser", String(args.cookiesFromBrowser));
+        }
+        dlArgs.push(url);
+        try {
+          const { stdout } = await execFileAsync(ytDlpBin, dlArgs, { timeout: 120000 });
+          const downloadedPath = stdout.trim().split("\n").pop()?.trim() || path.join(destDir, `${stem}.mp4`);
+          let registered = null;
+          try {
+            const imp = await sendToEditor(
+              "IMPORT_MEDIA_FILE",
+              {
+                filePath: downloadedPath,
+                name: path.basename(downloadedPath),
+                type: "video",
+              },
+              5000
+            );
+            if (imp?.success) registered = imp.data;
+          } catch {
+            // non-fatal if editor bridge not connected
+          }
+          sendMcpResponse(id, {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  { ok: true, url, filePath: downloadedPath, ytDlpBin, registeredMedia: registered },
+                  null,
+                  2
+                ),
+              },
+            ],
+          });
+        } catch (err) {
+          sendMcpResponse(id, {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: `import_video_url failed: ${err?.message || String(err)}. If the reel is login-gated, pass cookiesFromBrowser (e.g. "chrome" or "safari") or upload the .mp4 manually.`,
+              },
+            ],
+          });
+        }
+        return;
+      }
+
+      const agentForwardedTools = new Set([
+        "list_skill_packs",
+        "add_scene_node",
+        "update_scene_node",
+        "upgrade_scene_node",
+        "save_scene_template",
+        "replace_clip_media",
+      ]);
+
+      if (agentForwardedTools.has(toolName)) {
+        const res = await sendToEditor(
+          "CALL_AGENT_TOOL",
+          { name: toolName, arguments: args ?? {} },
+          10000
+        );
+        sendMcpResponse(id, {
+          content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+        });
+        return;
+      }
 
       const bridgeAction = bridgeToolMap[toolName];
       if (bridgeAction) {

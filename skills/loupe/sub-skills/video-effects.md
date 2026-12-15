@@ -24,13 +24,16 @@ keywords:
 resources:
   - deterministic.engine_bus
 capabilities:
-  - effect.apply
+  - timeline.mutate
+  - template.apply
 minimumCapabilities:
   - structuredJson
 preferredCapabilities:
   - toolCalling
 allowedOperations:
-  - APPLY_EFFECT
+  - ADD_CLIP
+  - UPDATE_CLIP
+  - APPLY_TEMPLATE
 dependencies: []
 failureConditions:
   - Effect fails shader compilation or has no visible output
@@ -38,18 +41,22 @@ failureConditions:
 
 # Video Effects & GLSL Shaders
 
-## Workflow
-1. Call `suggest_assets` first to check built-in and saved custom effects.
-2. If creating a new effect or customizing one, apply it directly to the `fx1` track via `apply_video_effect` (no need to save to Templates first — the user can edit parameters live and click **Save to Templates** later).
-3. Always provide:
-   - **`code`**: Clean, deterministic **GLSL ES 3.00** fragment shader:
-     - Header: `#version 300 es` + `precision highp float;`
-     - Inputs/Outputs: `in vec2 v_uv;` and `out vec4 fragColor;`
-     - Built-in uniforms: `uniform sampler2D u_input;`, `uniform float u_hasInput;`, `uniform float u_time;`, `uniform float u_duration;`, `uniform float u_progress;`, `uniform vec2 u_resolution;`, `uniform float u_amount;` (`0.0..1.0`).
-     - Custom uniforms: every slider/toggle in `paramsSchema` with key `<k>` binds to `uniform float u_<k>;` (with sensible defaults when `u_<k>` is 0).
-     - **Video compositing rule:** Always sample `vec4 base = u_hasInput > 0.5 ? texture(u_input, clamp(v_uv, 0.001, 0.999)) : vec4(0.0);`, compute your effect on `uv` / `effectColor`, and blend with `mix(base, effectColor, clamp(u_amount, 0.0, 1.0))` so `0%` intensity is untouched video and never produces a black screen.
-   - **`paramsSchema`**: 2 to 5 well-named slider/toggle controls tailored to the effect (`key`, `label`, `type: "slider"`, `min`, `max`, `step`, `unit`, `defaultValue`).
-   - **`parameters`**: Initial parameter values matching `paramsSchema`.
-   - **`animateInOut`** (optional): Set `true` with `entryDuration` / `exitDuration` (seconds) when the effect should ramp in and out smoothly.
-   - **`filterCss`**: A clean CSS filter fallback for thumbnail previews.
-4. **Do NOT write MediaPipe or subject-masking logic inside the shader.** Loupe's player automatically handles `All / Subject / Background` masking.
+> **Role**: Act as a **Finishing Compositor & Shader Engineer**. Build subtle, optical-grade effects that enhance mood without blowing out skin tones or highlights.
+
+## 1. Reuse Existing Effects First
+- Call `list_resources({ type: "video_effects" })` / `search_resources` (internal) or `suggest_assets({ kinds: ["video-effect"] })` (MCP).
+- If an existing preset matches, apply it with `add_effect_clip` (internal) or `apply_video_effect` (MCP) on `fx1`.
+
+## 2. Creating Custom GLSL ES 3.00 Effects
+- Use `create_custom_video_effect` (internal) or `apply_video_effect` (MCP) with:
+  - `fragmentShader`: GLSL ES 3.00 using Loupe uniforms `u_input`, `u_hasInput`, `u_time`, `u_duration`, `u_progress`, `u_resolution`, `u_amount`, and `u_<paramKey>`.
+  - `paramsSchema`: array of `{ key, label, min, max, step, unit, defaultValue }` (do not use `type: "slider"`).
+  - `entryDuration`: `0.4s–0.8s`, `exitDuration`: `0.3s–0.6s`, `animateInOut: true`.
+- **Example `paramsSchema`**:
+  ```json
+  [
+    { "key": "softness", "label": "Softness", "min": 0, "max": 100, "step": 1, "unit": "%", "defaultValue": 45 },
+    { "key": "vignette", "label": "Edge Falloff", "min": 0, "max": 100, "step": 1, "unit": "%", "defaultValue": 30 }
+  ]
+  ```
+- **Restraint (`/unslop`)**: Default `amount` to `35–65` for glows/blurs/blooms so skin tones and highlights never clip; verify with `inspect_frame` and offer saving via the Effects Inspector **Save** button.

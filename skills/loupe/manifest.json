@@ -45,6 +45,36 @@
       "name": "Captions & Subtitles",
       "file": "sub-skills/captions-subtitles.md",
       "description": "Transcribes audio first and authors timed, styled captions."
+    },
+    {
+      "id": "rea-video",
+      "name": "REA Video Reverse Engineer",
+      "file": "sub-skills/rea-video.md",
+      "description": "Auto-ingests reference videos or reel URLs via import_video_url and recreates pacing, effects, and overlays on scene and fx1."
+    },
+    {
+      "id": "scene-documentary",
+      "name": "Documentary & REA Scene Engine",
+      "file": "sub-skills/scene-documentary.md",
+      "description": "Builds documentary depth dives, options cards, archive marks, icon grids, and depth rulers on the scene track."
+    },
+    {
+      "id": "scene-animation",
+      "name": "Animated Story, 2D, 3D & PPT Scene Flow",
+      "file": "sub-skills/scene-animation.md",
+      "description": "Builds animated story beats, 2D explainers, PPT motion decks, 3D showcases, and social quote cards on the scene track."
+    },
+    {
+      "id": "text-creation",
+      "name": "Text Creation & Image-to-Text Recreation",
+      "file": "sub-skills/text-creation.md",
+      "description": "Creates, styles, animates, and recreates editorial text overlays (including from reference images) without AI slop, and saves reusable text templates."
+    },
+    {
+      "id": "template-scene",
+      "name": "Reusable Scene & Template Engineering",
+      "file": "sub-skills/template-scene.md",
+      "description": "Builds Code-first Scene nodes (Overlay, Background, or Stage Grid) and saves them as templates while reusing .loupe/ assets to save tokens."
     }
   ]
 }

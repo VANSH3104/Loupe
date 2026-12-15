@@ -30,12 +30,22 @@ preferredCapabilities:
   - toolCalling
 allowedOperations:
   - APPLY_COLOR_GRADE
+  - SET_COLOR_GRADE
+  - APPLY_LUT
+  - SET_LUT_INTENSITY
+  - SET_COLOR_WHEELS
+  - SET_COLOR_CURVES
+  - RESET_COLOR_GRADE
 dependencies: []
 failureConditions: []
 ---
 
 # Color Grading & LUTs
 
-1. Call `suggest_assets` (`kind: "color-grade"` or `"lut"`) to pick an existing LUT preset when available.
-2. Apply adjustments via `apply_color_grade` (`temperature`, `tint`, `exposure`, `contrast`, `saturation`, `vignette`, `lutName`, `lutIntensity`).
-3. Call `inspect_frame` after grading to verify skin tones and highlight rolloff.
+## Workflow
+1. **Inspect & Match**: Use `inspect_frame` to check exposure, skin tones, and highlight clipping before grading.
+2. **Apply Grade**: Use `set_color_grade` (internal) or `apply_color_grade` (MCP).
+   - Valid LUT names: `Teal & Orange`, `Moody Noir`, `Kodak Portra 400`, `Golden Hour`, `Cyberpunk Neon`, `Bleach Bypass`, `CineStill 800T`, `Fuji Pro 400H`.
+   - Valid bounds: `exposure` `[-5, +5]`, `contrast`/`temperature`/`tint`/`highlights`/`shadows`/`vibrance`/`saturation` `[-100, +100]`, `lutIntensity` `[0, 100]`.
+3. **Verify**: Run `inspect_frame` after grading to ensure natural skin tones and no crushed blacks or clipped highlights.
+   - Note: Custom `.cube` LUTs and spline curves render in live preview; basic sliders/filter grading also exports directly in FFmpeg.
