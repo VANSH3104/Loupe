@@ -28,9 +28,12 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
       id: s.id,
       label: s.name,
       description: s.description,
-      promptPrefix: `Use skill /${s.id} (${s.name}): `,
+      promptPrefix:
+        s.id === "loupe"
+          ? `Use /loupe (${s.name}): `
+          : `Use /loupe /${s.id} (${s.name}): `,
     }));
-    const templates: SlashSkillItem[] = listLibrary("video-effect")
+    const effectTemplates: SlashSkillItem[] = listLibrary("video-effect")
       .filter((e) => e.source !== "builtin")
       .slice(0, 12)
       .map((e) => ({
@@ -40,7 +43,16 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
         description: e.description || "Saved custom video effect template",
         promptPrefix: `Apply saved template "${e.name}" (id: ${e.id}) `,
       }));
-    return [...skills, ...templates];
+    const sceneTemplates: SlashSkillItem[] = listLibrary("scene-template")
+      .slice(0, 16)
+      .map((e) => ({
+        kind: "template",
+        id: e.id,
+        label: e.name,
+        description: e.description || "Scene template",
+        promptPrefix: `Add scene template "${e.name}" (templateId: ${e.id}) using add_scene_node: `,
+      }));
+    return [...skills, ...sceneTemplates, ...effectTemplates];
   }, [open]);
 
   const filtered = useMemo(() => {

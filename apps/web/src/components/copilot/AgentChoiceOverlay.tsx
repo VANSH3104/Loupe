@@ -142,7 +142,7 @@ export function AgentChoiceOverlay() {
           </button>
         </div>
 
-        <div className="overflow-y-auto px-3.5 py-3.5 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-3">
           <div>
             <h2 id="agent-choice-title" className="text-[13px] font-medium text-zinc-100 leading-snug">
               {request.question}
@@ -153,14 +153,14 @@ export function AgentChoiceOverlay() {
           </div>
 
           {matches.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
               {matches.map((opt, i) => {
                 const entry = entries[opt.id];
                 if (!entry) return null;
                 return (
-                  <div key={opt.id} className="relative min-w-0">
+                  <div key={opt.id} className="relative min-w-0 pt-1.5 flex flex-col">
                     {opt.recommended && (
-                      <span className="absolute -top-1.5 left-1.5 z-20 px-1.5 py-px rounded-full bg-indigo-500 text-[9.5px] font-medium text-white shadow">
+                      <span className="absolute top-0 left-2 z-20 px-1.5 py-px rounded-full bg-indigo-500 text-[9px] font-medium text-white shadow">
                         Recommended
                       </span>
                     )}

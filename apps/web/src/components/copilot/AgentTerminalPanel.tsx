@@ -259,14 +259,35 @@ export function AgentTerminalPanel({
 
     const term = new XTerm({
       cursorBlink: true,
-      fontSize: 12,
-      lineHeight: 1.35,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      cursorStyle: "bar",
+      cursorWidth: 2,
+      scrollback: 5000,
+      fontSize: 12.5,
+      lineHeight: 1.45,
+      letterSpacing: 0.1,
+      fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
       theme: {
-        background: "#090a0f",
+        background: "#0b0c11",
         foreground: "#e4e4e7",
-        cursor: "#818cf8",
-        selectionBackground: "rgba(99, 102, 241, 0.3)",
+        cursor: "#a5b4fc",
+        cursorAccent: "#0b0c11",
+        selectionBackground: "rgba(99, 102, 241, 0.28)",
+        black: "#18181b",
+        red: "#f87171",
+        green: "#34d399",
+        yellow: "#fbbf24",
+        blue: "#60a5fa",
+        magenta: "#c084fc",
+        cyan: "#22d3ee",
+        white: "#e4e4e7",
+        brightBlack: "#71717a",
+        brightRed: "#fca5a5",
+        brightGreen: "#6ee7b7",
+        brightYellow: "#fde68a",
+        brightBlue: "#93c5fd",
+        brightMagenta: "#d8b4fe",
+        brightCyan: "#67e8f9",
+        brightWhite: "#fafafa",
       },
       allowProposedApi: true,
     });
@@ -624,8 +645,10 @@ export function AgentTerminalPanel({
       )}
 
       {/* xterm.js viewport */}
-      <div className="relative flex-1 min-h-0 p-2">
-        <div ref={containerRef} className="w-full h-full" />
+      <div className="relative flex-1 min-h-0 flex flex-col p-2 bg-[#0e0f13]">
+        <div className="relative flex-1 min-h-0 w-full rounded-lg border border-[#1f212b] bg-[#0b0c11] overflow-hidden shadow-inner [&_.xterm]:h-full [&_.xterm-viewport]:scrollbar-thin [&_.xterm-viewport]:scrollbar-thumb-zinc-700/60 [&_.xterm-viewport]:scrollbar-track-transparent">
+          <div ref={containerRef} className="w-full h-full px-2 py-1.5" />
+        </div>
         {isDragOver && (
           <div className="absolute inset-2 rounded-lg border-2 border-dashed border-zinc-400/70 bg-[#14151a]/90 flex items-center justify-center pointer-events-none">
             <span className="text-xs font-medium text-zinc-100 flex items-center gap-1.5">

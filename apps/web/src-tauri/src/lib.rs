@@ -1692,6 +1692,158 @@ fn load_run_recovery_state() -> Result<Option<String>, String> {
     Ok(Some(content))
 }
 
+#[tauri::command]
+async fn import_video_url(
+    url: String,
+    output_dir: Option<String>,
+    filename: Option<String>,
+    cookies_from_browser: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let trimmed = url.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Missing required `url`".to_string());
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".to_string());
+    let local_bin_dir = std::path::PathBuf::from(&home).join(".loupe").join("bin");
+    let bin_name = if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" };
+    let local_bin = local_bin_dir.join(bin_name);
+
+    let candidates = vec![
+        local_bin.to_string_lossy().to_string(),
+        "yt-dlp".to_string(),
+        "/opt/homebrew/bin/yt-dlp".to_string(),
+        "/usr/local/bin/yt-dlp".to_string(),
+    ];
+
+    let mut yt_dlp_bin: Option<String> = None;
+    for c in &candidates {
+        if let Ok(out) = std::process::Command::new(c).arg("--version").output() {
+            if out.status.success() {
+                yt_dlp_bin = Some(c.clone());
+                break;
+            }
+        }
+    }
+
+    if yt_dlp_bin.is_none() {
+        fs::create_dir_all(&local_bin_dir)
+            .map_err(|e| format!("Failed to create ~/.loupe/bin: {}", e))?;
+        let asset = if cfg!(target_os = "windows") {
+            "yt-dlp.exe"
+        } else if cfg!(target_os = "macos") {
+            "yt-dlp_macos"
+        } else {
+            "yt-dlp_linux"
+        };
+        let dl_url = format!(
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/{}",
+            asset
+        );
+        let status = if cfg!(target_os = "windows") {
+            std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!(
+                        "Invoke-WebRequest -Uri '{}' -OutFile '{}'",
+                        dl_url,
+                        local_bin.to_string_lossy()
+                    ),
+                ])
+                .status()
+        } else {
+            std::process::Command::new("curl")
+                .args(["-fsSL", "-L", &dl_url, "-o", &local_bin.to_string_lossy()])
+                .status()
+        }
+        .map_err(|e| format!("Failed to auto-download yt-dlp: {}", e))?;
+
+        if !status.success() {
+            return Err("Auto-download of yt-dlp failed. Check network connection.".to_string());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&local_bin)
+                .map_err(|e| e.to_string())?
+                .permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&local_bin, perms).map_err(|e| e.to_string())?;
+        }
+        yt_dlp_bin = Some(local_bin.to_string_lossy().to_string());
+    }
+
+    let bin = yt_dlp_bin.ok_or_else(|| "yt-dlp unavailable".to_string())?;
+    let dest_dir = match output_dir {
+        Some(d) if !d.trim().is_empty() => std::path::PathBuf::from(d),
+        _ => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(&home));
+            if cwd.join("project.json").exists() || cwd.to_string_lossy().ends_with(".loupe") {
+                cwd.join("media")
+            } else {
+                std::path::PathBuf::from(&home)
+                    .join("Desktop")
+                    .join("Projects")
+                    .join("default_project.loupe")
+                    .join("media")
+            }
+        }
+    };
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create output dir: {}", e))?;
+
+    let stem = filename
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            format!("rea_{}", ms)
+        });
+    let out_template = dest_dir.join(format!("{}.%(ext)s", stem));
+
+    let mut cmd = std::process::Command::new(&bin);
+    cmd.args([
+        "-f",
+        "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+        "--merge-output-format",
+        "mp4",
+        "--no-playlist",
+        "-o",
+        &out_template.to_string_lossy(),
+        "--print",
+        "after_move:filepath",
+    ]);
+    if let Some(browser) = cookies_from_browser {
+        if !browser.trim().is_empty() {
+            cmd.args(["--cookies-from-browser", browser.trim()]);
+        }
+    }
+    cmd.arg(&trimmed);
+
+    let out = cmd.output().map_err(|e| format!("yt-dlp execution failed: {}", e))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("yt-dlp failed: {}", stderr.trim()));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let file_path = stdout
+        .lines()
+        .last()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| dest_dir.join(format!("{}.mp4", stem)).to_string_lossy().to_string());
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "url": trimmed,
+        "filePath": file_path,
+        "ytDlpBin": bin
+    }))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
@@ -1761,6 +1913,7 @@ pub fn run() {
         save_run_recovery_state,
         load_run_recovery_state,
         delete_provider_credential,
+        import_video_url,
     ])
     .setup(|app| {
       let handle = app.handle();
