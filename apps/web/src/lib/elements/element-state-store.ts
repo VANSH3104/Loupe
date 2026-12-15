@@ -343,22 +343,16 @@ export function applyTimelineClipUpdater(
   const nextClips =
     typeof updater === "function" ? updater(prevClips) : updater;
 
+  const prevClipIds = new Set(prevClips.map((c) => c.id));
   const existingById = new Map<string, CreativeElement>();
   const nonClipElements: CreativeElement[] = [];
 
   for (const el of currentElements) {
     existingById.set(el.id, el);
-    // Keep non-clip elements (shape, group, custom, unknown, non-stage composition)
-    const isStageComp =
-      el.type === "composition" && Boolean((el.metadata as Record<string, unknown> | undefined)?.stagePresetId);
-    const isClipBacked =
-      el.type === "video" ||
-      el.type === "audio" ||
-      el.type === "text" ||
-      el.type === "image" ||
-      el.type === "effect" ||
-      isStageComp;
-    if (!isClipBacked) {
+    // Keep only genuine non-clip elements (shapes, groups, non-stage compositions, etc.).
+    // Any element represented in prevClips (including "scene" custom elements and stage compositions)
+    // is managed by nextClips so updates never duplicate and deletes actually remove it.
+    if (!prevClipIds.has(el.id)) {
       nonClipElements.push(el);
     }
   }
