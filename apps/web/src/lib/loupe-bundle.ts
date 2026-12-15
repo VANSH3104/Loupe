@@ -13,6 +13,7 @@ import {
   buildTemplateLibrarySnapshot,
   type TemplateCategory,
 } from "./library/template-library";
+import { skillPackRegistry } from "./skills/skill-pack-registry";
 
 export const LOUPE_BUNDLE_EXT = ".loupe";
 
@@ -294,6 +295,18 @@ const DEFAULT_ELEMENTS: BundleElementSchema[] = [
       "effectConfig?": "Record<string, unknown>",
     },
   },
+  {
+    tag: "scene",
+    props: {
+      id: "string",
+      "name?": "string",
+      start: "number",
+      duration: "number",
+      "sceneConfig?": "SceneNodeConfig",
+      "transform?": "Transform",
+      "motionTransition?": "MotionTransition",
+    },
+  },
 ];
 
 for (const d of DEFAULT_DIRECTORIES) registerBundleDirectory(d);
@@ -390,6 +403,18 @@ interface SubjectMask {
   enabled: boolean;
   mattePath?: string;
 }
+
+interface SceneNodeConfig {
+  schemaVersion: number;
+  templateRef: { skillId: string; templateId: SceneTemplateId; templateVersion: number };
+  renderer: "svg-canvas" | "canvas-2d" | "three-3d" | "glsl";
+  mode: "overlay" | "slide" | "panel";
+  theme: { paletteId?: string; bg?: string; surface?: string; accent?: string; text?: string; fontFamily?: string };
+  blocks: Array<{ id: string; primitiveId: string; props: Record<string, unknown>; beats?: Array<Record<string, unknown>> }>;
+  props: Record<string, unknown>;
+  paramsSchema: Array<Record<string, unknown>>;
+  codeOverride?: string;
+}
 `;
 
 function formatUnionType(ids: readonly string[]): string {
@@ -410,6 +435,7 @@ function buildPresetIdTypeBlock(): string {
     `type TextAnimationPresetId = ${formatUnionType(idsFor("text-animations"))};`,
     `type ColorLutPresetId = ${formatUnionType(idsFor("color-luts"))};`,
     `type StagePresetId = ${formatUnionType(idsFor("stages"))};`,
+    `type SceneTemplateId = ${formatUnionType(skillPackRegistry.listTemplates().map((t) => t.id))};`,
   ].join("\n");
 }
 
@@ -469,10 +495,11 @@ export function generateAgentsMd(options: {
     "## 1. Orientation (Read Before Editing)",
     "1. Read `project.json`, `timeline.tsx`, `timeline.d.ts`, and `cache/manifest.json` first. Every JSX tag and prop in `timeline.tsx` must match `timeline.d.ts`.",
     "2. Read `.mcp.json` to discover configured MCP servers and available tools. Do not assume tool names without reading `.mcp.json`.",
+    "3. **Check Loupe Skills on every step & save tokens:** Read `skills/loupe/SKILL.md` and relevant `skills/loupe/sub-skills/*.md` (`text-creation`, `captions-subtitles`, `video-effects`, `template-scene`, `rea-video`, `scene-documentary`, `scene-animation`, `color-grading`, `motion-effects`, `segmentation-masking`). Before generating new assets or code, check `cache/` (`cache/cards/`, `cache/transcripts/`, `cache/manifest.json`) and reuse existing files/presets.",
     "",
     "## 2. Project Boundaries & Safe Cleanup",
     `- **Allowed write scope:** This active \`.loupe/\` bundle (\`timeline.tsx\`, \`cache/\`, \`proxies/\`, \`.scratch/\`) and **custom** templates inside \`${templatesPath}/<category>/custom/\` (only with user confirmation).`,
-    "- **Protected paths (NEVER delete in cleanup):** `media/`, `cache/attachments/`, `project.json`, `cache/manifest.json`, and `timeline.d.ts`.",
+    "- **Protected paths (NEVER delete in cleanup):** `media/`, `cache/attachments/`, `cache/cards/`, `project.json`, `cache/manifest.json`, and `timeline.d.ts`.",
     "- **Cleanup rule:** Only manifest-registered derived artifacts under `cache/` (excluding `cache/attachments/` and `cache/manifest.json`) or `proxies/` may be deleted during invalidation.",
     "- **Strict isolation:** Never modify unrelated applications, repositories, or files outside `.loupe/` and the Templates Library unless explicitly instructed.",
     "",
@@ -502,6 +529,13 @@ export function generateAgentsMd(options: {
     "",
     "## 8. Supported Timeline JSX Elements",
     tagList,
+    "",
+    "## 9. Skill Packs & Scene Templates (MCP Tools)",
+    "Call `list_skill_packs`, `add_scene_node`, `update_scene_node`, `upgrade_scene_node`, and `save_scene_template` directly via MCP (no filesystem search outside `.loupe/` needed):",
+    ...skillPackRegistry.listPacks().map(
+      (p) =>
+        `- **${p.id}** (${p.name}): templates [${p.templates.map((t) => `\`${t.id}\``).join(", ")}]`
+    ),
   ]
     .filter(Boolean)
     .join("\n");
@@ -544,6 +578,25 @@ export function buildLoupeBundle(
     2
   );
 
+  const cardFiles: Record<string, string> = {};
+  for (const clip of project.clips ?? []) {
+    if (clip.type === "scene" && clip.sceneConfig) {
+      const safeId = clip.id.replace(/[^a-z0-9-_]/gi, "_");
+      cardFiles[`cache/cards/${safeId}.json`] = JSON.stringify(
+        {
+          clipId: clip.id,
+          name: clip.name,
+          start: clip.start,
+          duration: clip.duration,
+          trackId: clip.trackId,
+          sceneConfig: clip.sceneConfig,
+        },
+        null,
+        2
+      );
+    }
+  }
+
   return {
     directories,
     files: {
@@ -551,6 +604,7 @@ export function buildLoupeBundle(
       "timeline.tsx": timelineTsx,
       "timeline.d.ts": timelineDts,
       "AGENTS.md": agentsMd,
+      ...cardFiles,
       ...(options.extraFiles ?? {}),
     },
   };

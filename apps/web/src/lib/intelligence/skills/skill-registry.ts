@@ -1,5 +1,6 @@
 import type { EngineCommand } from "@/types/editor";
 import type { SkillDefinition } from "./skill-types";
+import { registerSkillPacksIntoRegistry } from "@/lib/skills/skill-pack-registry";
 import cinematicEditorMd from "./cinematic-editor/SKILL.md?raw";
 import professionalColoristMd from "./professional-colorist/SKILL.md?raw";
 import speechCleanupMd from "./speech-cleanup/SKILL.md?raw";
@@ -10,12 +11,11 @@ import audioMasteringMd from "./audio-mastering/SKILL.md?raw";
 import socialReframerMd from "./social-reframer/SKILL.md?raw";
 import motionOverlaysMd from "./motion-overlays/SKILL.md?raw";
 import loupeMasterRouterMd from "../../../../../../skills/loupe/SKILL.md?raw";
-import loupeUserNeedsMd from "../../../../../../skills/loupe/sub-skills/user-needs.md?raw";
-import loupeVideoEffectsMd from "../../../../../../skills/loupe/sub-skills/video-effects.md?raw";
-import loupeSegmentationMaskingMd from "../../../../../../skills/loupe/sub-skills/segmentation-masking.md?raw";
-import loupeColorGradingMd from "../../../../../../skills/loupe/sub-skills/color-grading.md?raw";
-import loupeMotionEffectsMd from "../../../../../../skills/loupe/sub-skills/motion-effects.md?raw";
-import loupeCaptionsSubtitlesMd from "../../../../../../skills/loupe/sub-skills/captions-subtitles.md?raw";
+
+const LOUPE_SUB_SKILL_FILES = import.meta.glob<string>(
+  "../../../../../../skills/loupe/sub-skills/*.md",
+  { query: "?raw", import: "default", eager: true }
+);
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -170,13 +170,33 @@ export function createSkillRegistry(options: { loadBuiltins?: boolean } = {}): S
     register(audioMasteringMd);
     register(socialReframerMd);
     register(motionOverlaysMd);
-    register(loupeMasterRouterMd);
-    register(loupeUserNeedsMd);
-    register(loupeVideoEffectsMd);
-    register(loupeSegmentationMaskingMd);
-    register(loupeColorGradingMd);
-    register(loupeMotionEffectsMd);
-    register(loupeCaptionsSubtitlesMd);
+    const loupeDef = register(loupeMasterRouterMd);
+    const discoveredSubSkills: SkillDefinition[] = [];
+    for (const [filePath, rawMd] of Object.entries(LOUPE_SUB_SKILL_FILES).sort(([a], [b]) =>
+      a.localeCompare(b)
+    )) {
+      if (typeof rawMd !== "string" || !rawMd.trim()) continue;
+      const parsed = parseSkillMarkdown(rawMd);
+      if (!skills.has(parsed.id)) {
+        discoveredSubSkills.push(register(parsed));
+      } else {
+        discoveredSubSkills.push(skills.get(parsed.id)!);
+      }
+      void filePath;
+    }
+    if (discoveredSubSkills.length > 0) {
+      const subSkillIndex = discoveredSubSkills
+        .map(
+          (s) =>
+            `- \`/${s.id}\` (${s.name}): ${s.description} [keywords: ${(s.triggers.keywords ?? []).join(", ")}]`
+        )
+        .join("\n");
+      loupeDef.instructions = `${loupeDef.instructions}\n\n## Discovered Sub-Skills (\`skills/loupe/sub-skills/\`)\n${subSkillIndex}`;
+    }
+    registerSkillPacksIntoRegistry({
+      get: (id) => skills.get(id),
+      register: (def) => register(def),
+    });
   }
 
   return {
@@ -189,10 +209,16 @@ export function createSkillRegistry(options: { loadBuiltins?: boolean } = {}): S
     },
     matchSkills(prompt: string, intentCategory?: string): SkillDefinition[] {
       const lower = prompt.toLowerCase();
+      const explicitSlashIds = new Set(
+        Array.from(lower.matchAll(/\/([a-z0-9_-]+)/g)).map((m) => m[1])
+      );
       const scored: Array<{ skill: SkillDefinition; score: number }> = [];
 
       for (const skill of skills.values()) {
         let score = 0;
+        if (explicitSlashIds.has(skill.id.toLowerCase())) {
+          score += 50;
+        }
         for (const kw of skill.triggers.keywords || []) {
           if (lower.includes(kw.toLowerCase())) {
             score += kw.includes(" ") ? 3 : 2;

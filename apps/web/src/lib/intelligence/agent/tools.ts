@@ -1,5 +1,8 @@
 import { z } from "zod";
-import type { AspectRatio, EngineCommand, TimelineClip } from "@/types/editor";
+import type { AspectRatio, EngineCommand, SceneNodeConfig, TimelineClip } from "@/types/editor";
+import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
+import { migrateSceneConfig } from "@/lib/scene/scene-migrations";
+import { getActiveProject } from "@/lib/project-store";
 import { BUILTIN_TEMPLATES } from "@/lib/template-engine";
 import { CAMERA_MOTION_PRESETS } from "@/lib/stage-presets";
 import { listCustomMotionPresets, registerCustomMotionPreset } from "@/lib/motion-engine";
@@ -1561,11 +1564,17 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
     parseArgs: makeParser(z.object({ name: z.string().min(1) })),
     execute: async (args, state) => {
-      const q = args.name.toLowerCase();
+      const q = args.name
+        .trim()
+        .replace(/^\/+/, "")
+        .replace(/^sub-skills\//i, "")
+        .replace(/\.md$/i, "")
+        .toLowerCase();
       const all = state.skillRegistry.getAll();
       const found =
         state.skillRegistry.get(args.name) ||
-        all.find((s) => s.id.includes(q) || s.name.toLowerCase().includes(q));
+        state.skillRegistry.get(q) ||
+        all.find((s) => s.id.toLowerCase() === q || s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
       if (found) {
         return {
           ok: true,
@@ -2730,6 +2739,469 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
   };
 
+  const listSkillPacksTool: AgentToolDefinition<{ skillId?: string }> = {
+    name: "list_skill_packs",
+    description:
+      "Lists available Skill Packs (palettes, rules, beat structures, and scene templates) and syncs them into the active agent skill registry.",
+    category: "read",
+    jsonSchema: {
+      type: "object",
+      properties: { skillId: { type: "string" } },
+    },
+    parseArgs: makeParser(z.object({ skillId: z.string().optional() })),
+    execute: async (args, state) => {
+      skillPackRegistry.syncToAgentSkillRegistry(state.skillRegistry as any);
+      const packs = args.skillId
+        ? skillPackRegistry.listPacks().filter((p) => p.id === args.skillId)
+        : skillPackRegistry.listPacks();
+      const summary = packs.map((p) => ({
+        id: p.id,
+        name: p.name,
+        version: p.version,
+        beatStructure: p.beatStructure ?? [],
+        palettes: p.palettes.map((pal) => pal.id),
+        templates: p.templates.map((t) => ({
+          id: t.id,
+          name: t.name,
+          renderer: t.config.renderer,
+          mode: t.config.mode,
+        })),
+      }));
+      return {
+        ok: true,
+        text: `Skill Packs (${summary.length}): ${JSON.stringify(summary)}`,
+        data: { packs: summary },
+      };
+    },
+  };
+
+  const addSceneNodeTool: AgentToolDefinition<{
+    templateId?: string;
+    name?: string;
+    trackId?: string;
+    start?: number;
+    duration?: number;
+    mode?: "overlay" | "slide" | "panel";
+    renderer?: "svg-canvas" | "canvas-2d" | "three-3d" | "glsl";
+    props?: Record<string, unknown>;
+    theme?: Record<string, string>;
+    codeOverride?: string;
+  }> = {
+    name: "add_scene_node",
+    description:
+      "Adds a universal Scene node (2D canvas, SVG, 3D, or GLSL) instantiated from a Skill Pack template or custom props onto the timeline.",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        templateId: { type: "string" },
+        name: { type: "string" },
+        trackId: { type: "string" },
+        start: { type: "number" },
+        duration: { type: "number" },
+        mode: { type: "string", enum: ["overlay", "slide", "panel", "background"] },
+        renderer: { type: "string", enum: ["svg-canvas", "canvas-2d", "three-3d", "glsl"] },
+        props: { type: "object" },
+        theme: { type: "object" },
+        codeOverride: { type: "string" },
+      },
+    },
+    parseArgs: makeParser(
+      z.object({
+        templateId: z.string().optional(),
+        name: z.string().optional(),
+        trackId: z.string().optional(),
+        start: z.number().optional(),
+        duration: z.number().optional(),
+        mode: z.enum(["overlay", "slide", "panel", "background"]).optional(),
+        renderer: z.enum(["svg-canvas", "canvas-2d", "three-3d", "glsl"]).optional(),
+        props: z.record(z.string(), z.unknown()).optional(),
+        theme: z.record(z.string(), z.string()).optional(),
+        codeOverride: z.string().optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const baseConfig = args.templateId
+        ? skillPackRegistry.instantiateSceneConfig(args.templateId, {
+            ...(args.mode ? { mode: args.mode } : {}),
+            ...(args.renderer ? { renderer: args.renderer } : {}),
+            ...(args.props ? { props: args.props } : {}),
+            ...(args.theme ? { theme: args.theme as any } : {}),
+            ...(args.codeOverride ? { codeOverride: args.codeOverride } : {}),
+          })
+        : migrateSceneConfig({
+            renderer: args.renderer ?? "canvas-2d",
+            mode: args.mode ?? "overlay",
+            props: args.props ?? {},
+            theme: args.theme ?? {},
+            ...(args.codeOverride ? { codeOverride: args.codeOverride } : {}),
+          });
+
+      if (!baseConfig) {
+        return { ok: false, text: `Unknown scene template "${args.templateId}". Call list_skill_packs first.` };
+      }
+
+      const start = args.start ?? state.currentTime ?? 0;
+      const idStem = `scene_${baseConfig.templateRef.templateId}_${Math.round(start * 1000)}`;
+      let sceneId = idStem;
+      for (let n = 2; state.clips.some((c) => c.id === sceneId); n++) sceneId = `${idStem}_${n}`;
+
+      const newClip: TimelineClip = {
+        id: sceneId,
+        name: args.name ?? baseConfig.templateRef.templateId,
+        type: "scene",
+        trackId: args.trackId ?? "scene",
+        start,
+        duration: args.duration ?? 4.0,
+        color: "bg-amber-950/70 border-amber-400/50",
+        sceneConfig: baseConfig,
+      };
+      const res = runBatchWithDiff(
+        [{ type: "ADD_CLIP", clip: newClip }],
+        `Add scene node ${newClip.name}`,
+        false,
+        state
+      );
+      return {
+        ok: res.ok,
+        text: res.ok
+          ? `Added scene node "${newClip.name}" (${sceneId}) at ${start}s on ${newClip.trackId}.`
+          : `Failed to add scene node: ${res.text}`,
+        data: { clipId: sceneId },
+      };
+    },
+  };
+
+  const updateSceneNodeTool: AgentToolDefinition<{
+    clipId: string;
+    mode?: "overlay" | "slide" | "panel";
+    props?: Record<string, unknown>;
+    theme?: Record<string, string>;
+    codeOverride?: string;
+  }> = {
+    name: "update_scene_node",
+    description: "Patches props, theme, mode, or codeOverride on an existing Scene clip.",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        mode: { type: "string", enum: ["overlay", "slide", "panel", "background"] },
+        props: { type: "object" },
+        theme: { type: "object" },
+        codeOverride: { type: "string" },
+      },
+      required: ["clipId"],
+    },
+    parseArgs: makeParser(
+      z.object({
+        clipId: z.string().min(1),
+        mode: z.enum(["overlay", "slide", "panel", "background"]).optional(),
+        props: z.record(z.string(), z.unknown()).optional(),
+        theme: z.record(z.string(), z.string()).optional(),
+        codeOverride: z.string().optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const target = state.clips.find((c) => c.id === args.clipId && c.type === "scene");
+      if (!target || !target.sceneConfig) {
+        return { ok: false, text: `Scene clip "${args.clipId}" not found.` };
+      }
+      const nextConfig: SceneNodeConfig = {
+        ...target.sceneConfig,
+        ...(args.mode ? { mode: args.mode } : {}),
+        ...(args.codeOverride !== undefined ? { codeOverride: args.codeOverride } : {}),
+        theme: { ...target.sceneConfig.theme, ...(args.theme ?? {}) },
+        props: { ...target.sceneConfig.props, ...(args.props ?? {}) },
+      };
+      const res = runBatchWithDiff(
+        [{ type: "UPDATE_CLIP", clipId: target.id, patch: { sceneConfig: nextConfig } }],
+        `Update scene node ${target.id}`,
+        false,
+        state
+      );
+      return {
+        ok: res.ok,
+        text: res.ok ? `Updated scene node "${target.id}".` : `Failed: ${res.text}`,
+      };
+    },
+  };
+
+  const upgradeSceneNodeTool: AgentToolDefinition<{ clipId: string }> = {
+    name: "upgrade_scene_node",
+    description:
+      "Upgrades a Scene node's schemaVersion and template defaults non-destructively while preserving instance props and codeOverride.",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: { clipId: { type: "string" } },
+      required: ["clipId"],
+    },
+    parseArgs: makeParser(z.object({ clipId: z.string().min(1) })),
+    execute: async (args, state) => {
+      const target = state.clips.find((c) => c.id === args.clipId && c.type === "scene");
+      if (!target || !target.sceneConfig) {
+        return { ok: false, text: `Scene clip "${args.clipId}" not found.` };
+      }
+      const migrated = migrateSceneConfig(target.sceneConfig);
+      const latestTpl = skillPackRegistry.getTemplate(migrated.templateRef.templateId);
+      const upgraded: SceneNodeConfig = latestTpl
+        ? migrateSceneConfig({
+            ...latestTpl.config,
+            ...migrated,
+            templateRef: {
+              ...migrated.templateRef,
+              templateVersion: latestTpl.version,
+            },
+            props: { ...latestTpl.config.props, ...migrated.props },
+            theme: { ...latestTpl.config.theme, ...migrated.theme },
+            paramsSchema: latestTpl.config.paramsSchema,
+          })
+        : migrated;
+
+      const res = runBatchWithDiff(
+        [{ type: "UPDATE_CLIP", clipId: target.id, patch: { sceneConfig: upgraded } }],
+        `Upgrade scene node ${target.id}`,
+        false,
+        state
+      );
+      return {
+        ok: res.ok,
+        text: res.ok
+          ? `Upgraded scene "${target.id}" to schema v${upgraded.schemaVersion} (template v${upgraded.templateRef.templateVersion}).`
+          : `Failed: ${res.text}`,
+      };
+    },
+  };
+
+  const saveSceneTemplateTool: AgentToolDefinition<{
+    clipId: string;
+    templateId?: string;
+    name?: string;
+    category?: string;
+  }> = {
+    name: "save_scene_template",
+    description: "Saves an existing Scene clip into the reusable Scene Template library.",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        templateId: { type: "string" },
+        name: { type: "string" },
+        category: { type: "string" },
+      },
+      required: ["clipId"],
+    },
+    parseArgs: makeParser(
+      z.object({
+        clipId: z.string().min(1),
+        templateId: z.string().optional(),
+        name: z.string().optional(),
+        category: z.string().optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const target = state.clips.find((c) => c.id === args.clipId && c.type === "scene");
+      if (!target || !target.sceneConfig) {
+        return { ok: false, text: `Scene clip "${args.clipId}" not found.` };
+      }
+      const id = args.templateId ?? `ai-tpl-${target.id}-${Date.now().toString(36)}`;
+      const saved = skillPackRegistry.saveUserTemplate({
+        id,
+        skillId: target.sceneConfig.templateRef.skillId || "custom",
+        version: target.sceneConfig.templateRef.templateVersion || 1,
+        name: args.name ?? `${target.name} Template`,
+        category: args.category ?? "custom",
+        description: `Saved from scene clip "${target.name}"`,
+        tags: ["ai", target.sceneConfig.renderer, target.sceneConfig.mode],
+        config: target.sceneConfig,
+        source: "ai",
+      });
+      return {
+        ok: true,
+        text: `Saved scene template "${saved.name}" (${saved.id}) to library.`,
+        data: { templateId: saved.id },
+      };
+    },
+  };
+
+  const importVideoUrlTool: AgentToolDefinition<{
+    url: string;
+    outputDir?: string;
+    filename?: string;
+    cookiesFromBrowser?: string;
+  }> = {
+    name: "import_video_url",
+    description:
+      "Downloads a video or Instagram/YouTube/TikTok Reel URL to a local MP4 (auto-installing yt-dlp into ~/.loupe/bin on first run) so REA can analyze and recreate it.",
+    category: "media",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string" },
+        outputDir: { type: "string" },
+        filename: { type: "string" },
+        cookiesFromBrowser: { type: "string" },
+      },
+      required: ["url"],
+    },
+    parseArgs: makeParser(
+      z.object({
+        url: z.string().min(1),
+        outputDir: z.string().optional(),
+        filename: z.string().optional(),
+        cookiesFromBrowser: z.string().optional(),
+      })
+    ),
+    execute: async (args) => {
+      if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const activeLoc = getActiveProject()?.location;
+          const resolvedOutDir =
+            args.outputDir ?? (activeLoc ? `${activeLoc.replace(/\/+$/, "")}/media` : null);
+          const res = await invoke<{ ok: boolean; filePath?: string; url?: string }>(
+            "import_video_url",
+            {
+              url: args.url,
+              outputDir: resolvedOutDir,
+              filename: args.filename ?? null,
+              cookiesFromBrowser: args.cookiesFromBrowser ?? null,
+            }
+          );
+          return {
+            ok: Boolean(res?.ok),
+            text: `Downloaded URL to ${res?.filePath ?? "local mp4"}.`,
+            data: res,
+          };
+        } catch (err: any) {
+          return {
+            ok: false,
+            text: `import_video_url failed: ${err?.message || String(err)}`,
+          };
+        }
+      }
+      return {
+        ok: false,
+        text: "import_video_url requires the Tauri desktop app or the Loupe MCP server.",
+      };
+    },
+  };
+
+  const replaceClipMediaTool: AgentToolDefinition<{
+    clipId?: string;
+    oldUrlOrPath?: string;
+    newUrl?: string;
+    newFilePath?: string;
+    newName?: string;
+    newDuration?: number;
+    newWidth?: number;
+    newHeight?: number;
+    newFps?: number;
+  }> = {
+    name: "replace_clip_media",
+    description:
+      "Replaces the source media (url/filePath/name) on one clip or all clips sharing the same reference media while preserving clip IDs, start/duration, speed, transform, colorGrade, motionTransition, effectConfig, and scene overlays. Warns if replacement media has incompatible duration, aspect ratio, or frame rate.",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        oldUrlOrPath: { type: "string" },
+        newUrl: { type: "string" },
+        newFilePath: { type: "string" },
+        newName: { type: "string" },
+        newDuration: { type: "number" },
+        newWidth: { type: "number" },
+        newHeight: { type: "number" },
+        newFps: { type: "number" },
+      },
+    },
+    parseArgs: makeParser(
+      z.object({
+        clipId: z.string().optional(),
+        oldUrlOrPath: z.string().optional(),
+        newUrl: z.string().optional(),
+        newFilePath: z.string().optional(),
+        newName: z.string().optional(),
+        newDuration: z.number().positive().optional(),
+        newWidth: z.number().positive().optional(),
+        newHeight: z.number().positive().optional(),
+        newFps: z.number().positive().optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const nextUrl = args.newUrl?.trim();
+      const nextPath = args.newFilePath?.trim();
+      if (!nextUrl && !nextPath) {
+        return { ok: false, text: "Provide newUrl or newFilePath for the replacement media." };
+      }
+      if (nextPath && (nextPath.includes("..") || nextPath.includes("\0"))) {
+        return {
+          ok: false,
+          text: `Invalid replacement path "${nextPath}": path traversal ("..") is rejected.`,
+        };
+      }
+      const targets = state.clips.filter((c) => {
+        if (args.clipId) return c.id === args.clipId;
+        if (args.oldUrlOrPath) {
+          return c.url === args.oldUrlOrPath || c.filePath === args.oldUrlOrPath;
+        }
+        return c.type === "video" || c.type === "image";
+      });
+      if (targets.length === 0) {
+        return { ok: false, text: "No matching clips found to replace media on." };
+      }
+
+      const warnings: string[] = [];
+      if (typeof args.newWidth === "number" && typeof args.newHeight === "number") {
+        const [aw, ah] = (state.aspectRatio || "16:9").split(":").map(Number);
+        const projectRatio = aw > 0 && ah > 0 ? aw / ah : 16 / 9;
+        const mediaRatio = args.newWidth / args.newHeight;
+        if (Math.abs(projectRatio - mediaRatio) > 0.2) {
+          warnings.push(
+            `Replacement dimensions ${args.newWidth}x${args.newHeight} differ from project aspect ${state.aspectRatio}; consider adjusting transform/reframe.`
+          );
+        }
+      }
+      if (typeof args.newFps === "number" && args.newFps !== 30 && args.newFps !== 60) {
+        warnings.push(`Replacement frame rate is ${args.newFps}fps.`);
+      }
+
+      const cmds: EngineCommand[] = targets.map((c) => {
+        if (typeof args.newDuration === "number" && args.newDuration < c.duration) {
+          warnings.push(
+            `Clip "${c.name}" (${c.id}) needs ${c.duration.toFixed(2)}s but replacement media is ${args.newDuration.toFixed(2)}s.`
+          );
+        }
+        return {
+          type: "REPLACE_CLIP_MEDIA",
+          clipId: c.id,
+          url: nextUrl ?? nextPath,
+          ...(nextPath ? { filePath: nextPath } : {}),
+          ...(args.newName ? { name: args.newName } : {}),
+        };
+      });
+
+      const res = runBatchWithDiff(
+        cmds,
+        `Replace source media on ${targets.length} clip(s)`,
+        false,
+        state
+      );
+      if (!res.ok) {
+        return { ok: false, text: `Failed to replace media: ${res.text}` };
+      }
+      const warnText = warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : "";
+      return {
+        ok: true,
+        text: `Replaced source media on ${targets.length} clip(s) while preserving timeline structure, effects, grades, and overlays.${warnText}`,
+        data: { updatedClipIds: targets.map((t) => t.id), warnings },
+      };
+    },
+  };
+
   const finishTool: AgentToolDefinition<{ summary: string }> = {
     name: "finish",
     description: "Completes the editing session and returns the final honest summary to the user.",
@@ -2779,6 +3251,13 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     createCustomVideoEffectTool,
     addEffectClipTool,
     updateEffectClipTool,
+    listSkillPacksTool,
+    addSceneNodeTool,
+    updateSceneNodeTool,
+    upgradeSceneNodeTool,
+    saveSceneTemplateTool,
+    importVideoUrlTool,
+    replaceClipMediaTool,
     createCustomCaptionPresetTool,
     setCaptionStyleTool,
     listResourcesTool,
