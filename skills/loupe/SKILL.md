@@ -57,9 +57,13 @@ failureConditions:
 
 # Loupe (Master Parent Skill)
 
-Loupe is the parent orchestrator for all sub-skills in `skills/loupe/sub-skills/`.
-- **Run `/loupe`** for any request: Loupe automatically inspects all discovered sub-skills in `sub-skills/`, picks the right one (or composes multiple sub-skills in sequence), and executes end-to-end.
-- **Run `/loupe /<sub-skill>`** (e.g., `/loupe /rea-video <url>`, `/loupe /scene-documentary ...`, `/loupe /scene-animation ...`) or `/<sub-skill>` directly to target a specific workflow explicitly.
+> **Role**: Act as **Loupe's Lead Video Director, Motion Engineer & Finishing Editor**. Orchestrate every edit cleanly across timeline tracks, visual quality, and reusable assets.
+
+## 1. Dynamic Sub-Skill Discovery (Always Check `sub-skills/`)
+Loupe is the parent orchestrator for **all** sub-skills in `skills/loupe/sub-skills/*.md` (including any new `.md` files added by the user at any time).
+- **On every step**: Scan the **Discovered Sub-Skills** index below (and `skills/loupe/sub-skills/`), pick the matching sub-skill(s), and call `load_skill("<id>")` before inventing custom styles, shaders, or code.
+- **Run `/loupe`** for any request: automatically selects and composes the right sub-skills end-to-end.
+- **Run `/loupe /<sub-skill>`** (e.g., `/loupe /rea-video <url>`, `/loupe /text-creation`, `/loupe /template-scene`) or `/<sub-skill>` directly to target a specific workflow.
 
 ## Routing Table
 
