@@ -68,7 +68,7 @@ import {
 } from "@/lib/canvas-coords";
 import { subscribeDragGhost, getGlobalDraggedMedia } from "@/lib/drag-store";
 import { getPlaybackTime, subscribePlaybackTime } from "@/lib/playback-store";
-import { evaluateMotionAtTime, getCutMotionForClip, isAdjacentCut, isDualClipTransition } from "@/lib/motion-engine";
+import { evaluateMotionAtTime, evaluateTransformKeyframes, getCutMotionForClip, isAdjacentCut, isDualClipTransition } from "@/lib/motion-engine";
 import {
   CAPTION_STYLE_PRESETS,
   getActiveCaptionAtTime,
@@ -84,6 +84,7 @@ import {
 } from "@/lib/text-animations";
 import { evaluateCustomTextEffect } from "@/lib/text-effect-runner";
 import { CodeShaderOverlay, computeEffectEnvelope, getTrackLayerZIndex } from "./CodeShaderOverlay";
+import { SceneOverlay } from "./SceneOverlay";
 import {
   getFastPlayableUrl,
   prewarmSubjectSegmenter,
@@ -3196,18 +3197,29 @@ export function VideoPlayer({
                           }`}
                         >
                           <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-transparent">
-                            <StageSlotMedia
-                              mediaUrl={mediaUrl}
-                              isImg={isImg}
-                              label={slot.label}
-                              shortLabel={slot.shortLabel}
-                              trackId={slot.trackId}
-                              itemStyle={itemStyle}
-                              isPlaying={isPlaying}
-                              effectiveTime={effectiveTime}
-                              trackStart={trackClip?.start}
-                              trackOffset={trackClip?.offset}
-                            />
+                            {trackClip?.type === "scene" && trackClip.sceneConfig ? (
+                              <SceneOverlay
+                                clips={[trackClip]}
+                                effectiveTime={effectiveTime}
+                                width={Math.max(1, Math.round(cellW))}
+                                height={Math.max(1, Math.round(cellH))}
+                                captionCues={captionCues}
+                                getSourceElement={() => activeSubjectSourceRef.current ?? videoRef.current}
+                              />
+                            ) : (
+                              <StageSlotMedia
+                                mediaUrl={mediaUrl}
+                                isImg={isImg}
+                                label={slot.label}
+                                shortLabel={slot.shortLabel}
+                                trackId={slot.trackId}
+                                itemStyle={itemStyle}
+                                isPlaying={isPlaying}
+                                effectiveTime={effectiveTime}
+                                trackStart={trackClip?.start}
+                                trackOffset={trackClip?.offset}
+                              />
+                            )}
 
                             {/* Lock Badge */}
                             {slot.locked && !isPlaying && !isFullscreen && (
@@ -3572,21 +3584,21 @@ export function VideoPlayer({
 
                 let effScaleX = curScaleX * (effMirrorH ? -1 : 1) * videoScale;
                 let effScaleY = curScaleY * (effMirrorV ? -1 : 1) * videoScale;
-                const effRot = isSelected && transform ? transform.rotation : (clipT.rotation ?? 0);
-                const effOpacity = isSelected && transform?.opacity !== undefined
+                let effRot = isSelected && transform ? transform.rotation : (clipT.rotation ?? 0);
+                let effOpacity = isSelected && transform?.opacity !== undefined
                   ? (transform.opacity > 1 ? transform.opacity / 100 : transform.opacity)
                   : (clipT.opacity !== undefined ? (clipT.opacity > 1 ? clipT.opacity / 100 : clipT.opacity) : 1.0);
 
-                // Dynamic keyframe interpolation for animated zooms/pacing
-                if (clipT.keyframes?.scale && clipT.keyframes.scale.length >= 2) {
+                // Dynamic keyframe interpolation (scale, position, rotation, opacity)
+                if (clipT.keyframes) {
                   const elapsed = Math.max(0, effectiveTime - clip.start);
-                  const progress = Math.min(1, Math.max(0, elapsed / (clip.duration || 1)));
-                  const startVal = clipT.keyframes.scale[0].value;
-                  const endVal = clipT.keyframes.scale[1].value;
-                  const curX = startVal.x + (endVal.x - startVal.x) * progress;
-                  const curY = startVal.y + (endVal.y - startVal.y) * progress;
-                  effScaleX = curX * (effMirrorH ? -1 : 1) * videoScale;
-                  effScaleY = curY * (effMirrorV ? -1 : 1) * videoScale;
+                  const kfEval = evaluateTransformKeyframes(clipT, elapsed, Math.max(0.01, clip.duration || 1));
+                  if (kfEval.scale) {
+                    effScaleX = kfEval.scale.x * (effMirrorH ? -1 : 1) * videoScale;
+                    effScaleY = kfEval.scale.y * (effMirrorV ? -1 : 1) * videoScale;
+                  }
+                  if (kfEval.rotation !== undefined) effRot = kfEval.rotation;
+                  if (kfEval.opacity !== undefined) effOpacity = kfEval.opacity;
                 }
 
                 // Real-time Camera Motion Engine evaluation (incoming at clip.start + outgoing at clipEnd)
@@ -4566,6 +4578,25 @@ export function VideoPlayer({
             }
             getMaskElement={() => subjectMaskCanvasRef.current}
             trackOrderIds={trackOrderIds}
+          />
+          <SceneOverlay
+            clips={
+              activeStageClip?.stageSlots?.length
+                ? clips.filter(
+                    (c) =>
+                      c.type !== "scene" ||
+                      !activeStageClip.stageSlots!.some(
+                        (s) => s.visible !== false && s.trackId && s.trackId === c.trackId
+                      )
+                  )
+                : clips
+            }
+            effectiveTime={effectiveTime}
+            width={stageSize.width}
+            height={stageSize.height}
+            trackOrderIds={trackOrderIds}
+            captionCues={captionCues}
+            getSourceElement={() => activeSubjectSourceRef.current ?? videoRef.current}
           />
           {/* On-Canvas Interactive Crop Overlay matching user screenshot */}
           {isCropping && (
