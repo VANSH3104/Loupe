@@ -1,0 +1,135 @@
+{
+  "title": "Endurance",
+  "engine": "kokoro",
+  "voice": "am_michael",
+  "speed": 0.95,
+  "start": 0.8,
+  "lines": [
+    {
+      "id": "picture",
+      "text": "Picture this. You're standing on sea ice, in the middle of the Weddell Sea.",
+      "hero": "YOU, a flat figure on an ice floe, in the sea's cross-section",
+      "on_screen": "YOU",
+      "gap": 0.35
+    },
+    {
+      "id": "sinking",
+      "text": "Your ship, your only way home, is sinking in front of you.",
+      "hero": "the ship going down bows first, stern in the air",
+      "on_screen": "YOUR ONLY WAY HOME (red)",
+      "gap": 0.35
+    },
+    {
+      "id": "nobody",
+      "text": "And nobody in the world knows where you are.",
+      "hero": "the camera rises out of the water: one dot on an empty white-and-teal map",
+      "on_screen": "LAST CONTACT: DECEMBER 1914 (red, cross) · one dot where she sank",
+      "gap": 0.6
+    },
+    {
+      "id": "y1914",
+      "text": "December, nineteen fourteen. Ernest Shackleton sails south from South Georgia, with twenty-seven men.",
+      "hero": "Shackleton's portrait (Frank Hurley) landing on South Georgia",
+      "on_screen": "1914 · ERNEST SHACKLETON · 28 MEN (icon grid)",
+      "gap": 0.45
+    },
+    {
+      "id": "beset",
+      "text": "Six weeks later, the sea freezes around his ship, the Endurance.",
+      "hero": "Endurance trapped in the pack ice, February 1915 (Frank Hurley)",
+      "on_screen": "THE ENDURANCE · the route drawn to where she stopped",
+      "gap": 0.45
+    },
+    {
+      "id": "crush",
+      "text": "For ten months, the ice carries her north, and slowly crushes her.",
+      "hero": "the ship crushed in the ice, 1915 (Frank Hurley)",
+      "on_screen": "the drift drawn · 10 MONTHS counting",
+      "gap": 0.45
+    },
+    {
+      "id": "going",
+      "text": "November twenty-first, nineteen fifteen. Shackleton calls out: She's going, boys!",
+      "hero": "the page of South (1919) with the diary entry, its key line circled",
+      "on_screen": "1915 · circled: 'She's going, boys!'",
+      "gap": 0.6
+    },
+    {
+      "id": "options",
+      "text": "So, what would you do?",
+      "hero": "the options card",
+      "on_screen": "YOUR OPTIONS: 1. WAIT FOR A SHIP · 2. WALK ACROSS THE ICE · 3. ROW FOR LAND",
+      "gap": 0.35
+    },
+    {
+      "id": "row",
+      "text": "You wait for the ice to break up. Then you row three open boats to Elephant Island.",
+      "hero": "the first landing on Elephant Island, April 15, 1916 (South)",
+      "on_screen": "1 and 2 struck, 3 checked · the boats' route",
+      "gap": 0.4
+    },
+    {
+      "id": "land",
+      "text": "Your first solid ground in four hundred and ninety-seven days.",
+      "hero": "the number",
+      "on_screen": "497 DAYS",
+      "gap": 0.6
+    },
+    {
+      "id": "caird",
+      "text": "So Shackleton takes five men and a seven-meter boat, across thirteen hundred kilometers of open ocean.",
+      "hero": "the James Caird launched from Elephant Island, April 24, 1916 + the boat against a city bus",
+      "on_screen": "the boat (6.9 M) against a city bus (12 M) · 1,300 KM IN AN OPEN BOAT",
+      "gap": 0.45
+    },
+    {
+      "id": "cross",
+      "text": "He lands on South Georgia, and crosses its mountains on foot, in thirty-six hours.",
+      "hero": "the walk across South Georgia drawn on the map",
+      "on_screen": "36 HOURS · THE FIRST CROSSING OF SOUTH GEORGIA",
+      "gap": 0.5
+    },
+    {
+      "id": "rescue",
+      "text": "August thirtieth, nineteen sixteen. He comes back for the men on Elephant Island.",
+      "hero": "the Yelcho's boat at Elephant Island, 1916 (Frank Hurley)",
+      "on_screen": "1916",
+      "gap": 0.45
+    },
+    {
+      "id": "well",
+      "text": "Are you all well? he calls. We are all well, boss.",
+      "hero": "the page of South with the answer circled",
+      "on_screen": "circled: 'We are all well, boss'",
+      "gap": 0.45
+    },
+    {
+      "id": "alive",
+      "text": "All twenty-eight men survive.",
+      "hero": "28 icons, all green",
+      "on_screen": "28 OF 28",
+      "gap": 0.8
+    },
+    {
+      "id": "found",
+      "text": "And the ship? In twenty twenty-two, a search team finally finds her,",
+      "hero": "back to where she sank: sonar, tracking brackets",
+      "on_screen": "2022 · FOUND",
+      "gap": 0.2
+    },
+    {
+      "id": "deep",
+      "text": "three thousand and eight meters down.",
+      "hero": "the camera dives through the section to the sea floor",
+      "on_screen": "DEPTH gauge counting to 3,008 M",
+      "gap": 0.5
+    },
+    {
+      "id": "name",
+      "text": "Still upright. Her name still on the stern.",
+      "hero": "the wreck on the floor, lit by a search lamp, ENDURANCE circled",
+      "on_screen": "ENDURANCE (circled)",
+      "still": 2.6
+    }
+  ]
+}

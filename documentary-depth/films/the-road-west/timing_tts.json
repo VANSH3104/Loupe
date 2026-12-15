@@ -1,0 +1,1138 @@
+{
+ "engine": "elevenlabs eleven_v4 voice nPczCjzI2devNBz1zQrb",
+ "take": "take_1.mp3",
+ "lines": [
+  {
+   "id": "y1896",
+   "role": "narrator",
+   "text": "Eighteen ninety-six.",
+   "at": 1.2,
+   "dur": 1.829,
+   "words": [
+    {
+     "w": "Eighteen",
+     "s": 0.0,
+     "e": 0.48
+    },
+    {
+     "w": "ninety-six.",
+     "s": 0.56,
+     "e": 1.6
+    }
+   ]
+  },
+  {
+   "id": "cart",
+   "role": "narrator",
+   "text": "In Germany, Gottlieb Daimler takes a horse cart... and swaps the horse for an engine.",
+   "at": 3.6,
+   "dur": 5.28,
+   "words": [
+    {
+     "w": "In",
+     "s": 0.011,
+     "e": 0.171
+    },
+    {
+     "w": "Germany,",
+     "s": 0.251,
+     "e": 0.971
+    },
+    {
+     "w": "Gottlieb",
+     "s": 1.051,
+     "e": 1.451
+    },
+    {
+     "w": "Daimler",
+     "s": 1.531,
+     "e": 1.931
+    },
+    {
+     "w": "takes",
+     "s": 2.011,
+     "e": 2.171
+    },
+    {
+     "w": "a",
+     "s": 2.251,
+     "e": 2.291
+    },
+    {
+     "w": "horse",
+     "s": 2.331,
+     "e": 2.571
+    },
+    {
+     "w": "cart...",
+     "s": 2.651,
+     "e": 3.211
+    },
+    {
+     "w": "and",
+     "s": 3.291,
+     "e": 3.371
+    },
+    {
+     "w": "swaps",
+     "s": 3.451,
+     "e": 3.851
+    },
+    {
+     "w": "the",
+     "s": 3.891,
+     "e": 3.931
+    },
+    {
+     "w": "horse",
+     "s": 4.011,
+     "e": 4.251
+    },
+    {
+     "w": "for",
+     "s": 4.331,
+     "e": 4.411
+    },
+    {
+     "w": "an",
+     "s": 4.451,
+     "e": 4.491
+    },
+    {
+     "w": "engine.",
+     "s": 4.571,
+     "e": 4.971
+    }
+   ]
+  },
+  {
+   "id": "hp",
+   "role": "narrator",
+   "text": "Four horsepower. The world's first truck.",
+   "at": 9.3,
+   "dur": 3.456,
+   "words": [
+    {
+     "w": "Four",
+     "s": 0.171,
+     "e": 0.411
+    },
+    {
+     "w": "horsepower.",
+     "s": 0.491,
+     "e": 1.131
+    },
+    {
+     "w": "The",
+     "s": 1.611,
+     "e": 1.691
+    },
+    {
+     "w": "world's",
+     "s": 1.851,
+     "e": 2.171
+    },
+    {
+     "w": "first",
+     "s": 2.251,
+     "e": 2.491
+    },
+    {
+     "w": "truck.",
+     "s": 2.571,
+     "e": 2.971
+    }
+   ]
+  },
+  {
+   "id": "nobuy",
+   "role": "narrator",
+   "text": "And no one in Germany will buy it.",
+   "at": 13.2,
+   "dur": 2.163,
+   "words": [
+    {
+     "w": "And",
+     "s": -0.005,
+     "e": 0.155
+    },
+    {
+     "w": "no",
+     "s": 0.315,
+     "e": 0.475
+    },
+    {
+     "w": "one",
+     "s": 0.515,
+     "e": 0.555
+    },
+    {
+     "w": "in",
+     "s": 0.635,
+     "e": 0.715
+    },
+    {
+     "w": "Germany",
+     "s": 0.795,
+     "e": 1.115
+    },
+    {
+     "w": "will",
+     "s": 1.195,
+     "e": 1.275
+    },
+    {
+     "w": "buy",
+     "s": 1.355,
+     "e": 1.515
+    },
+    {
+     "w": "it.",
+     "s": 1.595,
+     "e": 1.755
+    }
+   ]
+  },
+  {
+   "id": "ox",
+   "role": "narrator",
+   "text": "So he sells it like an animal. It pulls like an ox, says his flyer... and eats nothing in the stable.",
+   "at": 15.9,
+   "dur": 7.26,
+   "words": [
+    {
+     "w": "So",
+     "s": 0.072,
+     "e": 0.152
+    },
+    {
+     "w": "he",
+     "s": 0.232,
+     "e": 0.392
+    },
+    {
+     "w": "sells",
+     "s": 0.472,
+     "e": 0.712
+    },
+    {
+     "w": "it",
+     "s": 0.792,
+     "e": 0.872
+    },
+    {
+     "w": "like",
+     "s": 0.952,
+     "e": 1.032
+    },
+    {
+     "w": "an",
+     "s": 1.112,
+     "e": 1.192
+    },
+    {
+     "w": "animal.",
+     "s": 1.272,
+     "e": 1.752
+    },
+    {
+     "w": "It",
+     "s": 2.152,
+     "e": 2.312
+    },
+    {
+     "w": "pulls",
+     "s": 2.392,
+     "e": 2.712
+    },
+    {
+     "w": "like",
+     "s": 2.792,
+     "e": 2.872
+    },
+    {
+     "w": "an",
+     "s": 2.912,
+     "e": 2.952
+    },
+    {
+     "w": "ox,",
+     "s": 3.032,
+     "e": 3.592
+    },
+    {
+     "w": "says",
+     "s": 3.672,
+     "e": 3.832
+    },
+    {
+     "w": "his",
+     "s": 3.912,
+     "e": 3.992
+    },
+    {
+     "w": "flyer...",
+     "s": 4.112,
+     "e": 4.872
+    },
+    {
+     "w": "and",
+     "s": 4.952,
+     "e": 5.032
+    },
+    {
+     "w": "eats",
+     "s": 5.112,
+     "e": 5.352
+    },
+    {
+     "w": "nothing",
+     "s": 5.512,
+     "e": 5.832
+    },
+    {
+     "w": "in",
+     "s": 5.872,
+     "e": 5.912
+    },
+    {
+     "w": "the",
+     "s": 5.952,
+     "e": 5.992
+    },
+    {
+     "w": "stable.",
+     "s": 6.072,
+     "e": 6.552
+    }
+   ]
+  },
+  {
+   "id": "y1919",
+   "role": "narrator",
+   "text": "Nineteen nineteen.",
+   "at": 25.6,
+   "dur": 1.682,
+   "words": [
+    {
+     "w": "Nineteen",
+     "s": 0.012,
+     "e": 0.652
+    },
+    {
+     "w": "nineteen.",
+     "s": 0.732,
+     "e": 1.692
+    }
+   ]
+  },
+  {
+   "id": "army",
+   "role": "narrator",
+   "text": "The U.S. Army wants to know: can an army cross America by truck?",
+   "at": 27.8,
+   "dur": 4.848,
+   "words": [
+    {
+     "w": "The",
+     "s": 0.09,
+     "e": 0.17
+    },
+    {
+     "w": "U.S.",
+     "s": 0.25,
+     "e": 0.49
+    },
+    {
+     "w": "Army",
+     "s": 0.73,
+     "e": 0.81
+    },
+    {
+     "w": "wants",
+     "s": 0.89,
+     "e": 1.05
+    },
+    {
+     "w": "to",
+     "s": 1.13,
+     "e": 1.21
+    },
+    {
+     "w": "know:",
+     "s": 1.45,
+     "e": 1.85
+    },
+    {
+     "w": "can",
+     "s": 2.01,
+     "e": 2.09
+    },
+    {
+     "w": "an",
+     "s": 2.17,
+     "e": 2.25
+    },
+    {
+     "w": "army",
+     "s": 2.41,
+     "e": 2.73
+    },
+    {
+     "w": "cross",
+     "s": 2.89,
+     "e": 3.13
+    },
+    {
+     "w": "America",
+     "s": 3.37,
+     "e": 3.45
+    },
+    {
+     "w": "by",
+     "s": 3.53,
+     "e": 3.61
+    },
+    {
+     "w": "truck?",
+     "s": 4.01,
+     "e": 4.81
+    }
+   ]
+  },
+  {
+   "id": "leave",
+   "role": "narrator",
+   "text": "Seventy-nine vehicles leave Washington.",
+   "at": 33.0,
+   "dur": 2.272,
+   "words": [
+    {
+     "w": "Seventy-nine",
+     "s": 0.042,
+     "e": 0.602
+    },
+    {
+     "w": "vehicles",
+     "s": 1.002,
+     "e": 1.082
+    },
+    {
+     "w": "leave",
+     "s": 1.242,
+     "e": 1.522
+    },
+    {
+     "w": "Washington.",
+     "s": 1.802,
+     "e": 2.282
+    }
+   ]
+  },
+  {
+   "id": "paper",
+   "role": "narrator",
+   "text": "There are no highways yet. The road west exists largely in the imagination... and on paper.",
+   "at": 35.8,
+   "dur": 6.24,
+   "words": [
+    {
+     "w": "There",
+     "s": 0.09,
+     "e": 0.17
+    },
+    {
+     "w": "are",
+     "s": 0.33,
+     "e": 0.41
+    },
+    {
+     "w": "no",
+     "s": 0.49,
+     "e": 0.57
+    },
+    {
+     "w": "highways",
+     "s": 0.73,
+     "e": 1.09
+    },
+    {
+     "w": "yet.",
+     "s": 1.21,
+     "e": 1.73
+    },
+    {
+     "w": "The",
+     "s": 1.77,
+     "e": 1.85
+    },
+    {
+     "w": "road",
+     "s": 2.17,
+     "e": 2.33
+    },
+    {
+     "w": "west",
+     "s": 2.49,
+     "e": 2.57
+    },
+    {
+     "w": "exists",
+     "s": 2.97,
+     "e": 3.05
+    },
+    {
+     "w": "largely",
+     "s": 3.29,
+     "e": 3.49
+    },
+    {
+     "w": "in",
+     "s": 3.53,
+     "e": 3.61
+    },
+    {
+     "w": "the",
+     "s": 3.65,
+     "e": 3.69
+    },
+    {
+     "w": "imagination...",
+     "s": 3.85,
+     "e": 4.89
+    },
+    {
+     "w": "and",
+     "s": 4.97,
+     "e": 5.05
+    },
+    {
+     "w": "on",
+     "s": 5.21,
+     "e": 5.37
+    },
+    {
+     "w": "paper.",
+     "s": 5.53,
+     "e": 6.25
+    }
+   ]
+  },
+  {
+   "id": "mud",
+   "role": "narrator",
+   "text": "Trucks sink in mud and quicksand.",
+   "at": 42.4,
+   "dur": 2.526,
+   "words": [
+    {
+     "w": "Trucks",
+     "s": 0.09,
+     "e": 0.41
+    },
+    {
+     "w": "sink",
+     "s": 0.65,
+     "e": 0.73
+    },
+    {
+     "w": "in",
+     "s": 0.81,
+     "e": 0.89
+    },
+    {
+     "w": "mud",
+     "s": 0.97,
+     "e": 1.09
+    },
+    {
+     "w": "and",
+     "s": 1.13,
+     "e": 1.29
+    },
+    {
+     "w": "quicksand.",
+     "s": 1.41,
+     "e": 2.41
+    }
+   ]
+  },
+  {
+   "id": "bridges",
+   "role": "narrator",
+   "text": "Eighty-eight bridges break under them.",
+   "at": 45.3,
+   "dur": 2.114,
+   "words": [
+    {
+     "w": "Eighty-eight",
+     "s": 0.044,
+     "e": 0.364
+    },
+    {
+     "w": "bridges",
+     "s": 0.524,
+     "e": 0.844
+    },
+    {
+     "w": "break",
+     "s": 1.004,
+     "e": 1.084
+    },
+    {
+     "w": "under",
+     "s": 1.244,
+     "e": 1.324
+    },
+    {
+     "w": "them.",
+     "s": 1.484,
+     "e": 2.124
+    }
+   ]
+  },
+  {
+   "id": "ike1",
+   "role": "narrator",
+   "text": "Riding along is a young officer.",
+   "at": 47.9,
+   "dur": 2.16,
+   "words": [
+    {
+     "w": "Riding",
+     "s": 0.09,
+     "e": 0.41
+    },
+    {
+     "w": "along",
+     "s": 0.73,
+     "e": 0.77
+    },
+    {
+     "w": "is",
+     "s": 0.81,
+     "e": 0.89
+    },
+    {
+     "w": "a",
+     "s": 0.93,
+     "e": 0.97
+    },
+    {
+     "w": "young",
+     "s": 1.13,
+     "e": 1.21
+    },
+    {
+     "w": "officer.",
+     "s": 1.37,
+     "e": 2.17
+    }
+   ]
+  },
+  {
+   "id": "ike2",
+   "role": "narrator",
+   "text": "Dwight Eisenhower.",
+   "at": 50.3,
+   "dur": 1.886,
+   "words": [
+    {
+     "w": "Dwight",
+     "s": 0.09,
+     "e": 0.41
+    },
+    {
+     "w": "Eisenhower.",
+     "s": 0.57,
+     "e": 1.69
+    }
+   ]
+  },
+  {
+   "id": "sf",
+   "role": "narrator",
+   "text": "Sixty-two days later, they reach San Francisco.",
+   "at": 52.6,
+   "dur": 2.834,
+   "words": [
+    {
+     "w": "Sixty-two",
+     "s": 0.043,
+     "e": 0.363
+    },
+    {
+     "w": "days",
+     "s": 0.603,
+     "e": 0.683
+    },
+    {
+     "w": "later,",
+     "s": 0.923,
+     "e": 1.243
+    },
+    {
+     "w": "they",
+     "s": 1.323,
+     "e": 1.403
+    },
+    {
+     "w": "reach",
+     "s": 1.563,
+     "e": 1.643
+    },
+    {
+     "w": "San",
+     "s": 1.723,
+     "e": 1.803
+    },
+    {
+     "w": "Francisco.",
+     "s": 2.043,
+     "e": 2.843
+    }
+   ]
+  },
+  {
+   "id": "never",
+   "role": "narrator",
+   "text": "He never forgets it.",
+   "at": 56.0,
+   "dur": 1.919,
+   "words": [
+    {
+     "w": "He",
+     "s": 0.169,
+     "e": 0.409
+    },
+    {
+     "w": "never",
+     "s": 0.569,
+     "e": 0.649
+    },
+    {
+     "w": "forgets",
+     "s": 0.809,
+     "e": 1.129
+    },
+    {
+     "w": "it.",
+     "s": 1.209,
+     "e": 1.929
+    }
+   ]
+  },
+  {
+   "id": "y1956",
+   "role": "narrator",
+   "text": "Nineteen fifty-six.",
+   "at": 59.6,
+   "dur": 2.087,
+   "words": [
+    {
+     "w": "Nineteen",
+     "s": 0.09,
+     "e": 0.57
+    },
+    {
+     "w": "fifty-six.",
+     "s": 0.69,
+     "e": 1.85
+    }
+   ]
+  },
+  {
+   "id": "pres",
+   "role": "narrator",
+   "text": "Now he's the President.",
+   "at": 62.0,
+   "dur": 1.353,
+   "words": [
+    {
+     "w": "Now",
+     "s": 0.003,
+     "e": 0.083
+    },
+    {
+     "w": "he's",
+     "s": 0.163,
+     "e": 0.283
+    },
+    {
+     "w": "the",
+     "s": 0.323,
+     "e": 0.403
+    },
+    {
+     "w": "President.",
+     "s": 0.883,
+     "e": 1.363
+    }
+   ]
+  },
+  {
+   "id": "sign",
+   "role": "narrator",
+   "text": "From a hospital room, with no ceremony, he signs a law.",
+   "at": 63.8,
+   "dur": 4.08,
+   "words": [
+    {
+     "w": "From",
+     "s": 0.17,
+     "e": 0.21
+    },
+    {
+     "w": "a",
+     "s": 0.25,
+     "e": 0.33
+    },
+    {
+     "w": "hospital",
+     "s": 0.73,
+     "e": 0.81
+    },
+    {
+     "w": "room,",
+     "s": 1.05,
+     "e": 1.29
+    },
+    {
+     "w": "with",
+     "s": 1.37,
+     "e": 1.45
+    },
+    {
+     "w": "no",
+     "s": 1.61,
+     "e": 1.69
+    },
+    {
+     "w": "ceremony,",
+     "s": 1.85,
+     "e": 2.57
+    },
+    {
+     "w": "he",
+     "s": 2.65,
+     "e": 2.73
+    },
+    {
+     "w": "signs",
+     "s": 2.97,
+     "e": 3.05
+    },
+    {
+     "w": "a",
+     "s": 3.09,
+     "e": 3.13
+    },
+    {
+     "w": "law.",
+     "s": 3.45,
+     "e": 4.09
+    }
+   ]
+  },
+  {
+   "id": "miles",
+   "role": "narrator",
+   "text": "Forty-one thousand miles of highway.",
+   "at": 68.2,
+   "dur": 2.48,
+   "words": [
+    {
+     "w": "Forty-one",
+     "s": 0.25,
+     "e": 0.73
+    },
+    {
+     "w": "thousand",
+     "s": 0.81,
+     "e": 1.21
+    },
+    {
+     "w": "miles",
+     "s": 1.33,
+     "e": 1.53
+    },
+    {
+     "w": "of",
+     "s": 1.61,
+     "e": 1.69
+    },
+    {
+     "w": "highway.",
+     "s": 1.85,
+     "e": 2.49
+    }
+   ]
+  },
+  {
+   "id": "inter",
+   "role": "narrator",
+   "text": "The Interstate.",
+   "at": 71.3,
+   "dur": 1.374,
+   "words": [
+    {
+     "w": "The",
+     "s": 0.09,
+     "e": 0.17
+    },
+    {
+     "w": "Interstate.",
+     "s": 0.49,
+     "e": 1.37
+    }
+   ]
+  },
+  {
+   "id": "today",
+   "role": "narrator",
+   "text": "Today, trucks carry nearly three quarters of America's freight.",
+   "at": 75.6,
+   "dur": 3.846,
+   "words": [
+    {
+     "w": "Today,",
+     "s": 0.396,
+     "e": 0.676
+    },
+    {
+     "w": "trucks",
+     "s": 0.716,
+     "e": 1.036
+    },
+    {
+     "w": "carry",
+     "s": 1.276,
+     "e": 1.316
+    },
+    {
+     "w": "nearly",
+     "s": 1.356,
+     "e": 1.796
+    },
+    {
+     "w": "three",
+     "s": 1.916,
+     "e": 1.996
+    },
+    {
+     "w": "quarters",
+     "s": 2.316,
+     "e": 2.396
+    },
+    {
+     "w": "of",
+     "s": 2.476,
+     "e": 2.676
+    },
+    {
+     "w": "America's",
+     "s": 2.876,
+     "e": 3.036
+    },
+    {
+     "w": "freight.",
+     "s": 3.116,
+     "e": 3.836
+    }
+   ]
+  },
+  {
+   "id": "trip",
+   "role": "narrator",
+   "text": "And the trip that took sixty-two days... takes about two.",
+   "at": 80.1,
+   "dur": 3.431,
+   "words": [
+    {
+     "w": "And",
+     "s": 0.071,
+     "e": 0.151
+    },
+    {
+     "w": "the",
+     "s": 0.231,
+     "e": 0.311
+    },
+    {
+     "w": "trip",
+     "s": 0.471,
+     "e": 0.551
+    },
+    {
+     "w": "that",
+     "s": 0.631,
+     "e": 0.711
+    },
+    {
+     "w": "took",
+     "s": 0.871,
+     "e": 1.031
+    },
+    {
+     "w": "sixty-two",
+     "s": 1.271,
+     "e": 1.591
+    },
+    {
+     "w": "days...",
+     "s": 1.991,
+     "e": 2.471
+    },
+    {
+     "w": "takes",
+     "s": 2.551,
+     "e": 2.631
+    },
+    {
+     "w": "about",
+     "s": 2.871,
+     "e": 2.951
+    },
+    {
+     "w": "two.",
+     "s": 3.191,
+     "e": 3.511
+    }
+   ]
+  }
+ ],
+ "vo_cues": [
+  {
+   "file": "vo/y1896.wav",
+   "at": 1.2,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/cart.wav",
+   "at": 3.6,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/hp.wav",
+   "at": 9.3,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/nobuy.wav",
+   "at": 13.2,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/ox.wav",
+   "at": 15.9,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/y1919.wav",
+   "at": 25.6,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/army.wav",
+   "at": 27.8,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/leave.wav",
+   "at": 33.0,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/paper.wav",
+   "at": 35.8,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/mud.wav",
+   "at": 42.4,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/bridges.wav",
+   "at": 45.3,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/ike1.wav",
+   "at": 47.9,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/ike2.wav",
+   "at": 50.3,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/sf.wav",
+   "at": 52.6,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/never.wav",
+   "at": 56.0,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/y1956.wav",
+   "at": 59.6,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/pres.wav",
+   "at": 62.0,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/sign.wav",
+   "at": 63.8,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/miles.wav",
+   "at": 68.2,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/inter.wav",
+   "at": 71.3,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/today.wav",
+   "at": 75.6,
+   "gain_db": 0,
+   "fade_out": 0.03
+  },
+  {
+   "file": "vo/trip.wav",
+   "at": 80.1,
+   "gain_db": 0,
+   "fade_out": 0.03
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+{
+  "events": {
+    "y1927": "y1927:nineteen",
+    "y1927_out": "y1927:$+0.4",
+    "pilot_land": "pilot:pilot",
+    "name_tag": "pilot:off",
+    "flight": ["pilot:alone", "paris:lands"],
+    "paper_land": "paris:lands-0.15",
+    "circle": ["paris:Paris", "paris:Paris>+0.5"],
+    "paris": "paris:Paris"
+  },
+  "tail": 2.2,
+  "hold": 2.8
+}

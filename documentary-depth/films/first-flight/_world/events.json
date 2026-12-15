@@ -1,0 +1,20 @@
+{
+ "y1927": 2.085,
+ "y1927_out": 3.829,
+ "pilot_land": 5.819,
+ "name_tag": 6.649,
+ "flight": [
+  7.659,
+  11.002
+ ],
+ "paper_land": 10.852,
+ "circle": [
+  11.662,
+  12.712
+ ],
+ "paris": 11.662,
+ "speech_end": 12.212,
+ "end_fade": 14.412,
+ "credits": 15.112,
+ "duration": 17.91
+}

@@ -1,0 +1,9 @@
+{
+  "title": "The First Flight",
+  "engine": "kokoro", "voice": "am_michael", "speed": 0.95, "start": 1.0,
+  "lines": [
+    { "id": "y1927", "text": "May twentieth, nineteen twenty-seven.", "hero": "the year over the North Atlantic", "on_screen": "1927", "gap": 0.5 },
+    { "id": "pilot", "text": "A twenty-five-year-old mail pilot takes off from New York, alone.", "hero": "Charles Lindbergh beside the Spirit of St. Louis, 1927 (Library of Congress)", "on_screen": "CHARLES LINDBERGH, 25 · NEW YORK", "gap": 0.5 },
+    { "id": "paris", "text": "Thirty-three and a half hours later, he lands in Paris.", "hero": "the New York Times front page of May 22, 1927, typeset from its headline", "on_screen": "circled: TO PARIS IN 33½ HOURS · PARIS", "still": 2.6 }
+  ]
+}

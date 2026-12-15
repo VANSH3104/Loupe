@@ -1,0 +1,25 @@
+{
+  "events": {
+    "you": "picture:You're", "ship_go": "sunk:went", "twelve": "sunk:twelve", "twelve_out": "nobody:Nearly",
+    "heads": "nobody:nine", "nobody": "nobody:nobody", "rise": ["nobody:And", "y1945:nineteen"],
+    "y1945": "y1945:nineteen", "y1945_out": "y1945:The",
+    "ship_land": "y1945:Indianapolis", "ship_tag": "y1945:has", "lb_land": "y1945:atomic", "secret": "y1945:Tinian",
+    "route1": ["alone:sails", "alone:alone>"], "escort": "alone:alone",
+    "route2": ["sub:July", "sub:hit"], "sub_land": "sub:submarine", "sub_tag": "sub:finds", "hit": "sub:hit",
+    "down": "down:three", "down_out": "options:So",
+    "opts": "options:what", "o1": "stay:almost", "o1x": "stay:rafts", "o2": "stay:land", "o2x": "stay:away", "o3": "stay:stay", "o3ok": "stay:together",
+    "opts_out": "stay:life", "dive2": ["stay:So", "stay:jacket"],
+    "shark": ["sharks:Then", "sharks:come>"],
+    "wt_land": "whitetip:Oceanic", "wt_pill": "whitetip:whitetips", "wt_out": "days:For",
+    "days": "days:four", "su_land": "days:men",
+    "c_sun": "days:sun", "c_thirst": "days:thirst", "c_sea": "days:seawater", "c_sharks": "days:sharks", "c_out": "spotted:On",
+    "vent_land": "spotted:patrol", "chance": "spotted:pure", "chance_out": "pby:A",
+    "pby_land": "pby:seaplane", "pby_push": "pby:lands", "fiftysix": "pby:fiftysix", "pby_out": "saved:Of",
+    "grid": "saved:almost", "kept": "saved:three", "surv_land": "saved:come", "grid_out": "captain:Navy",
+    "doc_land": "captain:Navy", "cm": ["captain:courtmartials", "captain:captain>"], "ex": ["captain:clears", "captain:name>"],
+    "y2017": "found:twenty", "y2017_out": "found:search", "sonar": ["found:search", "found:finds"], "found": "found:finds",
+    "floor": "deep:down", "survivors": "end:survivors", "num_circle": ["end:see", "end:it>"]
+  },
+  "tail": 2.6,
+  "hold": 3.4
+}
