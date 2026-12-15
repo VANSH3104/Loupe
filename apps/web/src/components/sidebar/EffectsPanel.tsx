@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronRight,
@@ -109,6 +110,7 @@ export function EffectsPanel({
   const [fxAnimation, setFxAnimation] = useState<TextAnimationId>("pulse");
   const [showAdvancedCode, setShowAdvancedCode] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [savedEffectId, setSavedEffectId] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
 
   const [savedCustomEffects, setSavedCustomEffects] = useState<StoredTextEffectEntry[]>(() =>
@@ -733,14 +735,44 @@ export function EffectsPanel({
                           Effect · {selectedEffectClip.duration.toFixed(1)}s
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onSelectClip?.("")}
-                        title="Back to Effects"
-                        className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer shrink-0"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const customId = `fx_user_${Date.now().toString(36)}`;
+                            registerCustomVideoEffect({
+                              id: customId,
+                              name: `${ec.name} (Custom)`,
+                              category: presetSchema?.category ?? "custom",
+                              description: `Saved from "${ec.name}"`,
+                              defaultDuration: selectedEffectClip.duration || 2.0,
+                              defaultAmount: ec.amount ?? 100,
+                              defaultFadeIn: ec.fadeIn ?? 0.25,
+                              defaultFadeOut: ec.fadeOut ?? 0.25,
+                              defaultApplyTo: ec.applyTo ?? "all",
+                              params: ec.params ?? {},
+                              paramsSchema: ec.paramsSchema ?? presetSchema?.paramsSchema ?? [],
+                              code: ec.customCode ?? presetSchema?.code,
+                              fragmentShader: ec.fragmentShader ?? presetSchema?.fragmentShader,
+                            });
+                            setSavedEffectId(selectedEffectClip.id);
+                            setTimeout(() => setSavedEffectId(null), 1800);
+                          }}
+                          title="Save this effect to the Effects library"
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800/80 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 transition cursor-pointer"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
+                          <span>{savedEffectId === selectedEffectClip.id ? "Saved" : "Save"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSelectClip?.("")}
+                          title="Back to Effects"
+                          className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
