@@ -41,6 +41,7 @@ import { createDefaultClipMatteState } from "@/lib/matting/types";
 import { prewarmSubjectSegmenter } from "@/lib/subject-segmentation";
 import { ColorWorkspace } from "@/components/color/ColorWorkspace";
 import { TextInspectorTabs } from "./TextInspectorTabs";
+import { SceneInspectorSection } from "./SceneInspectorSection";
 import type {
   TimelineClip,
   ClipColorGrade,
@@ -80,6 +81,7 @@ export interface ClipInspectorPanelProps {
   onChangeMatteBrush?: (
     brush: { clipId: string; mode: "add" | "remove" | "restore"; radius: number } | null
   ) => void;
+  onRequestAi?: (prompt: string) => void;
 }
 
 export function ClipInspectorPanel({
@@ -104,6 +106,7 @@ export function ClipInspectorPanel({
   onOpenCaptionThemes,
   activeMatteBrush = null,
   onChangeMatteBrush,
+  onRequestAi,
 }: ClipInspectorPanelProps) {
   // Primary tabs: "general" | "color" for visual clips
   const [activeMode, setActiveMode] = useState<"general" | "color">("general");
@@ -158,6 +161,8 @@ export function ClipInspectorPanel({
   const trackNum = selectedClip.trackId?.replace(/\D/g, "") || "1";
   const trackDisplayName = selectedClip.trackId?.startsWith("a")
     ? `Audio ${trackNum}`
+    : selectedClip.type === "scene" || selectedClip.trackId === "scene"
+    ? `Scene Node`
     : selectedClip.type === "adjustment"
     ? `Adjustment Track`
     : `Track ${trackNum}`;
@@ -168,9 +173,10 @@ export function ClipInspectorPanel({
 
   const isVideo = selectedClip.type === "video";
   const isImage = selectedClip.type === "image";
+  const isScene = selectedClip.type === "scene";
   const isAudio = selectedClip.type === "audio";
   const isText = selectedClip.type === "text" || Boolean(selectedClip.textOverlay?.text);
-  const isVisual = isVideo || isImage;
+  const isVisual = isVideo || isImage || isScene;
   const showTransformCard = isVisual;
 
   // Safe helper to extract numeric value from scalar or {x, y}
@@ -598,6 +604,13 @@ export function ClipInspectorPanel({
       ) : activeMode === "general" ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin">
           <div className="space-y-3">
+            {selectedClip.type === "scene" && selectedClip.sceneConfig && onUpdateClip && (
+              <SceneInspectorSection
+                clip={selectedClip}
+                onUpdateClip={onUpdateClip}
+                onRequestAi={onRequestAi}
+              />
+            )}
             {/* --------------------------------------------------------------------- */}
             {/* CARD 1: TRANSFORM (Position, Size, Scale, Rotation, Flip)              */}
             {/* --------------------------------------------------------------------- */}

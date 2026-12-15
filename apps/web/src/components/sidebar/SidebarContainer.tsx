@@ -93,6 +93,7 @@ interface SidebarContainerProps {
   onSetTranscriptData?: (words: TranscriptWord[], cues: CaptionCue[]) => void;
   onAddTextClip?: (preset: TitleCardPreset) => void;
   onAddEffectClip?: (preset: VideoEffectPreset) => void;
+  onAddSceneTemplate?: (templateId: string) => void;
   onUpdateTextOverlay?: (
     clipId: string,
     patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
@@ -176,6 +177,7 @@ export function SidebarContainer({
   onSetTranscriptData,
   onAddTextClip,
   onAddEffectClip,
+  onAddSceneTemplate,
   onUpdateTextOverlay,
   onPreviewTextClip,
   onApplyTranscriptKeepRanges,
@@ -195,7 +197,7 @@ export function SidebarContainer({
     stage: "Grid",
     motion: "Camera Motion",
     inspector: "Clip Inspector",
-    templates: "Timeline Presets",
+    templates: "Templates & Skills",
     effects: "Effects",
     color: "Color Grading & Wheels",
     audio: "Fairlight Audio",
@@ -350,11 +352,18 @@ export function SidebarContainer({
               onOpenCaptionThemes={() => setActiveTab("subtitles")}
               activeMatteBrush={activeMatteBrush}
               onChangeMatteBrush={onChangeMatteBrush}
+              onRequestAi={onRequestAi}
             />
           )
         )}
         {activeTab === "templates" && (
-          <TemplatesPanel currentAspect={aspectRatio} onSelectAspect={setAspectRatio} />
+          <TemplatesPanel
+            currentAspect={aspectRatio}
+            onSelectAspect={setAspectRatio}
+            onAddSceneTemplate={onAddSceneTemplate}
+            onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+            onRequestAi={onRequestAi}
+          />
         )}
         {activeTab === "effects" && (
           <EffectsPanel
