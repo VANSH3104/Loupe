@@ -40,6 +40,7 @@ const SUPPORTED_COMMAND_TYPES = new Set<string>([
   "APPLY_CAMERA_MOTION",
   "ADD_CLIP",
   "UPDATE_CLIP",
+  "REPLACE_CLIP_MEDIA",
 ]);
 
 const UPDATE_CLIP_ALLOWED_KEYS = new Set<string>(UPDATE_CLIP_KEYS);
@@ -435,6 +436,36 @@ export function validateCommands(
             code: "DUPLICATE_CLIP_ID",
             message: `Clip id "${clip.id}" already exists on timeline`,
             field: "clip.id",
+            commandIndex: idx,
+          });
+        }
+        break;
+      }
+
+      case "REPLACE_CLIP_MEDIA": {
+        if (typeof cmd.clipId !== "string" || !clips.some((c) => c.id === cmd.clipId)) {
+          issues.push({
+            code: "CLIP_NOT_FOUND",
+            message: `REPLACE_CLIP_MEDIA requires a valid clipId (got "${String(cmd.clipId)}")`,
+            field: "clipId",
+            commandIndex: idx,
+          });
+        }
+        const nextUrl = typeof cmd.url === "string" ? cmd.url.trim() : "";
+        const nextPath = typeof cmd.filePath === "string" ? cmd.filePath.trim() : "";
+        if (!nextUrl && !nextPath) {
+          issues.push({
+            code: "MISSING_PARAMETER",
+            message: "REPLACE_CLIP_MEDIA requires url or filePath",
+            field: "url",
+            commandIndex: idx,
+          });
+        }
+        if (nextPath && (nextPath.includes("..") || nextPath.includes("\0"))) {
+          issues.push({
+            code: "INVALID_PARAMETER",
+            message: `Invalid filePath "${nextPath}"`,
+            field: "filePath",
             commandIndex: idx,
           });
         }

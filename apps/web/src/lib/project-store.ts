@@ -12,6 +12,7 @@ import { buildBundleMcpConfigFiles } from "./ai/cli-mcp-adapters";
 import type { CreativeElement } from "./elements/element-types";
 import { deserializeProject } from "./elements/project-serialization";
 import { persistAssetBinary } from "./media-storage";
+import { skillPackRegistry } from "./skills/skill-pack-registry";
 
 export interface StudioProject {
   schemaVersion?: number;
@@ -94,7 +95,7 @@ export function getSavedProjects(): StudioProject[] {
   }
 }
 
-function sanitizeProjectForStorage(p: StudioProject): StudioProject {
+export function sanitizeProjectForStorage(p: StudioProject): StudioProject {
   const stripDataUrl = (val: string | undefined, maxLen = 500): string | undefined => {
     if (val && val.startsWith("data:") && val.length > maxLen) {
       return undefined;
@@ -119,11 +120,19 @@ function sanitizeProjectForStorage(p: StudioProject): StudioProject {
         ...s,
         thumbnailUrl: stripDataUrl((s as any).thumbnailUrl, 500),
       }));
+      const nextSceneConfig =
+        rest.type === "scene" &&
+        rest.sceneConfig &&
+        rest.sceneConfig.paramsSchema.length > 0 &&
+        skillPackRegistry.getTemplate(rest.sceneConfig.templateRef.templateId)
+          ? { ...rest.sceneConfig, paramsSchema: [] }
+          : rest.sceneConfig;
       return {
         ...rest,
         url: nextUrl,
         thumbnailUrl: stripDataUrl(rest.thumbnailUrl, 1000),
         colorGrade: nextColorGrade,
+        ...(nextSceneConfig ? { sceneConfig: nextSceneConfig } : {}),
         ...(nextStageSlots ? { stageSlots: nextStageSlots } : {}),
       };
     }),
@@ -261,15 +270,20 @@ export function saveProject(project: StudioProject) {
       : 30.0,
   };
 
+  const sanitizedActive = sanitizeProjectForStorage(updatedProject);
   let updatedList: StudioProject[];
   if (existingIdx >= 0) {
     updatedList = [...projects];
-    updatedList[existingIdx] = updatedProject;
+    updatedList[existingIdx] = sanitizedActive;
   } else {
-    updatedList = [updatedProject, ...projects];
+    updatedList = [sanitizedActive, ...projects];
   }
 
-  saveProjectsList(updatedList);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList));
+  } catch {
+    saveProjectsList(updatedList);
+  }
   setActiveProjectId(project.id);
 
   // Sync to Tauri native disk

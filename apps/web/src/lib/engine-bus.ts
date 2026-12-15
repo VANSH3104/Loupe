@@ -45,7 +45,17 @@ function deriveClipId(baseId: string, kind: string, atSeconds: number, clips: Ti
 }
 
 /** Clip fields UPDATE_CLIP may change; command-validator enforces the ranges. */
-export const UPDATE_CLIP_KEYS = ["speed", "duration", "start", "volume", "muted", "effectConfig", "textOverlay", "matte"] as const;
+export const UPDATE_CLIP_KEYS = [
+  "speed",
+  "duration",
+  "start",
+  "volume",
+  "muted",
+  "effectConfig",
+  "textOverlay",
+  "matte",
+  "sceneConfig",
+] as const;
 
 export type UpdateClipPatch = Partial<{
   speed: number;
@@ -56,6 +66,7 @@ export type UpdateClipPatch = Partial<{
   effectConfig: Partial<NonNullable<TimelineClip["effectConfig"]>>;
   textOverlay: Partial<NonNullable<TimelineClip["textOverlay"]>>;
   matte: TimelineClip["matte"];
+  sceneConfig: TimelineClip["sceneConfig"];
 }>;
 
 /** Returns a new clip with the whitelisted patch keys merged; never mutates its inputs. */
@@ -66,6 +77,7 @@ function applyClipPatch(clip: TimelineClip, patch: UpdateClipPatch): TimelineCli
   if (patch.start !== undefined) next.start = patch.start;
   if (patch.volume !== undefined) next.volume = patch.volume;
   if (patch.muted !== undefined) next.muted = patch.muted;
+  if (patch.sceneConfig !== undefined) next.sceneConfig = patch.sceneConfig;
   if (patch.effectConfig) {
     const prev = clip.effectConfig;
     next.effectConfig = {
@@ -677,6 +689,48 @@ export function executeEngineCommand(
       return {
         success: true,
         message: `Updated ${Object.keys(patch).join(", ")} on clip ${targetId}`,
+        updatedClips,
+        executedCommands,
+      };
+    }
+
+    case "REPLACE_CLIP_MEDIA": {
+      const targetId = cmd.clipId;
+      const nextUrl = typeof cmd.url === "string" ? cmd.url : undefined;
+      const nextFilePath = typeof cmd.filePath === "string" ? cmd.filePath : undefined;
+      const nextName = typeof cmd.name === "string" ? cmd.name : undefined;
+      if (!targetId || !clips.some((c) => c.id === targetId)) {
+        return {
+          success: false,
+          message: `Target clip "${String(targetId)}" not found for REPLACE_CLIP_MEDIA`,
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+      if (!nextUrl && !nextFilePath) {
+        return {
+          success: false,
+          message: "REPLACE_CLIP_MEDIA requires url or filePath",
+          updatedClips: clips,
+          executedCommands: [],
+        };
+      }
+      const updatedClips = clips.map((c) =>
+        c.id === targetId
+          ? {
+              ...c,
+              ...(nextUrl ? { url: nextUrl } : {}),
+              ...(nextFilePath ? { filePath: nextFilePath } : {}),
+              ...(nextName ? { name: nextName } : {}),
+              thumbnailUrl: undefined,
+              offline: false,
+            }
+          : c
+      );
+      executedCommands.push(`replace_clip_media(clip="${targetId}")`);
+      return {
+        success: true,
+        message: `Replaced media source on clip ${targetId}`,
         updatedClips,
         executedCommands,
       };

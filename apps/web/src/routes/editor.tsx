@@ -20,6 +20,7 @@ import {
 import { registerCustomTextEffect } from "@/lib/text-effect-runner";
 import { registerCustomMotionPreset } from "@/lib/motion-engine";
 import { registerCustomCaptionPreset } from "@/lib/caption-presets-registry";
+import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
 import { getStoredUserSettings } from "@/lib/ai-service";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
@@ -1152,50 +1153,63 @@ function StudioEditorPage() {
       .replace(/\brev=\{\d+\}/g, "rev={_}")
       .trim();
 
-  // Debounced auto-save changes to disk & localStorage (400ms buffer keeps interactions 120fps smooth)
+  // Debounced auto-save changes to disk & localStorage (1200ms + idle callback keeps UI smooth)
   useEffect(() => {
+    let idleId: number | null = null;
     const timer = setTimeout(() => {
-      try {
-        const proj = currentProject || createNewProject(projectName || "Untitled Project", aspectRatio);
-        const revision = Math.max(proj.revision ?? 0, lastSavedRevisionRef.current) + 1;
-        lastSavedRevisionRef.current = revision;
-        const updatedProject: StudioProject = {
-          ...proj,
-          schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
-          revision,
-          name: projectName,
-          aspectRatio,
-          elements,
-          clips,
-          uploadedMedia,
-          captionCues,
-          transcriptWords,
-          captionStyleId,
-          timelineComments,
-          duration: totalDuration,
-        };
-        if (!currentProject) {
-          setCurrentProject(proj);
-        }
+      const flushSave = () => {
         try {
-          lastEditorBodyRef.current = stripRevFromTsx(
-            serializeTimelineToTsx({
-              aspectRatio,
-              revision,
-              tracks: [],
-              clips,
-            })
-          );
-        } catch {
-          // ignore serialization preview error
+          const proj = currentProject || createNewProject(projectName || "Untitled Project", aspectRatio);
+          const revision = Math.max(proj.revision ?? 0, lastSavedRevisionRef.current) + 1;
+          lastSavedRevisionRef.current = revision;
+          const updatedProject: StudioProject = {
+            ...proj,
+            schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
+            revision,
+            name: projectName,
+            aspectRatio,
+            elements,
+            clips,
+            uploadedMedia,
+            captionCues,
+            transcriptWords,
+            captionStyleId,
+            timelineComments,
+            duration: totalDuration,
+          };
+          if (!currentProject) {
+            setCurrentProject(proj);
+          }
+          try {
+            lastEditorBodyRef.current = stripRevFromTsx(
+              serializeTimelineToTsx({
+                aspectRatio,
+                revision,
+                tracks: [],
+                clips,
+              })
+            );
+          } catch {
+            // ignore serialization preview error
+          }
+          saveProject(updatedProject);
+        } catch (e) {
+          console.warn("Could not auto-save state", e);
         }
-        saveProject(updatedProject);
-      } catch (e) {
-        console.warn("Could not auto-save state", e);
+      };
+      if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+        idleId = (window as any).requestIdleCallback(flushSave, { timeout: 600 });
+      } else {
+        flushSave();
       }
-    }, 400);
+    }, 1200);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (idleId !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
+        (window as any).cancelIdleCallback(idleId);
+      }
+    };
   }, [
     elements,
     clips,
@@ -1271,8 +1285,12 @@ function StudioEditorPage() {
     };
 
     syncFromDisk();
+    const pollIfVisible = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      syncFromDisk();
+    };
     window.addEventListener("focus", syncFromDisk);
-    const interval = setInterval(syncFromDisk, 800);
+    const interval = setInterval(pollIfVisible, 2500);
     return () => {
       cancelled = true;
       window.removeEventListener("focus", syncFromDisk);
@@ -2014,15 +2032,19 @@ function StudioEditorPage() {
       handleAddTextClip(m.preset, { startTime: validTime, trackId });
       return;
     }
+    if (m?.kind === "scene-template" && m.id) {
+      handleAddSceneTemplate(m.id, { startTime: validTime, trackId: "scene" });
+      return;
+    }
     recordHistory("Add Clip to Timeline");
     const isVideo = m.type === "video";
     const isAudio = m.type === "audio";
     const isImage = m.type === "image";
     const clipDuration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : (isAudio ? 10.0 : 5.0);
 
-    // Resolve dynamic track names like "new-video" or "new-audio"
+    // Resolve dynamic track names like "new-video", "new-video-bottom", "new-audio", "new-scene", etc.
     let resolvedTrackId = trackId;
-    if (resolvedTrackId === "new-video") {
+    if (resolvedTrackId === "new-video" || resolvedTrackId === "new-video-bottom") {
       const videoTrackNums = clips
         .map((c) => c.trackId)
         .filter((id) => id?.startsWith("v"))
@@ -2038,6 +2060,29 @@ function StudioEditorPage() {
         .filter((n) => !isNaN(n));
       const maxAudioNum = audioTrackNums.length > 0 ? Math.max(...audioTrackNums) : 1;
       resolvedTrackId = `a${maxAudioNum + 1}`;
+    } else if (resolvedTrackId === "new-scene") {
+      resolvedTrackId = "scene";
+    } else if (resolvedTrackId === "new-effect") {
+      const fxNums = clips
+        .map((c) => c.trackId)
+        .filter((id) => id?.startsWith("fx"))
+        .map((id) => parseInt(id.replace("fx", ""), 10))
+        .filter((n) => !isNaN(n));
+      resolvedTrackId = `fx${(fxNums.length > 0 ? Math.max(...fxNums) : 0) + 1}`;
+    } else if (resolvedTrackId === "new-text") {
+      const textNums = clips
+        .map((c) => c.trackId)
+        .filter((id) => id?.startsWith("text"))
+        .map((id) => parseInt(id.replace("text", ""), 10))
+        .filter((n) => !isNaN(n));
+      resolvedTrackId = `text${(textNums.length > 0 ? Math.max(...textNums) : 0) + 1}`;
+    } else if (resolvedTrackId === "new-caption") {
+      const capNums = clips
+        .map((c) => c.trackId)
+        .filter((id) => id?.startsWith("captions"))
+        .map((id) => parseInt(id.replace("captions", ""), 10))
+        .filter((n) => !isNaN(n));
+      resolvedTrackId = `captions${(capNums.length > 0 ? Math.max(...capNums) : 0) + 1}`;
     }
 
     const createdClips: TimelineClip[] = [];
@@ -2309,10 +2354,13 @@ function StudioEditorPage() {
     if (newSelectedId) setSelectedClipId(newSelectedId);
   };
 
-  const handleDeleteClip = () => {
-    if (selectedClipIds.length === 0 && !selectedClipId) return;
+  const handleDeleteClip = (explicitId?: unknown) => {
+    const targetId = typeof explicitId === "string" && explicitId.length > 0 ? explicitId : null;
+    if (!targetId && selectedClipIds.length === 0 && !selectedClipId) return;
     recordHistory("Delete Selected Clips");
-    const idsToDelete = new Set(selectedClipIds.length > 0 ? selectedClipIds : [selectedClipId!]);
+    const idsToDelete = new Set(
+      targetId ? [targetId] : selectedClipIds.length > 0 ? selectedClipIds : [selectedClipId!]
+    );
     const deletedCueIds = new Set(
       clips
         .filter((c) => idsToDelete.has(c.id) && c.captionCueId)
@@ -2322,8 +2370,8 @@ function StudioEditorPage() {
       setCaptionCues((prev) => prev.filter((cue) => !deletedCueIds.has(cue.id)));
     }
     setClips((prev) => prev.filter((c) => !idsToDelete.has(c.id)));
-    setSelectedClipId(null);
-    setSelectedClipIds([]);
+    setSelectedClipId((prev) => (prev && idsToDelete.has(prev) ? null : prev));
+    setSelectedClipIds((prev) => prev.filter((id) => !idsToDelete.has(id)));
   };
 
   const handleRippleDeleteClip = () => {
@@ -4098,6 +4146,47 @@ function StudioEditorPage() {
     [currentTime, recordHistory, setSelectedClipId, timelineTracks]
   );
 
+  const handleAddSceneTemplate = useCallback(
+    (templateId?: string, options?: { startTime?: number; trackId?: string }) => {
+      const resolvedId = templateId ?? skillPackRegistry.listTemplates()[0]?.id;
+      const tpl = resolvedId ? skillPackRegistry.getTemplate(resolvedId) : undefined;
+      const sceneConfig = resolvedId ? skillPackRegistry.instantiateSceneConfig(resolvedId) : null;
+      if (!tpl || !sceneConfig) return;
+      recordHistory(`Add Scene: ${tpl.name}`);
+      const targetTrackId = options?.trackId ?? "scene";
+      const desiredStart = options?.startTime ?? Number(currentTime.toFixed(2));
+      const duration = 4.0;
+      const newId = `scene_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setClips((prev) => {
+        const hasSceneTrack = timelineTracks.some((t) => t.id === "scene");
+        const effectiveTracks = hasSceneTrack
+          ? timelineTracks
+          : [...timelineTracks, { id: "scene", name: "Scene", type: "video" as const }];
+        const placed = resolveNonOverlappingTrackAndStart({
+          clips: prev,
+          tracks: effectiveTracks,
+          nodeType: "video",
+          preferredTrackId: targetTrackId,
+          desiredStart,
+          duration,
+        });
+        const newClip: TimelineClip = {
+          id: newId,
+          name: tpl.name,
+          type: "scene",
+          trackId: placed.trackId,
+          start: placed.start,
+          duration,
+          color: "bg-amber-950/70 border-amber-400/50",
+          sceneConfig,
+        };
+        return [...prev, newClip];
+      });
+      setSelectedClipId(newId);
+    },
+    [currentTime, recordHistory, setSelectedClipId, timelineTracks]
+  );
+
   const handleApplyTranscriptKeepRanges = useCallback(
     (keepRanges: TimeRange[], reTimedCues: CaptionCue[]) => {
       setCaptionCues(reTimedCues);
@@ -4443,6 +4532,37 @@ function StudioEditorPage() {
         captionCues: captionCuesRef.current,
         captionStyleId: captionStyleIdRef.current,
       }),
+      onImportMediaFile: async (params) => {
+        const filePath = params.filePath;
+        const name = params.name || filePath.split("/").pop() || "Imported Media";
+        let resolvedUrl = filePath;
+        if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+          try {
+            const { convertFileSrc } = await import("@tauri-apps/api/core");
+            resolvedUrl = convertFileSrc(filePath);
+          } catch {
+            // fallback to raw path
+          }
+        }
+        const id = `media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        setUploadedMedia((prev) => {
+          const existing = prev.find((m) => m.filePath === filePath);
+          if (existing) return prev;
+          return [
+            ...prev,
+            {
+              id,
+              name,
+              type: params.type ?? "video",
+              url: resolvedUrl,
+              filePath,
+              offline: false,
+            },
+          ];
+        });
+        setActiveVideoUrl((prev) => prev || resolvedUrl);
+        return { id, url: resolvedUrl, filePath, name };
+      },
       onApplyAgentEdits: (edits) => applyAgentPlanEditsRef.current(edits, edits.summary),
     });
   }, [
@@ -5608,6 +5728,7 @@ Caption changes will be applied when you approve this plan.`
             }}
             onAddTextClip={handleAddTextClip}
             onAddEffectClip={handleAddEffectClip}
+            onAddSceneTemplate={handleAddSceneTemplate}
             onUpdateTextOverlay={handleUpdateTextOverlay}
             onPreviewTextClip={(startTime: number) => {
               setCurrentTime(startTime);

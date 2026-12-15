@@ -78,6 +78,11 @@ export interface McpBridgeHandlers {
   onCreateTrack?: (type: "video" | "audio") => string;
   onDeleteTrack?: (trackId: string) => boolean | void;
   onAddClip?: (clip: Partial<TimelineClip>) => void;
+  onImportMediaFile?: (params: {
+    filePath: string;
+    name?: string;
+    type?: "video" | "audio" | "image";
+  }) => Promise<{ id: string; url: string; filePath: string; name: string } | null>;
   onTranscriptReady?: (words: Array<{ word: string; start: number; end: number; confidence?: number }>, clipId: string) => void;
   onApplyVideoEffect?: (params: {
     name: string;
@@ -109,6 +114,7 @@ const CHOICE_KIND_BY_LIBRARY_KIND: Record<LibraryKind, ChoiceOption["kind"]> = {
   "text-effect": "effect",
   "text-motion": "motion",
   "camera-motion": "motion",
+  "scene-template": "template",
 };
 
 export function validateMcpAction(
@@ -1097,6 +1103,37 @@ class McpBridgeClient {
             })),
           };
           response.message = `Listed ${allTools.length} Agent V2 tools`;
+          break;
+        }
+
+        case "IMPORT_MEDIA_FILE": {
+          const fp = String(payload?.filePath || "").trim();
+          if (!fp) {
+            response.success = false;
+            response.error = "IMPORT_MEDIA_FILE requires filePath";
+            break;
+          }
+          if (!this.state.onImportMediaFile) {
+            response.success = false;
+            response.error = "Media import handler not wired";
+            break;
+          }
+          const imported = await this.state.onImportMediaFile({
+            filePath: fp,
+            name: typeof payload?.name === "string" ? payload.name : undefined,
+            type:
+              payload?.type === "audio" || payload?.type === "image"
+                ? payload.type
+                : "video",
+          });
+          if (!imported) {
+            response.success = false;
+            response.error = `Failed to register media file: ${fp}`;
+            break;
+          }
+          response.success = true;
+          response.data = imported;
+          response.message = `Registered ${imported.name} in Media Library`;
           break;
         }
 

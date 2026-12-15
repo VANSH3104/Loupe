@@ -7,6 +7,7 @@
  */
 
 import type { AspectRatio, TimelineClip } from "@/types/editor";
+import { migrateSceneConfig } from "@/lib/scene/scene-migrations";
 
 export interface TimelineTrackSummary {
   id: string;
@@ -56,6 +57,8 @@ function tagForClip(clip: TimelineClip): string {
       return "stage";
     case "adjustment":
       return "adjustment";
+    case "scene":
+      return "scene";
     default:
       return "clip";
   }
@@ -81,6 +84,8 @@ function clipTypeFromTag(tag: string): TimelineClip["type"] {
       return "stage";
     case "adjustment":
       return "adjustment";
+    case "scene":
+      return "scene";
     default:
       return "video";
   }
@@ -225,6 +230,9 @@ export function serializeTimelineToTsx(payload: TimelineTsxPayload): string {
       if (c.shaderConfig?.fragmentSource) {
         attrs.push(`fragmentSource={\`${escTemplate(c.shaderConfig.fragmentSource)}\`}`);
       }
+      if (c.sceneConfig) {
+        attrs.push(`sceneConfig={${JSON.stringify(c.sceneConfig)}}`);
+      }
       lines.push(`    <${tag} ${attrs.join(" ")} />`);
     }
 
@@ -347,6 +355,7 @@ const ALLOWED_ITEM_TAGS = new Set([
   "effect",
   "stage",
   "adjustment",
+  "scene",
 ]);
 
 function scanSelfClosingItemTags(body: string): Array<{ tag: string; rawAttrs: string }> {
@@ -672,6 +681,15 @@ export function parseTimelineTsx(
           ...(typeof attrs.composition === "string" ? { composition: attrs.composition } : {}),
           ...(attrs.uniforms && typeof attrs.uniforms === "object" ? { uniforms: attrs.uniforms as any } : {}),
         };
+      }
+      if (clipType === "scene") {
+        const rawScene =
+          attrs.sceneConfig && typeof attrs.sceneConfig === "object"
+            ? (attrs.sceneConfig as Record<string, unknown>)
+            : prev?.sceneConfig;
+        if (rawScene) {
+          nextClip.sceneConfig = migrateSceneConfig(rawScene);
+        }
       }
 
       clips.push(nextClip);
