@@ -1184,3 +1184,84 @@ export function getCutMotionForClip(
   }
   return clampMotionToCoverBounds(combined);
 }
+
+function interpolateScalarKeyframes(
+  kfs: Array<{ time: number; value: number; easing?: string }> | undefined,
+  localTime: number,
+  duration: number
+): number | undefined {
+  if (!kfs || kfs.length === 0) return undefined;
+  const sorted = [...kfs].sort((a, b) => a.time - b.time);
+  const t = Math.max(0, Math.min(duration, localTime));
+  if (t <= sorted[0].time) return sorted[0].value;
+  if (t >= sorted[sorted.length - 1].time) return sorted[sorted.length - 1].value;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (t >= a.time && t <= b.time) {
+      const span = Math.max(0.0001, b.time - a.time);
+      const p = evaluateEasing((t - a.time) / span, (b.easing as EasingType) || "ease-in-out");
+      return a.value + (b.value - a.value) * p;
+    }
+  }
+  return sorted[sorted.length - 1].value;
+}
+
+function interpolateVec2Keyframes(
+  kfs: Array<{ time: number; value: { x: number; y: number }; easing?: string }> | undefined,
+  localTime: number,
+  duration: number
+): { x: number; y: number } | undefined {
+  if (!kfs || kfs.length === 0) return undefined;
+  const sorted = [...kfs].sort((a, b) => a.time - b.time);
+  const t = Math.max(0, Math.min(duration, localTime));
+  if (t <= sorted[0].time) return sorted[0].value;
+  if (t >= sorted[sorted.length - 1].time) return sorted[sorted.length - 1].value;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (t >= a.time && t <= b.time) {
+      const span = Math.max(0.0001, b.time - a.time);
+      const p = evaluateEasing((t - a.time) / span, (b.easing as EasingType) || "ease-in-out");
+      return {
+        x: a.value.x + (b.value.x - a.value.x) * p,
+        y: a.value.y + (b.value.y - a.value.y) * p,
+      };
+    }
+  }
+  return sorted[sorted.length - 1].value;
+}
+
+/**
+ * Evaluates ClipTransform keyframes (position, scale, opacity, rotation) at a clip's local time.
+ */
+export function evaluateTransformKeyframes(
+  transform: {
+    position?: { x: number; y: number };
+    scale?: { x: number; y: number };
+    opacity?: number;
+    rotation?: number;
+    keyframes?: {
+      position?: Array<{ time: number; value: { x: number; y: number }; easing?: string }>;
+      scale?: Array<{ time: number; value: { x: number; y: number }; easing?: string }>;
+      opacity?: Array<{ time: number; value: number; easing?: string }>;
+      rotation?: Array<{ time: number; value: number; easing?: string }>;
+    };
+  } | undefined,
+  localTimeSec: number,
+  durationSec: number
+): {
+  position?: { x: number; y: number };
+  scale?: { x: number; y: number };
+  opacity?: number;
+  rotation?: number;
+} {
+  const kf = transform?.keyframes;
+  if (!kf) return {};
+  return {
+    position: interpolateVec2Keyframes(kf.position, localTimeSec, durationSec),
+    scale: interpolateVec2Keyframes(kf.scale, localTimeSec, durationSec),
+    opacity: interpolateScalarKeyframes(kf.opacity, localTimeSec, durationSec),
+    rotation: interpolateScalarKeyframes(kf.rotation, localTimeSec, durationSec),
+  };
+}
