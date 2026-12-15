@@ -182,9 +182,26 @@ export function initiateMotionPointerDrag(e: React.PointerEvent, motion: any) {
     clearGlobalDraggedMotion();
   };
 
+  const cleanupMotionDrag = () => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", cleanupMotionDrag);
+    window.removeEventListener("blur", cleanupMotionDrag);
+    cleanupPill();
+    if (typeof window !== "undefined") {
+      (window as any).__TIMELINE_SET_MOTION_GUIDE__?.(null, null);
+    }
+    clearGlobalDraggedMotion();
+  };
+
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
-  window.addEventListener("pointercancel", cleanupDrag);
+  window.addEventListener("pointercancel", cleanupMotionDrag);
+  window.addEventListener("blur", cleanupMotionDrag);
 }
 
 export function scheduleClearDraggedMedia(delayMs = 1500) {
@@ -311,6 +328,8 @@ export function initiatePointerDrag(
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", cleanupDrag);
+    window.removeEventListener("blur", cleanupDrag);
+    window.removeEventListener("dragend", cleanupDrag);
     if (typeof window !== "undefined") {
       (window as any).__TIMELINE_SET_HOVER_TRACK__?.(null);
     }
@@ -326,6 +345,8 @@ export function initiatePointerDrag(
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", cleanupDrag);
+    window.removeEventListener("blur", cleanupDrag);
+    window.removeEventListener("dragend", cleanupDrag);
 
     if (typeof window !== "undefined") {
       (window as any).__TIMELINE_SET_HOVER_TRACK__?.(null);
@@ -361,7 +382,8 @@ export function initiatePointerDrag(
           if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
             const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
             if (res) {
-              finalTrackId = res.trackId;
+              finalTrackId =
+                res.isNew && res.resolvedNewTrackId ? res.resolvedNewTrackId : res.trackId;
             }
           }
           if (!finalTrackId) {
@@ -369,6 +391,8 @@ export function initiatePointerDrag(
               ? trackEl.getAttribute("data-track-lane-id")!
               : media.type === "audio"
               ? "a1"
+              : (media.type as string) === "scene"
+              ? "scene"
               : "v1";
           }
 
@@ -384,4 +408,6 @@ export function initiatePointerDrag(
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", cleanupDrag);
+  window.addEventListener("blur", cleanupDrag);
+  window.addEventListener("dragend", cleanupDrag);
 }
