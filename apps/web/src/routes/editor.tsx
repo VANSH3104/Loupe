@@ -87,6 +87,7 @@ import {
   resolveTimelineFrameReference,
   persistMediaToLoupeBundle,
   listLoupeMediaFiles,
+  deleteLoupeCacheFile,
   copyFileToLoupe,
   writeLoupeText,
   sanitizeBundleFilename,
@@ -1287,9 +1288,11 @@ function StudioEditorPage() {
       void listLoupeMediaFiles({ projectId: pid }).then((diskFiles) => {
         if (cancelled || diskFiles.length === 0) return;
         setUploadedMedia((prev) => {
+          const diskNames = new Set(diskFiles.map((f) => f.name));
           const existingNames = new Set(prev.map((m) => m.name));
           const missing = diskFiles.filter((f) => !existingNames.has(f.name));
-          if (missing.length === 0) return prev;
+          const kept = prev.filter((m) => !m.id.startsWith("disk_") || diskNames.has(m.name));
+          if (missing.length === 0 && kept.length === prev.length) return prev;
           const added: UploadedMedia[] = missing.map((f) => ({
             id: `disk_${f.name}_${Date.now().toString(36)}`,
             name: f.name,
@@ -1298,7 +1301,7 @@ function StudioEditorPage() {
             filePath: f.relPath,
             duration: f.type === "image" ? 5 : 10,
           }));
-          return [...prev, ...added];
+          return [...kept, ...added];
         });
       });
     };
@@ -2287,9 +2290,12 @@ function StudioEditorPage() {
       return false;
     };
 
-    // 1. Remove from Media Pool & IndexedDB
+    // 1. Remove from Media Pool, IndexedDB, and .loupe/media/ on disk
     setUploadedMedia((prev) => prev.filter((m) => m.id !== id));
     removeAssetBinary(id);
+    if (target.name) {
+      void deleteLoupeCacheFile(`media/${target.name}`, { projectId: currentProject?.id });
+    }
 
     // 2. Cascade delete from Timeline & clear selection for removed clips
     const removedClipIds = new Set(clips.filter(isMatchingClip).map((c) => c.id));
