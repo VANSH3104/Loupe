@@ -4573,8 +4573,13 @@ export function VideoPlayer({
             sourceElement={activeSubjectSourceRef.current ?? videoRef.current}
             getSourceElement={() =>
               activeStageClip?.stageSlots?.length
-                ? compositeStageToCanvas() ?? activeSubjectSourceRef.current ?? videoRef.current
-                : activeSubjectSourceRef.current ?? videoRef.current
+                ? compositeStageToCanvas() ??
+                  activeSubjectSourceRef.current ??
+                  videoRef.current ??
+                  document.querySelector<HTMLCanvasElement>("canvas[data-scene-clip-id]")
+                : activeSubjectSourceRef.current ??
+                  videoRef.current ??
+                  document.querySelector<HTMLCanvasElement>("canvas[data-scene-clip-id]")
             }
             getMaskElement={() => subjectMaskCanvasRef.current}
             trackOrderIds={trackOrderIds}
