@@ -86,6 +86,7 @@ import {
   readLoupeText,
   resolveTimelineFrameReference,
   persistMediaToLoupeBundle,
+  listLoupeMediaFiles,
   copyFileToLoupe,
   writeLoupeText,
   sanitizeBundleFilename,
@@ -1282,6 +1283,24 @@ function StudioEditorPage() {
         .finally(() => {
           inFlight = false;
         });
+
+      void listLoupeMediaFiles({ projectId: pid }).then((diskFiles) => {
+        if (cancelled || diskFiles.length === 0) return;
+        setUploadedMedia((prev) => {
+          const existingNames = new Set(prev.map((m) => m.name));
+          const missing = diskFiles.filter((f) => !existingNames.has(f.name));
+          if (missing.length === 0) return prev;
+          const added: UploadedMedia[] = missing.map((f) => ({
+            id: `disk_${f.name}_${Date.now().toString(36)}`,
+            name: f.name,
+            type: f.type,
+            url: f.relPath,
+            filePath: f.relPath,
+            duration: f.type === "image" ? 5 : 10,
+          }));
+          return [...prev, ...added];
+        });
+      });
     };
 
     syncFromDisk();

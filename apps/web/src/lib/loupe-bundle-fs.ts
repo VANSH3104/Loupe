@@ -370,6 +370,48 @@ export async function updateCacheManifestEntry(
   });
 }
 
+export interface LoupeMediaFileEntry {
+  name: string;
+  relPath: string;
+  type: "video" | "audio" | "image";
+}
+
+/**
+ * Lists media files present in the active project's `.loupe/media/` directory.
+ */
+export async function listLoupeMediaFiles(
+  override?: Partial<LoupeTarget>
+): Promise<LoupeMediaFileEntry[]> {
+  if (!isTauriRuntime()) return [];
+  const target = getActiveLoupeTarget(override);
+  if (!target) return [];
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const entries = await invoke<string[]>("list_loupe_dir", {
+      projectId: target.projectId,
+      customDir: target.customDir,
+      relDir: "media",
+    });
+    const out: LoupeMediaFileEntry[] = [];
+    for (const name of entries) {
+      if (!name || name.startsWith(".") || name.includes(".tmp")) continue;
+      const lower = name.toLowerCase();
+      const type: "video" | "audio" | "image" | null = /\.(mp4|mov|webm|mkv|m4v)$/.test(lower)
+        ? "video"
+        : /\.(mp3|wav|m4a|aac|ogg|flac)$/.test(lower)
+        ? "audio"
+        : /\.(png|jpe?g|webp|gif)$/.test(lower)
+        ? "image"
+        : null;
+      if (!type) continue;
+      out.push({ name, relPath: `media/${name}`, type });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function persistMediaToLoupeBundle(
   mediaId: string,
   fileName: string,
