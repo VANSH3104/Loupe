@@ -304,7 +304,7 @@ export const Timeline = memo(function Timeline({
         const playheadX = t * pixelsPerSecondRef.current;
         const viewLeft = scroller.scrollLeft;
         const viewRight = viewLeft + scroller.clientWidth;
-        if (playheadX > viewRight - 80 || playheadX < viewLeft) {
+        if (playheadX > viewRight - 140 || playheadX < viewLeft) {
           scroller.scrollLeft = Math.max(0, playheadX - scroller.clientWidth * 0.25);
         }
       }
