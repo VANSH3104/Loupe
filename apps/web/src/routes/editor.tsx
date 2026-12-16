@@ -4562,6 +4562,8 @@ function StudioEditorPage() {
           } catch {
             // fallback to raw path
           }
+        } else if (import.meta.env.DEV && filePath.startsWith("/")) {
+          resolvedUrl = `/@fs${filePath}`;
         }
         const id = `media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         setUploadedMedia((prev) => {
