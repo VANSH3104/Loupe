@@ -2293,8 +2293,14 @@ function StudioEditorPage() {
     // 1. Remove from Media Pool, IndexedDB, and .loupe/media/ on disk
     setUploadedMedia((prev) => prev.filter((m) => m.id !== id));
     removeAssetBinary(id);
-    if (target.name) {
-      void deleteLoupeCacheFile(`media/${target.name}`, { projectId: currentProject?.id });
+    const diskNamesToDelete = new Set<string>();
+    if (target.name) diskNamesToDelete.add(target.name);
+    if (target.filePath) {
+      const base = target.filePath.split("/").pop();
+      if (base) diskNamesToDelete.add(base);
+    }
+    for (const fileName of diskNamesToDelete) {
+      void deleteLoupeCacheFile(`media/${fileName}`, { projectId: currentProject?.id });
     }
 
     // 2. Cascade delete from Timeline & clear selection for removed clips
