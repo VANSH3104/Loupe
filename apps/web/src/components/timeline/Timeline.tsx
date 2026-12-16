@@ -290,11 +290,23 @@ export const Timeline = memo(function Timeline({
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const highPrecisionRef = useRef<HTMLSpanElement | null>(null);
 
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+
   useEffect(() => {
     const applyPlaybackTime = (t: number) => {
       currentTimeRef.current = t;
       if (playheadRef.current) {
         playheadRef.current.style.transform = `translate3d(${t * pixelsPerSecondRef.current}px, 0, 0)`;
+      }
+      if (isPlayingRef.current && tracksScrollRef.current) {
+        const scroller = tracksScrollRef.current;
+        const playheadX = t * pixelsPerSecondRef.current;
+        const viewLeft = scroller.scrollLeft;
+        const viewRight = viewLeft + scroller.clientWidth;
+        if (playheadX > viewRight - 80 || playheadX < viewLeft) {
+          scroller.scrollLeft = Math.max(0, playheadX - scroller.clientWidth * 0.25);
+        }
       }
       if (elapsedRef.current) {
         elapsedRef.current.textContent = formatElapsed(t);
