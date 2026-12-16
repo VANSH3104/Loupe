@@ -1226,6 +1226,8 @@ function StudioEditorPage() {
     timelineComments,
   ]);
 
+  const deletedMediaNamesRef = useRef<Set<string>>(new Set());
+
   // Live two-way sync: reload external edits to .loupe/timeline.tsx (on focus + 800ms poll)
   useEffect(() => {
     if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) return;
@@ -1290,7 +1292,9 @@ function StudioEditorPage() {
         setUploadedMedia((prev) => {
           const diskNames = new Set(diskFiles.map((f) => f.name));
           const existingNames = new Set(prev.map((m) => m.name));
-          const missing = diskFiles.filter((f) => !existingNames.has(f.name));
+          const missing = diskFiles.filter(
+            (f) => !existingNames.has(f.name) && !deletedMediaNamesRef.current.has(f.name)
+          );
           const kept = prev.filter((m) => !m.id.startsWith("disk_") || diskNames.has(m.name));
           if (missing.length === 0 && kept.length === prev.length) return prev;
           const added: UploadedMedia[] = missing.map((f) => ({
@@ -2300,6 +2304,7 @@ function StudioEditorPage() {
       if (base) diskNamesToDelete.add(base);
     }
     for (const fileName of diskNamesToDelete) {
+      deletedMediaNamesRef.current.add(fileName);
       void deleteLoupeCacheFile(`media/${fileName}`, { projectId: currentProject?.id });
     }
 
