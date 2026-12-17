@@ -160,4 +160,13 @@ export interface UserSettings {
   defaultFps: FrameRate;
   defaultAspectRatio: AspectRatio;
   theme: "obsidian_dark";
+  commercialOnlyDefault?: boolean;
+  stockMediaKeys?: {
+    pexelsApiKey?: string;
+    pixabayApiKey?: string;
+    freesoundApiKey?: string;
+    jamendoClientId?: string;
+    lotsOfSoundsApiKey?: string;
+    nasaApiKey?: string;
+  };
 }

@@ -8,6 +8,8 @@ import {
   Save,
   Check,
   Terminal,
+  KeyRound,
+  ShieldCheck,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import type { UserSettings } from "@/types/models";
@@ -36,6 +38,8 @@ const DEFAULT_SETTINGS: UserSettings = {
   defaultFps: 24,
   defaultAspectRatio: "16:9",
   theme: "obsidian_dark",
+  commercialOnlyDefault: true,
+  stockMediaKeys: {},
 };
 
 export function SettingsShell() {
@@ -49,7 +53,7 @@ export function SettingsShell() {
     return DEFAULT_SETTINGS;
   });
 
-  const [activeTab, setActiveTab] = useState<"ai" | "performance" | "shortcuts">("ai");
+  const [activeTab, setActiveTab] = useState<"ai" | "performance" | "shortcuts" | "media_apis">("ai");
   const [cliCheck, setCliCheck] = useState<CliCheckResult | null>(null);
   const [isCheckingCli, setIsCheckingCli] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
@@ -73,6 +77,7 @@ export function SettingsShell() {
   const handleSaveSettings = () => {
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      window.dispatchEvent(new CustomEvent("loupe-user-settings-updated", { detail: settings }));
       setIsSaved(true);
       window.dispatchEvent(new Event("storage"));
       setTimeout(() => setIsSaved(false), 2200);
@@ -174,6 +179,19 @@ export function SettingsShell() {
           >
             <Keyboard className="w-3.5 h-3.5" />
             <span>Keyboard Shortcuts</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("media_apis")}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === "media_apis"
+                ? "bg-[#24252d] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Media &amp; Stock APIs</span>
           </button>
         </div>
 
@@ -365,6 +383,100 @@ export function SettingsShell() {
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* MEDIA & STOCK APIS TAB */}
+        {activeTab === "media_apis" && (
+          <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-5">
+            <div>
+              <h3 className="font-semibold text-sm text-zinc-100 flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-zinc-400" />
+                <span>Stock Media &amp; Audio API Keys</span>
+              </h3>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Keyless sources (NASA, Wikimedia Commons, Openverse, Incompetech, Lots of Sounds) work out of the box. Add optional free keys below to unlock modern lifestyle B-roll and full audio catalogs.
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#0e0f13] border border-[#24252d] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0" />
+                <div>
+                  <span className="font-medium text-xs text-zinc-100 block">
+                    Commercial-Safe Filter (Hide NC / ND)
+                  </span>
+                  <span className="text-[11px] text-zinc-400">
+                    Automatically excludes non-commercial and no-derivatives licenses from search results
+                  </span>
+                </div>
+              </div>
+              <Switch
+                checked={settings.commercialOnlyDefault ?? true}
+                onCheckedChange={(checked) =>
+                  setSettings((s) => ({ ...s, commercialOnlyDefault: checked }))
+                }
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(
+                [
+                  {
+                    key: "pexelsApiKey",
+                    label: "Pexels API Key",
+                    hint: "Modern HD/4K lifestyle & business video B-roll + photos (200 req/hr)",
+                  },
+                  {
+                    key: "pixabayApiKey",
+                    label: "Pixabay API Key",
+                    hint: "Stock videos, photos, and vectors (100 req/60s)",
+                  },
+                  {
+                    key: "freesoundApiKey",
+                    label: "Freesound API Key",
+                    hint: "700k+ SFX, drum loops, and BPM-tagged audio (non-commercial free tier)",
+                  },
+                  {
+                    key: "jamendoClientId",
+                    label: "Jamendo Client ID",
+                    hint: "Full-length independent music & soundtracks (non-commercial free tier)",
+                  },
+                  {
+                    key: "lotsOfSoundsApiKey",
+                    label: "Lots of Sounds API Key",
+                    hint: "Full CC0 SFX, music, lofi, and ambient downloads",
+                  },
+                  {
+                    key: "nasaApiKey",
+                    label: "NASA API Key",
+                    hint: "Raises NASA library limit from 30/hr to 1,000/hr",
+                  },
+                ] as const
+              ).map((item) => (
+                <div key={item.key} className="space-y-1.5">
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    {item.label}
+                  </label>
+                  <input
+                    type="password"
+                    value={settings.stockMediaKeys?.[item.key] ?? ""}
+                    onChange={(e) =>
+                      setSettings((s) => ({
+                        ...s,
+                        stockMediaKeys: {
+                          ...s.stockMediaKeys,
+                          [item.key]: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="Optional"
+                    className="w-full bg-[#0e0f13] border border-[#24252d] rounded-lg px-3 py-2 text-xs text-zinc-100 font-mono placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
+                  />
+                  <p className="text-[11px] text-zinc-500">{item.hint}</p>
+                </div>
+              ))}
             </div>
           </div>
         )}

@@ -221,7 +221,22 @@ export function getStoredUserSettings(): UserSettings {
     defaultFps: 24,
     defaultAspectRatio: "16:9",
     theme: "obsidian_dark",
+    commercialOnlyDefault: true,
+    stockMediaKeys: {},
   };
+}
+
+export function saveUserSettings(patch: Partial<UserSettings>): UserSettings {
+  const next = { ...getStoredUserSettings(), ...patch };
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("loupe-user-settings-updated", { detail: next }));
+    }
+  } catch (e) {
+    console.warn("Failed to save settings to storage", e);
+  }
+  return next;
 }
 
 /**
