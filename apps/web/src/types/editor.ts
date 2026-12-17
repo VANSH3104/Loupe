@@ -111,6 +111,7 @@ export interface TimelineTrack {
   locked?: boolean;
   hidden?: boolean;
   volume?: number;
+  duckRole?: "off" | "anchor" | "follower";
 }
 
 export interface ClipMotionKeyframe {
@@ -269,6 +270,8 @@ export interface TimelineClip {
   speedRamps?: SpeedRampKeyframe[];
   fps?: number;
   volume?: number;
+  audioFadeIn?: number;
+  audioFadeOut?: number;
   reverse?: boolean;
   cornerRadius?: number;
   linkedClipId?: string;
