@@ -1,35 +1,32 @@
 ---
 id: audio-mastering
-name: Audio Mastering & Ducking
+name: Audio Mastering & Mixing
 version: 1.0.0
-description: Balances dialogue loudness, prevents silent B-roll hiss, ducks background music under speech, and diagnoses muffled audio.
+description: Balances dialogue, music beds, and SFX with get_audio_stats, master_audio, and -14 LUFS loudness targets.
 needsVision: false
 needsAudioAnalysis: true
 requiresApproval: false
 destructive: false
 reversible: true
-fallbackBehavior: clarify
+fallbackBehavior: deterministic
 intents:
   - audio
-  - speech_cleanup
+  - music
 keywords:
   - audio
-  - loud
-  - quiet
-  - normalize
+  - music
+  - music bed
+  - dialogue
+  - volume
   - duck
   - ducking
-  - muffled
-  - voice
-  - dialogue
-  - music bed
-  - hiss
-  - volume
+  - normalize
+  - lufs
+  - mix
+  - quiet
+  - loud
 resources:
   - deterministic.engine_bus
-optionalResources:
-  - audio.waveform
-  - native.audio_dsp
 capabilities:
   - timeline.mutate
 minimumCapabilities:
@@ -37,26 +34,18 @@ minimumCapabilities:
 preferredCapabilities:
   - toolCalling
 allowedOperations:
-  - CLIP_TRANSFORM
+  - UPDATE_CLIP
   - CLIP_SPLIT
 dependencies: []
 failureConditions:
-  - No audio or video-with-audio clips on timeline
+  - No audio clips on timeline
 ---
 
-# Audio Mastering & Ducking
+# Audio Mastering & Mixing
 
-## Objective
-
-Keep spoken dialogue clear and consistent (`-16 LKFS` / `-2.0 dBTP` target) while preventing background music or silent B-roll hiss from overpowering the mix.
-
-## Rules
-
-1. **Dialogue vs. Music Bed:**
-   - Spoken dialogue clips stay primary; background music tracks should be attenuated (`-8 dB` to `-12 dB` under speech) and rise gently during silent B-roll gaps.
-2. **Silent B-roll Hiss Guard:**
-   - Never normalize or boost silent B-roll clips; keep silent ambience muted or at `0 dB` baseline.
-3. **Muffled Voice Diagnosis:**
-   - If the user reports muffled or underwater voice, check for summed dual-mono phase issues (use one channel) and recommend a `80 Hz` high-pass, `-3 dB` cut around `250 Hz`, and `+3 dB` presence boost around `3.5 kHz`.
-4. **Verify before applying:**
-   - Only report audio measurements (silence ranges, beats) that were observed in Media Intelligence.
+## Workflow
+1. **Inspect Audio**: Call `get_timeline` and `get_audio_stats({ clipId })` to read active `a1`/`a2` clips, RMS/peak levels, and silence regions (`find_dead_air`).
+2. **Balance Mix (`master_audio`)**:
+   - Call `master_audio({ dialogueVolume?, musicVolume? })` to balance primary speech (`~1.0`) against background music (`0.15–0.28` under speech).
+   - If dialogue has harsh pauses or dead air, call `transcribe` + `find_dead_air` before trimming.
+3. **Verify**: Run `verify_timeline` and `qc_report` (or `qc_media_file({ targetLufs: -14 })` after export).

@@ -1,59 +1,52 @@
 ---
 id: motion-overlays
-name: Motion Overlays & Callouts
+name: Motion Overlays & Editorial Titles
 version: 1.0.0
-description: Designs timed lower thirds, key-phrase callouts, title cards, and styled templates in face-safe and caption-safe zones.
-needsVision: false
+description: Builds animated text titles, behind-subject headlines, timed captions, and reusable scene cards with /unslop visual restraint.
+needsVision: true
 needsAudioAnalysis: false
 requiresApproval: false
 destructive: false
 reversible: true
-fallbackBehavior: abort
+fallbackBehavior: deterministic
 intents:
-  - template_apply
-  - composition
+  - text
+  - caption
+  - scene
 keywords:
-  - overlay
+  - text
+  - title
   - lower third
-  - title card
+  - overlay
   - callout
-  - key phrase
-  - motion graphic
-  - caption safe
-  - text overlay
-  - intro card
-  - end card
+  - badge
 resources:
   - deterministic.engine_bus
-  - deterministic.template_engine
 capabilities:
+  - timeline.mutate
   - template.apply
-  - transform.apply
 minimumCapabilities:
   - structuredJson
 preferredCapabilities:
   - toolCalling
 allowedOperations:
+  - ADD_TEXT
+  - UPDATE_TEXT
+  - ADD_CLIP
   - APPLY_TEMPLATE
   - CLIP_TRANSFORM
-  - APPLY_PIP
 dependencies: []
 failureConditions:
-  - Target timeline has no clips
+  - Missing valid startTime or duration
 ---
 
-# Motion Overlays & Callouts
+# Motion Overlays & Editorial Titles
 
-## Objective
-
-Add clear, readable titles, lower thirds, and visual callouts without covering the speaker's face or colliding with bottom subtitles.
-
-## Rules
-
-1. **Safe Placement:**
-   - **Lower thirds:** bottom-left or upper-lower-third band (`y` above caption zone), shown for `2.5s – 4s` on first appearance.
-   - **Key-phrase / BigWord callouts:** `1.0s – 2.5s` centered or upper-third when emphasizing a key point.
-2. **Visual Restraint:**
-   - Match the editor's active aspect ratio (`16:9`, `9:16`, `1:1`) and keep typography high-contrast.
-3. **Never touch underlying dialogue:**
-   - Overlays sit on upper visual layers or templates without cutting or muting A-roll audio.
+## Workflow
+1. **Reuse First**: Call `list_resources({ type: "text_animations" })` or `list_skill_packs` before creating custom graphics.
+2. **Add & Scope**:
+   - Titles/lower-thirds: `add_text({ text, startTime, duration, position: "top" | "center" | "bottom", fontFamily, fontSize, color, backgroundColor, animationIn, animationOut, behindSubject })`.
+   - Captions: `transcribe` first, then `add_captions` / `set_caption_style`.
+   - Rich cards/badges: `add_scene_node` on the `scene` track (`update_scene_node` to patch).
+   - Keep `5%–95%` safe margins (`10%–80%` vertical in `9:16`) and `>= 4.5:1` contrast.
+3. **Verify**: Run `verify_timeline` and `inspect_frame` at overlay midpoints.

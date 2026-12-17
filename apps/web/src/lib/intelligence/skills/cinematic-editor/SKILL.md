@@ -1,37 +1,32 @@
 ---
 id: cinematic-editor
-name: Cinematic Editor
+name: Cinematic & Documentary Editor
 version: 1.0.0
-description: Creates cinematic video edits, pacing adjustments, cuts, and framing transforms.
-needsVision: false
-needsAudioAnalysis: false
+description: Crafts narrative pacing, scene splits, color grades, camera motion, and optical fx1 polish across multi-track timelines.
+needsVision: true
+needsAudioAnalysis: true
 requiresApproval: false
 destructive: false
 reversible: true
-fallbackBehavior: abort
+fallbackBehavior: deterministic
 intents:
-  - composition
-  - multi_skill
-  - trim_cut
+  - edit
+  - cut
+  - cinematic
+  - style
 keywords:
   - cinematic
-  - reel
-  - pacing
-  - story
-  - montage
-  - highlight
-  - ken burns
-  - pip
-  - trim
-  - split
+  - film
+  - movie
+  - documentary
+  - dramatic
+  - epic
 resources:
   - deterministic.engine_bus
-optionalResources:
-  - media.video_thumbnails
-  - deterministic.template_engine
 capabilities:
   - timeline.mutate
-  - timeline.split
+  - media.scene_detect
+  - color.grade
   - transform.apply
 minimumCapabilities:
   - structuredJson
@@ -40,32 +35,20 @@ preferredCapabilities:
 allowedOperations:
   - CLIP_SPLIT
   - RIPPLE_DELETE
-  - CLIP_TRANSFORM
-  - APPLY_PIP
-  - APPLY_KEN_BURNS
-  - APPLY_TEMPLATE
   - APPLY_COLOR_GRADE
+  - APPLY_CAMERA_MOTION
+  - ADD_CLIP
 dependencies: []
 failureConditions:
-  - No clips on timeline
-  - Target clip ID does not exist
+  - Timeline has no video clips
 ---
 
-# Cinematic Editor
-
-## Objective
-
-Create a cohesive, cinematic edit based on the user's instructions and verified project context.
+# Cinematic & Documentary Editor
 
 ## Workflow
-
-1. Inspect available clips, durations, and playhead position from ProjectContext.
-2. Identify candidate split points, framing transforms, or templates.
-3. Generate only allowed Engine Bus operations referencing valid clip IDs.
-4. Validate timeline bounds before execution.
-
-## Constraints
-
-- Never invent media content or visual observations not present in ProjectContext.
-- Never reference unknown clip IDs.
-- Respect timeline boundaries and source clip durations.
+1. **Analyze**: Call `get_timeline`, `detect_scenes({ clipId })`, and `inspect_frame` at key timestamps to map existing cuts and lighting.
+2. **Pace & Polish**:
+   - Split at natural narrative/scene beats (`split({ clipId, time })`), trim slack (`trim` / `delete_range`), and add subtle push-ins (`set_motion_preset({ clipId, presetId: "motion-cinematic-push" })`).
+   - Apply cohesive film grading via `set_color_grade` (`Kodak Portra 400`, `CineStill 800T`, `Moody Film Noir`) and restrained `fx1` halation (`add_effect_clip({ effectId: "vfx_halation", amount: 45, ... })`).
+   - Add documentary/editorial cards via `add_scene_node` when sourced context is present.
+3. **Verify**: Run `verify_timeline`, `qc_report`, and `inspect_frame` at cut seams and midpoints.

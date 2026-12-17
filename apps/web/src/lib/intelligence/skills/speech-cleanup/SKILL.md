@@ -1,62 +1,48 @@
 ---
 id: speech-cleanup
-name: Speech Cleanup
+name: Speech Cleanup & Dead-Air Removal
 version: 1.0.0
-description: Plans dialogue cleanup and silence removal using verified waveform and audio analysis resources.
+description: Uses transcribe, find_dead_air, and find_filler_and_flubs to tighten spoken dialogue with natural breath padding.
 needsVision: false
 needsAudioAnalysis: true
 requiresApproval: false
 destructive: false
 reversible: true
-fallbackBehavior: clarify
+fallbackBehavior: abort
 intents:
-  - audio
-  - trim_cut
+  - cleanup
+  - edit
 keywords:
-  - speech
-  - dialogue
   - silence
-  - pause
   - dead air
-  - podcast
-  - clean audio
+  - filler
+  - um
+  - uh
+  - clean speech
+  - rough cut
 resources:
   - deterministic.engine_bus
-  - deterministic.silence_detector
-optionalResources:
-  - media.waveform_extractor
-  - native.whisper_subtitles
-  - native.audio_dsp
 capabilities:
+  - speech.transcribe
   - timeline.mutate
-  - timeline.ripple_delete
-  - audio.silence_detect
 minimumCapabilities:
   - structuredJson
-preferredCapabilities: []
+preferredCapabilities:
+  - toolCalling
 allowedOperations:
-  - RIPPLE_DELETE
   - CLIP_SPLIT
+  - RIPPLE_DELETE
 dependencies: []
 failureConditions:
-  - Clip lacks extracted audio waveform peaks
-  - Native Whisper or DSP requested while disconnected
+  - No speech detected in clip
 ---
 
-# Speech Cleanup
-
-## Objective
-
-Clean spoken dialogue and remove dead-air pauses using verified audio analysis data.
+# Speech Cleanup & Dead-Air Removal
 
 ## Workflow
-
-1. Check whether target clips have extracted waveform peaks (`hasAudioWaveform: true`).
-2. Use deterministic silence intervals detected by `detectSilenceRanges()` when available.
-3. Generate validated `RIPPLE_DELETE` or `CLIP_SPLIT` operations.
-
-## Constraints
-
-- Never treat missing waveform data as silence.
-- Never claim Whisper transcription or native EBU R128 DSP ran if marked unavailable in ResourceRegistry.
-- Never invent transcript text.
+1. **Analyze Speech**: Call `get_timeline`, `transcribe({ clipId })`, `find_dead_air({ clipId })`, and `find_filler_and_flubs({ clipId })`.
+2. **Clean Non-Destructively**:
+   - Use `remove_dead_air_and_fillers` / `clean_speech`, or remove ranges manually via `delete_range({ startTime, endTime })` / `split({ clipId, time })`.
+   - Preserve `60ms–120ms` breath padding around cuts so words never sound clipped.
+   - If no speech exists (music/ambient only), abort cleanup and inform the user.
+3. **Verify**: Run `verify_timeline` to confirm linked `v1` + `a1` sync.

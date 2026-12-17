@@ -1,65 +1,52 @@
 ---
 id: social-reframer
-name: Social Reframer (Reels / Shorts / TikTok)
+name: Social Media Reframer (Reels / Shorts / TikTok)
 version: 1.0.0
-description: Adapts landscape timelines into vertical 9:16 or square 1:1 formats with subject-centered framing, UI safe zones, and tight opening hooks.
-needsVision: false
-needsAudioAnalysis: false
+description: Reframes timelines across 16:9, 9:16, 1:1, and 21:9, recenters subjects, and places safe-zone captions and titles.
+needsVision: true
+needsAudioAnalysis: true
 requiresApproval: false
 destructive: false
 reversible: true
-fallbackBehavior: abort
+fallbackBehavior: deterministic
 intents:
-  - aspect_ratio
-  - composition
-  - multi_skill
+  - reframe
+  - layout
+  - caption
 keywords:
   - reels
   - shorts
   - tiktok
   - vertical
   - 9:16
-  - 1:1
-  - square
   - reframe
-  - social
-  - hook
-  - instagram
+  - aspect
 resources:
   - deterministic.engine_bus
-  - deterministic.template_engine
 capabilities:
   - timeline.mutate
   - transform.apply
-  - template.apply
+  - speech.transcribe
 minimumCapabilities:
   - structuredJson
 preferredCapabilities:
   - toolCalling
 allowedOperations:
-  - CLIP_TRANSFORM
-  - APPLY_TEMPLATE
   - CLIP_SPLIT
-  - APPLY_KEN_BURNS
+  - ADD_TEXT
+  - APPLY_CAMERA_MOTION
+  - APPLY_TEMPLATE
+  - CLIP_TRANSFORM
 dependencies: []
-failureConditions:
-  - No visual clips on timeline
+failureConditions: []
 ---
 
-# Social Reframer (Reels / Shorts / TikTok)
+# Social Media Reframer
 
-## Objective
-
-Reframe horizontal footage for vertical (`9:16`) or square (`1:1`) social platforms while keeping subjects centered and protecting platform UI safe zones.
-
-## Rules
-
-1. **Aspect Ratio & Scale:**
-   - Set `aspectRatio` to `"9:16"` for Reels/Shorts/TikTok or `"1:1"` for square feeds.
-   - Scale landscape clips via `CLIP_TRANSFORM` (`scale` ~ `1.78`–`2.2` when filling `9:16`, or `1.0` with `APPLY_TEMPLATE` blurred/framed background) so subjects are never awkwardly cropped.
-2. **Safe Zones:**
-   - Keep key subjects and text inside the center 65% vertical band (avoiding top status bars and bottom caption/like-button overlays).
-3. **Hook Tightening:**
-   - For short-form edits, tighten the opening `0s – 3s` so the first visual or spoken hook lands immediately.
-4. **Templates:**
-   - When the user asks for bold creator captions/layout, pair with `APPLY_TEMPLATE` (e.g., `hormozi`).
+## Workflow
+1. **Reframe Canvas**: Call `reframe({ aspect })` (internal) or `set_aspect_ratio({ aspectRatio })` (MCP). Valid values: `"16:9" | "9:16" | "1:1" | "21:9"`.
+2. **Recenter & Pace**:
+   - Inspect frames via `inspect_frame`; recenter subjects using `set_clip_transform({ clipId, x, y, scale })` (MCP) or `set_motion_preset` (`motion-zoom-in`).
+   - Add timed captions: call `transcribe({ clipId })` then `add_captions({ clipId, style: "clean", position: "bottom" })` or `set_caption_style({ styleId: "hormozi" })`.
+   - Keep text/captions inside `5%–95%` horizontal and `10%–80%` vertical safe margins in `9:16`.
+3. **Verify**: Run `verify_timeline` and `inspect_frame` at key timestamps.
