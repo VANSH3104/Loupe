@@ -1,15 +1,18 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
-  X,
-  Film,
-  CheckCircle2,
   AlertCircle,
   AlertTriangle,
-  Loader2,
-  Sparkles,
+  ArrowUpRight,
+  CheckCircle2,
   Download,
-  ChevronDown,
+  FileCode2,
+  Film,
+  FolderOpen,
+  FolderOutput,
+  Loader2,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { exportTimelineNative, type ExportSettings } from "@/lib/media-engine";
 import { resolveStageComposition } from "@/lib/stage-presets";
@@ -17,10 +20,11 @@ import { getCutMotionForClip } from "@/lib/motion-engine";
 import { isDesktopApp } from "@/lib/platform";
 import { flattenComposition, type CreativeElement } from "@/lib/elements";
 import {
+  exportTimelineToChapters,
   exportTimelineToEdl,
   exportTimelineToFcpxml,
-  exportTimelineToChapters,
 } from "@/lib/nle-export";
+import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import type { TimelineClip, TimelineTrack } from "@/types/editor";
 
 interface QcTimeRange {
@@ -59,6 +63,252 @@ interface ExportModalProps {
   aspectRatio: string;
 }
 
+type ResolutionKey = "1080p" | "4k" | "720p" | "vertical";
+type CodecKey = "h264" | "prores" | "vp9";
+
+const FPS_OPTIONS: Array<{ value: number; label: string; tag: string }> = [
+  { value: 24, label: "24 fps", tag: "Cinema" },
+  { value: 30, label: "30 fps", tag: "Standard" },
+  { value: 60, label: "60 fps", tag: "Smooth" },
+];
+
+const CODEC_OPTIONS: Array<{
+  id: CodecKey;
+  label: string;
+  ext: "mp4" | "mov" | "webm";
+  tag: string;
+}> = [
+  { id: "h264", label: "H.264", ext: "mp4", tag: "MP4" },
+  { id: "prores", label: "ProRes 422", ext: "mov", tag: "Master" },
+  { id: "vp9", label: "VP9", ext: "webm", tag: "WebM" },
+];
+
+function computeDimensionsForPreset(
+  aspectRatio: string,
+  resolution: ResolutionKey
+): { width: number; height: number } {
+  const effectiveAspect = resolution === "vertical" ? "9:16" : aspectRatio;
+  if (effectiveAspect === "9:16") {
+    if (resolution === "4k") return { width: 2160, height: 3840 };
+    if (resolution === "720p") return { width: 720, height: 1280 };
+    return { width: 1080, height: 1920 };
+  }
+  if (effectiveAspect === "1:1") {
+    if (resolution === "4k") return { width: 2160, height: 2160 };
+    if (resolution === "720p") return { width: 720, height: 720 };
+    return { width: 1080, height: 1080 };
+  }
+  if (effectiveAspect === "21:9") {
+    if (resolution === "4k") return { width: 5120, height: 2160 };
+    if (resolution === "720p") return { width: 1680, height: 720 };
+    return { width: 2560, height: 1080 };
+  }
+  if (resolution === "4k") return { width: 3840, height: 2160 };
+  if (resolution === "720p") return { width: 1280, height: 720 };
+  return { width: 1920, height: 1080 };
+}
+
+async function renderBrowserWebmExport(params: {
+  clips: TimelineClip[];
+  width: number;
+  height: number;
+  fps: number;
+  durationSec: number;
+  onProgress: (pct: number) => void;
+}): Promise<Blob> {
+  const { clips, width, height, fps, durationSec, onProgress } = params;
+  if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+    throw new Error("Browser MediaRecorder is unavailable in this environment.");
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Failed to acquire 2D canvas context for browser export.");
+
+  // Preload image/video elements for clips with URLs
+  const mediaMap = new Map<string, HTMLVideoElement | HTMLImageElement>();
+  await Promise.all(
+    clips.map(async (clip) => {
+      if (!clip.url) return;
+      if (clip.type === "image") {
+        await new Promise<void>((resolve) => {
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => {
+            mediaMap.set(clip.id, img);
+            resolve();
+          };
+          img.onerror = () => resolve();
+          img.src = clip.url!;
+        });
+      } else if (clip.type === "video" || !clip.type) {
+        await new Promise<void>((resolve) => {
+          const vid = document.createElement("video");
+          vid.crossOrigin = "anonymous";
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.preload = "auto";
+          const done = () => resolve();
+          vid.onloadeddata = () => {
+            mediaMap.set(clip.id, vid);
+            done();
+          };
+          vid.onerror = done;
+          vid.src = clip.url!;
+          setTimeout(done, 1500);
+        });
+      }
+    })
+  );
+
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9"
+    : "video/webm";
+  const canvasStream = canvas.captureStream(fps);
+  let audioCtx: AudioContext | null = null;
+  const combinedStream = new MediaStream([...canvasStream.getVideoTracks()]);
+
+  try {
+    if (typeof AudioContext !== "undefined") {
+      audioCtx = new AudioContext();
+      const dest = audioCtx.createMediaStreamDestination();
+      let hasAudioSource = false;
+      for (const [, media] of mediaMap.entries()) {
+        if (media instanceof HTMLVideoElement) {
+          try {
+            media.muted = false;
+            const src = audioCtx.createMediaElementSource(media);
+            src.connect(dest);
+            hasAudioSource = true;
+          } catch {
+            // cross-origin or unattached media
+          }
+        }
+      }
+      if (hasAudioSource) {
+        dest.stream.getAudioTracks().forEach((tr) => combinedStream.addTrack(tr));
+      } else {
+        void audioCtx.close();
+        audioCtx = null;
+      }
+    }
+  } catch {
+    audioCtx = null;
+  }
+
+  const recorder = new MediaRecorder(combinedStream, {
+    mimeType,
+    videoBitsPerSecond: 6_000_000,
+  });
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  const totalSec = Math.max(0.5, durationSec);
+  const frameIntervalMs = 1000 / Math.max(15, Math.min(60, fps));
+
+  const finished = new Promise<Blob>((resolve, reject) => {
+    recorder.onstop = () => {
+      if (audioCtx) void audioCtx.close();
+      resolve(new Blob(chunks, { type: mimeType }));
+    };
+    recorder.onerror = (ev) => {
+      if (audioCtx) void audioCtx.close();
+      reject(new Error((ev as any)?.error?.message || "MediaRecorder export failed"));
+    };
+  });
+
+  recorder.start(250);
+  const startWall = performance.now();
+
+  await new Promise<void>((resolve) => {
+    const drawTick = async () => {
+      const elapsedSec = (performance.now() - startWall) / 1000;
+      const t = Math.min(totalSec, elapsedSec);
+      onProgress(Math.min(99, Math.round((t / totalSec) * 100)));
+
+      ctx.fillStyle = "#090a0f";
+      ctx.fillRect(0, 0, width, height);
+
+      const active = clips.filter(
+        (c) => t >= c.start && t < c.start + c.duration && !c.disabled
+      );
+
+      for (const clip of active) {
+        if (clip.type === "video" || clip.type === "image" || !clip.type) {
+          const media = mediaMap.get(clip.id);
+          const tr = clip.transform as any;
+          const opacity =
+            tr?.opacity !== undefined ? (tr.opacity > 1 ? tr.opacity / 100 : tr.opacity) : 1;
+          const scaleX = tr?.scaleX ?? tr?.scale?.x ?? (typeof tr?.scale === "number" ? tr.scale : 1);
+          const scaleY = tr?.scaleY ?? tr?.scale?.y ?? (typeof tr?.scale === "number" ? tr.scale : 1);
+          const posX = tr?.positionX ?? tr?.position?.x ?? 0;
+          const posY = tr?.positionY ?? tr?.position?.y ?? 0;
+          const rotDeg = tr?.rotation ?? 0;
+          const gradeFilter = clip.colorGrade?.filterCss || "";
+
+          const drawVisual = (el: HTMLVideoElement | HTMLImageElement) => {
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
+            if (gradeFilter) ctx.filter = gradeFilter;
+            ctx.translate(width / 2 + posX, height / 2 + posY);
+            if (rotDeg) ctx.rotate((rotDeg * Math.PI) / 180);
+            ctx.scale(scaleX, scaleY);
+            ctx.drawImage(el, -width / 2, -height / 2, width, height);
+            ctx.restore();
+          };
+
+          if (media instanceof HTMLVideoElement) {
+            const targetTime = Math.max(0, (clip.sourceIn || 0) + (t - clip.start) * (clip.speed || 1));
+            if (Math.abs(media.currentTime - targetTime) > 0.08 && Number.isFinite(targetTime)) {
+              try {
+                media.currentTime = targetTime;
+              } catch {
+                // ignore seek errors on unready streams
+              }
+            }
+            if (media.readyState >= 2) {
+              drawVisual(media);
+            }
+          } else if (media instanceof HTMLImageElement) {
+            drawVisual(media);
+          }
+        } else if ((clip.type === "text" || clip.type === "caption") && clip.textOverlay?.text) {
+          const fontSize = Math.max(24, Math.round((clip.textOverlay.fontSize || 42) * (height / 1080)));
+          const posY =
+            clip.textOverlay.position === "top-center"
+              ? height * 0.18
+              : clip.textOverlay.position === "center"
+                ? height * 0.5
+                : height * 0.82;
+          ctx.save();
+          ctx.font = `600 ${fontSize}px ${clip.textOverlay.fontFamily || "Inter, sans-serif"}`;
+          ctx.fillStyle = clip.textOverlay.color || "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(clip.textOverlay.text, width / 2, posY);
+          ctx.restore();
+        }
+      }
+
+      if (elapsedSec >= totalSec) {
+        onProgress(100);
+        resolve();
+        return;
+      }
+      setTimeout(drawTick, frameIntervalMs);
+    };
+    void drawTick();
+  });
+
+  recorder.stop();
+  combinedStream.getTracks().forEach((tr) => tr.stop());
+  return finished;
+}
+
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
@@ -68,41 +318,135 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   tracks,
   aspectRatio,
 }) => {
-  const [resolution, setResolution] = useState<"1080p" | "4k" | "720p" | "vertical">("1080p");
+  const [resolution, setResolution] = useState<ResolutionKey>(
+    aspectRatio === "9:16" ? "vertical" : "1080p"
+  );
   const [fps, setFps] = useState<number>(30);
-  const [codec, setCodec] = useState<"h264" | "prores" | "vp9">("h264");
+  const [codec, setCodec] = useState<CodecKey>("h264");
   const [bitrate] = useState<number>(8000);
   const [outputPath, setOutputPath] = useState<string>(() => {
-    const cleanName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+    const cleanName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export";
     return `/tmp/${cleanName}_export.mp4`;
   });
   const [isExporting, setIsExporting] = useState<boolean>(false);
-  const [exportResult, setExportResult] = useState<{ success: boolean; path?: string; error?: string } | null>(null);
+  const [exportProgress, setExportProgress] = useState<number>(0);
+  const [exportResult, setExportResult] = useState<{
+    success: boolean;
+    path?: string;
+    downloadUrl?: string;
+    downloadName?: string;
+    error?: string;
+  } | null>(null);
   const [isRunningQc, setIsRunningQc] = useState<boolean>(false);
   const [qcReport, setQcReport] = useState<MediaQcReport | null>(null);
   const [qcError, setQcError] = useState<string | null>(null);
-  const [nleMenuOpen, setNleMenuOpen] = useState<boolean>(false);
+  const lastBlobUrlRef = useRef<string | null>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    return () => {
+      if (lastBlobUrlRef.current) {
+        URL.revokeObjectURL(lastBlobUrlRef.current);
+      }
+    };
+  }, []);
 
-  const resolveDimensions = () => {
-    let width = 1920;
-    let height = 1080;
-    if (aspectRatio === "9:16" || resolution === "vertical") {
-      width = 1080;
-      height = 1920;
-    } else if (resolution === "4k") {
-      width = 3840;
-      height = 2160;
-    } else if (resolution === "720p") {
-      width = 1280;
-      height = 720;
+  useEffect(() => {
+    if (!isOpen) return;
+    if (aspectRatio === "9:16") {
+      setResolution("vertical");
     }
-    return { width, height };
+    const cleanName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export";
+    const ext = CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4";
+    setOutputPath((prev) => {
+      if (prev.startsWith("/tmp/")) {
+        return `/tmp/${cleanName}_export.${ext}`;
+      }
+      return prev;
+    });
+  }, [isOpen, projectName, aspectRatio, codec]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isExporting) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isExporting, onClose]);
+
+  const handleSelectCodec = (nextCodec: CodecKey) => {
+    setCodec(nextCodec);
+    const ext = CODEC_OPTIONS.find((c) => c.id === nextCodec)?.ext ?? "mp4";
+    setOutputPath((prev) => prev.replace(/\.(mp4|mov|webm)$/i, "") + `.${ext}`);
   };
 
+  const handleBrowseOutputPath = async () => {
+    const ext = CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4";
+    const suggestedName =
+      outputPath.split(/[/\\]/).pop() ||
+      `${projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export"}.${ext}`;
+    if (typeof window !== "undefined" && typeof (window as any).showSaveFilePicker === "function") {
+      try {
+        const handle = await (window as any).showSaveFilePicker({
+          suggestedName,
+          types: [
+            {
+              description: `${codec.toUpperCase()} Video`,
+              accept: { "video/*": [`.${ext}`] },
+            },
+          ],
+        });
+        if (handle?.name) {
+          const dir = outputPath.includes("/") ? outputPath.slice(0, outputPath.lastIndexOf("/") + 1) : "/tmp/";
+          setOutputPath(`${dir}${handle.name}`);
+        }
+      } catch {
+        // user cancelled picker
+      }
+    }
+  };
+
+  const resolveDimensions = () => computeDimensionsForPreset(aspectRatio, resolution);
+
+  const resolutionPresets = useMemo(
+    () =>
+      (
+        [
+          { id: "1080p", label: "1080p HD" },
+          { id: "4k", label: "4K UHD" },
+          { id: "720p", label: "720p Proxy" },
+          { id: "vertical", label: "9:16 Reel" },
+        ] as const
+      ).map((p) => {
+        const d = computeDimensionsForPreset(aspectRatio, p.id);
+        return { ...p, dims: `${d.width}×${d.height}` };
+      }),
+    [aspectRatio]
+  );
+
+  const unboundSlots = useMemo(
+    () => clips.filter((c) => isPlaceholderMediaClip(c)),
+    [clips]
+  );
+
+  const telemetry = useMemo(() => {
+    const durationSec = clips.reduce(
+      (max, c) => Math.max(max, (c.start || 0) + (c.duration || 0)),
+      0
+    );
+    const activeTracks = tracks.filter((t) => !t.hidden).length;
+    const estMb = Math.max(0.1, (bitrate * Math.max(1, durationSec)) / 8192);
+    return {
+      durationSec,
+      activeTracks,
+      clipCount: clips.length,
+      estSizeLabel: estMb >= 100 ? `~${Math.round(estMb)} MB` : `~${estMb.toFixed(1)} MB`,
+    };
+  }, [clips, tracks, bitrate]);
+
   const handleDownloadNle = (format: "edl" | "fcpxml" | "chapters") => {
-    setNleMenuOpen(false);
     const safeName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_timeline";
     const { width, height } = resolveDimensions();
     let content = "";
@@ -133,7 +477,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleStartExport = async () => {
+    if (unboundSlots.length > 0) {
+      setExportResult({
+        success: false,
+        error: `Fill ${unboundSlots.length} empty video slot${unboundSlots.length === 1 ? "" : "s"} before rendering.`,
+      });
+      return;
+    }
+
     setIsExporting(true);
+    setExportProgress(0);
     setExportResult(null);
     setQcReport(null);
     setQcError(null);
@@ -150,7 +503,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       codec,
     };
 
-    // Build timeline json for media engine
     const slotPlacementByClipId: Record<string, { draw_rect: any; clip_rect: any }> = {};
     for (const c of clips) {
       if (c.stageSlots && c.stageSlots.length > 0) {
@@ -206,7 +558,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       };
     }
 
-    // Flatten hierarchical CreativeElements into ordered overlays for FFmpeg export
     let flattenedOverlays: Array<Record<string, unknown>> = [];
     if (elements && elements.length > 0) {
       const flat = flattenComposition(elements, { width, height, fps });
@@ -293,9 +644,34 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           setIsRunningQc(false);
         }
       } else {
-        // Simulated browser rendering fallback
-        await new Promise((res) => setTimeout(res, 2000));
-        setExportResult({ success: true, path: outputPath });
+        const blob = await renderBrowserWebmExport({
+          clips,
+          width,
+          height,
+          fps,
+          durationSec: telemetry.durationSec,
+          onProgress: setExportProgress,
+        });
+        if (lastBlobUrlRef.current) {
+          URL.revokeObjectURL(lastBlobUrlRef.current);
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        lastBlobUrlRef.current = blobUrl;
+        const safeName =
+          (projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export") +
+          ".webm";
+        const link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = safeName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setExportResult({
+          success: true,
+          path: safeName,
+          downloadUrl: blobUrl,
+          downloadName: safeName,
+        });
       }
     } catch (err: any) {
       setExportResult({ success: false, error: err?.message || String(err) });
@@ -304,277 +680,402 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   };
 
+  const { width, height } = resolveDimensions();
+  const isVerticalFrame = height > width;
+  const isDesktop = isDesktopApp();
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-lg bg-[#0e1017] border border-[#232738] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-[#1b1e2e] flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-              <Film className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-white tracking-wide">
-                Render & Export Timeline
-              </h2>
-              <p className="text-[11px] text-slate-400 font-mono">
-                Multitrack FFmpeg Engine
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            disabled={isExporting}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition"
+    <AnimatePresence>
+      {isOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => {
+              if (!isExporting) onClose();
+            }}
+            className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+          />
+
+          <motion.aside
+            initial={{ x: 32, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 32, opacity: 0 }}
+            transition={{ type: "spring", stiffness: 360, damping: 34 }}
+            className="relative z-10 m-3 w-full max-w-[460px] max-h-[calc(100vh-24px)] bg-[#0b0c11] border border-white/[0.09] rounded-xl shadow-2xl flex flex-col overflow-hidden select-none"
           >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Form Body */}
-        <div className="p-6 space-y-4">
-          {/* Resolution & Aspect */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-300">Resolution</label>
-            <div className="grid grid-cols-4 gap-2">
-              {(
-                [
-                  { id: "1080p", label: "1080p HD" },
-                  { id: "4k", label: "4K UHD" },
-                  { id: "720p", label: "720p Proxy" },
-                  { id: "vertical", label: "9:16 Reel" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setResolution(opt.id)}
-                  className={`py-2 px-3 rounded-lg text-xs font-medium border text-center transition ${
-                    resolution === opt.id
-                      ? "border-indigo-500 bg-indigo-500/20 text-white shadow-sm"
-                      : "border-[#202436] bg-[#12141f] text-slate-400 hover:border-slate-700"
+            {/* Header */}
+            <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between bg-[#0e1017] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isExporting
+                      ? "bg-amber-400 animate-pulse"
+                      : exportResult?.success
+                        ? "bg-emerald-400"
+                        : exportResult?.success === false
+                          ? "bg-red-400"
+                          : "bg-zinc-400"
                   }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Framerate & Codec */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-slate-300">Frame Rate</label>
-              <select
-                value={fps}
-                onChange={(e) => setFps(Number(e.target.value))}
-                className="w-full bg-[#12141f] border border-[#202436] rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
-              >
-                <option value={24}>24 fps (Cinema)</option>
-                <option value={30}>30 fps (Broadcast)</option>
-                <option value={60}>60 fps (Smooth / High Frame)</option>
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-slate-300">Video Codec</label>
-              <select
-                value={codec}
-                onChange={(e) => setCodec(e.target.value as any)}
-                className="w-full bg-[#12141f] border border-[#202436] rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
-              >
-                <option value="h264">H.264 (MP4 - Hardware Fast)</option>
-                <option value="prores">Apple ProRes 422 (Master MOV)</option>
-                <option value="vp9">VP9 (WebM)</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Output Path */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-300">Destination File</label>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={outputPath}
-                onChange={(e) => setOutputPath(e.target.value)}
-                className="flex-1 bg-[#12141f] border border-[#202436] rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          {/* Result or Error Banner */}
-          {exportResult && (
-            <div
-              className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
-                exportResult.success
-                  ? "bg-emerald-950/30 border-emerald-500/40 text-emerald-300"
-                  : "bg-red-950/30 border-red-500/40 text-red-300"
-              }`}
-            >
-              {exportResult.success ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
-              )}
-              <div className="space-y-1 overflow-hidden">
-                <p className="font-semibold">
-                  {exportResult.success ? "Render Complete!" : "Export Failed"}
-                </p>
-                <p className="font-mono text-[11px] truncate opacity-80">
-                  {exportResult.success ? exportResult.path : exportResult.error}
-                </p>
+                />
+                <div className="min-w-0">
+                  <h2 className="text-xs font-semibold text-zinc-100 truncate">
+                    Deliver &amp; Master
+                  </h2>
+                  <p className="text-[11px] font-mono text-zinc-500 truncate">
+                    {projectName}
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
-
-          {/* Post-Render QC Badge / Card */}
-          {(isRunningQc || qcReport || qcError) && (
-            <div
-              className={`p-3 rounded-xl border text-xs space-y-2 ${
-                isRunningQc
-                  ? "bg-[#12141f] border-[#232738] text-slate-300"
-                  : qcError || (qcReport && !qcReport.passed)
-                    ? "bg-amber-950/30 border-amber-500/40 text-amber-200"
-                    : "bg-emerald-950/25 border-emerald-500/35 text-emerald-200"
-              }`}
-            >
-              {isRunningQc ? (
-                <div className="flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
-                  <span>Running Post-Render QC (-14 LUFS)...</span>
-                </div>
-              ) : qcError ? (
-                <div className="flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
-                  <div>
-                    <p className="font-semibold">Post-Render QC Unavailable</p>
-                    <p className="text-[11px] opacity-80 font-mono">{qcError}</p>
-                  </div>
-                </div>
-              ) : qcReport ? (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-semibold">
-                      {qcReport.passed ? (
-                        <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 text-amber-400" />
-                      )}
-                      <span>{qcReport.passed ? "QC Passed" : "QC Warning"}</span>
-                    </div>
-                    <div className="flex items-center gap-3 font-mono text-[11px]">
-                      <span>
-                        LUFS:{" "}
-                        {qcReport.integrated_lufs !== null
-                          ? qcReport.integrated_lufs.toFixed(1)
-                          : "N/A"}
-                      </span>
-                      <span>
-                        Peak dBTP:{" "}
-                        {qcReport.true_peak_dbtp !== null
-                          ? qcReport.true_peak_dbtp.toFixed(1)
-                          : "N/A"}
-                      </span>
-                    </div>
-                  </div>
-                  {(qcReport.issues.length > 0 ||
-                    qcReport.black_ranges.length > 0 ||
-                    qcReport.freeze_ranges.length > 0 ||
-                    qcReport.silence_ranges.length > 0) && (
-                    <ul className="space-y-0.5 text-[11px] opacity-90 list-disc list-inside">
-                      {qcReport.issues.map((issue, idx) => (
-                        <li key={idx}>{issue.message}</li>
-                      ))}
-                      {qcReport.issues.length === 0 && qcReport.black_ranges.length > 0 && (
-                        <li>{qcReport.black_ranges.length} black frame segment(s) detected</li>
-                      )}
-                      {qcReport.issues.length === 0 && qcReport.freeze_ranges.length > 0 && (
-                        <li>{qcReport.freeze_ranges.length} freeze frame segment(s) detected</li>
-                      )}
-                      {qcReport.issues.length === 0 && qcReport.silence_ranges.length > 0 && (
-                        <li>{qcReport.silence_ranges.length} silence segment(s) detected</li>
-                      )}
-                    </ul>
-                  )}
-                </>
-              ) : null}
-            </div>
-          )}
-        </div>
-
-        {/* Footer Actions */}
-        <div className="px-6 py-4 bg-[#0a0c12] border-t border-[#1b1e2e] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isExporting}
-              className="px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition"
-            >
-              Cancel
-            </button>
-
-            <div className="relative">
               <button
                 type="button"
-                onClick={() => setNleMenuOpen((prev) => !prev)}
-                disabled={isExporting || clips.length === 0}
-                className="px-3 py-2 rounded-lg text-xs font-medium bg-[#12141f] hover:bg-[#191d2d] border border-[#232738] text-slate-200 flex items-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={onClose}
+                disabled={isExporting}
+                title="Close (Esc)"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition disabled:opacity-40 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Export NLE (EDL / FCPXML / Chapters)</span>
-                <ChevronDown className="w-3 h-3 text-slate-400" />
+                <X className="w-4 h-4" strokeWidth={1.5} />
               </button>
+            </div>
 
-              {nleMenuOpen && (
-                <div className="absolute left-0 bottom-full mb-1.5 w-52 bg-[#12141f] border border-[#232738] rounded-xl shadow-xl py-1 z-20">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadNle("edl")}
-                    className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-indigo-500/20 hover:text-white transition"
+            {/* Scrollable Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin p-5 space-y-5">
+              {/* Live Output Blueprint Card */}
+              <div className="rounded-lg bg-[#11131b] border border-white/[0.07] p-3.5 flex items-center gap-4">
+                <div className="w-16 h-16 rounded-md bg-[#090a0f] border border-white/[0.07] flex items-center justify-center shrink-0">
+                  <div
+                    className={`border border-dashed border-zinc-400/70 bg-white/[0.04] rounded-[3px] flex items-center justify-center ${
+                      isVerticalFrame ? "w-6 h-10" : "w-11 h-7"
+                    }`}
                   >
-                    CMX3600 EDL (.edl)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadNle("fcpxml")}
-                    className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-indigo-500/20 hover:text-white transition"
-                  >
-                    Final Cut Pro (.fcpxml)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadNle("chapters")}
-                    className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-indigo-500/20 hover:text-white transition"
-                  >
-                    YouTube Chapters (.txt)
-                  </button>
+                    <Film className="w-3 h-3 text-zinc-400" strokeWidth={1.5} />
+                  </div>
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xs font-mono font-medium text-zinc-100 tabular-nums">
+                      {width} × {height}
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                      {telemetry.estSizeLabel}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] font-mono text-zinc-400 tabular-nums">
+                    <span>{telemetry.durationSec.toFixed(1)}s</span>
+                    <span>{telemetry.clipCount} clips</span>
+                    <span>{telemetry.activeTracks} tracks</span>
+                  </div>
+                </div>
+              </div>
+
+              {unboundSlots.length > 0 && (
+                <div className="p-3 rounded-lg bg-amber-950/25 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.5} />
+                  <div className="space-y-0.5">
+                    <div className="font-medium">
+                      {unboundSlots.length} empty video {unboundSlots.length === 1 ? "slot" : "slots"}
+                    </div>
+                    <p className="text-[11px] text-amber-200/80">
+                      Drop video media onto every dashed slot on the timeline before rendering.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Resolution Presets */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-zinc-300">Resolution</label>
+                  <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                    Aspect {resolution === "vertical" ? "9:16" : aspectRatio}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {resolutionPresets.map((opt) => {
+                    const active = resolution === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setResolution(opt.id)}
+                        className={`px-3 py-2 rounded-lg border text-left transition cursor-pointer flex items-center justify-between ${
+                          active
+                            ? "bg-zinc-100 border-zinc-100 text-zinc-950"
+                            : "bg-[#12141c] border-white/[0.07] text-zinc-300 hover:border-white/[0.18]"
+                        }`}
+                      >
+                        <span className="text-xs font-medium">{opt.label}</span>
+                        <span
+                          className={`text-[10px] font-mono tabular-nums ${
+                            active ? "text-zinc-600" : "text-zinc-500"
+                          }`}
+                        >
+                          {opt.dims}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Frame Rate Segmented Control */}
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-zinc-300">Frame rate</label>
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#090a0f] border border-white/[0.06]">
+                  {FPS_OPTIONS.map((opt) => {
+                    const active = fps === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setFps(opt.value)}
+                        className={`py-1.5 px-2 rounded-md text-center transition cursor-pointer ${
+                          active
+                            ? "bg-[#1c1f2b] text-zinc-100 border border-white/[0.1]"
+                            : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                        }`}
+                      >
+                        <div className="text-xs font-mono font-medium tabular-nums">
+                          {opt.label}
+                        </div>
+                        <div className="text-[10px] text-zinc-500">{opt.tag}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Codec Segmented Control */}
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-zinc-300">Codec &amp; container</label>
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#090a0f] border border-white/[0.06]">
+                  {CODEC_OPTIONS.map((opt) => {
+                    const active = codec === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectCodec(opt.id)}
+                        className={`py-1.5 px-2 rounded-md text-center transition cursor-pointer ${
+                          active
+                            ? "bg-[#1c1f2b] text-zinc-100 border border-white/[0.1]"
+                            : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                        }`}
+                      >
+                        <div className="text-xs font-medium">{opt.label}</div>
+                        <div className="text-[10px] font-mono text-zinc-500">{opt.tag}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Destination File (Desktop native path + Browse) */}
+              {isDesktop ? (
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                    <FolderOutput className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
+                    <span>Destination path</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={outputPath}
+                      onChange={(e) => setOutputPath(e.target.value)}
+                      className="flex-1 min-w-0 bg-[#090a0f] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-white/25 transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleBrowseOutputPath}
+                      className="px-2.5 py-2 rounded-lg bg-[#12141c] hover:bg-[#191c27] border border-white/[0.08] text-xs text-zinc-300 hover:text-zinc-100 flex items-center gap-1.5 transition shrink-0 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
+                      <span>Browse</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-lg bg-[#0e1017] border border-white/[0.06] px-3 py-2.5 text-[11px] text-zinc-400 flex items-center justify-between gap-2">
+                  <span>Browser render downloads directly as WebM</span>
+                  <span className="font-mono text-zinc-300">.webm</span>
+                </div>
+              )}
+
+              {/* NLE Sidecar Deliverables */}
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                  <FileCode2 className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
+                  <span>Timeline interchange</span>
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: "edl", label: "CMX3600", ext: ".edl" },
+                      { id: "fcpxml", label: "Final Cut", ext: ".fcpxml" },
+                      { id: "chapters", label: "Chapters", ext: ".txt" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={isExporting || clips.length === 0}
+                      onClick={() => handleDownloadNle(item.id)}
+                      className="px-2.5 py-2 rounded-lg bg-[#12141c] hover:bg-[#191c27] border border-white/[0.07] hover:border-white/[0.16] text-left transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between text-xs font-medium text-zinc-200">
+                        <span>{item.label}</span>
+                        <ArrowUpRight className="w-3 h-3 text-zinc-500 group-hover:text-zinc-200 transition" strokeWidth={1.5} />
+                      </div>
+                      <div className="text-[10px] font-mono text-zinc-500">{item.ext}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Render Result */}
+              {exportResult && (
+                <div
+                  className={`p-3 rounded-lg border flex items-start gap-2.5 text-xs ${
+                    exportResult.success
+                      ? "bg-emerald-950/25 border-emerald-500/35 text-emerald-200"
+                      : "bg-red-950/25 border-red-500/35 text-red-200"
+                  }`}
+                >
+                  {exportResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" strokeWidth={1.5} />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" strokeWidth={1.5} />
+                  )}
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <p className="font-medium">
+                      {exportResult.success ? "Render complete" : "Export failed"}
+                    </p>
+                    <p className="font-mono text-[11px] truncate opacity-80">
+                      {exportResult.success ? exportResult.path : exportResult.error}
+                    </p>
+                    {exportResult.success && exportResult.downloadUrl && (
+                      <a
+                        href={exportResult.downloadUrl}
+                        download={exportResult.downloadName || "loupe_export.webm"}
+                        className="inline-flex items-center gap-1.5 mt-1 px-2.5 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-100 text-[11px] font-medium transition"
+                      >
+                        <Download className="w-3 h-3" strokeWidth={1.5} />
+                        <span>Download again</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Post-Render QC */}
+              {(isRunningQc || qcReport || qcError) && (
+                <div
+                  className={`p-3 rounded-lg border text-xs space-y-2 ${
+                    isRunningQc
+                      ? "bg-[#12141c] border-white/[0.08] text-zinc-300"
+                      : qcError || (qcReport && !qcReport.passed)
+                        ? "bg-amber-950/25 border-amber-500/35 text-amber-200"
+                        : "bg-emerald-950/20 border-emerald-500/35 text-emerald-200"
+                  }`}
+                >
+                  {isRunningQc ? (
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300" />
+                      <span>Running Post-Render QC (-14 LUFS)...</span>
+                    </div>
+                  ) : qcError ? (
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" strokeWidth={1.5} />
+                      <div>
+                        <p className="font-medium">Post-Render QC unavailable</p>
+                        <p className="text-[11px] opacity-80 font-mono">{qcError}</p>
+                      </div>
+                    </div>
+                  ) : qcReport ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-medium">
+                          {qcReport.passed ? (
+                            <ShieldCheck className="w-4 h-4 text-emerald-400" strokeWidth={1.5} />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
+                          )}
+                          <span>{qcReport.passed ? "QC passed" : "QC warning"}</span>
+                        </div>
+                        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
+                          <span>
+                            LUFS:{" "}
+                            {qcReport.integrated_lufs !== null
+                              ? qcReport.integrated_lufs.toFixed(1)
+                              : "N/A"}
+                          </span>
+                          <span>
+                            Peak:{" "}
+                            {qcReport.true_peak_dbtp !== null
+                              ? qcReport.true_peak_dbtp.toFixed(1)
+                              : "N/A"}
+                          </span>
+                        </div>
+                      </div>
+                      {(qcReport.issues.length > 0 ||
+                        qcReport.black_ranges.length > 0 ||
+                        qcReport.freeze_ranges.length > 0 ||
+                        qcReport.silence_ranges.length > 0) && (
+                        <ul className="space-y-0.5 text-[11px] opacity-90 list-disc list-inside">
+                          {qcReport.issues.map((issue, idx) => (
+                            <li key={idx}>{issue.message}</li>
+                          ))}
+                          {qcReport.issues.length === 0 && qcReport.black_ranges.length > 0 && (
+                            <li>{qcReport.black_ranges.length} black frame segment(s) detected</li>
+                          )}
+                          {qcReport.issues.length === 0 && qcReport.freeze_ranges.length > 0 && (
+                            <li>{qcReport.freeze_ranges.length} freeze frame segment(s) detected</li>
+                          )}
+                          {qcReport.issues.length === 0 && qcReport.silence_ranges.length > 0 && (
+                            <li>{qcReport.silence_ranges.length} silence segment(s) detected</li>
+                          )}
+                        </ul>
+                      )}
+                    </>
+                  ) : null}
                 </div>
               )}
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={handleStartExport}
-            disabled={isExporting || clips.length === 0}
-            className="px-5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 flex items-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isExporting ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Rendering Multitrack...</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Render & Export</span>
-              </>
-            )}
-          </button>
+            {/* Footer */}
+            <div className="px-5 py-3.5 bg-[#0e1017] border-t border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isExporting}
+                className="px-3 py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] transition disabled:opacity-40 cursor-pointer"
+              >
+                Close
+              </button>
+
+              <button
+                type="button"
+                onClick={handleStartExport}
+                disabled={isExporting || clips.length === 0 || unboundSlots.length > 0}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 flex items-center gap-2 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {isExporting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span className="tabular-nums">
+                      {isDesktop ? "Rendering..." : `Rendering ${exportProgress}%`}
+                    </span>
+                  </>
+                ) : (
+                  <span>Render master</span>
+                )}
+              </button>
+            </div>
+          </motion.aside>
         </div>
-      </div>
-    </div>
+      )}
+    </AnimatePresence>
   );
 };
