@@ -426,87 +426,124 @@ pub fn render_timeline_job(
         cmd.arg("-map").arg(a_map);
     }
 
-    // Set codecs and output flags
+    let base_args: Vec<std::ffi::OsString> = cmd.get_args().map(|a| a.to_os_string()).collect();
+    let out_path = Path::new(&settings.output_path);
+    let temp_path = build_temp_export_path(out_path, job_id);
+
+    let mut codec_attempts: Vec<Vec<String>> = Vec::new();
     match settings.codec.as_str() {
         "prores" => {
-            cmd.arg("-c:v").arg("prores_ks").arg("-profile:v").arg("3");
+            codec_attempts.push(vec!["-c:v".into(), "prores_ks".into(), "-profile:v".into(), "3".into()]);
         }
         "vp9" => {
-            cmd.arg("-c:v").arg("libvpx-vp9");
+            codec_attempts.push(vec!["-c:v".into(), "libvpx-vp9".into()]);
         }
         _ => {
             #[cfg(target_os = "macos")]
             {
-                cmd.arg("-c:v").arg("h264_videotoolbox");
+                let mut vt = vec![
+                    "-c:v".into(),
+                    "h264_videotoolbox".into(),
+                    "-allow_sw".into(),
+                    "1".into(),
+                    "-pix_fmt".into(),
+                    "yuv420p".into(),
+                ];
                 if let Some(bitrate) = settings.video_bitrate_kbps {
-                    cmd.arg("-b:v").arg(format!("{}k", bitrate));
+                    vt.push("-b:v".into());
+                    vt.push(format!("{}k", bitrate));
                 }
+                codec_attempts.push(vt);
             }
-            #[cfg(not(target_os = "macos"))]
-            {
-                cmd.arg("-c:v").arg("libx264").arg("-preset").arg("medium");
-                if let Some(bitrate) = settings.video_bitrate_kbps {
-                    cmd.arg("-b:v").arg(format!("{}k", bitrate));
-                } else {
-                    cmd.arg("-crf").arg("18");
-                }
+            let mut x264 = vec![
+                "-c:v".into(),
+                "libx264".into(),
+                "-preset".into(),
+                "medium".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+            ];
+            if let Some(bitrate) = settings.video_bitrate_kbps {
+                x264.push("-b:v".into());
+                x264.push(format!("{}k", bitrate));
+            } else {
+                x264.push("-crf".into());
+                x264.push("18".into());
             }
+            codec_attempts.push(x264);
         }
     }
 
-    if has_audio_stream {
-        cmd.arg("-c:a").arg("aac").arg("-b:a").arg("192k");
-    }
-
-    let out_path = Path::new(&settings.output_path);
-    let temp_path = build_temp_export_path(out_path, job_id);
-
-    cmd.arg("-t").arg(format!("{:.3}", total_duration));
-    cmd.arg(&temp_path);
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = format!("Failed to spawn FFmpeg timeline export: {}", e);
-            update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
-            return Err(msg);
-        }
-    };
-
-    loop {
+    let mut last_err = String::from("FFmpeg export failed");
+    let mut succeeded = false;
+    for codec_args in &codec_attempts {
         if cancel_flag.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(&temp_path);
             let msg = format!("Export job '{}' cancelled by user", job_id);
             update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
             return Err(msg);
         }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                // Guard against cancellation racing right before completion/rename
-                if cancel_flag.load(Ordering::SeqCst) {
-                    let _ = std::fs::remove_file(&temp_path);
-                    let msg = format!("Export job '{}' cancelled before finalization", job_id);
-                    update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
-                    return Err(msg);
-                }
-                if !status.success() {
-                    let _ = std::fs::remove_file(&temp_path);
-                    let msg = format!("FFmpeg export render failed with exit status: {}", status);
-                    update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
-                    return Err(msg);
-                }
-                break;
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+
+        let _ = std::fs::remove_file(&temp_path);
+        let mut attempt = Command::new(&ffmpeg);
+        attempt.args(&base_args);
+        attempt.args(codec_args);
+        if has_audio_stream {
+            attempt.arg("-c:a").arg("aac").arg("-b:a").arg("192k");
+        }
+        attempt.arg("-t").arg(format!("{:.3}", total_duration));
+        attempt.arg(&temp_path);
+
+        let mut child = match attempt.spawn() {
+            Ok(c) => c,
             Err(e) => {
+                last_err = format!("Failed to spawn FFmpeg timeline export: {}", e);
+                continue;
+            }
+        };
+
+        let mut attempt_ok = false;
+        loop {
+            if cancel_flag.load(Ordering::SeqCst) {
+                let _ = child.kill();
+                let _ = child.wait();
                 let _ = std::fs::remove_file(&temp_path);
-                let msg = format!("Error waiting for FFmpeg export: {}", e);
-                update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+                let msg = format!("Export job '{}' cancelled by user", job_id);
+                update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
                 return Err(msg);
             }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if cancel_flag.load(Ordering::SeqCst) {
+                        let _ = std::fs::remove_file(&temp_path);
+                        let msg = format!("Export job '{}' cancelled before finalization", job_id);
+                        update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
+                        return Err(msg);
+                    }
+                    if status.success() {
+                        attempt_ok = true;
+                    } else {
+                        let _ = std::fs::remove_file(&temp_path);
+                        last_err = format!("FFmpeg export render failed with exit status: {}", status);
+                    }
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&temp_path);
+                    last_err = format!("Error waiting for FFmpeg export: {}", e);
+                    break;
+                }
+            }
         }
+        if attempt_ok {
+            succeeded = true;
+            break;
+        }
+    }
+
+    if !succeeded {
+        update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(last_err.clone()));
+        return Err(last_err);
     }
 
     if let Err(e) = std::fs::rename(&temp_path, out_path) {
