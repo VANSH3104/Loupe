@@ -33,7 +33,9 @@ import {
   X,
   ChevronUp,
   ChevronDown,
+  BookmarkPlus,
 } from "lucide-react";
+import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import {
   getDefaultTrackIdForKind,
   getTrackKindForClipType,
@@ -77,6 +79,7 @@ export interface TimelineTrack {
   locked?: boolean;
   hidden?: boolean;
   solo?: boolean;
+  duckRole?: "off" | "anchor" | "follower";
 }
 
 export interface TimelineProps {
@@ -127,7 +130,10 @@ export interface TimelineProps {
   onToggleCircleFrame?: () => void;
   hasAnnotatedRegion?: boolean;
   onSaveEffectTemplate?: (clip: TimelineClip) => void;
+  onSaveTimelineTemplate?: () => void;
+  onFillPlaceholderClip?: (clipId: string, media: any) => void;
   onToggleTrackProperty?: (trackId: string, prop: "muted" | "locked" | "hidden") => void;
+  onSetTrackDuckRole?: (trackId: string, role: "off" | "anchor" | "follower") => void;
 }
 
 // Accessible, dark-themed hover action tooltip powered by shadcn Tooltip
@@ -260,7 +266,10 @@ export const Timeline = memo(function Timeline({
   onToggleCircleFrame,
   hasAnnotatedRegion = false,
   onSaveEffectTemplate,
+  onSaveTimelineTemplate,
+  onFillPlaceholderClip,
   onToggleTrackProperty,
+  onSetTrackDuckRole,
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 45px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(45);
@@ -277,6 +286,18 @@ export const Timeline = memo(function Timeline({
   const [hoverDropTrackId, setHoverDropTrackId] = useState<string | null>(null);
   const [motionDropGuideTime, setMotionDropGuideTime] = useState<number | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
+  const [openDuckMenu, setOpenDuckMenu] = useState<{
+    trackId: string;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!openDuckMenu) return;
+    const handlePointerDown = () => setOpenDuckMenu(null);
+    window.addEventListener("pointerdown", handlePointerDown);
+    return () => window.removeEventListener("pointerdown", handlePointerDown);
+  }, [openDuckMenu]);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [skimmerTime, setSkimmerTime] = useState<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
@@ -292,6 +313,8 @@ export const Timeline = memo(function Timeline({
 
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
+  const isScrubbingRef = useRef(isScrubbing);
+  isScrubbingRef.current = isScrubbing;
 
   useEffect(() => {
     const applyPlaybackTime = (t: number) => {
@@ -299,13 +322,15 @@ export const Timeline = memo(function Timeline({
       if (playheadRef.current) {
         playheadRef.current.style.transform = `translate3d(${t * pixelsPerSecondRef.current}px, 0, 0)`;
       }
-      if (isPlayingRef.current && tracksScrollRef.current) {
+      if (!isScrubbingRef.current && tracksScrollRef.current) {
         const scroller = tracksScrollRef.current;
         const playheadX = t * pixelsPerSecondRef.current;
         const viewLeft = scroller.scrollLeft;
         const viewRight = viewLeft + scroller.clientWidth;
-        if (playheadX > viewRight - 140 || playheadX < viewLeft) {
+        if (playheadX > viewRight - 140) {
           scroller.scrollLeft = Math.max(0, playheadX - scroller.clientWidth * 0.25);
+        } else if (playheadX < viewLeft + 140 && viewLeft > 0) {
+          scroller.scrollLeft = Math.max(0, playheadX - scroller.clientWidth * 0.75);
         }
       }
       if (elapsedRef.current) {
@@ -1118,6 +1143,9 @@ export const Timeline = memo(function Timeline({
       };
       (window as any).__AI_CREATE_TRACK__ = handleAddTrack;
       (window as any).__AI_DELETE_TRACK__ = handleDeleteTrack;
+      (window as any).__TIMELINE_FILL_PLACEHOLDER__ = (clipId: string, media: any) => {
+        onFillPlaceholderClip?.(clipId, media);
+      };
     }
     return () => {
       if (typeof window !== "undefined") {
@@ -1130,9 +1158,10 @@ export const Timeline = memo(function Timeline({
         delete (window as any).__TIMELINE_DROP_MOTION__;
         delete (window as any).__AI_CREATE_TRACK__;
         delete (window as any).__AI_DELETE_TRACK__;
+        delete (window as any).__TIMELINE_FILL_PLACEHOLDER__;
       }
     };
-  }, [getTimeFromPointer, resolveTrackAndHover, ensureTrackExists, handleAddTrack, handleDeleteTrack, snapMotionDropTime, resolveMotionTargetTrack, onDropMotionPreset]);
+  }, [getTimeFromPointer, resolveTrackAndHover, ensureTrackExists, handleAddTrack, handleDeleteTrack, snapMotionDropTime, resolveMotionTargetTrack, onDropMotionPreset, onFillPlaceholderClip]);
 
   // Keep selected clip in view when playhead moves (NEVER auto-scroll while dragging or scrubbing!)
   useEffect(() => {
@@ -1601,6 +1630,14 @@ export const Timeline = memo(function Timeline({
     onToggleTrackProperty?.(trackId, prop);
   };
 
+  const setTrackDuckRole = (trackId: string, role: "off" | "anchor" | "follower") => {
+    setTracks((prev) =>
+      prev.map((t) => (t.id === trackId ? { ...t, duckRole: role } : t))
+    );
+    onSetTrackDuckRole?.(trackId, role);
+    setOpenDuckMenu(null);
+  };
+
   // Pre-group clips by track via useMemo to avoid O(tracks * clips) filtering on every render
   const clipsByTrackMap = useMemo(() => {
     const map = new Map<string, TimelineClip[]>();
@@ -1678,9 +1715,9 @@ export const Timeline = memo(function Timeline({
     >
       {/* 1. TOP TOOLBAR (Powered by shadcn Button & ActionTooltip) */}
       <TooltipProvider delay={120}>
-        <div className="h-10 border-b border-[#24252d] bg-[#0e0f13] px-3 flex items-center justify-between text-xs shrink-0 select-none">
+        <div className="@container h-10 border-b border-white/[0.06] bg-[#0d0e13] px-2.5 flex items-center justify-between gap-2 text-xs shrink-0 select-none min-w-0 overflow-x-auto scrollbar-thin">
           {/* Left Toolbar Controls */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {/* Undo */}
             {onUndo && (
               <ActionTooltip title="Undo" shortcut="⌘Z">
@@ -1689,9 +1726,9 @@ export const Timeline = memo(function Timeline({
                   size="icon-sm"
                   onClick={onUndo}
                   disabled={!canUndo}
-                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 disabled:opacity-30 cursor-pointer"
+                  className="h-7 w-7 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] active:scale-95 disabled:opacity-30 cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </Button>
               </ActionTooltip>
             )}
@@ -1704,32 +1741,69 @@ export const Timeline = memo(function Timeline({
                   size="icon-sm"
                   onClick={onRedo}
                   disabled={!canRedo}
-                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 disabled:opacity-30 cursor-pointer"
+                  className="h-7 w-7 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] active:scale-95 disabled:opacity-30 cursor-pointer"
                 >
-                  <RotateCw className="w-3.5 h-3.5" />
+                  <RotateCw className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </Button>
               </ActionTooltip>
             )}
 
             {/* Elapsed / Total Indicator */}
-            <div className="flex items-center gap-1 px-2.5 h-7 rounded-md text-[11px] font-mono text-zinc-200 bg-[#14151a] border border-[#24252d] ml-1 tabular-nums">
+            <div className="flex items-center gap-1 px-2 h-7 rounded-md text-[11px] font-mono text-zinc-200 bg-[#14161d] border border-white/[0.07] ml-0.5 tabular-nums">
               <span ref={elapsedRef}>{formatElapsed(currentTime)}</span>
               <span className="text-zinc-600">/</span>
               <span className="text-zinc-500">{formatElapsed(totalDuration)}</span>
             </div>
 
-            <Separator orientation="vertical" className="h-4 bg-[#24252d] mx-1" />
+            <Separator orientation="vertical" className="hidden @[860px]:block h-4 bg-white/[0.08] mx-1" />
 
-            {/* In / Out Brackets [ ] */}
-            <ActionTooltip title="Mark In / Out Range">
-              <Button
-                variant="ghost"
-                size="xs"
-                className="px-1.5 h-7 text-[11px] font-mono text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
+            {/* In / Out Range Toggle [ ] */}
+            {onSelectRange && (
+              <ActionTooltip
+                title={
+                  hasActiveRange
+                    ? "Clear In / Out Range"
+                    : selectedClipId
+                    ? "Mark In / Out Range on Selected Clip"
+                    : "Mark In / Out Range at Playhead"
+                }
               >
-                [ ]
-              </Button>
-            </ActionTooltip>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    if (hasActiveRange) {
+                      onSelectRange(null);
+                      return;
+                    }
+                    const selClip = selectedClipId
+                      ? clips.find((c) => c.id === selectedClipId)
+                      : null;
+                    if (selClip) {
+                      onSelectRange({
+                        start: Number(selClip.start.toFixed(3)),
+                        end: Number((selClip.start + selClip.duration).toFixed(3)),
+                      });
+                      return;
+                    }
+                    const start = Number(Math.max(0, currentTimeRef.current).toFixed(3));
+                    const span = Math.max(1, Math.min(4, Math.max(1, totalDuration - start)));
+                    onSelectRange({
+                      start,
+                      end: Number((start + span).toFixed(3)),
+                    });
+                  }}
+                  aria-label={hasActiveRange ? "Clear In / Out Range" : "Mark In / Out Range"}
+                  className={`inline-flex px-1.5 h-7 rounded-md text-[11px] font-mono transition active:scale-95 cursor-pointer ${
+                    hasActiveRange
+                      ? "bg-white/[0.1] text-zinc-100 border border-white/[0.14]"
+                      : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  [ ]
+                </Button>
+              </ActionTooltip>
+            )}
 
             {/* Delete Left (Q) */}
             {onDeleteLeft && (
@@ -1738,9 +1812,9 @@ export const Timeline = memo(function Timeline({
                   variant="ghost"
                   size="icon-sm"
                   onClick={onDeleteLeft}
-                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
+                  className="hidden @[820px]:inline-flex h-7 w-7 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] active:scale-95 cursor-pointer"
                 >
-                  <ArrowRightToLine className="w-3.5 h-3.5" />
+                  <ArrowRightToLine className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </Button>
               </ActionTooltip>
             )}
@@ -1752,9 +1826,9 @@ export const Timeline = memo(function Timeline({
                   variant="ghost"
                   size="icon-sm"
                   onClick={onDeleteRight}
-                  className="text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
+                  className="hidden @[820px]:inline-flex h-7 w-7 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] active:scale-95 cursor-pointer"
                 >
-                  <ArrowLeftToLine className="w-3.5 h-3.5" />
+                  <ArrowLeftToLine className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </Button>
               </ActionTooltip>
             )}
@@ -1765,103 +1839,120 @@ export const Timeline = memo(function Timeline({
                 variant={snapEnabled ? "secondary" : "ghost"}
                 size="icon-sm"
                 onClick={() => setSnapEnabled((p) => !p)}
-                className={`rounded-md transition active:scale-95 cursor-pointer ${
+                className={`h-7 w-7 rounded-md transition active:scale-95 cursor-pointer ${
                   snapEnabled
-                    ? "bg-[#24252d] text-zinc-100 border border-[#3a3d4d]"
-                    : "text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26]"
+                    ? "bg-white/[0.1] text-zinc-100 border border-white/[0.14]"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]"
                 }`}
               >
-                <Magnet className="w-3.5 h-3.5" />
+                <Magnet className="w-3.5 h-3.5" strokeWidth={1.5} />
               </Button>
             </ActionTooltip>
 
-            <Separator orientation="vertical" className="h-4 bg-[#24252d] mx-1" />
+            <Separator orientation="vertical" className="hidden @[740px]:block h-4 bg-white/[0.08] mx-1" />
 
-            {/* Split Button */}
-            <ActionTooltip title="Split selected clip at playhead" shortcut="C">
+            {/* Split Button (Icon-only) */}
+            <ActionTooltip title="Split clip at playhead" shortcut="C">
               <Button
                 variant="outline"
-                size="sm"
+                size="icon-sm"
                 onClick={onSplitClip}
                 disabled={!selectedClipId}
-                className="flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#181920] hover:bg-[#22242e] border-[#2a2c38] text-xs font-medium text-zinc-100 hover:text-white transition disabled:opacity-30 active:scale-95 cursor-pointer"
+                aria-label="Split"
+                className="h-7 w-7 rounded-md bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white transition disabled:opacity-30 active:scale-95 cursor-pointer"
               >
-                <Scissors className="w-3.5 h-3.5 text-amber-400" />
-                <span>Split</span>
+                <Scissors className="w-3.5 h-3.5" strokeWidth={1.5} />
               </Button>
             </ActionTooltip>
 
             {/* Duplicate Button */}
             {onDuplicateClip && (
-              <ActionTooltip title="Duplicate selected clip" shortcut="⌘D">
+              <ActionTooltip title="Duplicate clip" shortcut="⌘D">
                 <Button
                   variant="outline"
                   size="icon-sm"
                   onClick={onDuplicateClip}
                   disabled={!selectedClipId}
-                  className="h-7 w-7 rounded-md bg-[#181920] hover:bg-[#22242e] border-[#2a2c38] text-zinc-300 hover:text-white disabled:opacity-30 active:scale-95 cursor-pointer"
+                  aria-label="Duplicate"
+                  className="h-7 w-7 rounded-md bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white disabled:opacity-30 active:scale-95 cursor-pointer"
                 >
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </Button>
               </ActionTooltip>
             )}
 
             {/* Delete Button */}
-            <ActionTooltip title="Delete selected clip" shortcut="Del">
+            <ActionTooltip title="Delete clip" shortcut="Del">
               <Button
                 variant="outline"
                 size="icon-sm"
                 onClick={onDeleteClip}
                 disabled={!selectedClipId}
-                className="h-7 w-7 rounded-md bg-[#181920] hover:bg-red-950/50 border-[#2a2c38] hover:border-red-500/40 text-zinc-400 hover:text-red-400 disabled:opacity-30 active:scale-95 cursor-pointer"
+                aria-label="Delete"
+                className="h-7 w-7 rounded-md bg-[#14161d] hover:bg-red-950/50 border-white/[0.08] hover:border-red-500/40 text-zinc-400 hover:text-red-400 disabled:opacity-30 active:scale-95 cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
               </Button>
             </ActionTooltip>
 
             {onToggleCircleFrame && (
               <>
-                <Separator orientation="vertical" className="h-4 bg-[#24252d] mx-1" />
+                <Separator orientation="vertical" className="hidden @[700px]:block h-4 bg-white/[0.08] mx-0.5" />
                 <ActionTooltip
                   title={
                     isCircleFrameActive
                       ? "Exit frame annotation"
                       : hasAnnotatedRegion
-                      ? "Frame area attached — click to draw another"
-                      : "Annotate frame for AI"
+                      ? "Frame area attached — click to draw"
+                      : "Draw / Annotate frame"
                   }
                 >
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="icon-sm"
                     onClick={onToggleCircleFrame}
-                    className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition active:scale-95 cursor-pointer ${
+                    aria-label="Draw"
+                    className={`relative h-7 w-7 rounded-md transition active:scale-95 cursor-pointer ${
                       isCircleFrameActive || hasAnnotatedRegion
-                        ? "bg-amber-500/15 border-amber-400/55 text-amber-200 hover:bg-amber-500/25"
-                        : "bg-[#181920] hover:bg-[#22242e] border-[#2a2c38] text-zinc-100 hover:text-white"
+                        ? "bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/25"
+                        : "bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white"
                     }`}
                   >
-                    <Pencil className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />
-                    <span>Draw</span>
+                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
                     {hasAnnotatedRegion && !isCircleFrameActive && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                      <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
                     )}
                   </Button>
                 </ActionTooltip>
               </>
             )}
+
+            {onSaveTimelineTemplate && (
+              <ActionTooltip title="Save Template">
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  onClick={onSaveTimelineTemplate}
+                  disabled={!clips.some((c) => c.type !== "audio")}
+                  aria-label="Save Template"
+                  className="h-7 w-7 rounded-md bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white disabled:opacity-30 active:scale-95 cursor-pointer"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </Button>
+              </ActionTooltip>
+            )}
           </div>
 
           {/* Center-Right Transport Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <ActionTooltip title="Previous Cut" shortcut="↑">
               <Button
                 variant="ghost"
                 size="icon-sm"
                 onClick={handleStepBack}
-                className="rounded-full text-zinc-300 hover:text-white hover:bg-[#1c1e26] active:scale-95 cursor-pointer"
+                className="h-7 w-7 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.06] active:scale-95 cursor-pointer"
               >
-                <SkipBack className="w-3.5 h-3.5" />
+                <SkipBack className="w-3.5 h-3.5" strokeWidth={1.5} />
               </Button>
             </ActionTooltip>
 
@@ -1870,12 +1961,12 @@ export const Timeline = memo(function Timeline({
                 variant="default"
                 size="icon"
                 onClick={() => setIsPlaying?.((prev) => !prev)}
-                className="rounded-full bg-zinc-100 text-[#0e0f13] hover:bg-white shadow-sm active:scale-95 cursor-pointer"
+                className="h-7 w-7 rounded-full bg-zinc-100 text-[#0d0e13] hover:bg-white shadow-sm active:scale-95 cursor-pointer"
               >
                 {isPlaying ? (
-                  <Pause className="w-4 h-4 fill-current" />
+                  <Pause className="w-3.5 h-3.5 fill-current" />
                 ) : (
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                 )}
               </Button>
             </ActionTooltip>
@@ -1886,31 +1977,31 @@ export const Timeline = memo(function Timeline({
                 variant="ghost"
                 size="icon-sm"
                 onClick={handleStepForward}
-                className="rounded-full text-slate-300 hover:text-white hover:bg-white/[0.08] active:scale-95 cursor-pointer"
+                className="h-7 w-7 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.06] active:scale-95 cursor-pointer"
               >
-                <SkipForward className="w-3.5 h-3.5" />
+                <SkipForward className="w-3.5 h-3.5" strokeWidth={1.5} />
               </Button>
             </ActionTooltip>
           </div>
 
           {/* Far Right Corner Unified Zoom Control + 2D Zoom Pad */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="flex items-center gap-0.5 h-7 px-1 rounded-lg bg-[#14151a] border border-[#24252d]">
+            <div className="flex items-center gap-0.5 h-7 px-1 rounded-md bg-[#14161d] border border-white/[0.07]">
               {/* Zoom Out */}
               <ActionTooltip title="Zoom out" shortcut="⌘-">
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   onClick={() => setPixelsPerSecond((s) => Math.max(15, s - 6))}
-                  className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] cursor-pointer"
+                  className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
                 >
-                  <ZoomOut className="w-3.5 h-3.5" />
+                  <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </Button>
               </ActionTooltip>
 
               {/* Unified Time Zoom Slider */}
               <ActionTooltip title={`Zoom: ${Math.round((pixelsPerSecond / 45) * 100)}% (${Math.round(pixelsPerSecond)} px/s)`}>
-                <div className="w-20 px-1 flex items-center">
+                <div className="hidden @[760px]:flex w-16 @[920px]:w-20 px-1 items-center">
                   <input
                     type="range"
                     min="15"
@@ -1918,7 +2009,7 @@ export const Timeline = memo(function Timeline({
                     value={pixelsPerSecond}
                     onChange={(e) => setPixelsPerSecond(Number(e.target.value))}
                     aria-label="Timeline zoom"
-                    className="w-full h-1.5 bg-[#24252d] rounded-full appearance-none cursor-pointer accent-zinc-100"
+                    className="w-full h-1.5 bg-white/[0.12] rounded-full appearance-none cursor-pointer accent-zinc-100"
                   />
                 </div>
               </ActionTooltip>
@@ -1929,13 +2020,13 @@ export const Timeline = memo(function Timeline({
                   variant="ghost"
                   size="icon-sm"
                   onClick={() => setPixelsPerSecond((s) => Math.min(120, s + 6))}
-                  className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26] cursor-pointer"
+                  className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
                 >
-                  <ZoomIn className="w-3.5 h-3.5" />
+                  <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </Button>
               </ActionTooltip>
 
-              <div className="w-px h-3.5 bg-[#24252d] mx-0.5" />
+              <div className="w-px h-3.5 bg-white/[0.08] mx-0.5" />
 
               {/* 2D XY Zoom Pad Trigger */}
               <ActionTooltip title="2D Zoom Pad (Time × Track Height)">
@@ -1945,11 +2036,11 @@ export const Timeline = memo(function Timeline({
                   onClick={() => setIsZoomPadOpen((prev) => !prev)}
                   className={`h-5 px-1.5 rounded text-[10px] font-mono tabular-nums flex items-center gap-1 transition cursor-pointer ${
                     isZoomPadOpen || Math.abs(verticalZoom - 1) > 0.01
-                      ? "bg-[#24252d] text-zinc-100"
-                      : "text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26]"
+                      ? "bg-white/[0.1] text-zinc-100"
+                      : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]"
                   }`}
                 >
-                  <SlidersHorizontal className="w-2.5 h-2.5" />
+                  <SlidersHorizontal className="w-2.5 h-2.5" strokeWidth={1.5} />
                   <span>{Math.round((pixelsPerSecond / 45) * 100)}%</span>
                 </button>
               </ActionTooltip>
@@ -1961,7 +2052,7 @@ export const Timeline = memo(function Timeline({
                 variant="outline"
                 size="sm"
                 onClick={handleFit}
-                className="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-[#14151a] hover:bg-[#1c1e26] border-[#24252d] text-zinc-300 hover:text-white active:scale-95 cursor-pointer"
+                className="h-7 px-2.5 rounded-md text-[11px] font-medium bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white active:scale-95 cursor-pointer"
               >
                 Fit
               </Button>
@@ -2359,18 +2450,142 @@ export const Timeline = memo(function Timeline({
                     </>
                   )}
                   {(isVideo || (!isCaption && !isEffect && !isText)) && (
-                    <ActionTooltip title={track.muted ? "Unmute Audio" : "Mute Audio"} shortcut="M">
-                      <Button
-                        variant={track.muted ? "destructive" : "ghost"}
-                        size="icon-xs"
-                        onClick={() => toggleTrackProperty(track.id, "muted")}
-                        className={`h-5 w-5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${
-                          track.muted ? "bg-red-500/20 text-red-400 border border-red-500/30" : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
-                        }`}
+                    <>
+                      <ActionTooltip title={track.muted ? "Unmute Audio" : "Mute Audio"} shortcut="M">
+                        <Button
+                          variant={track.muted ? "destructive" : "ghost"}
+                          size="icon-xs"
+                          onClick={() => toggleTrackProperty(track.id, "muted")}
+                          className={`h-5 w-5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${
+                            track.muted ? "bg-red-500/20 text-red-400 border border-red-500/30" : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                          }`}
+                        >
+                          M
+                        </Button>
+                      </ActionTooltip>
+
+                      <div
+                        className="relative"
+                        onPointerDown={(e) => e.stopPropagation()}
                       >
-                        M
-                      </Button>
-                    </ActionTooltip>
+                        <ActionTooltip
+                          title={
+                            track.duckRole === "anchor"
+                              ? "Auto duck: Anchor · Speech"
+                              : track.duckRole === "follower"
+                              ? "Auto duck: Follower · Background music"
+                              : "Auto duck"
+                          }
+                        >
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (openDuckMenu?.trackId === track.id) {
+                                setOpenDuckMenu(null);
+                                return;
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const menuHeight = 220;
+                              const top =
+                                rect.bottom + 6 + menuHeight > window.innerHeight
+                                  ? Math.max(8, rect.top - menuHeight - 6)
+                                  : rect.bottom + 6;
+                              const left = Math.max(
+                                8,
+                                Math.min(rect.left, window.innerWidth - 236)
+                              );
+                              setOpenDuckMenu({ trackId: track.id, top, left });
+                            }}
+                            className={`relative h-5 w-5 rounded transition cursor-pointer ${
+                              track.duckRole && track.duckRole !== "off"
+                                ? "text-teal-300 bg-teal-500/15 hover:bg-teal-500/25"
+                                : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                            }`}
+                          >
+                            <SlidersHorizontal className="w-3 h-3" strokeWidth={1.5} />
+                            {track.duckRole && track.duckRole !== "off" && (
+                              <span
+                                className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full ${
+                                  track.duckRole === "anchor"
+                                    ? "bg-amber-400"
+                                    : "bg-teal-400"
+                                }`}
+                              />
+                            )}
+                          </Button>
+                        </ActionTooltip>
+
+                        {openDuckMenu?.trackId === track.id &&
+                          typeof document !== "undefined" &&
+                          createPortal(
+                            <div
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => e.stopPropagation()}
+                              style={{
+                                top: openDuckMenu.top,
+                                left: openDuckMenu.left,
+                              }}
+                              className="fixed z-[120] w-56 rounded-xl bg-[#161821] border border-white/[0.12] shadow-2xl p-1.5 text-left"
+                            >
+                              <div className="flex items-center justify-between px-2 py-1.5 border-b border-white/[0.07] mb-1">
+                                <span className="text-[11px] font-semibold text-zinc-100">
+                                  Auto duck
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenDuckMenu(null)}
+                                  className="text-zinc-500 hover:text-zinc-200 transition cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                              {(
+                                [
+                                  {
+                                    role: "off" as const,
+                                    title: "Close",
+                                    desc: "Not part of auto-ducking",
+                                  },
+                                  {
+                                    role: "anchor" as const,
+                                    title: "Anchor · Speech",
+                                    desc: "Speech ducks the other tracks",
+                                  },
+                                  {
+                                    role: "follower" as const,
+                                    title: "Follower · Background music",
+                                    desc: "Automatically lowered while the anchor speaks",
+                                  },
+                                ] as const
+                              ).map((opt) => {
+                                const active = (track.duckRole ?? "off") === opt.role;
+                                return (
+                                  <button
+                                    key={opt.role}
+                                    type="button"
+                                    onClick={() => setTrackDuckRole(track.id, opt.role)}
+                                    className={`w-full text-left px-2.5 py-2 rounded-lg transition cursor-pointer ${
+                                      active
+                                        ? "bg-white/[0.09] text-white border border-white/[0.12]"
+                                        : "text-zinc-300 hover:bg-white/[0.05] border border-transparent"
+                                    }`}
+                                  >
+                                    <div className="text-[11px] font-medium text-zinc-100">
+                                      {opt.title}
+                                    </div>
+                                    <div className="text-[10px] text-zinc-400 leading-snug mt-0.5">
+                                      {opt.desc}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>,
+                            document.body
+                          )}
+                      </div>
+                    </>
                   )}
 
                   <ActionTooltip
@@ -2576,8 +2791,39 @@ export const Timeline = memo(function Timeline({
                   e.stopPropagation();
                   e.preventDefault();
                   setIsScrubbing(true);
-                  const onMove = (ev: PointerEvent) => onSeek(getTimeFromPointer(ev.clientX));
+                  let lastClientX = e.clientX;
+                  let rafId: number | null = null;
+
+                  const edgeAutoScroll = () => {
+                    rafId = null;
+                    const scroller = tracksScrollRef.current;
+                    if (!scroller) return;
+                    const rect = scroller.getBoundingClientRect();
+                    const edgeMargin = 56;
+                    let delta = 0;
+                    if (lastClientX < rect.left + edgeMargin && scroller.scrollLeft > 0) {
+                      const ratio = Math.min(1, (rect.left + edgeMargin - lastClientX) / edgeMargin);
+                      delta = -Math.max(4, Math.round(ratio * 18));
+                    } else if (lastClientX > rect.right - edgeMargin) {
+                      const ratio = Math.min(1, (lastClientX - (rect.right - edgeMargin)) / edgeMargin);
+                      delta = Math.max(4, Math.round(ratio * 18));
+                    }
+                    if (delta !== 0) {
+                      scroller.scrollLeft = Math.max(0, scroller.scrollLeft + delta);
+                      onSeek(getTimeFromPointer(lastClientX));
+                      rafId = requestAnimationFrame(edgeAutoScroll);
+                    }
+                  };
+
+                  const onMove = (ev: PointerEvent) => {
+                    lastClientX = ev.clientX;
+                    onSeek(getTimeFromPointer(ev.clientX));
+                    if (rafId === null) {
+                      rafId = requestAnimationFrame(edgeAutoScroll);
+                    }
+                  };
                   const onUp = () => {
+                    if (rafId !== null) cancelAnimationFrame(rafId);
                     setIsScrubbing(false);
                     window.removeEventListener("pointermove", onMove);
                     window.removeEventListener("pointerup", onUp);
@@ -2772,6 +3018,7 @@ export const Timeline = memo(function Timeline({
                       const isCaptionClip = clip.type === "caption" || track.type === "caption" || track.id.startsWith("caption");
                       const isCodeOrShaderClip = clip.type === "code" || clip.type === "shader";
                       const isEffectClip = clip.type === "effect";
+                      const isPlaceholder = isPlaceholderMediaClip(clip);
                       const hasAnimationBadge = Boolean(
                         clip.motionTransition ||
                           clip.effectConfig?.animateInOut ||
@@ -2800,6 +3047,7 @@ export const Timeline = memo(function Timeline({
                         <Fragment key={clip.id}>
                         <div
                           data-clip-id={clip.id}
+                          data-placeholder-clip-id={isPlaceholder ? clip.id : undefined}
                           onPointerDown={(e) => handleClipDragStart(e, clip)}
                           onDragOver={(e) => {
                             e.preventDefault();
@@ -2819,6 +3067,14 @@ export const Timeline = memo(function Timeline({
                             }
                             const item = parseDropItem(e);
                             if (item) {
+                              if (
+                                isPlaceholder &&
+                                (item.type === "video" || item.type === "image") &&
+                                onFillPlaceholderClip
+                              ) {
+                                onFillPlaceholderClip(clip.id, item);
+                                return;
+                              }
                               const dropTime = getTimeFromPointer(e.clientX);
                               const targetTrack = resolveCompatibleTrackId({
                                 nodeType: item.type,
@@ -2837,6 +3093,12 @@ export const Timeline = memo(function Timeline({
                             left: `${clipLeft}px`,
                             width: `${clipWidth}px`,
                             height: `${laneHeight - 10}px`,
+                            ...(isPlaceholder
+                              ? {
+                                  backgroundImage:
+                                    "repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0px, rgba(255,255,255,0.045) 6px, transparent 6px, transparent 12px)",
+                                }
+                              : {}),
                           }}
                           className={`absolute rounded-lg overflow-hidden border cursor-grab active:cursor-grabbing flex items-center group select-none ${
                             isDragging
@@ -2859,6 +3121,10 @@ export const Timeline = memo(function Timeline({
                               ? isSelected
                                 ? "bg-amber-600 border-white ring-1 ring-white/90 shadow-md z-30"
                                 : "bg-amber-600/85 border-amber-300/60 hover:bg-amber-500/95 hover:border-amber-200 z-10"
+                              : isPlaceholder
+                              ? isSelected
+                                ? "border-2 border-dashed border-white ring-1 ring-white/85 shadow-md bg-[#313647] z-30"
+                                : "border-2 border-dashed border-zinc-300/70 hover:border-white/90 bg-[#272b38] hover:bg-[#2e3342] z-10"
                               : isSelected
                               ? isVideo
                                 ? "border-zinc-200 ring-1 ring-white/80 shadow-md bg-[#181a24] z-30"
@@ -2973,6 +3239,18 @@ export const Timeline = memo(function Timeline({
                                   Anim
                                 </span>
                               )}
+                            </div>
+                          ) : isPlaceholder ? (
+                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <Film className="w-3.5 h-3.5 text-zinc-200 shrink-0" strokeWidth={1.5} />
+                                <span className="text-[11px] font-sans font-medium text-white truncate tabular-nums">
+                                  Drop video · {clip.duration.toFixed(1)}s
+                                </span>
+                              </div>
+                              <span className="px-1.5 py-0.5 rounded bg-black/35 border border-white/25 text-[9px] font-mono text-zinc-100 uppercase shrink-0">
+                                Slot
+                              </span>
                             </div>
                           ) : isVideo ? (
                             <div className="w-full h-full relative flex items-center overflow-hidden pointer-events-none select-none bg-[#0e1017]">
