@@ -3,8 +3,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 const UA = "LoupeMediaAggregator/1.0 (https://loupe.local)";
-const PROVIDER_TIMEOUT_MS = 8000;
-const DOWNLOAD_TIMEOUT_MS = 35000;
+const PROVIDER_TIMEOUT_MS = 4000;
+const DOWNLOAD_TIMEOUT_MS = 25000;
 const MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024;
 
 let incompetechCache = null;
@@ -85,13 +85,13 @@ async function searchLotsOfSounds(query, categories, apiKey) {
   }));
 }
 
-async function searchOpenverse(query, categories) {
+async function searchOpenverse(query, categories, page = 1) {
   const wantAudio = categories.includes("music") || categories.includes("sound_effects");
   const wantImage = categories.includes("images");
   if (!wantAudio && !wantImage) return [];
   const endpoint = wantAudio ? "audio" : "images";
   const json = await fetchJsonSafe(
-    `https://api.openverse.org/v1/${endpoint}/?q=${encodeURIComponent(query)}&license=cc0,by&page_size=5`
+    `https://api.openverse.org/v1/${endpoint}/?q=${encodeURIComponent(query)}&license=cc0,by&page=${page}&page_size=20`
   );
   return (json.results || []).map((item) => ({
     id: `ov:${item.id}`,
@@ -110,7 +110,7 @@ async function searchOpenverse(query, categories) {
   }));
 }
 
-async function searchNasa(query, categories, apiKey) {
+async function searchNasa(query, categories, apiKey, page = 1) {
   const mediaType = categories.includes("video")
     ? "video"
     : categories.includes("music") || categories.includes("sound_effects")
@@ -121,45 +121,49 @@ async function searchNasa(query, categories, apiKey) {
   if (!mediaType) return [];
   const keyParam = apiKey ? `&api_key=${encodeURIComponent(apiKey)}` : "";
   const json = await fetchJsonSafe(
-    `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=${mediaType}&page_size=4${keyParam}`
+    `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=${mediaType}&page=${page}&page_size=15${keyParam}`
   );
-  const items = (json.collection?.items || []).slice(0, 3);
-  const out = [];
-  for (const item of items) {
-    const d = item.data?.[0];
-    if (!d) continue;
-    const thumb = item.links?.find((l) => l.rel === "preview")?.href;
-    let fileUrl = thumb;
-    try {
-      const manifest = await fetchJsonSafe(`https://images-api.nasa.gov/asset/${encodeURIComponent(d.nasa_id)}`, {}, 5000);
-      const files = manifest.collection?.items || [];
-      const pick = files.find((f) => /\.(mp4|mp3|wav|jpg|jpeg|png)$/i.test(f.href || ""));
-      if (pick?.href) fileUrl = pick.href;
-    } catch {
-      // fall back to preview thumbnail
-    }
-    out.push({
-      id: `nasa:${d.nasa_id}`,
-      title: d.title || d.nasa_id,
-      description: d.description?.slice(0, 140),
-      category: mediaType === "video" ? "video" : mediaType === "audio" ? "sound_effects" : "images",
-      source: "nasa",
-      thumbnailUrl: thumb,
-      previewUrl: fileUrl,
-      downloadUrl: fileUrl,
-      format: fileUrl ? path.extname(new URL(fileUrl).pathname).slice(1).toLowerCase() : undefined,
-      license: "NASA Public Domain (No endorsement)",
-      commercialUse: true,
-      attributionRequired: true,
-      attributionText: "Credit: NASA",
-    });
-  }
-  return out;
+  const items = (json.collection?.items || []).slice(0, 15);
+  const out = await Promise.all(
+    items.map(async (item) => {
+      const d = item.data?.[0];
+      if (!d) return null;
+      const thumb = item.links?.find((l) => l.rel === "preview")?.href;
+      let fileUrl = thumb;
+      if (mediaType !== "image") {
+        try {
+          const manifest = await fetchJsonSafe(`https://images-api.nasa.gov/asset/${encodeURIComponent(d.nasa_id)}`, {}, 4500);
+          const files = manifest.collection?.items || [];
+          const pick = files.find((f) => /\.(mp4|mp3|wav|jpg|jpeg|png)$/i.test(f.href || ""));
+          if (pick?.href) fileUrl = pick.href;
+        } catch {
+          // fall back to preview thumbnail
+        }
+      }
+      return {
+        id: `nasa:${d.nasa_id}`,
+        title: d.title || d.nasa_id,
+        description: d.description?.slice(0, 140),
+        category: mediaType === "video" ? "video" : mediaType === "audio" ? "sound_effects" : "images",
+        source: "nasa",
+        thumbnailUrl: thumb,
+        previewUrl: fileUrl,
+        downloadUrl: fileUrl,
+        format: fileUrl ? path.extname(new URL(fileUrl).pathname).slice(1).toLowerCase() : undefined,
+        license: "NASA Public Domain (No endorsement)",
+        commercialUse: true,
+        attributionRequired: true,
+        attributionText: "Credit: NASA",
+      };
+    })
+  );
+  return out.filter(Boolean);
 }
 
-async function searchWikimedia(query, categories) {
+async function searchWikimedia(query, categories, page = 1) {
+  const offset = Math.max(0, (page - 1) * 15);
   const json = await fetchJsonSafe(
-    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime|extmetadata&format=json`
+    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=15&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime|extmetadata&format=json`
   );
   const pages = Object.values(json.query?.pages || {});
   const out = [];
@@ -199,12 +203,12 @@ async function searchWikimedia(query, categories) {
   return out;
 }
 
-async function searchPexels(query, categories, apiKey) {
+async function searchPexels(query, categories, apiKey, page = 1) {
   if (!apiKey) return [];
   const out = [];
   if (categories.includes("video")) {
     const json = await fetchJsonSafe(
-      `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&per_page=5`,
+      `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&page=${page}&per_page=15`,
       { Authorization: apiKey }
     );
     for (const v of json.videos || []) {
@@ -230,7 +234,7 @@ async function searchPexels(query, categories, apiKey) {
   }
   if (categories.includes("images")) {
     const json = await fetchJsonSafe(
-      `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=5`,
+      `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&page=${page}&per_page=15`,
       { Authorization: apiKey }
     );
     for (const p of json.photos || []) {
@@ -256,12 +260,12 @@ async function searchPexels(query, categories, apiKey) {
   return out;
 }
 
-async function searchPixabay(query, categories, apiKey) {
+async function searchPixabay(query, categories, apiKey, page = 1) {
   if (!apiKey) return [];
   const out = [];
   if (categories.includes("video")) {
     const json = await fetchJsonSafe(
-      `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&per_page=5`
+      `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&page=${page}&per_page=15`
     );
     for (const v of json.hits || []) {
       const file = v.videos?.medium || v.videos?.small || v.videos?.large;
@@ -285,7 +289,7 @@ async function searchPixabay(query, categories, apiKey) {
   }
   if (categories.includes("images")) {
     const json = await fetchJsonSafe(
-      `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&per_page=5`
+      `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&page=${page}&per_page=15`
     );
     for (const p of json.hits || []) {
       const dl = p.largeImageURL || p.webformatURL;
@@ -309,10 +313,69 @@ async function searchPixabay(query, categories, apiKey) {
   return out;
 }
 
-async function searchFreesound(query, categories, apiKey) {
+async function searchCoverr(query, categories, apiKey, page = 1) {
+  if (!apiKey || !categories.includes("video")) return [];
+  const json = await fetchJsonSafe(
+    `https://api.coverr.co/videos?query=${encodeURIComponent(query)}&page=${Math.max(0, page - 1)}&page_size=15&urls=true&api_key=${encodeURIComponent(apiKey)}`
+  );
+  return (json.hits || []).flatMap((v) => {
+    const dl = v.urls?.mp4_download || v.urls?.mp4;
+    const preview = v.urls?.mp4_preview || v.urls?.mp4;
+    if (!dl) return [];
+    return [
+      {
+        id: `coverr:${v.id || v.objectID}`,
+        title: v.title || `Coverr Video #${v.id}`,
+        description: v.description || undefined,
+        category: "video",
+        source: "coverr",
+        thumbnailUrl: v.thumbnail || v.poster || undefined,
+        previewUrl: preview || dl,
+        downloadUrl: dl,
+        duration: v.duration ? Number(v.duration) : undefined,
+        format: "mp4",
+        resolution: v.max_width && v.max_height ? `${v.max_width}x${v.max_height}` : undefined,
+        license: "Coverr License (Commercial OK)",
+        commercialUse: true,
+        attributionRequired: false,
+      },
+    ];
+  });
+}
+
+async function searchUnsplash(query, categories, accessKey, page = 1) {
+  if (!accessKey || !categories.includes("images")) return [];
+  const json = await fetchJsonSafe(
+    `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&page=${page}&per_page=15`,
+    { Authorization: `Client-ID ${accessKey}` }
+  );
+  return (json.results || []).flatMap((p) => {
+    const dl = p.urls?.regular || p.urls?.full;
+    if (!dl) return [];
+    return [
+      {
+        id: `unsplash:${p.id}`,
+        title: p.alt_description || p.description || `Unsplash Photo #${p.id}`,
+        category: "images",
+        source: "unsplash",
+        thumbnailUrl: p.urls?.small || dl,
+        previewUrl: dl,
+        downloadUrl: dl,
+        format: "jpg",
+        resolution: p.width && p.height ? `${p.width}x${p.height}` : undefined,
+        license: "Unsplash License",
+        commercialUse: true,
+        attributionRequired: false,
+        attributionText: p.user?.name ? `Photo by ${p.user.name} on Unsplash` : "Unsplash",
+      },
+    ];
+  });
+}
+
+async function searchFreesound(query, categories, apiKey, page = 1) {
   if (!apiKey || (!categories.includes("sound_effects") && !categories.includes("music"))) return [];
   const json = await fetchJsonSafe(
-    `https://freesound.org/apiv2/search/text/?query=${encodeURIComponent(query)}&fields=id,name,duration,license,previews,username&page_size=5&token=${encodeURIComponent(apiKey)}`
+    `https://freesound.org/apiv2/search/text/?query=${encodeURIComponent(query)}&fields=id,name,duration,license,previews,username&page=${page}&page_size=15&token=${encodeURIComponent(apiKey)}`
   );
   return (json.results || []).map((s) => {
     const url = s.previews?.["preview-hq-mp3"] || s.previews?.["preview-lq-mp3"];
@@ -335,10 +398,11 @@ async function searchFreesound(query, categories, apiKey) {
   });
 }
 
-async function searchJamendo(query, categories, clientId) {
+async function searchJamendo(query, categories, clientId, page = 1) {
   if (!clientId || !categories.includes("music")) return [];
+  const offset = Math.max(0, (page - 1) * 15);
   const json = await fetchJsonSafe(
-    `https://api.jamendo.com/v3.0/tracks/?client_id=${encodeURIComponent(clientId)}&format=json&limit=5&search=${encodeURIComponent(query)}&include=licenses`
+    `https://api.jamendo.com/v3.0/tracks/?client_id=${encodeURIComponent(clientId)}&format=json&limit=15&offset=${offset}&search=${encodeURIComponent(query)}&include=licenses`
   );
   return (json.results || []).map((t) => ({
     id: `jam:${t.id}`,
@@ -366,30 +430,50 @@ export async function searchUnifiedMedia({
   query,
   categories = ["video", "music", "sound_effects", "images"],
   commercialOnly = true,
-  limit = 24,
+  limit = 60,
+  page = 1,
   keys = {},
   cacheDb = null,
 }) {
   const cleanQuery = String(query || "").trim();
   if (!cleanQuery) return { assets: [], fromCache: false, providerErrors: [] };
 
+  const activeKeyedProviders = [
+    keys.pexelsApiKey ? "px" : "",
+    keys.pixabayApiKey ? "pb" : "",
+    keys.coverrApiKey ? "cv" : "",
+    keys.unsplashAccessKey ? "us" : "",
+    keys.freesoundApiKey ? "fs" : "",
+    keys.jamendoClientId ? "jm" : "",
+    keys.lotsOfSoundsApiKey ? "los" : "",
+  ]
+    .filter(Boolean)
+    .join("+");
+  const cacheScope = `${cleanQuery}::p${page}::${activeKeyedProviders}`;
+
   if (cacheDb) {
-    const cached = cacheDb.getCachedSearch(cleanQuery, categories, commercialOnly);
+    const cached = cacheDb.getCachedSearch(cacheScope, categories, commercialOnly);
     if (cached) {
       return { assets: cached.slice(0, limit), fromCache: true, providerErrors: [] };
     }
   }
 
   const tasks = [
-    { name: "incompetech", fn: () => searchIncompetech(cleanQuery, categories) },
-    { name: "lots_of_sounds", fn: () => searchLotsOfSounds(cleanQuery, categories, keys.lotsOfSoundsApiKey) },
-    { name: "openverse", fn: () => searchOpenverse(cleanQuery, categories) },
-    { name: "nasa", fn: () => searchNasa(cleanQuery, categories, keys.nasaApiKey) },
-    { name: "wikimedia_commons", fn: () => searchWikimedia(cleanQuery, categories) },
-    { name: "pexels", fn: () => searchPexels(cleanQuery, categories, keys.pexelsApiKey) },
-    { name: "pixabay", fn: () => searchPixabay(cleanQuery, categories, keys.pixabayApiKey) },
-    { name: "freesound", fn: () => searchFreesound(cleanQuery, categories, keys.freesoundApiKey) },
-    { name: "jamendo", fn: () => searchJamendo(cleanQuery, categories, keys.jamendoClientId) },
+    ...(page === 1
+      ? [
+          { name: "incompetech", fn: () => searchIncompetech(cleanQuery, categories) },
+          { name: "lots_of_sounds", fn: () => searchLotsOfSounds(cleanQuery, categories, keys.lotsOfSoundsApiKey) },
+        ]
+      : []),
+    { name: "openverse", fn: () => searchOpenverse(cleanQuery, categories, page) },
+    { name: "nasa", fn: () => searchNasa(cleanQuery, categories, keys.nasaApiKey, page) },
+    { name: "wikimedia_commons", fn: () => searchWikimedia(cleanQuery, categories, page) },
+    { name: "pexels", fn: () => searchPexels(cleanQuery, categories, keys.pexelsApiKey, page) },
+    { name: "pixabay", fn: () => searchPixabay(cleanQuery, categories, keys.pixabayApiKey, page) },
+    { name: "coverr", fn: () => searchCoverr(cleanQuery, categories, keys.coverrApiKey, page) },
+    { name: "unsplash", fn: () => searchUnsplash(cleanQuery, categories, keys.unsplashAccessKey, page) },
+    { name: "freesound", fn: () => searchFreesound(cleanQuery, categories, keys.freesoundApiKey, page) },
+    { name: "jamendo", fn: () => searchJamendo(cleanQuery, categories, keys.jamendoClientId, page) },
   ];
 
   const settled = await Promise.allSettled(tasks.map((t) => t.fn()));
@@ -407,10 +491,39 @@ export async function searchUnifiedMedia({
     }
   });
 
-  const filtered = raw.filter((a) => isCommercialAllowed(a, commercialOnly));
+function interleaveBySource(assets) {
+  if (assets.length <= 1) return assets;
+  const buckets = new Map();
+  for (const asset of assets) {
+    const key = asset.source || "unknown";
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(asset);
+  }
+  const queues = Array.from(buckets.values());
+  const out = [];
+  let idx = 0;
+  while (out.length < assets.length) {
+    let added = false;
+    for (const q of queues) {
+      if (idx < q.length) {
+        out.push(q[idx]);
+        added = true;
+      }
+    }
+    if (!added) break;
+    idx++;
+  }
+  return out;
+}
+
+  const filtered = interleaveBySource(raw.filter((a) => isCommercialAllowed(a, commercialOnly)));
   if (cacheDb && filtered.length > 0) {
     cacheDb.upsertAssets(filtered);
-    cacheDb.putCachedSearch(cleanQuery, categories, commercialOnly, filtered);
+    cacheDb.putCachedSearch(cacheScope, categories, commercialOnly, filtered);
   }
 
   return {
