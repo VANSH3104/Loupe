@@ -5,6 +5,7 @@ import { devtools } from '@tanstack/devtools-vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { loupeBundleFsPlugin } from './src/lib/loupe-vite-fs-plugin'
 
 const require = createRequire(import.meta.url)
 
@@ -32,7 +33,7 @@ const config = defineConfig({
     include: ['use-sync-external-store/shim/with-selector.js'],
   },
   plugins: [
-    ...(isVitest ? [] : [devtools(), tanstackStart()]),
+    ...(isVitest ? [] : [devtools(), tanstackStart(), loupeBundleFsPlugin(path.resolve(__dirname, '../..'))]),
     tailwindcss(),
     viteReact(),
   ],

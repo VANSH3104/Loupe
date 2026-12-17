@@ -758,6 +758,30 @@ fn delete_loupe_cache_file(
     Ok(false)
 }
 
+#[tauri::command]
+fn delete_loupe_media_file(
+    project_id: String,
+    custom_dir: Option<String>,
+    rel_path: String,
+) -> Result<bool, String> {
+    let normalized = rel_path.trim().replace('\\', "/");
+    let normalized = normalized.trim_start_matches('/');
+    if !normalized.starts_with("media/") || normalized == "media/" {
+        return Err(format!(
+            "Refusing to delete non-media path: {rel_path}"
+        ));
+    }
+
+    let _guard = loupe_fs_lock();
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, normalized)?;
+    if target.is_file() {
+        fs::remove_file(&target).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn resolve_templates_root_dir() -> PathBuf {
     let mut dir = ai_editor_media::get_app_data_dir();
     dir.push("Templates");
@@ -1863,6 +1887,7 @@ pub fn run() {
         merge_loupe_manifest,
         compute_fast_file_fingerprint,
         delete_loupe_cache_file,
+        delete_loupe_media_file,
         get_templates_library_dir,
         write_template_library_text,
         read_template_library_text,

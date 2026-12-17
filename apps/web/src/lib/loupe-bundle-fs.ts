@@ -32,6 +32,20 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__);
 }
 
+export function isBrowserLoupeFsAvailable(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    !isTauriRuntime() &&
+    typeof window.location?.protocol === "string" &&
+    window.location.protocol.startsWith("http")
+  );
+}
+
+export function resolveBrowserLoupeFileUrl(relPath: string): string {
+  const cleaned = relPath.replace(/^\/+/, "");
+  return `/__loupe_fs/file?path=${encodeURIComponent(cleaned)}`;
+}
+
 export function getActiveLoupeTarget(override?: Partial<LoupeTarget>): LoupeTarget | null {
   if (typeof window === "undefined") return null;
   try {
@@ -68,6 +82,22 @@ export async function writeLoupeFile(
   data: Uint8Array | Blob,
   targetOverride?: Partial<LoupeTarget>
 ): Promise<string | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    try {
+      const bodyBytes =
+        data instanceof Uint8Array
+          ? new Uint8Array(data)
+          : new Uint8Array(await data.arrayBuffer());
+      const res = await fetch(resolveBrowserLoupeFileUrl(relPath), {
+        method: "PUT",
+        body: bodyBytes.buffer,
+      });
+      if (!res.ok) return null;
+      return relPath;
+    } catch {
+      return null;
+    }
+  }
   if (!isTauriRuntime()) return null;
   const target = getActiveLoupeTarget(targetOverride);
   if (!target) return null;
@@ -94,6 +124,9 @@ export async function writeLoupeText(
   content: string,
   targetOverride?: Partial<LoupeTarget>
 ): Promise<string | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    return writeLoupeFile(relPath, new TextEncoder().encode(content), targetOverride);
+  }
   if (!isTauriRuntime()) return null;
   const target = getActiveLoupeTarget(targetOverride);
   if (!target) return null;
@@ -147,6 +180,16 @@ export async function deleteLoupeCacheFile(
   relPath: string,
   targetOverride?: Partial<LoupeTarget>
 ): Promise<boolean> {
+  if (isBrowserLoupeFsAvailable()) {
+    try {
+      const res = await fetch(resolveBrowserLoupeFileUrl(relPath), { method: "DELETE" });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { deleted?: boolean };
+      return Boolean(data?.deleted);
+    } catch {
+      return false;
+    }
+  }
   if (!isTauriRuntime()) return false;
   const target = getActiveLoupeTarget(targetOverride);
   if (!target) return false;
@@ -159,6 +202,36 @@ export async function deleteLoupeCacheFile(
     });
   } catch (err) {
     console.warn(`[loupe-bundle-fs] deleteLoupeCacheFile(${relPath}) failed:`, err);
+    return false;
+  }
+}
+
+export async function deleteLoupeMediaFile(
+  relPath: string,
+  targetOverride?: Partial<LoupeTarget>
+): Promise<boolean> {
+  if (isBrowserLoupeFsAvailable()) {
+    try {
+      const res = await fetch(resolveBrowserLoupeFileUrl(relPath), { method: "DELETE" });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { deleted?: boolean };
+      return Boolean(data?.deleted);
+    } catch {
+      return false;
+    }
+  }
+  if (!isTauriRuntime()) return false;
+  const target = getActiveLoupeTarget(targetOverride);
+  if (!target) return false;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<boolean>("delete_loupe_media_file", {
+      projectId: target.projectId,
+      customDir: target.customDir,
+      relPath,
+    });
+  } catch (err) {
+    console.warn(`[loupe-bundle-fs] deleteLoupeMediaFile(${relPath}) failed:`, err);
     return false;
   }
 }
@@ -382,6 +455,30 @@ export interface LoupeMediaFileEntry {
 export async function listLoupeMediaFiles(
   override?: Partial<LoupeTarget>
 ): Promise<LoupeMediaFileEntry[]> {
+  if (isBrowserLoupeFsAvailable()) {
+    try {
+      const res = await fetch("/__loupe_fs/list?dir=media");
+      if (!res.ok) return [];
+      const entries = (await res.json()) as string[];
+      const out: LoupeMediaFileEntry[] = [];
+      for (const name of entries) {
+        if (!name || name.startsWith(".") || name.includes(".tmp")) continue;
+        const lower = name.toLowerCase();
+        const type: "video" | "audio" | "image" | null = /\.(mp4|mov|webm|mkv|m4v)$/.test(lower)
+          ? "video"
+          : /\.(mp3|wav|m4a|aac|ogg|flac)$/.test(lower)
+          ? "audio"
+          : /\.(png|jpe?g|webp|gif)$/.test(lower)
+          ? "image"
+          : null;
+        if (!type) continue;
+        out.push({ name, relPath: `media/${name}`, type });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
   if (!isTauriRuntime()) return [];
   const target = getActiveLoupeTarget(override);
   if (!target) return [];
@@ -796,19 +893,27 @@ export function clearPersistedSubjectMaskKeys(clipKey?: string): void {
 export async function persistSubjectMaskToLoupe(
   clipKey: string,
   maskCanvas: HTMLCanvasElement,
-  timeSec = 0
+  timeSec = 0,
+  frameIndex?: number
 ): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
+  if (!isTauriRuntime() && !isBrowserLoupeFsAvailable()) return null;
   const safeKey = sanitizeBundleFilename(clipKey, "subject");
+  const idx =
+    typeof frameIndex === "number" && Number.isFinite(frameIndex)
+      ? Math.max(0, Math.round(frameIndex))
+      : null;
   const bucketMs = Math.round(Math.max(0, timeSec) * 4) * 250;
-  const dedupeKey = `${safeKey}@${bucketMs}`;
+  const dedupeKey = idx !== null ? `${safeKey}@f${idx}` : `${safeKey}@${bucketMs}`;
   if (savedMaskKeys.has(dedupeKey)) return null;
   savedMaskKeys.add(dedupeKey);
   const blob = await new Promise<Blob | null>((resolve) =>
     maskCanvas.toBlob((b) => resolve(b), "image/png")
   );
   if (!blob) return null;
-  const relPath = `cache/mattes/${safeKey}/mask-${bucketMs}ms.png`;
+  const relPath =
+    idx !== null
+      ? `cache/mattes/${safeKey}/frame-${String(idx).padStart(6, "0")}.png`
+      : `cache/mattes/${safeKey}/mask-${bucketMs}ms.png`;
   const written = await writeLoupeFile(relPath, blob);
   if (written) {
     void updateCacheManifestEntry(clipKey, {
@@ -817,6 +922,71 @@ export async function persistSubjectMaskToLoupe(
     });
   }
   return written;
+}
+
+export async function generateLoupeProxy(
+  mediaId: string,
+  mediaRelPath: string,
+  targetOverride?: Partial<LoupeTarget>
+): Promise<string | null> {
+  const safeKey = sanitizeBundleFilename(mediaId, "proxy");
+  if (isBrowserLoupeFsAvailable()) {
+    try {
+      const res = await fetch(
+        `/__loupe_fs/proxy?path=${encodeURIComponent(mediaRelPath)}&key=${encodeURIComponent(safeKey)}`,
+        { method: "POST" }
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as { path?: string };
+      return data?.path ?? null;
+    } catch {
+      return null;
+    }
+  }
+  if (isTauriRuntime()) {
+    try {
+      const target = getActiveLoupeTarget(targetOverride);
+      if (!target) return null;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const proxyPath = await invoke<string>("generate_proxy_media", {
+        filePath: mediaRelPath,
+        targetHeight: 480,
+      });
+      if (!proxyPath) return null;
+      return await copyFileToLoupe(proxyPath, `proxies/${safeKey}.mp4`, targetOverride);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function deleteMediaBundleArtifacts(
+  mediaId: string,
+  fileName?: string,
+  targetOverride?: Partial<LoupeTarget>
+): Promise<void> {
+  const safeId = sanitizeBundleFilename(mediaId, "media");
+  const cleanPaths = [
+    `proxies/${safeId}.mp4`,
+    `cache/mattes/${safeId}`,
+    `cache/meta/${safeId}`,
+    `cache/thumbnails/${safeId}`,
+    `cache/waveforms/${safeId}.json`,
+  ];
+  if (fileName) {
+    const safeName = sanitizeBundleFilename(fileName, safeId);
+    cleanPaths.push(`cache/mattes/${safeName}`);
+    cleanPaths.push(`media/${fileName}.license.json`);
+    cleanPaths.push(`media/${safeId}-${safeName}.license.json`);
+  }
+  await Promise.all(
+    cleanPaths.map((p) =>
+      p.startsWith("media/")
+        ? deleteLoupeMediaFile(p, targetOverride)
+        : deleteLoupeCacheFile(p, targetOverride)
+    )
+  );
 }
 
 const savedFrameKeys = new Set<string>();

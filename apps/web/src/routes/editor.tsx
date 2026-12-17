@@ -102,6 +102,11 @@ import {
   persistMediaToLoupeBundle,
   listLoupeMediaFiles,
   deleteLoupeCacheFile,
+  deleteLoupeMediaFile,
+  deleteMediaBundleArtifacts,
+  generateLoupeProxy,
+  isTauriRuntime,
+  resolveBrowserLoupeFileUrl,
   copyFileToLoupe,
   writeLoupeText,
   sanitizeBundleFilename,
@@ -927,7 +932,13 @@ function StudioEditorPage() {
           id: `stock_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         };
         setUploadedMedia((prev) => [media, ...prev]);
-        void persistMediaToLoupeBundle(media.id, file.name, { blob: file }).catch(() => {});
+        void persistMediaToLoupeBundle(media.id, file.name, { blob: file })
+          .then((relPath) => {
+            if (relPath && media.type === "video") {
+              void generateLoupeProxy(media.id, relPath);
+            }
+          })
+          .catch(() => {});
         if (addToTimeline) {
           handleAddToTimelineRef.current(media);
         }
@@ -1476,7 +1487,7 @@ function StudioEditorPage() {
         });
 
       void listLoupeMediaFiles({ projectId: pid }).then((diskFiles) => {
-        if (cancelled || diskFiles.length === 0) return;
+        if (cancelled) return;
         setUploadedMedia((prev) => {
           const diskNames = new Set(diskFiles.map((f) => f.name));
           const existingNames = new Set(prev.map((m) => m.name));
@@ -1489,7 +1500,7 @@ function StudioEditorPage() {
             id: `disk_${f.name}_${Date.now().toString(36)}`,
             name: f.name,
             type: f.type,
-            url: f.relPath,
+            url: isTauriRuntime() ? f.relPath : resolveBrowserLoupeFileUrl(f.relPath),
             filePath: f.relPath,
             duration: f.type === "image" ? 5 : 10,
           }));
@@ -2518,6 +2529,7 @@ function StudioEditorPage() {
     const nextUploadedMedia = uploadedMedia.filter((m) => m.id !== id);
     setUploadedMedia(nextUploadedMedia);
     removeAssetBinary(id);
+    clearSubjectMaskCache(resolveMediaIdentity(target));
     const diskNamesToDelete = new Set<string>();
     if (target.name) {
       diskNamesToDelete.add(target.name);
@@ -2529,14 +2541,15 @@ function StudioEditorPage() {
     }
     for (const fileName of diskNamesToDelete) {
       deletedMediaNamesRef.current.add(fileName);
-      void deleteLoupeCacheFile(`media/${fileName}`, { projectId: currentProject?.id });
+      void deleteLoupeMediaFile(`media/${fileName}`, { projectId: currentProject?.id });
     }
+    void deleteMediaBundleArtifacts(target.id, target.name, { projectId: currentProject?.id });
     // Also remove any disk file in .loupe/media/ matching target.id prefix
     void listLoupeMediaFiles({ projectId: currentProject?.id }).then((entries) => {
       for (const entry of entries) {
         if (entry.name === target.name || entry.name.startsWith(`${target.id}-`)) {
           deletedMediaNamesRef.current.add(entry.name);
-          void deleteLoupeCacheFile(entry.relPath, { projectId: currentProject?.id });
+          void deleteLoupeMediaFile(entry.relPath, { projectId: currentProject?.id });
         }
       }
       if (currentProject?.id) {
