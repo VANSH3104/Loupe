@@ -38,6 +38,20 @@ import {
 import { coalescedSeekVideo, videoFrameCache } from "@/lib/video-frame-cache";
 import { resolveMediaIdentity } from "@/lib/matting";
 import { clearSubjectMaskCache } from "@/lib/subject-segmentation";
+import {
+  extractWireframeFromTimeline,
+  instantiateWireframe,
+  saveWireframeTemplate,
+  type TimelineWireframeTemplate,
+} from "@/lib/timeline-wireframe";
+import {
+  computeTrackDuckMultiplier,
+  computeNormalizedVolume,
+  computeClipFadeMultiplier,
+  type DuckRole,
+} from "@/lib/audio-ducking";
+import type { SoundAsset } from "@/lib/sound-library";
+import { downloadStockAssetFile, type StockMediaAsset } from "@/lib/stock-media";
 import type {
   AgentExecutionMode,
   AgentProposedPlan,
@@ -712,6 +726,11 @@ function StudioEditorPage() {
   const [timelineComments, setTimelineComments] = useState<TimelineComment[]>([]);
   const [hiddenTrackIds, setHiddenTrackIds] = useState<string[]>([]);
   const [mutedTrackIds, setMutedTrackIds] = useState<string[]>([]);
+  const [duckDb, setDuckDb] = useState<number>(12);
+  const [trackDuckRoles, setTrackDuckRoles] = useState<Record<string, DuckRole>>({});
+  const duckDbRef = useRef(duckDb);
+  duckDbRef.current = duckDb;
+  const timelineTracksRef = useRef<TimelineTrack[]>([]);
   const [activeMatteBrush, setActiveMatteBrush] = useState<{
     clipId: string;
     mode: "add" | "remove" | "restore";
@@ -777,6 +796,127 @@ function StudioEditorPage() {
         setMutedTrackIds((prev) =>
           prev.includes(trackId) ? prev.filter((id) => id !== trackId) : [...prev, trackId]
         );
+      }
+    },
+    []
+  );
+
+  const handleSetTrackDuckRole = useCallback((trackId: string, role: DuckRole) => {
+    setTrackDuckRoles((prev) => ({ ...prev, [trackId]: role }));
+  }, []);
+
+  const handleAddSoundAsset = useCallback(
+    (asset: SoundAsset) => {
+      const media: UploadedMedia = {
+        id: `sfx_${asset.id}_${Date.now()}`,
+        name: asset.name,
+        type: "audio",
+        url: asset.url,
+        duration: asset.seconds,
+      };
+      recordHistory(`Add ${asset.name}`);
+      const target = resolveNonOverlappingTrackAndStart({
+        clips,
+        preferredTrackId: "a1",
+        desiredStart: currentTimeRef.current,
+        duration: asset.seconds,
+        nodeType: "audio",
+      });
+      const newClip: TimelineClip = {
+        id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: asset.name,
+        type: "audio",
+        trackId: target.trackId,
+        start: Number(target.start.toFixed(2)),
+        duration: asset.seconds,
+        url: asset.url,
+        volume: 1,
+        color: "#0d9488",
+      };
+      setClips((prev) => [...prev, newClip]);
+      setSelectedClipId(newClip.id);
+      toast.success(`Added "${asset.name}" to ${target.trackId.toUpperCase()}`);
+    },
+    [clips, recordHistory, setSelectedClipId]
+  );
+
+  const handleRecordedAudio = useCallback(
+    (blob: Blob, durationSec: number) => {
+      const url = URL.createObjectURL(blob);
+      const name = `Voiceover ${new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`;
+      const media: UploadedMedia = {
+        id: `vo_${Date.now()}`,
+        name,
+        type: "audio",
+        url,
+        duration: durationSec,
+      };
+      setUploadedMedia((prev) => [media, ...prev]);
+      recordHistory("Add Voiceover Recording");
+      const target = resolveNonOverlappingTrackAndStart({
+        clips,
+        preferredTrackId: "a1",
+        desiredStart: currentTimeRef.current,
+        duration: durationSec,
+        nodeType: "audio",
+      });
+      const newClip: TimelineClip = {
+        id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        type: "audio",
+        trackId: target.trackId,
+        start: Number(target.start.toFixed(2)),
+        duration: durationSec,
+        url,
+        volume: 1,
+        color: "#0d9488",
+      };
+      setClips((prev) => [...prev, newClip]);
+      setSelectedClipId(newClip.id);
+      toast.success(`Voiceover added to ${target.trackId.toUpperCase()}`);
+    },
+    [clips, recordHistory, setSelectedClipId]
+  );
+
+  const handleNormalizeSelectedAudio = useCallback(() => {
+    const targetClip = clips.find((c) => c.id === selectedClipId) || null;
+    if (!targetClip || (targetClip.type !== "audio" && targetClip.type !== "video")) return;
+    const peaks =
+      targetClip.waveformPeaks && targetClip.waveformPeaks.length > 0
+        ? targetClip.waveformPeaks
+        : [0.55];
+    const normalized = computeNormalizedVolume(peaks);
+    recordHistory(`Normalize "${targetClip.name}"`);
+    setClips((prev) =>
+      prev.map((c) => (c.id === targetClip.id ? { ...c, volume: normalized } : c))
+    );
+    toast.success(`Normalized "${targetClip.name}" to ${Math.round(normalized * 100)}% gain`);
+  }, [clips, selectedClipId, recordHistory]);
+
+  const handleImportStockAsset = useCallback(
+    async (asset: StockMediaAsset, addToTimeline = false) => {
+      try {
+        const file = await downloadStockAssetFile(asset);
+        const inspected = await inspectMediaFile(file);
+        const media: UploadedMedia = {
+          ...inspected,
+          id: `stock_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        };
+        setUploadedMedia((prev) => [media, ...prev]);
+        void persistMediaToLoupeBundle(file).catch(() => {});
+        if (addToTimeline) {
+          handleAddToTimeline(media);
+        }
+        toast.success(
+          addToTimeline
+            ? `Downloaded & added "${asset.title}" to timeline`
+            : `Downloaded "${asset.title}" to Library`
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to download stock media");
       }
     },
     []
@@ -1433,7 +1573,15 @@ function StudioEditorPage() {
           video.muted = targetMuted;
         }
         if (!targetMuted) {
-          const targetVol = activeVideo.volume ?? 1.0;
+          const duckMult =
+            computeTrackDuckMultiplier({
+              trackId: activeVideo.trackId,
+              time: cur,
+              clips: currentClips,
+              tracks: timelineTracksRef.current,
+              duckDb: duckDbRef.current,
+            }) * computeClipFadeMultiplier(activeVideo, cur);
+          const targetVol = Math.max(0, Math.min(1, (activeVideo.volume ?? 1.0) * duckMult));
           if (Math.abs(video.volume - targetVol) > 0.001) {
             video.volume = targetVol;
           }
@@ -1468,7 +1616,15 @@ function StudioEditorPage() {
         if (audio.muted !== targetAudioMuted) {
           audio.muted = targetAudioMuted;
         }
-        const targetAudioVol = activeAudio.volume ?? 1.0;
+        const audioDuckMult =
+          computeTrackDuckMultiplier({
+            trackId: activeAudio.trackId,
+            time: cur,
+            clips: currentClips,
+            tracks: timelineTracksRef.current,
+            duckDb: duckDbRef.current,
+          }) * computeClipFadeMultiplier(activeAudio, cur);
+        const targetAudioVol = Math.max(0, Math.min(1, (activeAudio.volume ?? 1.0) * audioDuckMult));
         if (Math.abs(audio.volume - targetAudioVol) > 0.001) {
           audio.volume = targetAudioVol;
         }
@@ -1554,7 +1710,15 @@ function StudioEditorPage() {
           );
           video.muted = hasLinkedAudio || Boolean(activeVideoClip.muted);
           if (!video.muted) {
-            video.volume = activeVideoClip.volume ?? 1.0;
+            const duckMult =
+              computeTrackDuckMultiplier({
+                trackId: activeVideoClip.trackId,
+                time: targetTime,
+                clips: currentClips,
+                tracks: timelineTracksRef.current,
+                duckDb: duckDbRef.current,
+              }) * computeClipFadeMultiplier(activeVideoClip, targetTime);
+            video.volume = Math.max(0, Math.min(1, (activeVideoClip.volume ?? 1.0) * duckMult));
           }
         } else {
           lastVideoClipIdRef.current = null;
@@ -1577,7 +1741,15 @@ function StudioEditorPage() {
           audio.defaultPlaybackRate = audioSpeed;
           if ("preservesPitch" in audio) (audio as any).preservesPitch = true;
           audio.muted = Boolean(activeAudioClip.muted);
-          audio.volume = activeAudioClip.volume ?? 1.0;
+          const audioDuckMult =
+            computeTrackDuckMultiplier({
+              trackId: activeAudioClip.trackId,
+              time: targetTime,
+              clips: currentClips,
+              tracks: timelineTracksRef.current,
+              duckDb: duckDbRef.current,
+            }) * computeClipFadeMultiplier(activeAudioClip, targetTime);
+          audio.volume = Math.max(0, Math.min(1, (activeAudioClip.volume ?? 1.0) * audioDuckMult));
           const mediaOffset = activeAudioClip.offset || 0;
           const localTime = Math.max(0, (targetTime - activeAudioClip.start) * audioSpeed + mediaOffset);
           audio.currentTime = localTime;
@@ -1658,7 +1830,15 @@ function StudioEditorPage() {
         );
         video.muted = hasLinkedAudio || Boolean(activeVideoClip.muted);
         if (!video.muted) {
-          video.volume = activeVideoClip.volume ?? 1.0;
+          const duckMult =
+            computeTrackDuckMultiplier({
+              trackId: activeVideoClip.trackId,
+              time: effectiveTime,
+              clips,
+              tracks: timelineTracksRef.current,
+              duckDb: duckDbRef.current,
+            }) * computeClipFadeMultiplier(activeVideoClip, effectiveTime);
+          video.volume = Math.max(0, Math.min(1, (activeVideoClip.volume ?? 1.0) * duckMult));
         }
       }
     }
@@ -1685,7 +1865,15 @@ function StudioEditorPage() {
           audio.defaultPlaybackRate = audioSpeed;
         }
         audio.muted = Boolean(activeAudioClip.muted);
-        audio.volume = activeAudioClip.volume ?? 1.0;
+        const audioDuckMult =
+          computeTrackDuckMultiplier({
+            trackId: activeAudioClip.trackId,
+            time: effectiveTime,
+            clips,
+            tracks: timelineTracksRef.current,
+            duckDb: duckDbRef.current,
+          }) * computeClipFadeMultiplier(activeAudioClip, effectiveTime);
+        audio.volume = Math.max(0, Math.min(1, (activeAudioClip.volume ?? 1.0) * audioDuckMult));
       } else {
         if (!audio.paused) audio.pause();
       }
@@ -1724,7 +1912,15 @@ function StudioEditorPage() {
             video.muted = targetMuted;
           }
           if (!targetMuted) {
-            const targetVol = activeVideoClip.volume ?? 1.0;
+            const duckMult =
+              computeTrackDuckMultiplier({
+                trackId: activeVideoClip.trackId,
+                time: cur,
+                clips: currentClips,
+                tracks: timelineTracksRef.current,
+                duckDb: duckDbRef.current,
+              }) * computeClipFadeMultiplier(activeVideoClip, cur);
+            const targetVol = Math.max(0, Math.min(1, (activeVideoClip.volume ?? 1.0) * duckMult));
             if (Math.abs(video.volume - targetVol) > 0.001) {
               video.volume = targetVol;
             }
@@ -1788,7 +1984,15 @@ function StudioEditorPage() {
           if (audio.muted !== targetAudioMuted) {
             audio.muted = targetAudioMuted;
           }
-          const targetAudioVol = activeAudioClip.volume ?? 1.0;
+          const audioDuckMult =
+            computeTrackDuckMultiplier({
+              trackId: activeAudioClip.trackId,
+              time: cur,
+              clips: currentClips,
+              tracks: timelineTracksRef.current,
+              duckDb: duckDbRef.current,
+            }) * computeClipFadeMultiplier(activeAudioClip, cur);
+          const targetAudioVol = Math.max(0, Math.min(1, (activeAudioClip.volume ?? 1.0) * audioDuckMult));
           if (Math.abs(audio.volume - targetAudioVol) > 0.001) {
             audio.volume = targetAudioVol;
           }
@@ -3143,8 +3347,16 @@ function StudioEditorPage() {
       defaultVisual.sort((a, b) => orderIndex(a) - orderIndex(b));
     }
 
-    return [...defaultVisual, ...aTracks];
-  }, [clips, visualTrackOrder]);
+    const mutedSet = new Set(mutedTrackIds);
+    const hiddenSet = new Set(hiddenTrackIds);
+    return [...defaultVisual, ...aTracks].map((track) => ({
+      ...track,
+      muted: mutedSet.has(track.id),
+      hidden: hiddenSet.has(track.id),
+      duckRole: trackDuckRoles[track.id] ?? "off",
+    }));
+  }, [clips, visualTrackOrder, mutedTrackIds, hiddenTrackIds, trackDuckRoles]);
+  timelineTracksRef.current = timelineTracks;
 
   const handleMoveTrack = useCallback(
     (trackId: string, direction: "up" | "down") => {
@@ -4221,6 +4433,57 @@ function StudioEditorPage() {
       setSelectedClipId(newId);
     },
     [currentTime, recordHistory, setSelectedClipId, timelineTracks]
+  );
+
+  const handleSaveTimelineTemplate = useCallback(
+    (name?: string) => {
+      if (!clips.some((c) => c.type !== "audio")) {
+        toast.info("Add at least one non-audio clip before saving a template.");
+        return;
+      }
+      const template = extractWireframeFromTimeline(clips, timelineTracks, aspectRatio, name);
+      saveWireframeTemplate(template);
+      toast.success(
+        `Saved template "${template.name}" (${template.slotCount} slots, ${template.overlayCount} overlays)`
+      );
+    },
+    [clips, timelineTracks, aspectRatio]
+  );
+
+  const handleApplyWireframeTemplate = useCallback(
+    (template: TimelineWireframeTemplate) => {
+      recordHistory(`Apply Template: ${template.name}`);
+      const next = instantiateWireframe(template);
+      setClips(next.clips);
+      setAspectRatio(next.aspectRatio);
+      setSelectedClipId(null);
+      handleSeek(0);
+      toast.success(`Applied "${template.name}" — drop videos onto slots to populate`);
+    },
+    [recordHistory, setClips, setAspectRatio, setSelectedClipId, handleSeek]
+  );
+
+  const handleFillPlaceholderClip = useCallback(
+    (clipId: string, media: UploadedMedia | any) => {
+      if (!media || (!media.url && !media.filePath)) return;
+      recordHistory("Fill Video Slot");
+      setClips((prev) =>
+        prev.map((c) =>
+          c.id === clipId
+            ? {
+                ...c,
+                name: media.name || c.name,
+                url: media.url,
+                filePath: media.filePath,
+                offline: false,
+              }
+            : c
+        )
+      );
+      setSelectedClipId(clipId);
+      toast.success(`Bound "${media.name || "media"}" to slot`);
+    },
+    [recordHistory, setClips, setSelectedClipId]
   );
 
   const handleApplyTranscriptKeepRanges = useCallback(
@@ -5723,6 +5986,12 @@ Caption changes will be applied when you approve this plan.`
               setIsLeftCollapsed(false);
             }}
             textLibrarySubTab={textLibrarySubTab}
+            onAddSoundAsset={handleAddSoundAsset}
+            onImportStockAsset={handleImportStockAsset}
+            onRecordedAudio={handleRecordedAudio}
+            duckDb={duckDb}
+            onChangeDuckDb={setDuckDb}
+            onNormalizeSelectedAudio={handleNormalizeSelectedAudio}
             onUpdateStageSlots={handleUpdateStageSlots}
             onAssignMediaToSlotTrack={handleAssignMediaToSlotTrack}
             activeStageClip={activeStageClip}
@@ -5745,10 +6014,12 @@ Caption changes will be applied when you approve this plan.`
             onSetTranscriptData={(words, cues) => {
               setTranscriptWords(words);
               setCaptionCues(cues);
-              // Sync Caption Nodes onto dedicated Captions track with full textOverlay behavior
+            }}
+            onAddCaptionsToTimeline={(cues, styleId) => {
+              if (!cues || cues.length === 0) return;
+              recordHistory("Add Captions to Timeline");
               setClips((prev) => {
                 const nonCap = prev.filter((c) => c.type !== "caption" && !c.id.startsWith("cap_node_"));
-                if (cues.length === 0) return nonCap;
                 const capNodes: TimelineClip[] = cues.map((cue, idx) => ({
                   id: `cap_node_${cue.id || idx}`,
                   name: cue.text.slice(0, 28) || `Caption ${idx + 1}`,
@@ -5758,15 +6029,18 @@ Caption changes will be applied when you approve this plan.`
                   duration: Number(Math.max(0.25, cue.end - cue.start).toFixed(2)),
                   color: "bg-orange-500/85 border-orange-300/60",
                   captionCueId: cue.id,
-                  captionStyleId,
-                  textOverlay: buildCaptionTextOverlay(cue.text, captionStyleId),
+                  captionStyleId: styleId,
+                  textOverlay: buildCaptionTextOverlay(cue.text, styleId),
                 }));
                 return [...nonCap, ...capNodes];
               });
+              toast.success(`Added ${cues.length} captions to timeline`);
             }}
             onAddTextClip={handleAddTextClip}
             onAddEffectClip={handleAddEffectClip}
             onAddSceneTemplate={handleAddSceneTemplate}
+            onSaveTimelineTemplate={handleSaveTimelineTemplate}
+            onApplyWireframeTemplate={handleApplyWireframeTemplate}
             onUpdateTextOverlay={handleUpdateTextOverlay}
             onPreviewTextClip={(startTime: number) => {
               setCurrentTime(startTime);
@@ -5919,9 +6193,12 @@ Caption changes will be applied when you approve this plan.`
             onAddToChat={handleAddToChatFromTimeline}
             onMoveTrack={handleMoveTrack}
             onToggleTrackProperty={handleToggleTrackProperty}
+            onSetTrackDuckRole={handleSetTrackDuckRole}
             trackOrderIds={timelineTracks.map((t) => t.id)}
             isCircleFrameActive={isCircleFrameActive}
             onToggleCircleFrame={handleToggleCircleFrame}
+            onSaveTimelineTemplate={() => handleSaveTimelineTemplate()}
+            onFillPlaceholderClip={handleFillPlaceholderClip}
             onSaveEffectTemplate={(clip) => {
               const ec = clip.effectConfig;
               if (!ec) return;

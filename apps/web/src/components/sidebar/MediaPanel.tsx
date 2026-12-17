@@ -13,10 +13,18 @@ import {
   Link2,
   FolderSearch,
   Film,
+  Download,
+  Globe,
 } from "lucide-react";
 import type { UploadedMedia, TimelineClip } from "@/types/editor";
 import { setGlobalDraggedMedia, scheduleClearDraggedMedia, initiatePointerDrag } from "@/lib/drag-store";
 import { useVideoThumbnail } from "@/lib/video-thumbnails";
+import {
+  searchStockMedia,
+  listDownloadedStockRecords,
+  type StockMediaAsset,
+  type StockMediaCategory,
+} from "@/lib/stock-media";
 
 interface MediaPanelProps {
   mediaList: UploadedMedia[];
@@ -29,10 +37,11 @@ interface MediaPanelProps {
   onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
+  onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
   timelineClips?: TimelineClip[];
 }
 
-type MediaFilter = "all" | "video" | "image" | "audio";
+type MediaFilter = "all" | "video" | "image" | "audio" | "downloaded";
 type ViewMode = "grid" | "list";
 
 function formatDuration(seconds: number): string {
@@ -268,20 +277,64 @@ export function MediaPanel({
   onDropMediaOnCanvas,
   onRelinkMedia,
   onRelinkFolder,
+  onImportStockAsset,
   timelineClips: _timelineClips = [],
 }: MediaPanelProps) {
+  const [panelMode, setPanelMode] = useState<"library" | "stock">("library");
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [searchQuery, setSearchQuery] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  // Stock Search state
+  const [stockQuery, setStockQuery] = useState("");
+  const [stockCategory, setStockCategory] = useState<"all" | "video" | "images" | "audio">("all");
+  const [stockResults, setStockResults] = useState<StockMediaAsset[]>([]);
+  const [stockLoading, setStockLoading] = useState(false);
+  const [importingStockId, setImportingStockId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (panelMode !== "stock") return;
+    const q = stockQuery.trim();
+    if (!q) {
+      setStockResults([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setStockLoading(true);
+      try {
+        const cats: StockMediaCategory[] =
+          stockCategory === "all"
+            ? ["video", "images", "music", "sound_effects"]
+            : stockCategory === "audio"
+            ? ["music", "sound_effects"]
+            : [stockCategory];
+        const res = await searchStockMedia({ query: q, categories: cats, limit: 24 });
+        setStockResults(res.assets);
+      } finally {
+        setStockLoading(false);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [panelMode, stockQuery, stockCategory]);
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
   const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);
 
+  const downloadedTitles = new Set(
+    listDownloadedStockRecords().map((r) => r.title.toLowerCase())
+  );
+
   // Filtered media
   const filteredMedia = mediaList.filter((item) => {
-    const matchesFilter = filter === "all" || item.type === filter;
+    const isDownloaded =
+      item.id.startsWith("stock_") ||
+      Boolean(item.filePath?.includes(".loupe/media/")) ||
+      downloadedTitles.has(item.name.toLowerCase().replace(/\.[a-z0-9]+$/i, ""));
+    const matchesFilter =
+      filter === "all" ||
+      (filter === "downloaded" ? isDownloaded : item.type === filter);
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesFilter && matchesSearch;
   });
@@ -291,6 +344,12 @@ export function MediaPanel({
     video: mediaList.filter((m) => m.type === "video").length,
     image: mediaList.filter((m) => m.type === "image").length,
     audio: mediaList.filter((m) => m.type === "audio").length,
+    downloaded: mediaList.filter(
+      (m) =>
+        m.id.startsWith("stock_") ||
+        Boolean(m.filePath?.includes(".loupe/media/")) ||
+        downloadedTitles.has(m.name.toLowerCase().replace(/\.[a-z0-9]+$/i, ""))
+    ).length,
   };
 
   return (
@@ -311,6 +370,167 @@ export function MediaPanel({
         isDraggingOver ? "bg-indigo-950/15" : ""
       }`}
     >
+      {/* Library | Stock Search Mode Switcher */}
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0e0f13] border border-[#24252d] shrink-0">
+        <button
+          type="button"
+          onClick={() => setPanelMode("library")}
+          className={`py-1.5 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            panelMode === "library"
+              ? "bg-[#24252d] text-zinc-100"
+              : "text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          <Film className="w-3.5 h-3.5" strokeWidth={1.5} />
+          Library
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelMode("stock")}
+          className={`py-1.5 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            panelMode === "stock"
+              ? "bg-[#24252d] text-zinc-100"
+              : "text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
+          Stock Search
+        </button>
+      </div>
+
+      {panelMode === "stock" ? (
+        <div className="flex-1 flex flex-col min-h-0 space-y-2.5">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={stockQuery}
+              onChange={(e) => setStockQuery(e.target.value)}
+              onKeyDown={(e) => e.stopPropagation()}
+              placeholder="Search stock videos, images, audio..."
+              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#0e0f13] border border-[#24252d] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d] text-[10px] shrink-0">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "video", label: "Videos" },
+                { id: "images", label: "Images" },
+                { id: "audio", label: "Audio" },
+              ] as const
+            ).map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setStockCategory(c.id)}
+                className={`flex-1 py-1 rounded-md font-medium transition cursor-pointer ${
+                  stockCategory === c.id
+                    ? "bg-[#24252d] text-zinc-100"
+                    : "text-zinc-400 hover:text-zinc-100"
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
+            {stockLoading ? (
+              <div className="py-12 text-center text-xs text-zinc-400">
+                Searching providers...
+              </div>
+            ) : stockResults.length === 0 ? (
+              <div className="py-12 text-center text-xs text-zinc-500 px-3">
+                {stockQuery.trim()
+                  ? "No matching stock media found."
+                  : "Search NASA, Wikimedia, Openverse, Lots of Sounds, or add Pexels/Pixabay keys in AI Tools."}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {stockResults.map((asset) => {
+                  const busy = importingStockId === asset.id;
+                  return (
+                    <div
+                      key={asset.id}
+                      className="rounded-xl bg-[#11131a] border border-white/[0.08] overflow-hidden flex flex-col"
+                    >
+                      <div className="aspect-video bg-[#0b0d12] relative flex items-center justify-center overflow-hidden">
+                        {asset.thumbnailUrl ? (
+                          <img
+                            src={asset.thumbnailUrl}
+                            alt={asset.title}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : asset.category === "video" ? (
+                          <FileVideo className="w-6 h-6 text-zinc-500" />
+                        ) : (
+                          <Music className="w-6 h-6 text-zinc-500" />
+                        )}
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-zinc-200 uppercase">
+                          {asset.source}
+                        </span>
+                      </div>
+
+                      <div className="p-2 space-y-1.5 flex-1 flex flex-col justify-between">
+                        <div>
+                          <div className="text-[11px] font-medium text-zinc-100 truncate">
+                            {asset.title}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-500 truncate">
+                            {asset.license || "CC0"}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            disabled={busy || !asset.downloadUrl}
+                            onClick={async () => {
+                              if (!onImportStockAsset) return;
+                              setImportingStockId(asset.id);
+                              try {
+                                await onImportStockAsset(asset, false);
+                              } finally {
+                                setImportingStockId(null);
+                              }
+                            }}
+                            className="py-1 px-1.5 rounded bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 text-[10px] font-medium text-zinc-200 flex items-center justify-center gap-1 cursor-pointer"
+                            title="Download to Library"
+                          >
+                            <Download className="w-3 h-3" />
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !asset.downloadUrl}
+                            onClick={async () => {
+                              if (!onImportStockAsset) return;
+                              setImportingStockId(asset.id);
+                              try {
+                                await onImportStockAsset(asset, true);
+                              } finally {
+                                setImportingStockId(null);
+                              }
+                            }}
+                            className="py-1 px-1.5 rounded bg-zinc-200 hover:bg-white disabled:opacity-40 text-[10px] font-semibold text-zinc-950 flex items-center justify-center gap-1 cursor-pointer"
+                            title="Download & Add to Timeline"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Timeline
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
       {/* Hidden file input for primary upload */}
       <input
         type="file"
@@ -395,6 +615,7 @@ export function MediaPanel({
               { id: "video", label: "Videos" },
               { id: "image", label: "Images" },
               { id: "audio", label: "Audio" },
+              { id: "downloaded", label: "Downloaded" },
             ] as const
           ).map((tab) => (
             <button
@@ -555,6 +776,8 @@ export function MediaPanel({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

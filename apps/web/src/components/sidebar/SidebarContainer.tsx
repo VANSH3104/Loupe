@@ -32,6 +32,9 @@ import type {
   StagePreset,
   StageSlot,
 } from "@/types/editor";
+import type { TimelineWireframeTemplate } from "@/lib/timeline-wireframe";
+import type { SoundAsset } from "@/lib/sound-library";
+import type { StockMediaAsset } from "@/lib/stock-media";
 
 interface SidebarContainerProps {
   activeTab: SidebarTab;
@@ -94,6 +97,8 @@ interface SidebarContainerProps {
   onAddTextClip?: (preset: TitleCardPreset) => void;
   onAddEffectClip?: (preset: VideoEffectPreset) => void;
   onAddSceneTemplate?: (templateId: string) => void;
+  onSaveTimelineTemplate?: (name?: string) => void;
+  onApplyWireframeTemplate?: (template: TimelineWireframeTemplate) => void;
   onUpdateTextOverlay?: (
     clipId: string,
     patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
@@ -101,6 +106,7 @@ interface SidebarContainerProps {
   onPreviewTextClip?: (startTime: number) => void;
   onApplyTranscriptKeepRanges?: (keepRanges: TimeRange[], reTimedCues: CaptionCue[]) => void;
   onSeekToTime?: (timeSec: number) => void;
+  onAddCaptionsToTimeline?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onConvertCaptionsToTextClips?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onDeleteTextClip?: (clipId: string) => void;
@@ -116,6 +122,12 @@ interface SidebarContainerProps {
   onChangeMatteBrush?: (
     brush: { clipId: string; mode: "add" | "remove" | "restore"; radius: number } | null
   ) => void;
+  onAddSoundAsset?: (asset: SoundAsset) => void;
+  onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
+  onRecordedAudio?: (blob: Blob, durationSec: number) => void;
+  duckDb?: number;
+  onChangeDuckDb?: (db: number) => void;
+  onNormalizeSelectedAudio?: () => void;
 }
 
 export function SidebarContainer({
@@ -178,10 +190,13 @@ export function SidebarContainer({
   onAddTextClip,
   onAddEffectClip,
   onAddSceneTemplate,
+  onSaveTimelineTemplate,
+  onApplyWireframeTemplate,
   onUpdateTextOverlay,
   onPreviewTextClip,
   onApplyTranscriptKeepRanges,
   onSeekToTime,
+  onAddCaptionsToTimeline,
   onConvertCaptionsToTextClips,
   onApplyTextStyleToAll,
   onDeleteTextClip,
@@ -191,6 +206,12 @@ export function SidebarContainer({
   onRequestAi,
   activeMatteBrush,
   onChangeMatteBrush,
+  onAddSoundAsset,
+  onImportStockAsset,
+  onRecordedAudio,
+  duckDb,
+  onChangeDuckDb,
+  onNormalizeSelectedAudio,
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
@@ -270,6 +291,7 @@ export function SidebarContainer({
             onDropMediaOnCanvas={onDropMediaOnCanvas}
             onRelinkMedia={onRelinkMedia}
             onRelinkFolder={onRelinkFolder}
+            onImportStockAsset={onImportStockAsset}
             timelineClips={timelineClips}
           />
         )}
@@ -358,11 +380,9 @@ export function SidebarContainer({
         )}
         {activeTab === "templates" && (
           <TemplatesPanel
-            currentAspect={aspectRatio}
-            onSelectAspect={setAspectRatio}
-            onAddSceneTemplate={onAddSceneTemplate}
-            onAddMediaClipAtClientX={onAddMediaClipAtClientX}
-            onRequestAi={onRequestAi}
+            hasTimelineClips={(timelineClips?.length ?? 0) > 0}
+            onSaveTimelineTemplate={onSaveTimelineTemplate}
+            onApplyWireframeTemplate={onApplyWireframeTemplate}
           />
         )}
         {activeTab === "effects" && (
@@ -379,7 +399,17 @@ export function SidebarContainer({
             onRequestAi={onRequestAi}
           />
         )}
-        {activeTab === "audio" && <AudioPanel />}
+        {activeTab === "audio" && (
+          <AudioPanel
+            onAddSoundAsset={onAddSoundAsset}
+            onImportStockAsset={onImportStockAsset}
+            onRecordedAudio={onRecordedAudio}
+            duckDb={duckDb}
+            onChangeDuckDb={onChangeDuckDb}
+            selectedClip={selectedClip}
+            onNormalizeSelectedAudio={onNormalizeSelectedAudio}
+          />
+        )}
         {activeTab === "subtitles" && (
           <SubtitlesPanel
             activeClip={
@@ -401,6 +431,7 @@ export function SidebarContainer({
             onSetTranscriptData={onSetTranscriptData}
             onApplyTranscriptKeepRanges={onApplyTranscriptKeepRanges}
             onSeekToTime={onSeekToTime}
+            onAddCaptionsToTimeline={onAddCaptionsToTimeline}
             onConvertCaptionsToTextClips={onConvertCaptionsToTextClips}
           />
         )}
