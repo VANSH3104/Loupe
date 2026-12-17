@@ -8,23 +8,17 @@ import {
   List,
   Search,
   Play,
+  Square,
   Image as ImageIcon,
   AlertTriangle,
   Link2,
   FolderSearch,
   Film,
-  Download,
-  Globe,
 } from "lucide-react";
 import type { UploadedMedia, TimelineClip } from "@/types/editor";
 import { setGlobalDraggedMedia, scheduleClearDraggedMedia, initiatePointerDrag } from "@/lib/drag-store";
 import { useVideoThumbnail } from "@/lib/video-thumbnails";
-import {
-  searchStockMedia,
-  listDownloadedStockRecords,
-  type StockMediaAsset,
-  type StockMediaCategory,
-} from "@/lib/stock-media";
+import { listDownloadedStockRecords } from "@/lib/stock-media";
 
 interface MediaPanelProps {
   mediaList: UploadedMedia[];
@@ -37,7 +31,6 @@ interface MediaPanelProps {
   onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
   onRelinkMedia?: (mediaId: string, file: File) => void;
   onRelinkFolder?: (files: FileList | null) => void;
-  onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
   timelineClips?: TimelineClip[];
 }
 
@@ -54,6 +47,8 @@ function formatDuration(seconds: number): string {
 interface MediaCardProps {
   media: UploadedMedia;
   isActive: boolean;
+  isAudioPlaying?: boolean;
+  onToggleAudioPreview?: (m: UploadedMedia) => void;
   onSelect: (m: UploadedMedia) => void;
   onAdd?: (m: UploadedMedia) => void;
   onDelete: (id: string) => void;
@@ -64,6 +59,8 @@ interface MediaCardProps {
 function MediaCard({
   media,
   isActive,
+  isAudioPlaying = false,
+  onToggleAudioPreview,
   onSelect,
   onAdd,
   onDelete,
@@ -197,11 +194,30 @@ function MediaCard({
           </div>
         ) : (
           /* Audio */
-          <div className="flex flex-col items-center justify-center w-full h-full bg-emerald-950/20 text-emerald-400 gap-1.5">
-            <Music className="w-6 h-6 opacity-85" />
-            <div className="flex items-center gap-0.5 h-3">
+          <div className="flex flex-col items-center justify-center w-full h-full bg-emerald-950/20 text-emerald-400 gap-2">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleAudioPreview?.(media);
+              }}
+              title={isAudioPlaying ? "Stop preview" : "Preview audio"}
+              className={`w-9 h-9 rounded-full flex items-center justify-center border transition cursor-pointer ${
+                isAudioPlaying
+                  ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200"
+                  : "bg-[#14151a]/90 border-[#2f323f] text-emerald-300 hover:bg-[#1c1e26] hover:text-white"
+              }`}
+            >
+              {isAudioPlaying ? (
+                <Square className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              )}
+            </button>
+            <div className="flex items-center gap-0.5 h-2.5">
               <span className="w-0.5 h-1.5 bg-emerald-400/60 rounded-full" />
-              <span className="w-0.5 h-3 bg-emerald-400 rounded-full" />
+              <span className="w-0.5 h-2.5 bg-emerald-400 rounded-full" />
               <span className="w-0.5 h-2 bg-emerald-400/80 rounded-full" />
               <span className="w-0.5 h-2.5 bg-emerald-400 rounded-full" />
               <span className="w-0.5 h-1 bg-emerald-400/50 rounded-full" />
@@ -277,50 +293,47 @@ export function MediaPanel({
   onDropMediaOnCanvas,
   onRelinkMedia,
   onRelinkFolder,
-  onImportStockAsset,
   timelineClips: _timelineClips = [],
 }: MediaPanelProps) {
-  const [panelMode, setPanelMode] = useState<"library" | "stock">("library");
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [searchQuery, setSearchQuery] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
-
-  // Stock Search state
-  const [stockQuery, setStockQuery] = useState("");
-  const [stockCategory, setStockCategory] = useState<"all" | "video" | "images" | "audio">("all");
-  const [stockResults, setStockResults] = useState<StockMediaAsset[]>([]);
-  const [stockLoading, setStockLoading] = useState(false);
-  const [importingStockId, setImportingStockId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (panelMode !== "stock") return;
-    const q = stockQuery.trim();
-    if (!q) {
-      setStockResults([]);
-      return;
-    }
-    const timer = window.setTimeout(async () => {
-      setStockLoading(true);
-      try {
-        const cats: StockMediaCategory[] =
-          stockCategory === "all"
-            ? ["video", "images", "music", "sound_effects"]
-            : stockCategory === "audio"
-            ? ["music", "sound_effects"]
-            : [stockCategory];
-        const res = await searchStockMedia({ query: q, categories: cats, limit: 24 });
-        setStockResults(res.assets);
-      } finally {
-        setStockLoading(false);
-      }
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [panelMode, stockQuery, stockCategory]);
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
   const folderRelinkInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);
+  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleToggleAudioPreview = (media: UploadedMedia) => {
+    if (playingAudioId === media.id) {
+      previewAudioRef.current?.pause();
+      setPlayingAudioId(null);
+      return;
+    }
+    if (!media.url) return;
+    if (!previewAudioRef.current) {
+      previewAudioRef.current = new Audio();
+      previewAudioRef.current.addEventListener("ended", () => setPlayingAudioId(null));
+      previewAudioRef.current.addEventListener("error", () => setPlayingAudioId(null));
+    }
+    const audio = previewAudioRef.current;
+    audio.pause();
+    audio.src = media.url;
+    audio.currentTime = 0;
+    setPlayingAudioId(media.id);
+    audio.play().catch(() => setPlayingAudioId(null));
+  };
 
   const downloadedTitles = new Set(
     listDownloadedStockRecords().map((r) => r.title.toLowerCase())
@@ -370,167 +383,6 @@ export function MediaPanel({
         isDraggingOver ? "bg-indigo-950/15" : ""
       }`}
     >
-      {/* Library | Stock Search Mode Switcher */}
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0e0f13] border border-[#24252d] shrink-0">
-        <button
-          type="button"
-          onClick={() => setPanelMode("library")}
-          className={`py-1.5 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
-            panelMode === "library"
-              ? "bg-[#24252d] text-zinc-100"
-              : "text-zinc-400 hover:text-zinc-200"
-          }`}
-        >
-          <Film className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Library
-        </button>
-        <button
-          type="button"
-          onClick={() => setPanelMode("stock")}
-          className={`py-1.5 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
-            panelMode === "stock"
-              ? "bg-[#24252d] text-zinc-100"
-              : "text-zinc-400 hover:text-zinc-200"
-          }`}
-        >
-          <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Stock Search
-        </button>
-      </div>
-
-      {panelMode === "stock" ? (
-        <div className="flex-1 flex flex-col min-h-0 space-y-2.5">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={stockQuery}
-              onChange={(e) => setStockQuery(e.target.value)}
-              onKeyDown={(e) => e.stopPropagation()}
-              placeholder="Search stock videos, images, audio..."
-              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#0e0f13] border border-[#24252d] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-            />
-          </div>
-
-          <div className="flex items-center gap-1 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d] text-[10px] shrink-0">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "video", label: "Videos" },
-                { id: "images", label: "Images" },
-                { id: "audio", label: "Audio" },
-              ] as const
-            ).map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setStockCategory(c.id)}
-                className={`flex-1 py-1 rounded-md font-medium transition cursor-pointer ${
-                  stockCategory === c.id
-                    ? "bg-[#24252d] text-zinc-100"
-                    : "text-zinc-400 hover:text-zinc-100"
-                }`}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
-            {stockLoading ? (
-              <div className="py-12 text-center text-xs text-zinc-400">
-                Searching providers...
-              </div>
-            ) : stockResults.length === 0 ? (
-              <div className="py-12 text-center text-xs text-zinc-500 px-3">
-                {stockQuery.trim()
-                  ? "No matching stock media found."
-                  : "Search NASA, Wikimedia, Openverse, Lots of Sounds, or add Pexels/Pixabay keys in AI Tools."}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                {stockResults.map((asset) => {
-                  const busy = importingStockId === asset.id;
-                  return (
-                    <div
-                      key={asset.id}
-                      className="rounded-xl bg-[#11131a] border border-white/[0.08] overflow-hidden flex flex-col"
-                    >
-                      <div className="aspect-video bg-[#0b0d12] relative flex items-center justify-center overflow-hidden">
-                        {asset.thumbnailUrl ? (
-                          <img
-                            src={asset.thumbnailUrl}
-                            alt={asset.title}
-                            className="w-full h-full object-cover"
-                            loading="lazy"
-                          />
-                        ) : asset.category === "video" ? (
-                          <FileVideo className="w-6 h-6 text-zinc-500" />
-                        ) : (
-                          <Music className="w-6 h-6 text-zinc-500" />
-                        )}
-                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-zinc-200 uppercase">
-                          {asset.source}
-                        </span>
-                      </div>
-
-                      <div className="p-2 space-y-1.5 flex-1 flex flex-col justify-between">
-                        <div>
-                          <div className="text-[11px] font-medium text-zinc-100 truncate">
-                            {asset.title}
-                          </div>
-                          <div className="text-[10px] font-mono text-zinc-500 truncate">
-                            {asset.license || "CC0"}
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            disabled={busy || !asset.downloadUrl}
-                            onClick={async () => {
-                              if (!onImportStockAsset) return;
-                              setImportingStockId(asset.id);
-                              try {
-                                await onImportStockAsset(asset, false);
-                              } finally {
-                                setImportingStockId(null);
-                              }
-                            }}
-                            className="py-1 px-1.5 rounded bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 text-[10px] font-medium text-zinc-200 flex items-center justify-center gap-1 cursor-pointer"
-                            title="Download to Library"
-                          >
-                            <Download className="w-3 h-3" />
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy || !asset.downloadUrl}
-                            onClick={async () => {
-                              if (!onImportStockAsset) return;
-                              setImportingStockId(asset.id);
-                              try {
-                                await onImportStockAsset(asset, true);
-                              } finally {
-                                setImportingStockId(null);
-                              }
-                            }}
-                            className="py-1 px-1.5 rounded bg-zinc-200 hover:bg-white disabled:opacity-40 text-[10px] font-semibold text-zinc-950 flex items-center justify-center gap-1 cursor-pointer"
-                            title="Download & Add to Timeline"
-                          >
-                            <Plus className="w-3 h-3" />
-                            Timeline
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      ) : (
-        <>
       {/* Hidden file input for primary upload */}
       <input
         type="file"
@@ -686,6 +538,8 @@ export function MediaPanel({
                   key={m.id}
                   media={m}
                   isActive={isActive}
+                  isAudioPlaying={playingAudioId === m.id}
+                  onToggleAudioPreview={handleToggleAudioPreview}
                   onSelect={onSelectMedia}
                   onAdd={onAddToTimeline}
                   onDelete={onDeleteMedia}
@@ -746,7 +600,22 @@ export function MediaPanel({
                       ) : m.type === "image" ? (
                         <ImageIcon className="w-4 h-4 text-emerald-400" />
                       ) : (
-                        <Music className="w-4 h-4 text-amber-400" />
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleAudioPreview(m);
+                          }}
+                          title={playingAudioId === m.id ? "Stop preview" : "Preview audio"}
+                          className="w-full h-full flex items-center justify-center text-emerald-400 hover:text-emerald-200 cursor-pointer"
+                        >
+                          {playingAudioId === m.id ? (
+                            <Square className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          )}
+                        </button>
                       )}
                     </div>
                     <div className="min-w-0 flex flex-col">
@@ -776,8 +645,6 @@ export function MediaPanel({
           </div>
         )}
       </div>
-        </>
-      )}
     </div>
   );
 }
