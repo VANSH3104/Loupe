@@ -1,3 +1,4 @@
+import { computeNormalizedVolume } from "@/lib/audio-ducking";
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   SlidersHorizontal,
@@ -119,7 +120,7 @@ export function ClipInspectorPanel({
     matte: false,
     matteBrush: false,
     playback: false,
-    audio: false,
+    audio: true,
   });
 
   const toggleSection = (key: keyof typeof openSections) => {
@@ -174,6 +175,7 @@ export function ClipInspectorPanel({
   const isVideo = selectedClip.type === "video";
   const isImage = selectedClip.type === "image";
   const isScene = selectedClip.type === "scene";
+  const isEffect = selectedClip.type === "effect";
   const isAudio = selectedClip.type === "audio";
   const isText = selectedClip.type === "text" || Boolean(selectedClip.textOverlay?.text);
   const isVisual = isVideo || isImage || isScene;
@@ -266,7 +268,9 @@ export function ClipInspectorPanel({
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {/* Thumbnail rounded box */}
           <div className="w-12 h-8 rounded-lg overflow-hidden border border-[#272832] bg-[#18191f] shrink-0 relative flex items-center justify-center">
-            {selectedClip.thumbnailUrl || selectedClip.url ? (
+            {selectedClip.type === "audio" ? (
+              <Volume2 className="w-4 h-4 text-zinc-400" strokeWidth={1.5} />
+            ) : selectedClip.thumbnailUrl || selectedClip.url ? (
               <img
                 src={selectedClip.thumbnailUrl || selectedClip.url}
                 alt={selectedClip.name}
@@ -330,9 +334,21 @@ export function ClipInspectorPanel({
               type="button"
               onClick={() => setIsMenuOpen((v) => !v)}
               className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-              title="Clip options"
+              title={`${clipType} options`}
             >
-              <MoreVertical className="w-4 h-4" />
+              {isAudio ? (
+                <Volume2 className="w-4 h-4" strokeWidth={1.5} />
+              ) : isEffect ? (
+                <SlidersHorizontal className="w-4 h-4" strokeWidth={1.5} />
+              ) : isScene ? (
+                <Layers className="w-4 h-4" strokeWidth={1.5} />
+              ) : isText ? (
+                <Type className="w-4 h-4" strokeWidth={1.5} />
+              ) : selectedClip.type === "adjustment" ? (
+                <Palette className="w-4 h-4" strokeWidth={1.5} />
+              ) : (
+                <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
+              )}
             </button>
 
             {isMenuOpen && (
@@ -443,7 +459,7 @@ export function ClipInspectorPanel({
                       </div>
                     )}
                   </>
-                ) : (
+                ) : isAudio ? (
                   <>
                     <div className="py-1">
                       <button
@@ -455,8 +471,36 @@ export function ClipInspectorPanel({
                         }}
                         className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
                       >
-                        <span>Rename Clip</span>
+                        <span>Rename Audio</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateClip?.(selectedClip.id, { muted: !selectedClip.muted });
+                          setIsMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      >
+                        <span>{selectedClip.muted ? "Unmute Audio" : "Mute Audio"}</span>
+                        {selectedClip.muted ? (
+                          <Volume2 className="w-3 h-3 text-zinc-400" />
+                        ) : (
+                          <VolumeX className="w-3 h-3 text-zinc-400" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateClip?.(selectedClip.id, { volume: 1.0, speed: 1.0, reverse: false });
+                          setIsMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      >
+                        <span>Reset Volume &amp; Speed</span>
+                        <RotateCcw className="w-3 h-3 text-zinc-500" />
+                      </button>
+                    </div>
+                    <div className="py-1">
                       {onDuplicateClip && (
                         <button
                           type="button"
@@ -466,7 +510,7 @@ export function ClipInspectorPanel({
                           }}
                           className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
                         >
-                          <span>Duplicate Clip</span>
+                          <span>Duplicate Audio</span>
                           <Copy className="w-3 h-3 text-zinc-500" />
                         </button>
                       )}
@@ -494,7 +538,277 @@ export function ClipInspectorPanel({
                           }}
                           className="w-full px-3 py-1.5 text-left text-xs text-red-400 hover:bg-red-500/10 flex items-center justify-between"
                         >
-                          <span>Delete Clip</span>
+                          <span>Delete Audio</span>
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : isEffect && selectedClip.effectConfig ? (
+                  <>
+                    <div className="py-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClipNameInput(selectedClip.name);
+                          setIsEditingName(true);
+                          setIsMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      >
+                        <span>Rename Effect</span>
+                      </button>
+                      {(["all", "subject", "background"] as const).map((scope) => (
+                        <button
+                          key={scope}
+                          type="button"
+                          onClick={() => {
+                            onUpdateClip?.(selectedClip.id, {
+                              effectConfig: {
+                                ...selectedClip.effectConfig!,
+                                applyTo: scope,
+                              },
+                            });
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span className="capitalize">Apply to {scope}</span>
+                          {selectedClip.effectConfig?.applyTo === scope && (
+                            <span className="text-[10px] font-mono text-zinc-400">Active</span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="py-1">
+                      {onDuplicateClip && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDuplicateClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Duplicate Effect</span>
+                          <Copy className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                      {onSplitClip && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSplitClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Split at Playhead</span>
+                          <Scissors className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                    </div>
+                    {onDeleteClip && (
+                      <div className="py-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-red-400 hover:bg-red-500/10 flex items-center justify-between"
+                        >
+                          <span>Delete Effect</span>
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : isScene ? (
+                  <>
+                    <div className="py-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClipNameInput(selectedClip.name);
+                          setIsEditingName(true);
+                          setIsMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      >
+                        <span>Rename Scene</span>
+                      </button>
+                      {selectedClip.sceneConfig && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextMode =
+                              selectedClip.sceneConfig?.mode === "background" ? "overlay" : "background";
+                            onUpdateClip?.(selectedClip.id, {
+                              sceneConfig: {
+                                ...selectedClip.sceneConfig!,
+                                mode: nextMode,
+                              },
+                            });
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>
+                            {selectedClip.sceneConfig.mode === "background"
+                              ? "Switch to Overlay"
+                              : "Switch to Background"}
+                          </span>
+                          <Layers className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateTransform?.({
+                            position: { x: 0, y: 0 },
+                            scale: { x: 1, y: 1 },
+                            rotation: 0,
+                            opacity: 1,
+                          });
+                          onUpdateColorGrade?.({});
+                          setIsMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      >
+                        <span>Reset Transform &amp; Grade</span>
+                        <RotateCcw className="w-3 h-3 text-zinc-500" />
+                      </button>
+                    </div>
+                    <div className="py-1">
+                      {onDuplicateClip && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDuplicateClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Duplicate Scene</span>
+                          <Copy className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                      {onSplitClip && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSplitClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Split at Playhead</span>
+                          <Scissors className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                    </div>
+                    {onDeleteClip && (
+                      <div className="py-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-red-400 hover:bg-red-500/10 flex items-center justify-between"
+                        >
+                          <span>Delete Scene</span>
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="py-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClipNameInput(selectedClip.name);
+                          setIsEditingName(true);
+                          setIsMenuOpen(false);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                      >
+                        <span>Rename {clipType}</span>
+                      </button>
+                      {onUpdateTransform && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateTransform({
+                              position: { x: 0, y: 0 },
+                              scale: { x: 1, y: 1 },
+                              rotation: 0,
+                              opacity: 1,
+                            });
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Reset Transform</span>
+                          <RotateCcw className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                      {onUpdateColorGrade && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateColorGrade({});
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Reset Color Grade</span>
+                          <Palette className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="py-1">
+                      {onDuplicateClip && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDuplicateClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Duplicate {clipType}</span>
+                          <Copy className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                      {onSplitClip && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSplitClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>Split at Playhead</span>
+                          <Scissors className="w-3 h-3 text-zinc-500" />
+                        </button>
+                      )}
+                    </div>
+                    {onDeleteClip && (
+                      <div className="py-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteClip(selectedClip.id);
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-red-400 hover:bg-red-500/10 flex items-center justify-between"
+                        >
+                          <span>Delete {clipType}</span>
                           <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
@@ -1452,9 +1766,9 @@ export function ClipInspectorPanel({
             )}
 
             {/* --------------------------------------------------------------------- */}
-            {/* CARD 5: AUDIO (Volume, Mute) - Audio clips only                       */}
+            {/* CARD 5: AUDIO (Volume, Mute, Fades, Normalize)                        */}
             {/* --------------------------------------------------------------------- */}
-            {isAudio && (
+            {(isAudio || isVideo) && (
               <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
               <div
                 onClick={() => toggleSection("audio")}
@@ -1472,13 +1786,13 @@ export function ClipInspectorPanel({
               </div>
 
               {openSections.audio && (
-                <div className="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-[#1e1f27]">
+                <div className="px-3.5 pb-3.5 pt-2 space-y-3 border-t border-[#1e1f27]">
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-zinc-300 font-medium">Mute Clip</span>
                     <button
                       type="button"
                       onClick={() => onUpdateClip?.(selectedClip.id, { muted: !isMuted })}
-                      className={`p-1.5 rounded-lg border transition ${
+                      className={`p-1.5 rounded-lg border transition cursor-pointer ${
                         isMuted
                           ? "bg-red-500/20 border-red-500/50 text-red-300"
                           : "bg-[#1c1d24] border-[#282933] text-zinc-400 hover:text-white"
@@ -1503,6 +1817,91 @@ export function ClipInspectorPanel({
                       })
                     }
                   />
+
+                  <div className="grid grid-cols-4 gap-1">
+                    {[0, 50, 100, 150].map((pct) => {
+                      const active = (isMuted ? 0 : volumeVal) === pct;
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() =>
+                            onUpdateClip?.(selectedClip.id, {
+                              volume: pct / 100,
+                              muted: pct === 0,
+                            })
+                          }
+                          className={`py-1 rounded-md text-[10px] font-mono tabular-nums border transition cursor-pointer ${
+                            active
+                              ? "bg-zinc-200 text-zinc-950 border-zinc-200 font-semibold"
+                              : "bg-[#1c1d24] border-[#282933] text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <SliderRow
+                    label="Fade In"
+                    value={Number((selectedClip.audioFadeIn ?? 0).toFixed(1))}
+                    unit="s"
+                    min={0}
+                    max={Math.min(5, Number(selectedClip.duration.toFixed(1)))}
+                    step={0.1}
+                    defaultValue={0}
+                    onChange={(val) =>
+                      onUpdateClip?.(selectedClip.id, { audioFadeIn: val })
+                    }
+                  />
+
+                  <SliderRow
+                    label="Fade Out"
+                    value={Number((selectedClip.audioFadeOut ?? 0).toFixed(1))}
+                    unit="s"
+                    min={0}
+                    max={Math.min(5, Number(selectedClip.duration.toFixed(1)))}
+                    step={0.1}
+                    defaultValue={0}
+                    onChange={(val) =>
+                      onUpdateClip?.(selectedClip.id, { audioFadeOut: val })
+                    }
+                  />
+
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const peaks =
+                          selectedClip.waveformPeaks && selectedClip.waveformPeaks.length > 0
+                            ? selectedClip.waveformPeaks
+                            : [0.55];
+                        const normalized = computeNormalizedVolume(peaks);
+                        onUpdateClip?.(selectedClip.id, {
+                          volume: normalized,
+                          muted: false,
+                        });
+                      }}
+                      className="py-1.5 px-2 rounded-lg bg-[#1c1d24] hover:bg-[#242630] border border-[#282933] text-zinc-200 text-[11px] font-medium transition cursor-pointer"
+                    >
+                      Normalize
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateClip?.(selectedClip.id, {
+                          volume: 1.0,
+                          muted: false,
+                          audioFadeIn: 0,
+                          audioFadeOut: 0,
+                        })
+                      }
+                      className="py-1.5 px-2 rounded-lg bg-[#1c1d24] hover:bg-[#242630] border border-[#282933] text-zinc-400 hover:text-zinc-200 text-[11px] font-medium transition cursor-pointer"
+                    >
+                      Reset Audio
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
