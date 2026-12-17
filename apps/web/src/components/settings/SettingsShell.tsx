@@ -1,15 +1,12 @@
 import { useState, useEffect } from "react";
 import {
-  SlidersHorizontal,
-  Cpu,
   Keyboard,
   RefreshCw,
   Bot,
   Save,
   Check,
-  Terminal,
   KeyRound,
-  ShieldCheck,
+  ExternalLink,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import type { UserSettings } from "@/types/models";
@@ -42,6 +39,69 @@ const DEFAULT_SETTINGS: UserSettings = {
   stockMediaKeys: {},
 };
 
+const STOCK_API_PROVIDERS = [
+  {
+    key: "pexelsApiKey",
+    label: "Pexels",
+    hint: "Modern HD/4K video B-roll & photos · 200 req/hr",
+    signupUrl: "https://www.pexels.com/api/",
+  },
+  {
+    key: "pixabayApiKey",
+    label: "Pixabay",
+    hint: "Stock videos, photos & vectors · 100 req/60s",
+    signupUrl: "https://pixabay.com/api/docs/",
+  },
+  {
+    key: "coverrApiKey",
+    label: "Coverr",
+    hint: "Curated HD/4K stock video B-roll · Coverr API",
+    signupUrl: "https://coverr.co/api",
+  },
+  {
+    key: "unsplashAccessKey",
+    label: "Unsplash",
+    hint: "High-res editorial & lifestyle photos · 50 req/hr demo",
+    signupUrl: "https://unsplash.com/developers",
+  },
+  {
+    key: "freesoundApiKey",
+    label: "Freesound",
+    hint: "700k+ SFX, drum loops & BPM audio · non-commercial free tier",
+    signupUrl: "https://freesound.org/apiv2/apply/",
+  },
+  {
+    key: "jamendoClientId",
+    label: "Jamendo",
+    hint: "Full-length independent music · non-commercial free tier",
+    signupUrl: "https://developer.jamendo.com/v3.0",
+  },
+  {
+    key: "lotsOfSoundsApiKey",
+    label: "Lots of Sounds",
+    hint: "Full CC0 SFX, music, lofi & ambient downloads",
+    signupUrl: "https://www.lotsofsounds.com/dashboard/api-keys",
+  },
+  {
+    key: "nasaApiKey",
+    label: "NASA",
+    hint: "Raises NASA library limit from 30/hr to 1,000/hr",
+    signupUrl: "https://api.nasa.gov/",
+  },
+] as const;
+
+const SHORTCUTS = [
+  { key: "Space", action: "Play / Pause" },
+  { key: "J / K / L", action: "Shuttle Reverse / Stop / Forward" },
+  { key: "S / B", action: "Split at Playhead" },
+  { key: "⌘D / Ctrl+D", action: "Duplicate Clip" },
+  { key: "⌘Z / Ctrl+Z", action: "Undo" },
+  { key: "⌘⇧Z / Ctrl+Y", action: "Redo" },
+  { key: "Shift+Backspace", action: "Ripple Delete" },
+  { key: "Backspace / Delete", action: "Delete Selected" },
+  { key: "⌘E / Ctrl+E", action: "Export" },
+];
+
 export function SettingsShell() {
   const [settings, setSettings] = useState<UserSettings>(() => {
     try {
@@ -53,7 +113,7 @@ export function SettingsShell() {
     return DEFAULT_SETTINGS;
   });
 
-  const [activeTab, setActiveTab] = useState<"ai" | "performance" | "shortcuts" | "media_apis">("ai");
+  const [activeTab, setActiveTab] = useState<"ai" | "media_apis" | "shortcuts">("ai");
   const [cliCheck, setCliCheck] = useState<CliCheckResult | null>(null);
   const [isCheckingCli, setIsCheckingCli] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
@@ -78,434 +138,308 @@ export function SettingsShell() {
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
       window.dispatchEvent(new CustomEvent("loupe-user-settings-updated", { detail: settings }));
+      void fetch("http://127.0.0.1:9876/stock-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keys: settings.stockMediaKeys || {} }),
+      }).catch(() => {});
       setIsSaved(true);
-      window.dispatchEvent(new Event("storage"));
-      setTimeout(() => setIsSaved(false), 2200);
-    } catch (err) {
-      console.error("Save settings error", err);
+      setTimeout(() => setIsSaved(false), 2000);
+    } catch (e) {
+      console.warn("Failed to save settings to storage", e);
     }
   };
 
-  const shortcuts = [
-    { key: "Space", action: "Toggle Playback (Play / Pause)" },
-    { key: "J / K / L", action: "Shuttle Playback (Reverse / Stop / Forward 2x)" },
-    { key: "S or B", action: "Razor Blade Tool (Split at Playhead)" },
-    { key: "+ Region", action: "Add Scoped Adjustment Region at Playhead" },
-    { key: "⌘D / Ctrl+D", action: "Duplicate Clip or Region" },
-    { key: "⌘Z / Ctrl+Z", action: "Undo Last Operation" },
-    { key: "⌘⇧Z / Ctrl+Y", action: "Redo Operation" },
-    { key: "Shift+Backspace", action: "Ripple Delete Selected Clip" },
-    { key: "Backspace / Delete", action: "Delete Selected Clip" },
-    { key: "⌘E / Ctrl+E", action: "Open Lossless Multitrack Export Dialog" },
+  const handleOpenExternalUrl = async (url: string) => {
+    if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("plugin:opener|open_url", { url });
+        return;
+      } catch {
+        // fall through to window.open
+      }
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const navItems = [
+    { id: "ai" as const, label: "AI & Transcription", icon: Bot },
+    { id: "media_apis" as const, label: "Media & Stock APIs", icon: KeyRound },
+    { id: "shortcuts" as const, label: "Shortcuts", icon: Keyboard },
   ];
 
   return (
-    <div
-      className="flex-1 flex flex-col bg-[#0e0f13] text-zinc-100 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8 select-none font-sans"
-      style={{
-        backgroundImage:
-          "radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255,255,255,0.045), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px)",
-        backgroundSize: "100% 100%, 48px 48px, 48px 48px",
-      }}
-    >
+    <div className="flex-1 flex flex-col bg-[#0e0f13] text-zinc-100 overflow-y-auto px-6 py-8 select-none font-sans">
       <div className="max-w-4xl mx-auto w-full space-y-6">
-        {/* Top Header */}
-        <div className="border-b border-[#24252d] pb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-zinc-400" />
-              <span>Studio Preferences</span>
+        {/* Header */}
+        <div className="border-b border-[#24252d] pb-4 flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-base font-semibold tracking-tight text-zinc-100">
+              Preferences
             </h1>
-            <p className="text-xs text-zinc-400">
-              Configure connected AI agents, speech transcription, and rendering engine.
+            <p className="text-xs text-zinc-400 mt-0.5">
+              AI runtime, transcription, and stock media credentials.
             </p>
           </div>
 
           <button
             type="button"
             onClick={handleSaveSettings}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer self-start sm:self-auto"
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md bg-zinc-100 hover:bg-white text-[#0e0f13] font-medium text-xs transition-colors cursor-pointer"
           >
             {isSaved ? (
               <>
-                <Check className="w-3.5 h-3.5" />
+                <Check className="w-3.5 h-3.5" strokeWidth={2} />
                 <span>Saved</span>
               </>
             ) : (
               <>
-                <Save className="w-3.5 h-3.5" />
-                <span>Save Changes</span>
+                <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Save</span>
               </>
             )}
           </button>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#14151a] border border-[#24252d]">
-          <button
-            type="button"
-            onClick={() => setActiveTab("ai")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === "ai"
-                ? "bg-[#24252d] text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-100"
-            }`}
-          >
-            <Bot className="w-3.5 h-3.5" />
-            <span>AI Model &amp; Copilot</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("performance")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === "performance"
-                ? "bg-[#24252d] text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-100"
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5" />
-            <span>GPU &amp; Engine</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("shortcuts")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === "shortcuts"
-                ? "bg-[#24252d] text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-100"
-            }`}
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-            <span>Keyboard Shortcuts</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("media_apis")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === "media_apis"
-                ? "bg-[#24252d] text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-100"
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span>Media &amp; Stock APIs</span>
-          </button>
-        </div>
-
-        {/* AI SETUP TAB */}
-        {activeTab === "ai" && (
-          <div className="space-y-4">
-            {/* 1. Terminal-Native Agent CLI Selection */}
-            <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-semibold text-sm text-zinc-100 flex items-center gap-2">
-                    <Terminal className="w-4 h-4 text-zinc-400" />
-                    <span>Agent CLI Runtime</span>
-                  </h3>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    Select which coding agent CLI runs inside each project&apos;s `.loupe/` directory.
-                  </p>
-                </div>
+        {/* Two-column preferences layout */}
+        <div className="flex flex-col md:flex-row gap-8 items-start">
+          <nav className="w-full md:w-48 shrink-0 space-y-0.5">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => void handleCheckCliStatus(selectedCliId, settings.cliCustomCommand)}
-                  disabled={isCheckingCli}
-                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-[#1c1e26] hover:bg-[#262934] border border-[#2f323f] text-xs font-medium text-zinc-100 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer text-left ${
+                    active
+                      ? "bg-[#181920] text-zinc-100 border border-[#2a2c38]"
+                      : "text-zinc-400 hover:text-zinc-100 hover:bg-[#14151a] border border-transparent"
+                  }`}
                 >
-                  <RefreshCw className={`w-3 h-3 text-zinc-300 ${isCheckingCli ? "animate-spin" : ""}`} />
-                  <span>{isCheckingCli ? "Checking" : "Check CLI"}</span>
+                  <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                  <span>{item.label}</span>
                 </button>
-              </div>
+              );
+            })}
+          </nav>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {listSupportedCliAdapters().map((adapter) => {
-                  const isSelected = selectedCliId === adapter.id;
-                  return (
+          <div className="flex-1 min-w-0 w-full">
+            {activeTab === "ai" && (
+              <div className="divide-y divide-[#24252d]">
+                {/* Agent CLI Section */}
+                <section className="pb-6 space-y-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-sm font-medium text-zinc-100">Agent CLI Runtime</h2>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Coding agent executed inside each project&apos;s `.loupe/` folder.
+                      </p>
+                    </div>
                     <button
-                      key={adapter.id}
                       type="button"
-                      onClick={() => {
-                        setSettings((s) => ({
-                          ...s,
-                          executionBackend: "cli",
-                          cliAgentId: adapter.id,
-                        }));
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-colors flex flex-col justify-between cursor-pointer ${
-                        isSelected
-                          ? "bg-[#1e2028] border-zinc-200 text-zinc-100"
-                          : "bg-[#0e0f13] border-[#24252d] hover:border-[#343642] text-zinc-300"
-                      }`}
+                      onClick={() => void handleCheckCliStatus(selectedCliId, settings.cliCustomCommand)}
+                      disabled={isCheckingCli}
+                      className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-xs text-zinc-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-medium text-xs truncate">{adapter.displayName}</span>
-                        {isSelected && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-zinc-100 shrink-0" />
-                        )}
-                      </div>
-                      <span className="text-[10.5px] text-zinc-500 font-mono truncate mt-1">
-                        {adapter.binaryName || "custom binary"}
-                      </span>
+                      <RefreshCw className={`w-3 h-3 ${isCheckingCli ? "animate-spin" : ""}`} strokeWidth={1.5} />
+                      <span>{isCheckingCli ? "Checking" : "Verify"}</span>
                     </button>
-                  );
-                })}
-              </div>
-
-              {selectedCliId === "custom" && (
-                <div className="space-y-1.5 pt-1">
-                  <label className="text-xs font-medium text-zinc-300 block">
-                    Custom CLI Command
-                  </label>
-                  <input
-                    type="text"
-                    value={settings.cliCustomCommand || ""}
-                    placeholder="e.g. codex --approval-mode full-auto"
-                    onChange={(e) =>
-                      setSettings((s) => ({ ...s, cliCustomCommand: e.target.value, executionBackend: "cli" }))
-                    }
-                    className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 font-mono focus:outline-none transition-colors"
-                  />
-                </div>
-              )}
-
-              {cliCheck && (
-                <div className="p-3 rounded-xl bg-[#0e0f13] border border-[#24252d] text-xs space-y-1">
-                  <div className="flex items-center gap-2 text-zinc-200">
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        cliCheck.installed ? "bg-emerald-400" : "bg-amber-400"
-                      }`}
-                    />
-                    <span className="font-mono text-[11px] truncate">
-                      {cliCheck.installed
-                        ? `Installed: ${cliCheck.resolvedPath}${cliCheck.version ? ` (${cliCheck.version})` : ""}`
-                        : cliCheck.error || `'${cliCheck.binary}' not found`}
-                    </span>
                   </div>
-                  <div className="text-[11px] text-zinc-400 pl-4">
-                    Auth: {cliCheck.authenticated ? "Ready" : "Needs sign-in"} ({cliCheck.authDetail})
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {listSupportedCliAdapters().map((adapter) => {
+                      const isSelected = selectedCliId === adapter.id;
+                      return (
+                        <button
+                          key={adapter.id}
+                          type="button"
+                          onClick={() =>
+                            setSettings((s) => ({
+                              ...s,
+                              executionBackend: "cli",
+                              cliAgentId: adapter.id,
+                            }))
+                          }
+                          className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            isSelected
+                              ? "bg-[#1c1e26] border-zinc-300 text-zinc-100"
+                              : "bg-[#14151a] border-[#24252d] hover:border-[#3a3d4d] text-zinc-300 hover:text-zinc-100"
+                          }`}
+                        >
+                          <div className="text-xs font-medium truncate">{adapter.displayName}</div>
+                          <div className="text-[11px] text-zinc-400 font-mono truncate mt-0.5">
+                            {adapter.binaryName || "custom"}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
-                </div>
-              )}
-            </div>
 
-            {/* 2. Speech-to-Text Transcription Engine (Whisper) */}
-            <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
-              <div>
-                <h3 className="font-semibold text-sm text-zinc-100">
-                  Speech-to-Text Engine (Whisper)
-                </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Powers text-based timeline editing, automatic subtitle generation, and pause trimming.
-                </p>
-              </div>
+                  {selectedCliId === "custom" && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-zinc-300 block">Custom Command</label>
+                      <input
+                        type="text"
+                        value={settings.cliCustomCommand || ""}
+                        placeholder="codex --approval-mode full-auto"
+                        onChange={(e) =>
+                          setSettings((s) => ({ ...s, cliCustomCommand: e.target.value, executionBackend: "cli" }))
+                        }
+                        className="w-full bg-[#14151a] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-1.5 text-xs text-zinc-100 font-mono focus:outline-none"
+                      />
+                    </div>
+                  )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-zinc-300 block">Engine Type</label>
-                  <select
-                    value={settings.whisperProvider || "local"}
-                    onChange={(e) => setSettings((s) => ({ ...s, whisperProvider: e.target.value as any }))}
-                    className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none transition-colors cursor-pointer"
-                  >
-                    <option value="local">Local Whisper C++ (Offline / Zero Cost)</option>
-                    <option value="openai">OpenAI Whisper Cloud API</option>
-                    <option value="groq">Groq Whisper (Ultra Fast Sub-second)</option>
-                  </select>
-                </div>
+                  {cliCheck && (
+                    <div className="flex items-center justify-between text-xs text-zinc-300 pt-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            cliCheck.installed ? "bg-emerald-400" : "bg-amber-400"
+                          }`}
+                        />
+                        <span className="font-mono text-[11px] truncate text-zinc-200">
+                          {cliCheck.installed
+                            ? `${cliCheck.resolvedPath}${cliCheck.version ? ` (${cliCheck.version})` : ""}`
+                            : cliCheck.error || `'${cliCheck.binary}' not found`}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-zinc-400 shrink-0 ml-3">
+                        {cliCheck.authenticated ? "Authenticated" : "Sign-in required"}
+                      </span>
+                    </div>
+                  )}
+                </section>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-zinc-300 block">
-                    {settings.whisperProvider === "local" ? "Local Whisper Service URL" : "Whisper API Key"}
-                  </label>
-                  <input
-                    type={settings.whisperProvider === "local" ? "text" : "password"}
-                    value={
-                      settings.whisperProvider === "local"
-                        ? settings.whisperEndpoint
-                        : settings.whisperApiKey || settings.apiKey || ""
-                    }
-                    onChange={(e) =>
-                      setSettings((s) =>
-                        settings.whisperProvider === "local"
-                          ? { ...s, whisperEndpoint: e.target.value }
-                          : { ...s, whisperApiKey: e.target.value }
-                      )
-                    }
-                    placeholder={settings.whisperProvider === "local" ? "http://localhost:8000/v1/audio" : "sk-..."}
-                    className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 font-mono focus:outline-none transition-colors"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* PERFORMANCE TAB */}
-        {activeTab === "performance" && (
-          <div className="space-y-4">
-            <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
-              <div>
-                <h3 className="font-semibold text-sm text-zinc-100">GPU Pipeline &amp; Performance</h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Configure hardware decoding acceleration and timeline cache preferences.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-3.5 rounded-xl bg-[#0e0f13] border border-[#24252d] flex items-center justify-between gap-3">
+                {/* Whisper Section */}
+                <section className="pt-6 space-y-4">
                   <div>
-                    <span className="font-medium text-xs text-zinc-100 block">Hardware Acceleration</span>
-                    <span className="text-[11px] text-zinc-400">Use Metal / CUDA for real-time video compositing</span>
+                    <h2 className="text-sm font-medium text-zinc-100">Speech-to-Text (Whisper)</h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Used for automatic subtitle transcription and transcript editing.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-zinc-300 block">Engine</label>
+                      <select
+                        value={settings.whisperProvider || "local"}
+                        onChange={(e) => setSettings((s) => ({ ...s, whisperProvider: e.target.value as any }))}
+                        className="w-full h-8 bg-[#14151a] border border-[#24252d] focus:border-zinc-400 rounded-lg px-2.5 text-xs text-zinc-100 focus:outline-none cursor-pointer"
+                      >
+                        <option value="local">Local Whisper C++</option>
+                        <option value="openai">OpenAI Whisper API</option>
+                        <option value="groq">Groq Whisper API</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-zinc-300 block">
+                        {settings.whisperProvider === "local" ? "Service URL" : "API Key"}
+                      </label>
+                      <input
+                        type={settings.whisperProvider === "local" ? "text" : "password"}
+                        value={
+                          settings.whisperProvider === "local"
+                            ? settings.whisperEndpoint
+                            : settings.whisperApiKey || settings.apiKey || ""
+                        }
+                        onChange={(e) =>
+                          setSettings((s) =>
+                            settings.whisperProvider === "local"
+                              ? { ...s, whisperEndpoint: e.target.value }
+                              : { ...s, whisperApiKey: e.target.value }
+                          )
+                        }
+                        placeholder={settings.whisperProvider === "local" ? "http://localhost:8000/v1/audio" : "sk-..."}
+                        className="w-full h-8 bg-[#14151a] border border-[#24252d] focus:border-zinc-400 rounded-lg px-2.5 text-xs text-zinc-100 font-mono focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {activeTab === "media_apis" && (
+              <div className="divide-y divide-[#24252d]">
+                <div className="pb-4 flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-sm font-medium text-zinc-100">Commercial-Safe Filter</h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Hide non-commercial (NC) and no-derivatives (ND) assets in stock search.
+                    </p>
                   </div>
                   <Switch
-                    checked={settings.hardwareAcceleration}
+                    checked={settings.commercialOnlyDefault ?? true}
                     onCheckedChange={(checked) =>
-                      setSettings((s) => ({ ...s, hardwareAcceleration: checked }))
+                      setSettings((s) => ({ ...s, commercialOnlyDefault: checked }))
                     }
                   />
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#0e0f13] border border-[#24252d] space-y-1.5">
-                  <span className="font-medium text-xs text-zinc-100 block">Auto-Save Interval</span>
-                  <div className="flex items-center gap-2">
+                {STOCK_API_PROVIDERS.map((item) => (
+                  <div
+                    key={item.key}
+                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-xs font-medium text-zinc-100">{item.label}</span>
+                        <a
+                          href={item.signupUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            void handleOpenExternalUrl(item.signupUrl);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white underline-offset-2 hover:underline cursor-pointer"
+                        >
+                          <span>Get API Key</span>
+                          <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
+                        </a>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">{item.hint}</p>
+                    </div>
+
                     <input
-                      type="number"
-                      value={settings.autoSaveIntervalSeconds}
-                      onChange={(e) => setSettings((s) => ({ ...s, autoSaveIntervalSeconds: parseInt(e.target.value) || 30 }))}
-                      className="w-20 bg-[#14151a] border border-[#24252d] rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 font-mono tabular-nums focus:outline-none focus:border-zinc-400"
+                      type="password"
+                      value={settings.stockMediaKeys?.[item.key] ?? ""}
+                      onChange={(e) =>
+                        setSettings((s) => ({
+                          ...s,
+                          stockMediaKeys: {
+                            ...s.stockMediaKeys,
+                            [item.key]: e.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="Optional"
+                      className="w-full sm:w-64 h-8 bg-[#14151a] border border-[#24252d] focus:border-zinc-400 rounded-lg px-2.5 text-xs text-zinc-100 font-mono placeholder:text-zinc-500 focus:outline-none shrink-0"
                     />
-                    <span className="text-xs text-zinc-400">seconds</span>
                   </div>
-                </div>
+                ))}
               </div>
-            </div>
-          </div>
-        )}
+            )}
 
-        {/* MEDIA & STOCK APIS TAB */}
-        {activeTab === "media_apis" && (
-          <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-5">
-            <div>
-              <h3 className="font-semibold text-sm text-zinc-100 flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-zinc-400" />
-                <span>Stock Media &amp; Audio API Keys</span>
-              </h3>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Keyless sources (NASA, Wikimedia Commons, Openverse, Incompetech, Lots of Sounds) work out of the box. Add optional free keys below to unlock modern lifestyle B-roll and full audio catalogs.
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-[#0e0f13] border border-[#24252d] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0" />
-                <div>
-                  <span className="font-medium text-xs text-zinc-100 block">
-                    Commercial-Safe Filter (Hide NC / ND)
-                  </span>
-                  <span className="text-[11px] text-zinc-400">
-                    Automatically excludes non-commercial and no-derivatives licenses from search results
-                  </span>
-                </div>
+            {activeTab === "shortcuts" && (
+              <div className="divide-y divide-[#24252d]">
+                {SHORTCUTS.map((sc, i) => (
+                  <div key={i} className="py-2.5 flex items-center justify-between gap-4">
+                    <span className="text-xs text-zinc-200">{sc.action}</span>
+                    <kbd className="px-2 py-0.5 rounded bg-[#14151a] border border-[#24252d] text-zinc-200 font-mono text-[11px] shrink-0">
+                      {sc.key}
+                    </kbd>
+                  </div>
+                ))}
               </div>
-              <Switch
-                checked={settings.commercialOnlyDefault ?? true}
-                onCheckedChange={(checked) =>
-                  setSettings((s) => ({ ...s, commercialOnlyDefault: checked }))
-                }
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {(
-                [
-                  {
-                    key: "pexelsApiKey",
-                    label: "Pexels API Key",
-                    hint: "Modern HD/4K lifestyle & business video B-roll + photos (200 req/hr)",
-                  },
-                  {
-                    key: "pixabayApiKey",
-                    label: "Pixabay API Key",
-                    hint: "Stock videos, photos, and vectors (100 req/60s)",
-                  },
-                  {
-                    key: "freesoundApiKey",
-                    label: "Freesound API Key",
-                    hint: "700k+ SFX, drum loops, and BPM-tagged audio (non-commercial free tier)",
-                  },
-                  {
-                    key: "jamendoClientId",
-                    label: "Jamendo Client ID",
-                    hint: "Full-length independent music & soundtracks (non-commercial free tier)",
-                  },
-                  {
-                    key: "lotsOfSoundsApiKey",
-                    label: "Lots of Sounds API Key",
-                    hint: "Full CC0 SFX, music, lofi, and ambient downloads",
-                  },
-                  {
-                    key: "nasaApiKey",
-                    label: "NASA API Key",
-                    hint: "Raises NASA library limit from 30/hr to 1,000/hr",
-                  },
-                ] as const
-              ).map((item) => (
-                <div key={item.key} className="space-y-1.5">
-                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
-                    {item.label}
-                  </label>
-                  <input
-                    type="password"
-                    value={settings.stockMediaKeys?.[item.key] ?? ""}
-                    onChange={(e) =>
-                      setSettings((s) => ({
-                        ...s,
-                        stockMediaKeys: {
-                          ...s.stockMediaKeys,
-                          [item.key]: e.target.value,
-                        },
-                      }))
-                    }
-                    placeholder="Optional"
-                    className="w-full bg-[#0e0f13] border border-[#24252d] rounded-lg px-3 py-2 text-xs text-zinc-100 font-mono placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
-                  />
-                  <p className="text-[11px] text-zinc-500">{item.hint}</p>
-                </div>
-              ))}
-            </div>
+            )}
           </div>
-        )}
-
-        {/* SHORTCUTS TAB */}
-        {activeTab === "shortcuts" && (
-          <div className="p-5 rounded-2xl bg-[#14151a] border border-[#24252d] space-y-4">
-            <div>
-              <h3 className="font-semibold text-sm text-zinc-100">Keyboard Shortcuts</h3>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Standard NLE playback and razor edit keybindings.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {shortcuts.map((sc, i) => (
-                <div
-                  key={i}
-                  className="p-3 rounded-xl bg-[#0e0f13] border border-[#24252d] flex items-center justify-between gap-2 text-xs"
-                >
-                  <span className="text-zinc-300 text-xs">{sc.action}</span>
-                  <kbd className="px-2 py-0.5 rounded-md bg-[#1c1e26] border border-[#2c2e3a] text-[10.5px] font-mono text-zinc-200 shrink-0">
-                    {sc.key}
-                  </kbd>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        </div>
       </div>
     </div>
   );
