@@ -8,6 +8,7 @@ import {
   Subtitles,
   SlidersHorizontal,
   Compass,
+  Globe,
 } from "lucide-react";
 import { motion } from "motion/react";
 import type { SidebarTab } from "@/types/editor";
@@ -29,6 +30,7 @@ export function NavRail({
 }: NavRailProps) {
   const navItems: Array<{ id: SidebarTab; label: string; icon: React.ReactNode }> = [
     { id: "media", label: "Media", icon: <FolderClosed className="w-4 h-4" strokeWidth={1.6} /> },
+    { id: "stock", label: "Stock", icon: <Globe className="w-4 h-4" strokeWidth={1.6} /> },
     { id: "stage", label: "Grid", icon: <Grid2x2 className="w-4 h-4" strokeWidth={1.6} /> },
     { id: "motion", label: "Motion", icon: <Compass className="w-4 h-4" strokeWidth={1.6} /> },
     { id: "templates", label: "Templates", icon: <Layers className="w-4 h-4" strokeWidth={1.6} /> },

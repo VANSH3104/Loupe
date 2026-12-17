@@ -1,4 +1,5 @@
 import { MediaPanel } from "./MediaPanel";
+import { StockPanel } from "./StockPanel";
 import { StagePanel } from "./StagePanel";
 import { MotionPanel } from "./MotionPanel";
 import { MotionInspectorPanel } from "./MotionInspectorPanel";
@@ -122,7 +123,7 @@ interface SidebarContainerProps {
   onChangeMatteBrush?: (
     brush: { clipId: string; mode: "add" | "remove" | "restore"; radius: number } | null
   ) => void;
-  onAddSoundAsset?: (asset: SoundAsset) => void;
+  onAddSoundAsset?: (asset: SoundAsset, addToTimeline?: boolean) => void;
   onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
   onRecordedAudio?: (blob: Blob, durationSec: number) => void;
   duckDb?: number;
@@ -215,6 +216,7 @@ export function SidebarContainer({
 }: SidebarContainerProps) {
   const titles: Record<SidebarTab, string> = {
     media: "Library",
+    stock: "Stock Media",
     stage: "Grid",
     motion: "Camera Motion",
     inspector: "Clip Inspector",
@@ -294,6 +296,9 @@ export function SidebarContainer({
             onImportStockAsset={onImportStockAsset}
             timelineClips={timelineClips}
           />
+        )}
+        {activeTab === "stock" && (
+          <StockPanel onImportStockAsset={onImportStockAsset} />
         )}
         {activeTab === "stage" && (
           <StagePanel
