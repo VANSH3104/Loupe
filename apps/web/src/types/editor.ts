@@ -341,10 +341,19 @@ export interface MatteBrushStroke {
 
 export type MatteOutputMode = "foreground-behind" | "cutout" | "erase-subject" | "manual";
 
+export type MatteEngineId = "auto" | "onnx-rmbg" | "onnx-sam" | "mediapipe";
+
+export type MatteSelectionPrompt =
+  | { type: "auto" }
+  | { type: "point"; points: Array<{ x: number; y: number; label: 0 | 1 }> }
+  | { type: "box"; box: [number, number, number, number] };
+
 export interface ClipMatteState {
   enabled: boolean;
   outputMode?: MatteOutputMode;
   modelId: string;
+  engine?: MatteEngineId;
+  prompts?: MatteSelectionPrompt[];
   params: MatteParams;
   strokes: MatteBrushStroke[];
   version: number;
