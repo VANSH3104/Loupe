@@ -30,9 +30,69 @@ export interface StockMediaAsset {
 }
 
 const BRIDGE_BASE = "http://127.0.0.1:9876";
-const BROWSER_CACHE_KEY = "loupe_stock_search_cache_v1";
+const BROWSER_CACHE_KEY = "loupe_stock_search_cache_v2";
 const DOWNLOADED_META_KEY = "loupe_stock_downloaded_v1";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const BRIDGE_COOLDOWN_MS = 30_000;
+
+let bridgeOfflineUntil = 0;
+const inFlightSearches = new Map<string, Promise<{ assets: StockMediaAsset[]; fromCache: boolean }>>();
+
+export interface StockPanelSession {
+  query: string;
+  category: "all" | "video" | "images";
+  results: StockMediaAsset[];
+  page: number;
+  hasMore: boolean;
+  lastSearchKey: string;
+  scrollTop: number;
+}
+
+export interface AudioPanelSession {
+  subTab: "library" | "online";
+  searchQuery: string;
+  activeGroup: string;
+  onlineQuery: string;
+  onlineKind: "all" | "sound_effects" | "music";
+  onlineResults: StockMediaAsset[];
+  lastSearchKey: string;
+}
+
+let stockPanelSession: StockPanelSession = {
+  query: "",
+  category: "all",
+  results: [],
+  page: 1,
+  hasMore: false,
+  lastSearchKey: "",
+  scrollTop: 0,
+};
+
+let audioPanelSession: AudioPanelSession = {
+  subTab: "library",
+  searchQuery: "",
+  activeGroup: "all",
+  onlineQuery: "",
+  onlineKind: "all",
+  onlineResults: [],
+  lastSearchKey: "",
+};
+
+export function getStockPanelSession(): StockPanelSession {
+  return stockPanelSession;
+}
+
+export function updateStockPanelSession(patch: Partial<StockPanelSession>): void {
+  stockPanelSession = { ...stockPanelSession, ...patch };
+}
+
+export function getAudioPanelSession(): AudioPanelSession {
+  return audioPanelSession;
+}
+
+export function updateAudioPanelSession(patch: Partial<AudioPanelSession>): void {
+  audioPanelSession = { ...audioPanelSession, ...patch };
+}
 
 function readBrowserCache(cacheKey: string): StockMediaAsset[] | null {
   try {
@@ -91,45 +151,77 @@ export function isCommercialAsset(asset: StockMediaAsset, commercialOnly: boolea
 async function fetchJsonBrowser(url: string, headers: Record<string, string> = {}) {
   const res = await fetch(url, {
     headers: { Accept: "application/json", ...headers },
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(4500),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
 
+function interleaveBySource(assets: StockMediaAsset[]): StockMediaAsset[] {
+  if (assets.length <= 1) return assets;
+  const buckets = new Map<string, StockMediaAsset[]>();
+  for (const asset of assets) {
+    const key = asset.source || "unknown";
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(asset);
+  }
+  const queues = Array.from(buckets.values());
+  const out: StockMediaAsset[] = [];
+  let idx = 0;
+  while (out.length < assets.length) {
+    let added = false;
+    for (const q of queues) {
+      if (idx < q.length) {
+        out.push(q[idx]);
+        added = true;
+      }
+    }
+    if (!added) break;
+    idx++;
+  }
+  return out;
+}
+
 async function searchBrowserFallback(
   query: string,
   categories: StockMediaCategory[],
-  commercialOnly: boolean
+  commercialOnly: boolean,
+  page = 1
 ): Promise<StockMediaAsset[]> {
   const settings = getStoredUserSettings();
   const keys = settings.stockMediaKeys || {};
   const tasks: Array<Promise<StockMediaAsset[]>> = [];
 
   if (categories.includes("sound_effects") || categories.includes("music")) {
-    tasks.push(
-      fetchJsonBrowser(
-        `https://api.lotsofsounds.com/api/v1/sounds/sample?q=${encodeURIComponent(query)}&limit=6`
-      ).then((j) =>
-        ((j.data || []) as any[]).map((s) => ({
-          id: `los:${s.id}`,
-          title: s.name,
-          category: s.category === "MUSIC" || s.category === "LOFI" ? "music" : "sound_effects",
-          source: "lots_of_sounds",
-          previewUrl: s.stream_url,
-          downloadUrl: s.stream_url,
-          duration: s.duration,
-          format: "mp3",
-          license: s.license || "CC0",
-          commercialUse: true,
-          attributionRequired: false,
-        }))
-      )
-    );
+    if (page === 1) {
+      tasks.push(
+        fetchJsonBrowser(
+          `https://api.lotsofsounds.com/api/v1/sounds/sample?q=${encodeURIComponent(query)}&limit=10`
+        ).then((j) =>
+          ((j.data || []) as any[]).map((s) => ({
+            id: `los:${s.id}`,
+            title: s.name,
+            category: s.category === "MUSIC" || s.category === "LOFI" ? "music" : "sound_effects",
+            source: "lots_of_sounds",
+            previewUrl: s.stream_url,
+            downloadUrl: s.stream_url,
+            duration: s.duration,
+            format: "mp3",
+            license: s.license || "CC0",
+            commercialUse: true,
+            attributionRequired: false,
+          }))
+        )
+      );
+    }
 
     tasks.push(
       fetchJsonBrowser(
-        `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(query)}&license=cc0,by&page_size=5`
+        `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(query)}&license=cc0,by&page=${page}&page_size=20`
       ).then((j) =>
         ((j.results || []) as any[]).map((item) => ({
           id: `ov:${item.id}`,
@@ -149,42 +241,105 @@ async function searchBrowserFallback(
     );
   }
 
-  if (categories.includes("video") || categories.includes("images")) {
-    const nasaType = categories.includes("video") ? "video" : "image";
+  if (categories.includes("images")) {
     tasks.push(
       fetchJsonBrowser(
-        `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=${nasaType}&page_size=4`
-      ).then(async (j) => {
-        const items = ((j.collection?.items || []) as any[]).slice(0, 3);
+        `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&license=cc0,by&page=${page}&page_size=20`
+      ).then((j) =>
+        ((j.results || []) as any[]).map((item) => ({
+          id: `ov_i:${item.id}`,
+          title: item.title || item.id,
+          category: "images" as const,
+          source: "openverse",
+          thumbnailUrl: item.thumbnail || item.url,
+          previewUrl: item.url,
+          downloadUrl: item.url,
+          format: item.filetype || "jpg",
+          license: `${item.license || "cc0"} ${item.license_version || ""}`.trim().toUpperCase(),
+          commercialUse: true,
+          attributionRequired: item.license !== "cc0",
+          attributionText: item.attribution,
+        }))
+      )
+    );
+  }
+
+  if (categories.includes("video") || categories.includes("images")) {
+    // Wikimedia Commons (keyless, CORS-enabled via origin=*)
+    const wmOffset = Math.max(0, (page - 1) * 15);
+    tasks.push(
+      fetchJsonBrowser(
+        `https://commons.wikimedia.org/w/api.php?action=query&origin=*&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=15&gsroffset=${wmOffset}&prop=imageinfo&iiprop=url|size|mime|extmetadata&format=json`
+      ).then((j) => {
+        const pages = Object.values((j.query?.pages || {}) as Record<string, any>);
         const out: StockMediaAsset[] = [];
-        for (const item of items) {
-          const d = item.data?.[0];
-          if (!d) continue;
-          const thumb = item.links?.find((l: any) => l.rel === "preview")?.href;
-          let dl = thumb;
-          try {
-            const manifest = await fetchJsonBrowser(`https://images-api.nasa.gov/asset/${encodeURIComponent(d.nasa_id)}`);
-            const pick = (manifest.collection?.items || []).find((f: any) => /\.(mp4|jpg|png)$/i.test(f.href || ""));
-            if (pick?.href) dl = pick.href;
-          } catch {
-            // fallback to preview
-          }
+        for (const p of pages) {
+          const info = p.imageinfo?.[0];
+          if (!info?.url) continue;
+          const mime = String(info.mime || "");
+          const cat: StockMediaCategory = mime.startsWith("video/") ? "video" : "images";
+          if (!categories.includes(cat)) continue;
+          const lic = info.extmetadata?.LicenseShortName?.value || "Public Domain";
+          const isNc = /nc|non-commercial/i.test(lic);
           out.push({
-            id: `nasa:${d.nasa_id}`,
-            title: d.title || d.nasa_id,
-            category: nasaType === "video" ? "video" : "images",
-            source: "nasa",
-            thumbnailUrl: thumb,
-            previewUrl: dl,
-            downloadUrl: dl,
-            format: nasaType === "video" ? "mp4" : "jpg",
-            license: "NASA Public Domain",
-            commercialUse: true,
-            attributionRequired: true,
-            attributionText: "Credit: NASA",
+            id: `wm:${p.pageid}`,
+            title: String(p.title || "").replace(/^File:/, ""),
+            category: cat,
+            source: "wikimedia",
+            thumbnailUrl: mime.startsWith("image/") ? info.url : undefined,
+            previewUrl: info.url,
+            downloadUrl: info.url,
+            fileSize: info.size,
+            format: mime.split("/")[1] || (cat === "video" ? "webm" : "jpg"),
+            license: lic,
+            commercialUse: !isNc,
+            attributionRequired: !/cc0|public domain/i.test(lic),
           });
         }
         return out;
+      })
+    );
+
+    // NASA Image & Video Library
+    const nasaType = categories.includes("video") ? "video" : "image";
+    tasks.push(
+      fetchJsonBrowser(
+        `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=${nasaType}&page=${page}&page_size=15`
+      ).then(async (j) => {
+        const items = ((j.collection?.items || []) as any[]).slice(0, 15);
+        const mapped = await Promise.all(
+          items.map(async (item) => {
+            const d = item.data?.[0];
+            if (!d) return null;
+            const thumb = item.links?.find((l: any) => l.rel === "preview")?.href;
+            let dl = thumb;
+            if (nasaType === "video") {
+              try {
+                const manifest = await fetchJsonBrowser(`https://images-api.nasa.gov/asset/${encodeURIComponent(d.nasa_id)}`);
+                const pick = (manifest.collection?.items || []).find((f: any) => /\.(mp4|jpg|png)$/i.test(f.href || ""));
+                if (pick?.href) dl = pick.href;
+              } catch {
+                // fallback to preview
+              }
+            }
+            if (!dl) return null;
+            return {
+              id: `nasa:${d.nasa_id}`,
+              title: d.title || d.nasa_id,
+              category: (nasaType === "video" ? "video" : "images") as StockMediaCategory,
+              source: "nasa",
+              thumbnailUrl: thumb,
+              previewUrl: dl,
+              downloadUrl: dl,
+              format: nasaType === "video" ? "mp4" : "jpg",
+              license: "NASA Public Domain",
+              commercialUse: true,
+              attributionRequired: true,
+              attributionText: "Credit: NASA",
+            } satisfies StockMediaAsset;
+          })
+        );
+        return mapped.filter((x): x is NonNullable<typeof x> => Boolean(x));
       })
     );
 
@@ -192,7 +347,7 @@ async function searchBrowserFallback(
       if (categories.includes("video")) {
         tasks.push(
           fetchJsonBrowser(
-            `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&per_page=5`,
+            `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&page=${page}&per_page=15`,
             { Authorization: keys.pexelsApiKey }
           ).then((j) =>
             ((j.videos || []) as any[]).flatMap((v) => {
@@ -221,7 +376,7 @@ async function searchBrowserFallback(
       if (categories.includes("images")) {
         tasks.push(
           fetchJsonBrowser(
-            `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=5`,
+            `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&page=${page}&per_page=15`,
             { Authorization: keys.pexelsApiKey }
           ).then((j) =>
             ((j.photos || []) as any[]).map((p) => ({
@@ -241,14 +396,141 @@ async function searchBrowserFallback(
         );
       }
     }
+
+    if (keys.pixabayApiKey) {
+      if (categories.includes("video")) {
+        tasks.push(
+          fetchJsonBrowser(
+            `https://pixabay.com/api/videos/?key=${encodeURIComponent(keys.pixabayApiKey)}&q=${encodeURIComponent(query)}&page=${page}&per_page=15`
+          ).then((j) =>
+            ((j.hits || []) as any[]).flatMap((v) => {
+              const file = v.videos?.medium || v.videos?.small || v.videos?.large;
+              if (!file?.url) return [];
+              return [
+                {
+                  id: `pixabay_v:${v.id}`,
+                  title: v.tags || `Pixabay Video #${v.id}`,
+                  category: "video" as const,
+                  source: "pixabay",
+                  thumbnailUrl: file.thumbnail,
+                  previewUrl: file.url,
+                  downloadUrl: file.url,
+                  duration: v.duration,
+                  format: "mp4",
+                  license: "Pixabay License",
+                  commercialUse: true,
+                  attributionRequired: false,
+                },
+              ];
+            })
+          )
+        );
+      }
+      if (categories.includes("images")) {
+        tasks.push(
+          fetchJsonBrowser(
+            `https://pixabay.com/api/?key=${encodeURIComponent(keys.pixabayApiKey)}&q=${encodeURIComponent(query)}&page=${page}&per_page=15`
+          ).then((j) =>
+            ((j.hits || []) as any[]).flatMap((p) => {
+              const dl = p.largeImageURL || p.webformatURL;
+              if (!dl) return [];
+              return [
+                {
+                  id: `pixabay_i:${p.id}`,
+                  title: p.tags || `Pixabay Image #${p.id}`,
+                  category: "images" as const,
+                  source: "pixabay",
+                  thumbnailUrl: p.previewURL || dl,
+                  previewUrl: dl,
+                  downloadUrl: dl,
+                  format: "jpg",
+                  license: "Pixabay License",
+                  commercialUse: true,
+                  attributionRequired: false,
+                },
+              ];
+            })
+          )
+        );
+      }
+    }
+
+    if (keys.coverrApiKey && categories.includes("video")) {
+      tasks.push(
+        fetchJsonBrowser(
+          `https://api.coverr.co/videos?query=${encodeURIComponent(query)}&page=${Math.max(0, page - 1)}&page_size=15&urls=true&api_key=${encodeURIComponent(keys.coverrApiKey)}`
+        ).then((j) =>
+          ((j.hits || []) as any[]).flatMap((v) => {
+            const dl = v.urls?.mp4_download || v.urls?.mp4;
+            if (!dl) return [];
+            return [
+              {
+                id: `coverr:${v.id || v.objectID}`,
+                title: v.title || `Coverr Video #${v.id}`,
+                description: v.description || undefined,
+                category: "video" as const,
+                source: "coverr",
+                thumbnailUrl: v.thumbnail || v.poster || undefined,
+                previewUrl: v.urls?.mp4_preview || dl,
+                downloadUrl: dl,
+                duration: v.duration ? Number(v.duration) : undefined,
+                format: "mp4",
+                license: "Coverr License",
+                commercialUse: true,
+                attributionRequired: false,
+              },
+            ];
+          })
+        )
+      );
+    }
+
+    if (keys.unsplashAccessKey && categories.includes("images")) {
+      tasks.push(
+        fetchJsonBrowser(
+          `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&page=${page}&per_page=15`,
+          { Authorization: `Client-ID ${keys.unsplashAccessKey}` }
+        ).then((j) =>
+          ((j.results || []) as any[]).flatMap((p) => {
+            const dl = p.urls?.regular || p.urls?.full;
+            if (!dl) return [];
+            return [
+              {
+                id: `unsplash:${p.id}`,
+                title: p.alt_description || p.description || `Unsplash Photo #${p.id}`,
+                category: "images" as const,
+                source: "unsplash",
+                thumbnailUrl: p.urls?.small || dl,
+                previewUrl: dl,
+                downloadUrl: dl,
+                format: "jpg",
+                license: "Unsplash License",
+                commercialUse: true,
+                attributionRequired: false,
+              },
+            ];
+          })
+        )
+      );
+    }
   }
 
   const settled = await Promise.allSettled(tasks);
-  const all = settled
+  const combined = settled
     .filter((r): r is PromiseFulfilledResult<StockMediaAsset[]> => r.status === "fulfilled")
     .flatMap((r) => r.value)
     .filter((a) => isCommercialAsset(a, commercialOnly));
-  return all;
+  return interleaveBySource(combined);
+}
+
+function buildCacheKey(
+  cleanQ: string,
+  categories: StockMediaCategory[],
+  commercialOnly: boolean,
+  page: number,
+  keySig: string
+): string {
+  return `${cleanQ.toLowerCase()}::${[...categories].sort().join(",")}::${commercialOnly}::p${page}::${keySig}`;
 }
 
 export async function searchStockMedia(params: {
@@ -256,44 +538,91 @@ export async function searchStockMedia(params: {
   categories: StockMediaCategory[];
   commercialOnly?: boolean;
   limit?: number;
+  page?: number;
 }): Promise<{ assets: StockMediaAsset[]; fromCache: boolean }> {
   const settings = getStoredUserSettings();
   const commercialOnly = params.commercialOnly ?? settings.commercialOnlyDefault ?? true;
+  const page = params.page ?? 1;
+  const limit = params.limit ?? 60;
   const cleanQ = params.query.trim();
   if (!cleanQ) return { assets: [], fromCache: false };
 
-  const cacheKey = `${cleanQ.toLowerCase()}::${[...params.categories].sort().join(",")}::${commercialOnly}`;
+  const keys = settings.stockMediaKeys || {};
+  const keySig = [
+    keys.pexelsApiKey ? "px" : "",
+    keys.pixabayApiKey ? "pb" : "",
+    keys.coverrApiKey ? "cv" : "",
+    keys.unsplashAccessKey ? "us" : "",
+  ]
+    .filter(Boolean)
+    .join("+");
+  const cacheKey = buildCacheKey(cleanQ, params.categories, commercialOnly, page, keySig);
+  const flightKey = `${cacheKey}::${limit}`;
 
-  // 1. Try local MCP bridge (uses SQLite + full Node aggregator)
-  try {
-    const res = await fetch(`${BRIDGE_BASE}/stock-search`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query: cleanQ,
-        categories: params.categories,
-        commercialOnly,
-        limit: params.limit ?? 24,
-        keys: settings.stockMediaKeys || {},
-      }),
-      signal: AbortSignal.timeout(9000),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { ok: boolean; assets?: StockMediaAsset[]; fromCache?: boolean };
-      if (data.ok && Array.isArray(data.assets)) {
-        return { assets: data.assets, fromCache: Boolean(data.fromCache) };
+  const existing = inFlightSearches.get(flightKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    if (Date.now() >= bridgeOfflineUntil) {
+      try {
+        const res = await fetch(`${BRIDGE_BASE}/stock-search`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: cleanQ,
+            categories: params.categories,
+            commercialOnly,
+            limit,
+            page,
+            keys: settings.stockMediaKeys || {},
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          bridgeOfflineUntil = 0;
+          const data = (await res.json()) as { ok: boolean; assets?: StockMediaAsset[]; fromCache?: boolean };
+          if (data.ok && Array.isArray(data.assets)) {
+            return { assets: data.assets, fromCache: Boolean(data.fromCache) };
+          }
+        }
+      } catch {
+        bridgeOfflineUntil = Date.now() + BRIDGE_COOLDOWN_MS;
+        // Bridge offline: fall back to browser cache + CORS-safe providers
       }
     }
-  } catch {
-    // Bridge offline: fall back to browser cache + CORS-safe providers
-  }
 
-  const cached = readBrowserCache(cacheKey);
-  if (cached) return { assets: cached.slice(0, params.limit ?? 24), fromCache: true };
+    const cached = readBrowserCache(cacheKey);
+    if (cached) return { assets: cached.slice(0, limit), fromCache: true };
 
-  const assets = await searchBrowserFallback(cleanQ, params.categories, commercialOnly);
-  if (assets.length > 0) writeBrowserCache(cacheKey, assets);
-  return { assets: assets.slice(0, params.limit ?? 24), fromCache: false };
+    if (params.categories.length === 1) {
+      const single = params.categories[0];
+      const supersetCats: StockMediaCategory[] | null =
+        single === "video" || single === "images"
+          ? ["video", "images"]
+          : single === "music" || single === "sound_effects"
+            ? ["music", "sound_effects"]
+            : null;
+      if (supersetCats) {
+        const supersetKey = buildCacheKey(cleanQ, supersetCats, commercialOnly, page, keySig);
+        const supersetCached = readBrowserCache(supersetKey);
+        if (supersetCached) {
+          const filtered = supersetCached.filter((a) => a.category === single);
+          if (filtered.length > 0) {
+            return { assets: filtered.slice(0, limit), fromCache: true };
+          }
+        }
+      }
+    }
+
+    const assets = await searchBrowserFallback(cleanQ, params.categories, commercialOnly, page);
+    if (assets.length > 0) writeBrowserCache(cacheKey, assets);
+    return { assets: assets.slice(0, limit), fromCache: false };
+  })().finally(() => {
+    inFlightSearches.delete(flightKey);
+  });
+
+  inFlightSearches.set(flightKey, task);
+  return task;
 }
 
 export async function downloadStockAssetFile(asset: StockMediaAsset): Promise<File> {
@@ -301,7 +630,6 @@ export async function downloadStockAssetFile(asset: StockMediaAsset): Promise<Fi
     throw new Error("No download URL available for this asset.");
   }
 
-  // Trigger Node bridge cache + sidecar recording in background if available
   void fetch(`${BRIDGE_BASE}/stock-import`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
