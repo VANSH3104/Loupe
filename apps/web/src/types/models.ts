@@ -164,6 +164,8 @@ export interface UserSettings {
   stockMediaKeys?: {
     pexelsApiKey?: string;
     pixabayApiKey?: string;
+    coverrApiKey?: string;
+    unsplashAccessKey?: string;
     freesoundApiKey?: string;
     jamendoClientId?: string;
     lotsOfSoundsApiKey?: string;

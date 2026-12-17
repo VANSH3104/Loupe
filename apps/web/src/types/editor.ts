@@ -7,6 +7,7 @@ export type AspectRatio = "16:9" | "9:16" | "1:1" | "21:9";
 
 export type SidebarTab =
   | "media"
+  | "stock"
   | "stage"
   | "motion"
   | "inspector"
