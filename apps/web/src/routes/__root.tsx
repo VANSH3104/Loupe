@@ -85,7 +85,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <body>
         <TooltipProvider>
           {children}
-          <Toaster position="top-right" richColors />
+          <Toaster position="top-right" />
         </TooltipProvider>
         <DevAgentation />
         <TanStackDevtools
