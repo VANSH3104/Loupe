@@ -1,6 +1,6 @@
 ---
 id: loupe
-name: Loupe
+name: loupe
 version: 1.0.0
 description: Lightweight master entry skill that analyzes user intent and routes to Loupe sub-skills for video effects, segmentation, color grading, motion, captions, or user-needs discovery.
 needsVision: false
