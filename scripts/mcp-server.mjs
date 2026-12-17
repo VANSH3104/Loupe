@@ -49,6 +49,19 @@ function getMediaCacheDb() {
   _mediaCacheDb = new MediaCacheDb(dbPath);
   return _mediaCacheDb;
 }
+let _runtimeStockKeys = {};
+function getEffectiveStockKeys(override = {}) {
+  return {
+    pexelsApiKey: override.pexelsApiKey || _runtimeStockKeys.pexelsApiKey || process.env.PEXELS_API_KEY,
+    pixabayApiKey: override.pixabayApiKey || _runtimeStockKeys.pixabayApiKey || process.env.PIXABAY_API_KEY,
+    coverrApiKey: override.coverrApiKey || _runtimeStockKeys.coverrApiKey || process.env.COVERR_API_KEY,
+    unsplashAccessKey: override.unsplashAccessKey || _runtimeStockKeys.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY,
+    freesoundApiKey: override.freesoundApiKey || _runtimeStockKeys.freesoundApiKey || process.env.FREESOUND_API_KEY,
+    jamendoClientId: override.jamendoClientId || _runtimeStockKeys.jamendoClientId || process.env.JAMENDO_CLIENT_ID,
+    lotsOfSoundsApiKey: override.lotsOfSoundsApiKey || _runtimeStockKeys.lotsOfSoundsApiKey || process.env.LOS_API_KEY,
+    nasaApiKey: override.nasaApiKey || _runtimeStockKeys.nasaApiKey || process.env.NASA_API_KEY,
+  };
+}
 function getLoupeMediaDir() {
   const dir = path.resolve(__dirname, "..", ".loupe", "media");
   fs.mkdirSync(dir, { recursive: true });
@@ -173,13 +186,22 @@ const server = http.createServer((req, res) => {
             res.end(JSON.stringify({ ok: true, assets }));
             return;
           }
+          if (req.url === "/stock-config") {
+            if (body.keys && typeof body.keys === "object") {
+              _runtimeStockKeys = { ..._runtimeStockKeys, ...body.keys };
+            }
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
           if (req.url === "/stock-search") {
             const result = await searchUnifiedMedia({
               query: String(body.query || ""),
               categories: Array.isArray(body.categories) ? body.categories : ["video", "music", "sound_effects", "images"],
               commercialOnly: body.commercialOnly !== false,
-              limit: Number(body.limit || 24),
-              keys: body.keys || {},
+              limit: Number(body.limit || 60),
+              page: Number(body.page || 1),
+              keys: getEffectiveStockKeys(body.keys || {}),
               cacheDb,
             });
             res.writeHead(200, { "Content-Type": "application/json" });
@@ -1801,14 +1823,7 @@ rl.on("line", async (line) => {
               : ["video", "music", "sound_effects", "images"],
             commercialOnly: args?.commercialOnly !== false,
             limit: Number(args?.limit || 15),
-            keys: {
-              pexelsApiKey: process.env.PEXELS_API_KEY,
-              pixabayApiKey: process.env.PIXABAY_API_KEY,
-              freesoundApiKey: process.env.FREESOUND_API_KEY,
-              jamendoClientId: process.env.JAMENDO_CLIENT_ID,
-              lotsOfSoundsApiKey: process.env.LOS_API_KEY,
-              nasaApiKey: process.env.NASA_API_KEY,
-            },
+            keys: getEffectiveStockKeys(),
             cacheDb,
           });
           sendMcpResponse(id, {
@@ -1865,6 +1880,19 @@ function getMediaCacheDb() {
   const dbPath = path.resolve(__dirname, "..", ".loupe", "cache", "media_aggregator.sqlite");
   _mediaCacheDb = new MediaCacheDb(dbPath);
   return _mediaCacheDb;
+}
+let _runtimeStockKeys = {};
+function getEffectiveStockKeys(override = {}) {
+  return {
+    pexelsApiKey: override.pexelsApiKey || _runtimeStockKeys.pexelsApiKey || process.env.PEXELS_API_KEY,
+    pixabayApiKey: override.pixabayApiKey || _runtimeStockKeys.pixabayApiKey || process.env.PIXABAY_API_KEY,
+    coverrApiKey: override.coverrApiKey || _runtimeStockKeys.coverrApiKey || process.env.COVERR_API_KEY,
+    unsplashAccessKey: override.unsplashAccessKey || _runtimeStockKeys.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY,
+    freesoundApiKey: override.freesoundApiKey || _runtimeStockKeys.freesoundApiKey || process.env.FREESOUND_API_KEY,
+    jamendoClientId: override.jamendoClientId || _runtimeStockKeys.jamendoClientId || process.env.JAMENDO_CLIENT_ID,
+    lotsOfSoundsApiKey: override.lotsOfSoundsApiKey || _runtimeStockKeys.lotsOfSoundsApiKey || process.env.LOS_API_KEY,
+    nasaApiKey: override.nasaApiKey || _runtimeStockKeys.nasaApiKey || process.env.NASA_API_KEY,
+  };
 }
 function getLoupeMediaDir() {
   const dir = path.resolve(__dirname, "..", ".loupe", "media");
