@@ -94,8 +94,15 @@ export function CodeShaderOverlay({
 
   if (active.length === 0) return null;
 
-  const resolveTrackZIndex = (trackId: string): number =>
-    getTrackLayerZIndex(trackId, trackOrderIds, 20);
+  const resolveTrackZIndex = (clip: TimelineClip): number => {
+    if (
+      clip.effectConfig?.applyTo === "background" ||
+      clip.effectConfig?.category === "backgrounds"
+    ) {
+      return 2;
+    }
+    return getTrackLayerZIndex(clip.trackId, trackOrderIds, 20);
+  };
 
   return (
     <>
@@ -103,7 +110,7 @@ export function CodeShaderOverlay({
         <div
           key={clip.id}
           className="absolute inset-0 pointer-events-none"
-          style={{ zIndex: resolveTrackZIndex(clip.trackId) }}
+          style={{ zIndex: resolveTrackZIndex(clip) }}
         >
           <ClipCanvas
             clip={clip}

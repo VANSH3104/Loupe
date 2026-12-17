@@ -407,7 +407,20 @@ void main() {
       { key: "intensity", label: "Glow", min: 0, max: 100, unit: "%", defaultValue: 75 },
     ],
     grade: { saturation: 125 },
-    code: `// Aurora procedural backdrop\nuniform float u_speed;`,
+    code: `uniform float u_time;
+uniform float u_speed;
+uniform float u_intensity;
+void main() {
+  float t = u_time * (0.4 + u_speed * 0.015);
+  float glow = clamp(u_intensity / 100.0, 0.2, 1.5);
+  float wave1 = sin(v_uv.x * 4.5 + t) * 0.5 + 0.5;
+  float wave2 = cos(v_uv.y * 3.2 - t * 0.7 + v_uv.x * 2.0) * 0.5 + 0.5;
+  vec3 emerald = vec3(0.08, 0.78, 0.56);
+  vec3 violet = vec3(0.48, 0.24, 0.88);
+  vec3 base = vec3(0.04, 0.05, 0.08);
+  vec3 col = base + mix(violet, emerald, wave1) * (0.35 + 0.55 * wave2) * glow;
+  fragColor = vec4(col, 1.0);
+}`,
     source: "builtin",
   },
   {
@@ -423,7 +436,18 @@ void main() {
       { key: "softness", label: "Softness", min: 10, max: 100, unit: "%", defaultValue: 70 },
     ],
     grade: { saturation: 120 },
-    code: `// Mesh gradient backdrop\nuniform float u_softness;`,
+    code: `uniform float u_time;
+uniform float u_softness;
+void main() {
+  float s = clamp(u_softness / 100.0, 0.2, 1.2);
+  vec2 p1 = vec2(0.25 + 0.08 * sin(u_time * 0.6), 0.30 + 0.06 * cos(u_time * 0.5));
+  vec2 p2 = vec2(0.75 + 0.06 * cos(u_time * 0.4), 0.70 + 0.08 * sin(u_time * 0.7));
+  float d1 = exp(-dot(v_uv - p1, v_uv - p1) / (0.18 + 0.35 * s));
+  float d2 = exp(-dot(v_uv - p2, v_uv - p2) / (0.18 + 0.35 * s));
+  vec3 bg = vec3(0.08, 0.08, 0.11);
+  vec3 col = bg + vec3(0.66, 0.33, 0.96) * d1 * 0.75 + vec3(0.98, 0.57, 0.24) * d2 * 0.75;
+  fragColor = vec4(col, 1.0);
+}`,
     source: "builtin",
   },
 ];
