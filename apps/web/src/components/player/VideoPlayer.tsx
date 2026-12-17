@@ -46,7 +46,9 @@ import {
   Droplet,
   CopyCheck,
   Pencil,
+  Film,
 } from "lucide-react";
+import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import type { AspectRatio, StageSlot, TimelineClip, UploadedMedia } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
@@ -3523,6 +3525,28 @@ export function VideoPlayer({
                   }
                 }
                 const isSelected = selectedClipId === clip.id;
+                if (isPlaceholderMediaClip(clip)) {
+                  return (
+                    <div
+                      key={clip.id}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute inset-0 bg-[#0b0c10] flex flex-col items-center justify-center p-6 text-center select-none border border-dashed border-white/15 rounded-lg z-10"
+                    >
+                      <div className="w-10 h-10 rounded-lg bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-zinc-400 mb-3">
+                        <Film className="w-4 h-4" strokeWidth={1.5} />
+                      </div>
+                      <span className="text-xs font-medium text-zinc-200">
+                        Empty video slot
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-400 mt-1 max-w-[260px] truncate tabular-nums">
+                        {clip.name} · {clip.duration.toFixed(1)}s
+                      </span>
+                      <p className="text-[11px] text-zinc-500 mt-1 max-w-xs">
+                        Drop a video onto this slot in the timeline
+                      </p>
+                    </div>
+                  );
+                }
                 const isOffline = (clip.url && failedUrls.has(clip.url)) || clip.offline;
 
                 if (isOffline) {
@@ -4105,8 +4129,12 @@ export function VideoPlayer({
                       style={{
                         ...visualStyle,
                         zIndex: overlay.behindSubject
-                          ? maxActiveMediaZ + 1
-                          : Math.max(Number(visualStyle.zIndex) || 10, maxActiveMediaZ + 3),
+                          ? (Number(visualStyle.zIndex) || 10) > maxActiveMediaZ
+                            ? maxActiveMediaZ + 1
+                            : Number(visualStyle.zIndex) || 10
+                          : clip.type === "caption"
+                          ? Math.max(Number(visualStyle.zIndex) || 10, maxActiveMediaZ + 20, 90)
+                          : Number(visualStyle.zIndex) || 10,
                         mixBlendMode:
                           currentBlendMode !== "normal"
                             ? (currentBlendMode as any)
@@ -4318,7 +4346,7 @@ export function VideoPlayer({
                     <div
                       key={clip.id}
                       className="absolute inset-0 pointer-events-none"
-                      style={{ zIndex: 30 + idx }}
+                      style={{ zIndex: clipZ }}
                     >
                       {isSelected && (
                         <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono text-indigo-300 flex items-center gap-1.5 shadow-sm">
@@ -4337,7 +4365,7 @@ export function VideoPlayer({
                 return (
                   <div
                     key={clip.id}
-                    style={{ zIndex: 10 + idx }}
+                    style={{ zIndex: clipZ }}
                     className="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-[#101322]/80 border border-white/10 text-slate-300 p-6 select-none"
                   >
                     <div className="w-12 h-12 rounded-xl bg-indigo-950/60 border border-indigo-500/40 flex items-center justify-center text-indigo-400 mb-2 shadow-lg">

@@ -371,32 +371,46 @@ export function initiatePointerDrag(
           (window as any).__CANVAS_DROP_MEDIA__(media, ev.clientX, ev.clientY);
         }
       } else {
-        // Fall back to timeline drop
-        const trackEl = elements.find((el) => el.getAttribute("data-track-lane-id"));
-        const timelineEl = elements.find(
-          (el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id")
-        );
+        // Check if dropping directly onto a wireframe placeholder clip slot
+        const placeholderEl =
+          media.type === "video" || media.type === "image"
+            ? elements.find((el) => el.getAttribute("data-placeholder-clip-id"))
+            : null;
+        const placeholderClipId = placeholderEl?.getAttribute("data-placeholder-clip-id");
+        if (
+          placeholderClipId &&
+          typeof window !== "undefined" &&
+          typeof (window as any).__TIMELINE_FILL_PLACEHOLDER__ === "function"
+        ) {
+          (window as any).__TIMELINE_FILL_PLACEHOLDER__(placeholderClipId, media);
+        } else {
+          // Fall back to timeline track drop
+          const trackEl = elements.find((el) => el.getAttribute("data-track-lane-id"));
+          const timelineEl = elements.find(
+            (el) => el.getAttribute("data-timeline-canvas") || el.getAttribute("data-track-lane-id")
+          );
 
-        if (trackEl || timelineEl) {
-          let finalTrackId: string | null = null;
-          if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
-            const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
-            if (res) {
-              finalTrackId =
-                res.isNew && res.resolvedNewTrackId ? res.resolvedNewTrackId : res.trackId;
+          if (trackEl || timelineEl) {
+            let finalTrackId: string | null = null;
+            if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_RESOLVE_TRACK__ === "function") {
+              const res = (window as any).__TIMELINE_RESOLVE_TRACK__(ev.clientY, media.type);
+              if (res) {
+                finalTrackId =
+                  res.isNew && res.resolvedNewTrackId ? res.resolvedNewTrackId : res.trackId;
+              }
             }
-          }
-          if (!finalTrackId) {
-            finalTrackId = trackEl
-              ? trackEl.getAttribute("data-track-lane-id")!
-              : media.type === "audio"
-              ? "a1"
-              : (media.type as string) === "scene"
-              ? "scene"
-              : "v1";
-          }
+            if (!finalTrackId) {
+              finalTrackId = trackEl
+                ? trackEl.getAttribute("data-track-lane-id")!
+                : media.type === "audio"
+                ? "a1"
+                : (media.type as string) === "scene"
+                ? "scene"
+                : "v1";
+            }
 
-          onDropMedia(media, finalTrackId, ev.clientX);
+            onDropMedia(media, finalTrackId, ev.clientX);
+          }
         }
       }
     }

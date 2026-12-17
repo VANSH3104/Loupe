@@ -1553,21 +1553,31 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
   };
 
   // --- KNOWLEDGE TOOLS ---
-  const loadSkillTool: AgentToolDefinition<{ name: string }> = {
+  const loadSkillTool: AgentToolDefinition<{ name: string; reference?: string }> = {
     name: "load_skill",
-    description: "Loads a built-in or user-created custom SKILL playbook on demand.",
+    description:
+      "Loads a built-in or user-created SKILL.md playbook on demand, or reads a specific reference doc inside its references/ folder.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
-      properties: { name: { type: "string" } },
+      properties: {
+        name: { type: "string" },
+        reference: {
+          type: "string",
+          description: "Optional reference filename inside references/ (e.g. 'shot-fitness.md').",
+        },
+      },
       required: ["name"],
     },
-    parseArgs: makeParser(z.object({ name: z.string().min(1) })),
+    parseArgs: makeParser(
+      z.object({ name: z.string().min(1), reference: z.string().optional() })
+    ),
     execute: async (args, state) => {
       const q = args.name
         .trim()
         .replace(/^\/+/, "")
         .replace(/^sub-skills\//i, "")
+        .replace(/\/SKILL\.md$/i, "")
         .replace(/\.md$/i, "")
         .toLowerCase();
       const all = state.skillRegistry.getAll();
@@ -1576,9 +1586,28 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         state.skillRegistry.get(q) ||
         all.find((s) => s.id.toLowerCase() === q || s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
       if (found) {
+        if (args.reference) {
+          const refText = state.skillRegistry.readSkillReference(found.id, args.reference);
+          if (!refText) {
+            const avail = state.skillRegistry.getSkillReferences(found.id);
+            return {
+              ok: false,
+              text: `Reference "${args.reference}" not found in "${found.id}". Available references: ${avail.join(", ") || "none"}.`,
+            };
+          }
+          return {
+            ok: true,
+            text: `[Skill Reference: ${found.id}/references/${args.reference}]\n${refText.slice(0, 3200)}`,
+          };
+        }
+        const refs = state.skillRegistry.getSkillReferences(found.id);
+        const refsLine =
+          refs.length > 0
+            ? `\nReferences (load on-demand via load_skill({ name: "${found.id}", reference: "<file>" })): ${refs.join(", ")}`
+            : "";
         return {
           ok: true,
-          text: `[Skill: ${found.name} (${found.id})]\nAllowed ops: ${found.allowedOperations.join(", ")}\n${found.instructions.slice(0, 1800)}`,
+          text: `[Skill: ${found.name} (${found.id})]\nAllowed ops: ${found.allowedOperations.join(", ")}${refsLine}\n${found.instructions.slice(0, 2200)}`,
         };
       }
       const customSkills = readStoredList<{ id: string; name: string; description: string; instructions: string }>("ai_editor_custom_skills");
