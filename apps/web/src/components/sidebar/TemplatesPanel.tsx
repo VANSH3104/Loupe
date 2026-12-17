@@ -1,214 +1,131 @@
-import { useState } from "react";
-import { Smartphone, Monitor, Square, Tv, Sparkles } from "lucide-react";
-import { LibraryBrowser } from "@/components/library/LibraryBrowser";
-import { createWithAi } from "@/lib/ai/create-with-ai";
-import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
-import { buildEditWithAiPrompt } from "@/lib/library/library-registry";
-import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
-import type { AspectRatio } from "@/types/editor";
+import { useEffect, useState } from "react";
+import { BookmarkPlus, Film, Layers, Play, Trash2 } from "lucide-react";
+import {
+  deleteWireframeTemplate,
+  listWireframeTemplates,
+  subscribeWireframeTemplates,
+  type TimelineWireframeTemplate,
+} from "@/lib/timeline-wireframe";
 
 interface TemplatesPanelProps {
-  currentAspect: AspectRatio;
-  onSelectAspect: (aspect: AspectRatio) => void;
-  onAddSceneTemplate?: (templateId: string) => void;
-  onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
-  onRequestAi?: (text: string) => void;
+  hasTimelineClips?: boolean;
+  onSaveTimelineTemplate?: (name?: string) => void;
+  onApplyWireframeTemplate?: (template: TimelineWireframeTemplate) => void;
 }
 
 export function TemplatesPanel({
-  currentAspect,
-  onSelectAspect,
-  onAddSceneTemplate,
-  onAddMediaClipAtClientX,
-  onRequestAi,
+  hasTimelineClips = false,
+  onSaveTimelineTemplate,
+  onApplyWireframeTemplate,
 }: TemplatesPanelProps) {
-  const [subTab, setSubTab] = useState<"scenes" | "aspect">("scenes");
-  const [selectedSkillId, setSelectedSkillId] = useState<string>("all");
-  const [selectedKey, setSelectedKey] = useState<string | undefined>(undefined);
+  const [templates, setTemplates] = useState<TimelineWireframeTemplate[]>(() =>
+    listWireframeTemplates()
+  );
+  const [draftName, setDraftName] = useState("");
 
-  const packs = skillPackRegistry.listPacks();
+  useEffect(() => {
+    setTemplates(listWireframeTemplates());
+    return subscribeWireframeTemplates(() => {
+      setTemplates(listWireframeTemplates());
+    });
+  }, []);
 
-  const aspectPresets: Array<{
-    id: AspectRatio;
-    title: string;
-    description: string;
-    icon: React.ReactNode;
-    resolution: string;
-  }> = [
-    {
-      id: "9:16",
-      title: "Reels / TikTok / Shorts",
-      description: "Vertical mobile format with safe margins",
-      icon: <Smartphone className="w-5 h-5 text-indigo-400" />,
-      resolution: "1080 × 1920",
-    },
-    {
-      id: "16:9",
-      title: "YouTube / Widescreen",
-      description: "Standard cinematic desktop & TV landscape",
-      icon: <Monitor className="w-5 h-5 text-emerald-400" />,
-      resolution: "1920 × 1080",
-    },
-    {
-      id: "1:1",
-      title: "Square Post",
-      description: "Instagram feeds, LinkedIn, and carousels",
-      icon: <Square className="w-5 h-5 text-amber-400" />,
-      resolution: "1080 × 1080",
-    },
-    {
-      id: "21:9",
-      title: "Cinemascope Anamorphic",
-      description: "Ultra-widescreen dramatic aspect ratio",
-      icon: <Tv className="w-5 h-5 text-violet-400" />,
-      resolution: "2560 × 1080",
-    },
-  ];
+  const handleSave = () => {
+    onSaveTimelineTemplate?.(draftName.trim() || undefined);
+    setDraftName("");
+  };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 select-none">
-      <div className="px-3 pt-2.5 pb-2 border-b border-white/[0.06] flex items-center gap-1">
-        <button
-          type="button"
-          onClick={() => setSubTab("scenes")}
-          className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition ${
-            subTab === "scenes"
-              ? "bg-amber-500/15 text-amber-300 border border-amber-500/35"
-              : "text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]"
-          }`}
-        >
-          Scene Templates
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab("aspect")}
-          className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition ${
-            subTab === "aspect"
-              ? "bg-indigo-500/15 text-indigo-300 border border-indigo-500/35"
-              : "text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]"
-          }`}
-        >
-          Canvas Aspect
-        </button>
+    <div className="flex-1 flex flex-col min-h-0 select-none bg-[#090a10] p-3 space-y-3 overflow-y-auto scrollbar-thin">
+      <div className="rounded-lg bg-[#121319] border border-white/[0.07] p-3 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-zinc-200">
+            Save timeline template
+          </span>
+          <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+            {templates.length} saved
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && hasTimelineClips) handleSave();
+            }}
+            placeholder={`Template ${templates.length + 1}`}
+            className="flex-1 min-w-0 rounded-lg bg-[#090a10] border border-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition"
+          />
+          <button
+            type="button"
+            disabled={!hasTimelineClips}
+            onClick={handleSave}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 px-2.5 py-1.5 text-xs font-medium disabled:opacity-35 disabled:cursor-not-allowed transition shrink-0 cursor-pointer"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>Save</span>
+          </button>
+        </div>
       </div>
 
-      {subTab === "scenes" ? (
-        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-          <div className="px-3 pt-2.5 pb-1.5 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-            <button
-              type="button"
-              onClick={() => setSelectedSkillId("all")}
-              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium border transition ${
-                selectedSkillId === "all"
-                  ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                  : "bg-[#12141e] border-[#1d202e] text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              All Skills ({packs.length})
-            </button>
-            {packs.map((pack) => (
-              <button
-                key={pack.id}
-                type="button"
-                onClick={() => setSelectedSkillId(pack.id)}
-                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium border transition inline-flex items-center gap-1 ${
-                  selectedSkillId === pack.id
-                    ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                    : "bg-[#12141e] border-[#1d202e] text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>{pack.name}</span>
-              </button>
-            ))}
+      {templates.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 rounded-lg border border-dashed border-white/[0.08] bg-[#0e1017] space-y-1.5">
+          <div className="w-9 h-9 rounded-lg bg-white/[0.04] border border-white/[0.07] flex items-center justify-center text-zinc-400 mb-1">
+            <Layers className="w-4 h-4" strokeWidth={1.5} />
           </div>
-
-          <LibraryBrowser
-            kind="scene-template"
-            selectedKey={selectedKey}
-            filter={(entry) =>
-              selectedSkillId === "all" || entry.tags.includes(selectedSkillId)
-            }
-            onSelect={(entry) => setSelectedKey(entry.key)}
-            onApply={(entry) => {
-              setSelectedKey(entry.key);
-              onAddSceneTemplate?.(entry.id);
-            }}
-            onCardPointerDown={(entry, e) => {
-              const dragItem = {
-                kind: "scene-template",
-                type: "scene",
-                id: entry.id,
-                name: entry.name,
-                duration: 4.0,
-              };
-              initiatePointerDrag(
-                e,
-                dragItem as any,
-                (dragged, targetTrackId, clientX) => {
-                  onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
-                }
-              );
-            }}
-            onCardDragStart={(entry, e) => {
-              const dragItem = {
-                kind: "scene-template",
-                type: "scene",
-                id: entry.id,
-                name: entry.name,
-                duration: 4.0,
-              };
-              setGlobalDraggedMedia(dragItem);
-              try {
-                const payload = JSON.stringify(dragItem);
-                e.dataTransfer.setData("media-item", payload);
-                e.dataTransfer.setData("application/json", payload);
-                e.dataTransfer.setData("text/plain", entry.name || payload);
-                e.dataTransfer.effectAllowed = "copy";
-              } catch {}
-            }}
-            onCreateWithAi={
-              onRequestAi ? (kind) => void createWithAi(kind, onRequestAi) : undefined
-            }
-            onEditWithAi={
-              onRequestAi ? (entry) => onRequestAi(buildEditWithAiPrompt(entry)) : undefined
-            }
-          />
+          <div className="text-xs font-medium text-zinc-200">
+            No timeline templates yet
+          </div>
+          <p className="text-[11px] text-zinc-500 leading-relaxed max-w-[220px]">
+            Save an edit structure without audio or media files, then apply it to any new project.
+          </p>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col p-3 space-y-3 overflow-y-auto">
-          <div className="text-[11px] text-slate-400">
-            Select a canvas aspect ratio preset for your export target:
-          </div>
-
-          <div className="space-y-2">
-            {aspectPresets.map((tpl) => (
-              <div
-                key={tpl.id}
-                onClick={() => onSelectAspect(tpl.id)}
-                className={`p-3 rounded-xl border transition cursor-pointer flex items-start gap-3 ${
-                  currentAspect === tpl.id
-                    ? "bg-indigo-950/40 border-indigo-500 text-white shadow-sm"
-                    : "bg-[#12141e] hover:bg-[#161926] border-[#1d202e] text-slate-300"
-                }`}
-              >
-                <div className="p-2 rounded-lg bg-[#181a26] border border-[#232738] shrink-0 mt-0.5">
-                  {tpl.icon}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-xs text-white">{tpl.title}</span>
-                    <span className="text-[10px] font-mono text-indigo-300 font-medium">
-                      {tpl.resolution}
-                    </span>
+        <div className="space-y-2">
+          {templates.map((tpl) => (
+            <div
+              key={tpl.id}
+              className="p-3 rounded-lg bg-[#121319] hover:bg-[#151720] border border-white/[0.07] hover:border-white/[0.12] transition space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-zinc-100 truncate">
+                    {tpl.name}
                   </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
-                    {tpl.description}
-                  </p>
+                  <div className="flex items-center gap-2 mt-1 text-[10px] font-mono text-zinc-400 tabular-nums">
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06] text-zinc-300">
+                      {tpl.aspectRatio}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Film className="w-3 h-3 text-zinc-500" strokeWidth={1.5} />
+                      {tpl.slotCount} {tpl.slotCount === 1 ? "slot" : "slots"}
+                    </span>
+                    <span>{tpl.overlayCount} overlays</span>
+                    <span>{tpl.duration.toFixed(1)}s</span>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => deleteWireframeTemplate(tpl.id)}
+                  title="Delete template"
+                  className="p-1.5 rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
               </div>
-            ))}
-          </div>
+
+              <button
+                type="button"
+                onClick={() => onApplyWireframeTemplate?.(tpl)}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#181a23] hover:bg-[#202330] border border-white/[0.08] hover:border-white/[0.16] py-1.5 text-xs font-medium text-zinc-200 transition cursor-pointer"
+              >
+                <Play className="w-3 h-3 text-zinc-400" strokeWidth={1.5} />
+                <span>Use template</span>
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>
