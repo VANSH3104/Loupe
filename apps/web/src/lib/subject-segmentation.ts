@@ -1,23 +1,28 @@
 /**
- * Video Matting & Subject Segmentation Pipeline
+ * Video Matting & Universal Subject Segmentation Pipeline
  *
  * Orchestrates:
- *  - MediaPipe ImageSegmenter (MattingEngine) with GPU -> CPU fallback
- *  - MatteEdgeRefiner (spatial bilateral denoise + editable alpha curves)
- *  - MatteTemporalProcessor (motion-aware stabilization)
- *  - MatteCache (versioned 24fps in-memory LRU + `.loupe/cache/mattes/` persistence)
+ *  - SegmentationProviderRegistry (ONNX RMBG / SlimSAM Point+Box / MediaPipe IMAGE-mode)
+ *  - ClipMatteAnalyzer (non-blocking directional window pre-analysis)
+ *  - MatteCache (128 MB byte-budgeted exact-frame LRU)
+ *  - MatteEdgeRefiner & MatteTemporalProcessor
  *  - MatteEditor (nondestructive brush layer + undo/redo)
  *  - MatteRenderer (WebGL2 guided upsampling & spill decontamination + 2D fallback)
  */
 
-import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision";
-import type { ClipMatteState, MatteParams } from "@/types/editor";
+import type {
+  ClipMatteState,
+  MatteEngineId,
+  MatteParams,
+  MatteSelectionPrompt,
+} from "@/types/editor";
 import {
   clearPersistedSubjectMaskKeys,
   persistSubjectMaskToLoupe,
 } from "./loupe-bundle-fs";
 import {
   AIMatteAssistant,
+  DEFAULT_MATTE_CACHE_MAX_BYTES,
   DEFAULT_MATTE_PARAMS,
   MatteCache,
   MatteEdgeRefiner,
@@ -28,44 +33,37 @@ import {
   MATTING_MODEL_ID,
   MATTING_PIPELINE_VERSION,
   normalizeMatteParams,
+  sanitizeMatteFps,
+  timeSecToFrameIndex,
   type PreviewSyncMode,
 } from "./matting";
-
-const MEDIAPIPE_WASM_ROOT =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm";
-const SELFIE_MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
+import {
+  clipMatteAnalyzer,
+  hashSelectionPrompts,
+  segmentationRegistry,
+  type MatteAnalysisProgress,
+} from "./segmentation";
 
 export type SegmentableSource = HTMLImageElement | HTMLVideoElement;
 
 export const matteTemporalProcessor = new MatteTemporalProcessor();
 export const matteEdgeRefiner = new MatteEdgeRefiner();
-export const matteCache = new MatteCache(360);
+export const matteCache = new MatteCache(4096, DEFAULT_MATTE_CACHE_MAX_BYTES);
 export const matteEditor = new MatteEditor();
 export const matteRenderer = new MatteRenderer();
 export const aiMatteAssistant = new AIMatteAssistant();
 export const matteRequestTracker = new MatteRequestTracker();
 
-interface PendingScrubRequest {
-  source: SegmentableSource;
-  targetCanvas: HTMLCanvasElement;
-  cacheKey?: string;
-  nativeFallback?: NativeFrameFallback;
-}
-let pendingScrubTask: PendingScrubRequest | null = null;
+const MAX_INFERENCE_EDGE = 384;
 
-let segmenterPromise: Promise<{
-  segmenter: ImageSegmenter;
-  maskIndex: number;
-  invert: boolean;
-}> | null = null;
-let lastSegmenterError: string | null = null;
 let maskBufferCanvas: HTMLCanvasElement | null = null;
 let frameSnapshotCanvas: HTMLCanvasElement | null = null;
-let lastVideoTimestampMs = 0;
-let lastSegmentedImageSrc: string | null = null;
-let inFlight = false;
+let inferenceWorkCanvas: HTMLCanvasElement | null = null;
+let lastSegmenterError: string | null = null;
 let segmenterReady = false;
+
+const analysisProgressByClip = new Map<string, MatteAnalysisProgress>();
+const analysisListeners = new Set<(progress: MatteAnalysisProgress) => void>();
 
 export interface MatteSyncTelemetry {
   framesRendered: number;
@@ -106,29 +104,24 @@ export function getMatteSyncTelemetry(): MatteSyncTelemetry {
 }
 
 export function resetMatteSyncTelemetry(): void {
-  Object.assign(telemetry, {
-    framesRendered: 0,
-    cacheHits: 0,
-    cacheMisses: 0,
-    droppedInFlight: 0,
-    staleRejected: 0,
-    lastVideoPtsSec: 0,
-    lastMaskTimeSec: 0,
-    lastPtsDeltaMs: 0,
-    lastInferenceMs: 0,
-    lastCompositeMs: 0,
-    lastFrameLatencyMs: 0,
-    maxInferenceMs: 0,
-    maxCompositeMs: 0,
-    lastError: null,
-  });
+  telemetry.framesRendered = 0;
+  telemetry.cacheHits = 0;
+  telemetry.cacheMisses = 0;
+  telemetry.droppedInFlight = 0;
+  telemetry.staleRejected = 0;
+  telemetry.lastVideoPtsSec = 0;
+  telemetry.lastMaskTimeSec = 0;
+  telemetry.lastPtsDeltaMs = 0;
+  telemetry.lastInferenceMs = 0;
+  telemetry.lastCompositeMs = 0;
+  telemetry.lastFrameLatencyMs = 0;
+  telemetry.maxInferenceMs = 0;
+  telemetry.maxCompositeMs = 0;
+  telemetry.lastError = null;
 }
 
-if (typeof window !== "undefined") {
-  (window as any).__MATTE_SYNC_TELEMETRY__ = {
-    get: getMatteSyncTelemetry,
-    reset: resetMatteSyncTelemetry,
-  };
+export function isSubjectSegmenterReady(): boolean {
+  return segmenterReady;
 }
 
 export function getSubjectSegmenterError(): string | null {
@@ -136,88 +129,49 @@ export function getSubjectSegmenterError(): string | null {
 }
 
 export function resetSubjectMaskCache(): void {
-  lastSegmentedImageSrc = null;
   matteTemporalProcessor.clear();
 }
 
-function resolveForegroundChannel(labels: string[]): {
-  maskIndex: number;
-  invert: boolean;
-} {
-  const lower = labels.map((l) => l.toLowerCase());
-  const fgIdx = lower.findIndex(
-    (l) => l.includes("person") || l.includes("selfie") || l.includes("foreground")
-  );
-  if (fgIdx >= 0) {
-    return { maskIndex: fgIdx, invert: false };
-  }
-  if (lower.length === 1 && lower[0].includes("background")) {
-    return { maskIndex: 0, invert: true };
-  }
-  if (lower.length >= 2 && lower[0].includes("background")) {
-    return { maskIndex: 1, invert: false };
-  }
-  return { maskIndex: 0, invert: false };
+export function subscribeMatteAnalysisProgress(
+  listener: (progress: MatteAnalysisProgress) => void
+): () => void {
+  analysisListeners.add(listener);
+  return () => {
+    analysisListeners.delete(listener);
+  };
 }
 
-export async function getSubjectSegmenter(): Promise<{
-  segmenter: ImageSegmenter;
-  maskIndex: number;
-  invert: boolean;
-} | null> {
-  if (typeof window === "undefined") return null;
-  if (segmenterPromise) {
-    try {
-      return await segmenterPromise;
-    } catch {
-      return null;
-    }
-  }
+export function getMatteAnalysisProgress(clipKey: string): MatteAnalysisProgress | undefined {
+  return analysisProgressByClip.get(clipKey);
+}
 
-  segmenterPromise = (async () => {
-    try {
-      const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_ROOT);
-      let segmenter: ImageSegmenter;
-      try {
-        segmenter = await ImageSegmenter.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: SELFIE_MODEL_URL,
-            delegate: "GPU",
-          },
-          runningMode: "VIDEO",
-          outputCategoryMask: false,
-          outputConfidenceMasks: true,
-        });
-      } catch {
-        segmenter = await ImageSegmenter.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: SELFIE_MODEL_URL,
-            delegate: "CPU",
-          },
-          runningMode: "VIDEO",
-          outputCategoryMask: false,
-          outputConfidenceMasks: true,
-        });
-      }
-      const labels = typeof segmenter.getLabels === "function" ? segmenter.getLabels() : [];
-      const { maskIndex, invert } = resolveForegroundChannel(labels);
-      console.info("[subject-segmentation] initialized", { labels, maskIndex, invert });
-      lastSegmenterError = null;
-      segmenterReady = true;
-      return { segmenter, maskIndex, invert };
-    } catch (err) {
-      lastSegmenterError =
-        err instanceof Error ? err.message : "Could not initialize subject segmentation";
-      segmenterPromise = null;
-      throw err;
-    }
-  })();
-
-  try {
-    return await segmenterPromise;
-  } catch {
-    return null;
+function emitAnalysisProgress(progress: MatteAnalysisProgress): void {
+  analysisProgressByClip.set(progress.clipKey, progress);
+  for (const listener of analysisListeners) {
+    listener(progress);
   }
+}
+
+export function cancelClipMatteAnalysis(clipKey?: string): void {
+  clipMatteAnalyzer.cancel(clipKey);
+}
+
+export function preAnalyzeClipMattes(options: {
+  clipKey: string;
+  sourceUrl: string;
+  durationSec: number;
+  fps?: number;
+  centerTimeSec?: number;
+  direction?: "forward" | "reverse";
+  resolutionKey?: string;
+  engineId?: MatteEngineId;
+  prompts?: MatteSelectionPrompt[];
+}): Promise<void> {
+  return clipMatteAnalyzer.analyzeClip({
+    ...options,
+    cache: matteCache,
+    onProgress: emitAnalysisProgress,
+  });
 }
 
 export interface ComposeMaskOptions {
@@ -303,6 +257,7 @@ export interface NativeFrameFallback {
   sourceFrameTimestampSec?: number;
   fps?: number;
   mediaKey?: string;
+  clipId?: string;
   isPlaying?: boolean;
   previewMode?: PreviewSyncMode;
   quality?: "preview" | "export";
@@ -365,7 +320,11 @@ export function clearSubjectMaskCache(cacheKey?: string): void {
   matteCache.clear(cacheKey);
   matteTemporalProcessor.clear(cacheKey);
   clearPersistedSubjectMaskKeys(cacheKey);
-  if (!cacheKey) {
+  clipMatteAnalyzer.cancel(cacheKey);
+  if (cacheKey) {
+    analysisProgressByClip.delete(cacheKey);
+  } else {
+    analysisProgressByClip.clear();
     for (const blobUrl of shadowBlobUrls.values()) {
       URL.revokeObjectURL(blobUrl);
     }
@@ -458,7 +417,10 @@ async function resolveUntaintedSource(
     if (shadowVideoEl.src !== cachedBlobUrl) {
       shadowVideoEl.src = cachedBlobUrl;
     }
-    const targetTime = Math.max(0, nativeFallback?.timeSec ?? (source as HTMLVideoElement).currentTime ?? 0);
+    const targetTime = Math.max(
+      0,
+      nativeFallback?.timeSec ?? (source as HTMLVideoElement).currentTime ?? 0
+    );
     const synced = await syncShadowVideo(
       shadowVideoEl,
       source as HTMLVideoElement,
@@ -490,404 +452,290 @@ async function resolveUntaintedSource(
   return null;
 }
 
-export function prewarmSubjectSegmenter(): void {
-  if (typeof window === "undefined" || segmenterReady || segmenterPromise) return;
-  const run = () => {
-    void getSubjectSegmenter();
-  };
-  if (typeof (window as any).requestIdleCallback === "function") {
-    (window as any).requestIdleCallback(run, { timeout: 500 });
-  } else {
-    setTimeout(run, 100);
-  }
+export function prewarmSubjectSegmenter(engineId: MatteEngineId = "auto"): void {
+  if (typeof window === "undefined") return;
+  void segmentationRegistry.prewarm(engineId).then((ok) => {
+    segmenterReady = ok;
+    if (!ok) {
+      lastSegmenterError = "Could not initialize subject segmentation";
+    } else {
+      lastSegmenterError = null;
+    }
+  });
 }
 
-/**
- * Segments and refines the foreground subject from an `HTMLImageElement` or
- * `HTMLVideoElement` and composites the decontaminated cutout onto `targetCanvas`.
- */
+function captureSnapshot(
+  drawable: CanvasImageSource,
+  outW: number,
+  outH: number
+): HTMLCanvasElement | null {
+  if (!frameSnapshotCanvas && typeof document !== "undefined") {
+    frameSnapshotCanvas = document.createElement("canvas");
+  }
+  if (!frameSnapshotCanvas) return null;
+  if (frameSnapshotCanvas.width !== outW || frameSnapshotCanvas.height !== outH) {
+    frameSnapshotCanvas.width = outW;
+    frameSnapshotCanvas.height = outH;
+  }
+  const ctx = frameSnapshotCanvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, outW, outH);
+  ctx.drawImage(drawable, 0, 0, outW, outH);
+  return frameSnapshotCanvas;
+}
+
 export async function renderForegroundPersonMask(
   source: SegmentableSource,
   targetCanvas: HTMLCanvasElement,
   cacheKey?: string,
   nativeFallback?: NativeFrameFallback
 ): Promise<boolean> {
-  const frameStartMs = typeof performance !== "undefined" ? performance.now() : 0;
-  const effectiveClipKey = nativeFallback?.mediaKey || cacheKey || "__default__";
-  const fps =
-    nativeFallback?.fps && Number.isFinite(nativeFallback.fps) && nativeFallback.fps >= 5
-      ? nativeFallback.fps
-      : 30;
-  const frameDurationSec = 1 / fps;
-
-  const prevReq = matteRequestTracker.getLatestRequest(targetCanvas);
-  const clipChanged = prevReq !== undefined && prevReq.clipKey !== effectiveClipKey;
-  if (clipChanged) {
+  if (typeof window === "undefined") return false;
+  const dims = getSourceDimensions(source);
+  if (!dims.ready) {
     matteRenderer.clear(targetCanvas);
-  }
-
-  const { w: srcW, h: srcH, ready } = getSourceDimensions(source);
-  if (!ready) {
-    if (!nativeFallback?.isPlaying) matteRenderer.clear(targetCanvas);
     return false;
   }
 
-  const previewMode: PreviewSyncMode =
-    nativeFallback?.previewMode ?? (nativeFallback?.isPlaying ? "playback" : "scrub");
-  const isPreview = (nativeFallback?.quality ?? "preview") === "preview";
-  const scale = isPreview ? Math.min(1, 720 / Math.max(srcW, srcH)) : 1;
-  const outW = Math.max(160, Math.round(srcW * scale));
-  const outH = Math.max(90, Math.round(srcH * scale));
-  const resolutionKey = isPreview ? "720p" : `${outW}x${outH}`;
-
-  const matteState = nativeFallback?.matteState;
-  const params = normalizeMatteParams(matteState?.params);
-  const strokes = matteState?.strokes ?? [];
-
-  if (
-    source instanceof HTMLImageElement &&
-    lastSegmentedImageSrc === source.src &&
-    targetCanvas.width === outW &&
-    targetCanvas.height === outH &&
-    strokes.length === 0
-  ) {
-    return true;
+  if (source instanceof HTMLVideoElement && source.seeking && !nativeFallback?.isPlaying) {
+    matteRenderer.clear(targetCanvas);
+    return false;
   }
+
+  const quality = nativeFallback?.quality ?? "preview";
+  const maxDim = quality === "export" ? Math.max(dims.w, dims.h) : 720;
+  const scale = Math.min(1, maxDim / Math.max(dims.w, dims.h));
+  const outW = Math.max(1, Math.round(dims.w * scale));
+  const outH = Math.max(1, Math.round(dims.h * scale));
+  const resolutionKey = quality === "export" ? `${outW}x${outH}` : "720p";
 
   if (!maskBufferCanvas) {
     maskBufferCanvas = document.createElement("canvas");
   }
-  if (!frameSnapshotCanvas) {
-    frameSnapshotCanvas = document.createElement("canvas");
-  }
-  if (frameSnapshotCanvas.width !== outW || frameSnapshotCanvas.height !== outH) {
-    frameSnapshotCanvas.width = outW;
-    frameSnapshotCanvas.height = outH;
-  }
-  const snapCtx = frameSnapshotCanvas.getContext("2d");
-  if (!snapCtx) return false;
 
-  // If MediaPipe inference is already running, queue latest-wins without
-  // invalidating the in-flight requestId, unless a cached mask can paint immediately.
-  if (inFlight) {
-    const quickTimeSec =
-      previewMode !== "playback" && source instanceof HTMLVideoElement
-        ? source.currentTime
-        : nativeFallback?.sourceFrameTimestampSec ??
-          (source instanceof HTMLVideoElement && source.readyState >= 2
-            ? source.currentTime
-            : nativeFallback?.timeSec ?? 0);
-    const quickTol =
-      previewMode === "playback" ? frameDurationSec * 2.5 : frameDurationSec * 0.55;
-    const quickKey = effectiveClipKey
-      ? matteCache.makeKey(effectiveClipKey, quickTimeSec, resolutionKey, fps)
-      : "";
-    const quickHit = quickKey
-      ? matteCache.get(quickKey) ??
-        matteCache.getNearest(effectiveClipKey, quickTimeSec, resolutionKey, quickTol)
-      : undefined;
-    if (quickHit) {
-      const quickInvert = nativeFallback?.matteState?.outputMode === "erase-subject";
-      const quickBrush =
-        strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, quickTimeSec) : null;
-      snapCtx.clearRect(0, 0, outW, outH);
-      snapCtx.drawImage(source, 0, 0, outW, outH);
-      const ok = composeForegroundCutout(
-        frameSnapshotCanvas,
-        outW,
-        outH,
-        quickHit.maskData,
-        quickHit.mw,
-        quickHit.mh,
-        maskBufferCanvas,
-        targetCanvas,
-        quickInvert,
-        { cacheKey: effectiveClipKey, timeSec: quickTimeSec, alreadyStabilized: true, params, brushCanvas: quickBrush }
-      );
-      pendingScrubTask = { source, targetCanvas, cacheKey: effectiveClipKey, nativeFallback };
-      return ok;
+  const isVideo = source instanceof HTMLVideoElement;
+  const effectiveClipKey =
+    nativeFallback?.mediaKey || cacheKey || (isVideo ? source.currentSrc || source.src : source.src) || "subject";
+  const rawVideoPts = isVideo
+    ? nativeFallback?.sourceFrameTimestampSec ?? source.currentTime ?? 0
+    : 0;
+  const timeSec = isVideo ? Math.max(0, nativeFallback?.timeSec ?? rawVideoPts) : 0;
+  const fps = sanitizeMatteFps(nativeFallback?.fps);
+  const frameIndex = isVideo ? timeSecToFrameIndex(timeSec, fps) : 0;
+  const previewMode: PreviewSyncMode =
+    nativeFallback?.previewMode ?? (nativeFallback?.isPlaying ? "playback" : "scrub");
+
+  const matteState = nativeFallback?.matteState;
+  const params = normalizeMatteParams(matteState?.params);
+  const strokes = matteState?.strokes ?? [];
+  const invertMask = matteState?.outputMode === "erase-subject";
+  const isManualOnly = matteState?.outputMode === "manual";
+  const requestedEngine: MatteEngineId = matteState?.engine ?? "auto";
+  const prompts = matteState?.prompts;
+  const promptHash = hashSelectionPrompts(prompts);
+  const engineCacheId =
+    prompts?.some((p) => p.type === "point" || p.type === "box")
+      ? "onnx-sam"
+      : requestedEngine === "auto"
+      ? MATTING_MODEL_ID
+      : requestedEngine;
+
+  const { requestId } = matteRequestTracker.beginRequest(targetCanvas, effectiveClipKey, timeSec);
+
+  if (isManualOnly) {
+    const brushCanvas =
+      strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec) : null;
+    if (!brushCanvas) {
+      matteRenderer.clear(targetCanvas);
+      return false;
     }
-    telemetry.droppedInFlight++;
-    pendingScrubTask = { source, targetCanvas, cacheKey: effectiveClipKey, nativeFallback };
-    return false;
-  }
-
-  const { requestId } = matteRequestTracker.beginRequest(
-    targetCanvas,
-    effectiveClipKey,
-    nativeFallback?.timeSec ?? 0
-  );
-
-  // When paused/scrubbing/hovering while the <video> is still seeking, clear any
-  // previous mask and let TimelineSyncEngine's `seeked` listener trigger the mask
-  // as soon as the new video frame is actually decoded and presented.
-  if (previewMode !== "playback" && source instanceof HTMLVideoElement && source.seeking) {
-    matteRenderer.clear(targetCanvas);
-    return false;
-  }
-
-  // Use the actual presented video frame timestamp as the single source of truth
-  const timeSec =
-    previewMode !== "playback" && source instanceof HTMLVideoElement
-      ? source.currentTime
-      : nativeFallback?.sourceFrameTimestampSec ??
-        (source instanceof HTMLVideoElement && source.readyState >= 2
-          ? source.currentTime
-          : nativeFallback?.timeSec ?? 0);
-  const alignedFallback = nativeFallback ? { ...nativeFallback, timeSec } : undefined;
-
-  const invertMask = nativeFallback?.matteState?.outputMode === "erase-subject";
-  const cacheToleranceSec = previewMode === "playback" ? frameDurationSec * 1.15 : frameDurationSec * 0.55;
-  const frameKey = effectiveClipKey
-    ? matteCache.makeKey(effectiveClipKey, timeSec, resolutionKey, fps)
-    : "";
-  const cachedMask = frameKey
-    ? matteCache.get(frameKey) ??
-      matteCache.getNearest(effectiveClipKey, timeSec, resolutionKey, cacheToleranceSec)
-    : undefined;
-
-  // Never leave a stale matte visible while seeking/scrubbing to an uncached frame
-  if (!cachedMask && previewMode !== "playback") {
-    matteRenderer.clear(targetCanvas);
-  }
-
-  const srcUrl = source.currentSrc || source.src || "";
-  const isTauriAsset =
-    srcUrl.startsWith("asset://") || srcUrl.startsWith("http://asset.localhost");
-  const untaintedSource = isTauriAsset
-    ? await resolveUntaintedSource(source, outW, outH, alignedFallback)
-    : source;
-  if (!untaintedSource || !matteRequestTracker.isCurrent(targetCanvas, requestId)) {
-    return false;
-  }
-
-  snapCtx.clearRect(0, 0, outW, outH);
-  snapCtx.drawImage(untaintedSource, 0, 0, outW, outH);
-
-  const brushCanvas =
-    strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec) : null;
-
-  if (nativeFallback?.matteState?.outputMode === "manual") {
-    const solidMw = 64;
-    const solidMh = 64;
-    const solidMask = new Uint8Array(solidMw * solidMh);
-    solidMask.fill(255);
+    const drawable = await resolveUntaintedSource(source, outW, outH, nativeFallback);
+    if (!drawable || !matteRequestTracker.isCurrent(targetCanvas, requestId)) return false;
+    const solidMask = new Uint8Array(4);
     const ok = composeForegroundCutout(
-      frameSnapshotCanvas,
+      drawable,
       outW,
       outH,
       solidMask,
-      solidMw,
-      solidMh,
+      2,
+      2,
       maskBufferCanvas,
       targetCanvas,
       false,
-      { cacheKey: effectiveClipKey, timeSec, alreadyStabilized: true, params, brushCanvas }
+      { params, brushCanvas, alreadyStabilized: true }
     );
     return ok;
   }
 
-  if (cachedMask) {
-    telemetry.cacheHits++;
-    const compStart = performance.now();
+  // Exact frameIndex cache lookup (zero tolerance mismatch)
+  const cached =
+    matteCache.getByFrameIndex(
+      effectiveClipKey,
+      frameIndex,
+      resolutionKey,
+      engineCacheId,
+      promptHash
+    ) ??
+    matteCache.get(matteCache.makeKey(effectiveClipKey, timeSec, resolutionKey, fps));
+
+  if (cached) {
+    const drawable = await resolveUntaintedSource(source, outW, outH, nativeFallback);
+    if (!drawable || !matteRequestTracker.isCurrent(targetCanvas, requestId)) {
+      telemetry.staleRejected++;
+      return false;
+    }
+    const brushCanvas =
+      strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec) : null;
+    const tComp0 = performance.now();
     const ok = composeForegroundCutout(
-      frameSnapshotCanvas,
+      drawable,
       outW,
       outH,
-      cachedMask.maskData,
-      cachedMask.mw,
-      cachedMask.mh,
+      cached.maskData,
+      cached.mw,
+      cached.mh,
       maskBufferCanvas,
       targetCanvas,
       invertMask,
-      { cacheKey: effectiveClipKey, timeSec, alreadyStabilized: true, params, brushCanvas }
+      {
+        cacheKey: nativeFallback?.clipId || effectiveClipKey,
+        timeSec,
+        alreadyStabilized: true,
+        params,
+        brushCanvas,
+      }
     );
-    const compMs = performance.now() - compStart;
+    const compMs = performance.now() - tComp0;
     if (ok) {
-      const videoPts = source instanceof HTMLVideoElement ? source.currentTime : timeSec;
       telemetry.framesRendered++;
-      telemetry.lastVideoPtsSec = videoPts;
-      telemetry.lastMaskTimeSec = cachedMask.sourceTimeSec ?? timeSec;
-      telemetry.lastPtsDeltaMs = Math.abs(videoPts - telemetry.lastMaskTimeSec) * 1000;
+      telemetry.cacheHits++;
+      telemetry.lastVideoPtsSec = rawVideoPts;
+      telemetry.lastMaskTimeSec = cached.sourceTimeSec ?? timeSec;
+      telemetry.lastPtsDeltaMs = Math.abs(rawVideoPts - (cached.sourceTimeSec ?? timeSec)) * 1000;
       telemetry.lastCompositeMs = compMs;
       telemetry.maxCompositeMs = Math.max(telemetry.maxCompositeMs, compMs);
-      telemetry.lastFrameLatencyMs = performance.now() - frameStartMs;
     }
     return ok;
   }
 
+  // Playback rule: NEVER run live inference during playback; hide cutout atomically on miss.
+  if (previewMode === "playback" && isVideo) {
+    telemetry.cacheMisses++;
+    matteRenderer.clear(targetCanvas);
+    return false;
+  }
+
+  // Paused / scrub / hover / image: capture exact snapshot BEFORE async inference
+  const drawable = await resolveUntaintedSource(source, outW, outH, nativeFallback);
+  if (!drawable || !matteRequestTracker.isCurrent(targetCanvas, requestId)) {
+    matteRenderer.clear(targetCanvas);
+    return false;
+  }
+
+  const snapshot = captureSnapshot(drawable, outW, outH);
+  if (!snapshot) {
+    matteRenderer.clear(targetCanvas);
+    return false;
+  }
+
+  if (!inferenceWorkCanvas) {
+    inferenceWorkCanvas = document.createElement("canvas");
+  }
+  const infScale = Math.min(1, MAX_INFERENCE_EDGE / Math.max(outW, outH));
+  const infW = Math.max(64, Math.round(outW * infScale));
+  const infH = Math.max(64, Math.round(outH * infScale));
+  if (inferenceWorkCanvas.width !== infW || inferenceWorkCanvas.height !== infH) {
+    inferenceWorkCanvas.width = infW;
+    inferenceWorkCanvas.height = infH;
+  }
+  const infCtx = inferenceWorkCanvas.getContext("2d", { willReadFrequently: true });
+  if (!infCtx) return false;
+  infCtx.drawImage(snapshot, 0, 0, infW, infH);
+  const imgData = infCtx.getImageData(0, 0, infW, infH);
+
   telemetry.cacheMisses++;
+  const tInf0 = performance.now();
+  const result = await segmentationRegistry.segmentWithFallback(
+    {
+      clipId: nativeFallback?.clipId || effectiveClipKey,
+      frameIndex,
+      sourcePtsSec: timeSec,
+      width: infW,
+      height: infH,
+      rgbaData: imgData.data,
+      prompts,
+    },
+    requestedEngine
+  );
+  const infMs = performance.now() - tInf0;
 
-  if (inFlight) {
-    telemetry.droppedInFlight++;
-    pendingScrubTask = { source, targetCanvas, cacheKey: effectiveClipKey, nativeFallback };
+  if (!result || !matteRequestTracker.isCurrent(targetCanvas, requestId)) {
+    if (!result) {
+      telemetry.lastError = "Segmentation returned no mask";
+      matteRenderer.clear(targetCanvas);
+    } else {
+      telemetry.staleRejected++;
+    }
     return false;
   }
 
-  inFlight = true;
-  try {
-    const wasReady = segmenterReady;
-    const loaded = await getSubjectSegmenter();
-    if (!loaded || !matteRequestTracker.isCurrent(targetCanvas, requestId)) {
-      return false;
+  segmenterReady = true;
+  lastSegmenterError = null;
+
+  const entryKey = matteCache.makeFrameKey(
+    effectiveClipKey,
+    frameIndex,
+    resolutionKey,
+    engineCacheId,
+    promptHash
+  );
+  matteCache.set(effectiveClipKey, entryKey, {
+    maskData: result.mask,
+    mw: result.width,
+    mh: result.height,
+    frameIndex,
+    sourceTimeSec: timeSec,
+    fps,
+    modelId: result.engineId,
+    pipelineVersion: MATTING_PIPELINE_VERSION,
+    resolutionKey,
+    promptHash,
+  });
+
+  const brushCanvas =
+    strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec) : null;
+  const tComp0 = performance.now();
+  const ok = composeForegroundCutout(
+    snapshot,
+    outW,
+    outH,
+    result.mask,
+    result.width,
+    result.height,
+    maskBufferCanvas,
+    targetCanvas,
+    invertMask,
+    {
+      cacheKey: nativeFallback?.clipId || effectiveClipKey,
+      timeSec,
+      alreadyStabilized: true,
+      params,
+      brushCanvas,
     }
+  );
+  const compMs = performance.now() - tComp0;
 
-    // If WASM just finished initializing, re-sample the live video frame so
-    // we never segment a stale pre-init snapshot over a newer video frame.
-    if (!wasReady && untaintedSource instanceof HTMLVideoElement) {
-      if (untaintedSource.readyState < 2 || untaintedSource.seeking) {
-        return false;
-      }
-      snapCtx.clearRect(0, 0, outW, outH);
-      snapCtx.drawImage(untaintedSource, 0, 0, outW, outH);
-    }
-
-    // Re-validate that the video element hasn't moved to a different frame while loading
-    if (
-      previewMode !== "playback" &&
-      source instanceof HTMLVideoElement &&
-      Math.abs(source.currentTime - timeSec) > Math.max(0.05, frameDurationSec * 1.5)
-    ) {
-      return false;
-    }
-
-    const nextTimestampMs = Math.max(lastVideoTimestampMs + 1, Math.round(performance.now()));
-    lastVideoTimestampMs = nextTimestampMs;
-
-    let drewMask = false;
-    const inferStart = performance.now();
-    loaded.segmenter.segmentForVideo(frameSnapshotCanvas, nextTimestampMs, (result) => {
-      const inferMs = performance.now() - inferStart;
-      if (!matteRequestTracker.isCurrent(targetCanvas, requestId)) {
-        telemetry.staleRejected++;
-        return;
-      }
-      if (
-        previewMode !== "playback" &&
-        source instanceof HTMLVideoElement &&
-        Math.abs(source.currentTime - timeSec) > Math.max(0.05, frameDurationSec * 1.5)
-      ) {
-        telemetry.staleRejected++;
-        return;
-      }
-      const masks = result.confidenceMasks;
-      if (!masks || masks.length === 0) return;
-      const idx = Math.min(loaded.maskIndex, masks.length - 1);
-      const confidenceMask = masks[idx];
-      if (!confidenceMask) return;
-
-      const rawMaskData = confidenceMask.getAsFloat32Array();
-      const mw = confidenceMask.width;
-      const mh = confidenceMask.height;
-
-      const cleaned = matteEdgeRefiner.spatialDenoise(
-        rawMaskData,
-        mw,
-        mh,
-        loaded.invert,
-        params.hairDetail
-      );
-      // Only apply temporal blending during sequential playback; scrub/hover jumps use clean spatial matte
-      const effectiveTemporal = previewMode === "playback" ? params.temporalSmoothing : 0;
-      const stabilized = matteTemporalProcessor.stabilize(
-        cleaned,
-        mw,
-        mh,
-        effectiveClipKey,
-        timeSec,
-        effectiveTemporal
-      );
-
-      if (effectiveClipKey && frameKey) {
-        const quantized = new Uint8Array(stabilized.length);
-        for (let i = 0; i < stabilized.length; i++) {
-          quantized[i] = Math.max(0, Math.min(255, Math.round(stabilized[i] * 255)));
-        }
-        matteCache.set(effectiveClipKey, frameKey, {
-          maskData: quantized,
-          mw,
-          mh,
-          sourceTimeSec: timeSec,
-          fps,
-          modelId: MATTING_MODEL_ID,
-          pipelineVersion: MATTING_PIPELINE_VERSION,
-          resolutionKey,
-        });
-      }
-
-      // Re-sample the live video frame after async inference so composited pixels
-      // stay 1:1 in sync with the presented <video> frame during playback.
-      if (
-        previewMode === "playback" &&
-        untaintedSource instanceof HTMLVideoElement &&
-        untaintedSource.readyState >= 2
-      ) {
-        snapCtx.clearRect(0, 0, outW, outH);
-        snapCtx.drawImage(untaintedSource, 0, 0, outW, outH);
-      }
-
-      const compStart = performance.now();
-      drewMask = composeForegroundCutout(
-        frameSnapshotCanvas!,
-        outW,
-        outH,
-        stabilized,
-        mw,
-        mh,
-        maskBufferCanvas!,
-        targetCanvas,
-        invertMask,
-        { cacheKey: effectiveClipKey, timeSec, alreadyStabilized: true, params, brushCanvas }
-      );
-      const compMs = performance.now() - compStart;
-      if (drewMask) {
-        const videoPts = source instanceof HTMLVideoElement ? source.currentTime : timeSec;
-        telemetry.framesRendered++;
-        telemetry.lastVideoPtsSec = videoPts;
-        telemetry.lastMaskTimeSec = timeSec;
-        telemetry.lastPtsDeltaMs = Math.abs(videoPts - timeSec) * 1000;
-        telemetry.lastInferenceMs = inferMs;
-        telemetry.maxInferenceMs = Math.max(telemetry.maxInferenceMs, inferMs);
-        telemetry.lastCompositeMs = compMs;
-        telemetry.maxCompositeMs = Math.max(telemetry.maxCompositeMs, compMs);
-        telemetry.lastFrameLatencyMs = performance.now() - frameStartMs;
-      }
-      if (drewMask && source instanceof HTMLImageElement) {
-        lastSegmentedImageSrc = source.src;
-      }
-      if (drewMask && effectiveClipKey && maskBufferCanvas) {
-        void persistSubjectMaskToLoupe(effectiveClipKey, maskBufferCanvas, timeSec);
-      }
-    });
-
-    return drewMask;
-  } catch (err) {
-    lastSegmenterError = err instanceof Error ? err.message : String(err);
-    telemetry.lastError = lastSegmenterError;
-    return false;
-  } finally {
-    inFlight = false;
-    const queued = pendingScrubTask;
-    if (queued) {
-      pendingScrubTask = null;
-      const liveTimeSec =
-        queued.source instanceof HTMLVideoElement && queued.source.readyState >= 2
-          ? queued.source.currentTime
-          : queued.nativeFallback?.timeSec;
-      const refreshedFallback =
-        queued.nativeFallback && liveTimeSec !== undefined
-          ? {
-              ...queued.nativeFallback,
-              timeSec: liveTimeSec,
-              sourceFrameTimestampSec: liveTimeSec,
-            }
-          : queued.nativeFallback;
-      void renderForegroundPersonMask(
-        queued.source,
-        queued.targetCanvas,
-        queued.cacheKey,
-        refreshedFallback
-      );
-    }
+  if (ok) {
+    telemetry.framesRendered++;
+    telemetry.lastVideoPtsSec = rawVideoPts;
+    telemetry.lastMaskTimeSec = timeSec;
+    telemetry.lastPtsDeltaMs = Math.abs(rawVideoPts - timeSec) * 1000;
+    telemetry.lastInferenceMs = infMs;
+    telemetry.lastCompositeMs = compMs;
+    telemetry.lastFrameLatencyMs = infMs + compMs;
+    telemetry.maxInferenceMs = Math.max(telemetry.maxInferenceMs, infMs);
+    telemetry.maxCompositeMs = Math.max(telemetry.maxCompositeMs, compMs);
+    void persistSubjectMaskToLoupe(effectiveClipKey, maskBufferCanvas, timeSec, frameIndex);
   }
+  return ok;
 }
