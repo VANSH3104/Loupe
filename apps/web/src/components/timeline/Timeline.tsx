@@ -3010,6 +3010,12 @@ export const Timeline = memo(function Timeline({
                       hoverDropTrackId === track.id
                         ? "bg-indigo-950/40 ring-1 ring-indigo-500/80"
                         : "bg-[#090a0f]"
+                    } ${
+                      track.hidden
+                        ? "opacity-35 saturate-50"
+                        : track.muted
+                        ? "opacity-55 saturate-50"
+                        : ""
                     }`}
                   >
                     {trackClips.map((clip) => {
