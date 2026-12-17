@@ -181,6 +181,31 @@ export function ClipInspectorPanel({
   const isVisual = isVideo || isImage || isScene;
   const showTransformCard = isVisual;
 
+  useEffect(() => {
+    const onPromptUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ clipId?: string; prompt?: any }>).detail;
+      if (!detail?.clipId || detail.clipId !== selectedClip.id || !detail.prompt || !onUpdateClip) {
+        return;
+      }
+      const base = selectedClip.matte ?? createDefaultClipMatteState(true, "cutout");
+      const existingPrompts = base.prompts ?? [];
+      const nextPrompts =
+        detail.prompt.type === "box"
+          ? [detail.prompt]
+          : [...existingPrompts.filter((p) => p.type === "point"), detail.prompt];
+      onUpdateClip(selectedClip.id, {
+        matte: {
+          ...base,
+          enabled: true,
+          engine: "onnx-sam",
+          prompts: nextPrompts,
+        },
+      });
+    };
+    window.addEventListener("loupe-matte-prompt-update", onPromptUpdate);
+    return () => window.removeEventListener("loupe-matte-prompt-update", onPromptUpdate);
+  }, [selectedClip.id, selectedClip.matte, onUpdateClip]);
+
   // Safe helper to extract numeric value from scalar or {x, y}
   const getNum = (v: any, fallback: number = 0): number => {
     if (typeof v === "number" && !isNaN(v)) return v;
@@ -1403,6 +1428,67 @@ export function ClipInspectorPanel({
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                         </button>
+                      </div>
+
+                      {/* Engine Selector: Auto (Fast) vs HD (RMBG ONNX) vs Click/Box (SlimSAM) */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-medium text-zinc-400">
+                            Segmentation Engine
+                          </span>
+                          {selectedClip.matte?.engine === "onnx-sam" &&
+                            (selectedClip.matte?.prompts?.length ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const base = selectedClip.matte ?? createDefaultClipMatteState(true, "cutout");
+                                  onUpdateClip?.(selectedClip.id, {
+                                    matte: { ...base, prompts: [] },
+                                  });
+                                }}
+                                className="text-[10px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                              >
+                                Clear points ({selectedClip.matte?.prompts?.length})
+                              </button>
+                            )}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#0e0f13] border border-[#24252d]">
+                          {(
+                            [
+                              { id: "auto", label: "Auto Fast" },
+                              { id: "onnx-rmbg", label: "HD Subject" },
+                              { id: "onnx-sam", label: "Click / Box" },
+                            ] as const
+                          ).map((eng) => {
+                            const currentEngine = selectedClip.matte?.engine ?? "auto";
+                            const active = currentEngine === eng.id;
+                            return (
+                              <button
+                                key={eng.id}
+                                type="button"
+                                onClick={() => {
+                                  prewarmSubjectSegmenter(eng.id);
+                                  const base = selectedClip.matte ?? createDefaultClipMatteState(true, "cutout");
+                                  onUpdateClip?.(selectedClip.id, {
+                                    matte: { ...base, enabled: true, engine: eng.id },
+                                  });
+                                }}
+                                className={`h-7 rounded-md text-[10px] font-medium transition cursor-pointer ${
+                                  active
+                                    ? "bg-[#24252d] text-zinc-100"
+                                    : "text-zinc-400 hover:text-zinc-200"
+                                }`}
+                              >
+                                {eng.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {selectedClip.matte?.engine === "onnx-sam" && (
+                          <p className="text-[10px] text-zinc-500">
+                            Click any object on preview (Alt+Click to exclude) or drag a box.
+                          </p>
+                        )}
                       </div>
 
                       <SliderRow

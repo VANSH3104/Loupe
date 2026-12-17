@@ -49,7 +49,7 @@ import {
   Film,
 } from "lucide-react";
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
-import type { AspectRatio, StageSlot, TimelineClip, UploadedMedia } from "@/types/editor";
+import type { AspectRatio, MatteSelectionPrompt, StageSlot, TimelineClip, UploadedMedia } from "@/types/editor";
 import { defaultClipTransform } from "@/types/editor";
 import type { ClipTransform } from "@/types/models";
 import { BUILTIN_LUTS } from "@/lib/lut-generator";
@@ -88,11 +88,15 @@ import { evaluateCustomTextEffect } from "@/lib/text-effect-runner";
 import { CodeShaderOverlay, computeEffectEnvelope, getTrackLayerZIndex } from "./CodeShaderOverlay";
 import { SceneOverlay } from "./SceneOverlay";
 import {
+  cancelClipMatteAnalysis,
   getFastPlayableUrl,
+  preAnalyzeClipMattes,
   prewarmSubjectSegmenter,
   renderForegroundPersonMask,
+  subscribeMatteAnalysisProgress,
   warmFastPlayableUrl,
 } from "@/lib/subject-segmentation";
+import type { MatteAnalysisProgress } from "@/lib/segmentation";
 import {
   resolveClipSourceTime,
   resolveClipSpeedAtTime,
@@ -1364,6 +1368,19 @@ export function VideoPlayer({
   const needsSubjectMask = hasBehindSubjectText || hasScopedTrackEffect || hasClipMatteCutout;
   const latestClipsRef = useRef(clips);
   latestClipsRef.current = clips;
+  const [matteReadyForMask, setMatteReadyForMask] = useState(true);
+  const [matteProgress, setMatteProgress] = useState<MatteAnalysisProgress | null>(null);
+  const samDragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [samBoxPreview, setSamBoxPreview] = useState<[number, number, number, number] | null>(null);
+
+  useEffect(() => {
+    return subscribeMatteAnalysisProgress((progress) => {
+      setMatteProgress(progress);
+      if (progress.status === "done" || (progress.completed > 0 && progress.completed % 5 === 0)) {
+        window.dispatchEvent(new CustomEvent("loupe-matte-frame-ready"));
+      }
+    });
+  }, []);
 
   const matteFingerprint = useMemo(
     () =>
@@ -1385,9 +1402,11 @@ export function VideoPlayer({
     if (!needsSubjectMask) return;
     let disposed = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let maskReqSeq = 0;
 
     const syncMaskFromState = (syncState: TimelineSyncState) => {
       if (disposed) return;
+      const mySeq = ++maskReqSeq;
       if (retryTimer) {
         clearTimeout(retryTimer);
         retryTimer = null;
@@ -1474,14 +1493,17 @@ export function VideoPlayer({
         sourceFrameTimestampSec: syncState.sourceFrameTimestampSec,
         fps: syncState.fps,
         mediaKey: syncState.mediaKey ?? maskCacheKey,
+        clipId: activeVisualClip?.id,
         isPlaying: syncState.isPlaying,
         previewMode: syncState.mode,
         quality: "preview",
         matteState: effectiveMatteState,
       }).then((drew) => {
-        if (drew && !disposed) {
+        if (disposed || mySeq !== maskReqSeq) return;
+        setMatteReadyForMask(drew || !syncState.isPlaying);
+        if (drew) {
           window.dispatchEvent(new CustomEvent("subject-mask-updated"));
-        } else if (!drew && !disposed) {
+        } else {
           retryTimer = setTimeout(() => {
             if (!disposed) syncMaskFromState(timelineSync.getSnapshot());
           }, 180);
@@ -1504,10 +1526,17 @@ export function VideoPlayer({
 
     syncMaskFromState(timelineSync.getSnapshot());
     const unsubscribe = timelineSync.subscribe(syncMaskFromState);
+    const onFrameReady = () => {
+      if (!disposed && !timelineSync.getSnapshot().isPlaying) {
+        syncMaskFromState(timelineSync.getSnapshot());
+      }
+    };
+    window.addEventListener("loupe-matte-frame-ready", onFrameReady);
 
     return () => {
       disposed = true;
       if (retryTimer) clearTimeout(retryTimer);
+      window.removeEventListener("loupe-matte-frame-ready", onFrameReady);
       if (initialSource instanceof HTMLVideoElement) {
         initialSource.removeEventListener("loadeddata", handleSourceReady);
         initialSource.removeEventListener("seeked", handleSourceReady);
@@ -1518,6 +1547,44 @@ export function VideoPlayer({
       unsubscribe();
     };
   }, [needsSubjectMask, hasBehindSubjectText, hasScopedTrackEffect, activeTrackEffectFilter, activeSubjectEffectFilter, subjectSourceEpoch, matteFingerprint, maxActiveMediaZ, videoRef]);
+
+  // Background pre-analysis for active video clips needing subject masks
+  useEffect(() => {
+    if (!needsSubjectMask) {
+      cancelClipMatteAnalysis();
+      setMatteProgress(null);
+      return;
+    }
+    const snap = timelineSync.getSnapshot();
+    const targetClip =
+      clips.find(
+        (c) =>
+          c.type === "video" &&
+          snap.timelineTimeSec >= c.start &&
+          snap.timelineTimeSec < c.start + c.duration &&
+          (c.matte?.enabled || hasBehindSubjectText || hasScopedTrackEffect)
+      ) ?? clips.find((c) => c.type === "video" && c.matte?.enabled);
+
+    if (!targetClip) return;
+    const rawUrl = getFastPlayableUrl(targetClip.url) || targetClip.url;
+    if (!rawUrl) return;
+
+    const clipKey = resolveMediaIdentity(targetClip);
+    void preAnalyzeClipMattes({
+      clipKey,
+      sourceUrl: rawUrl,
+      durationSec: Math.max(0.5, targetClip.mediaDuration ?? targetClip.duration),
+      fps: snap.fps,
+      centerTimeSec: snap.sourceTimeSec,
+      direction: targetClip.reverse ? "reverse" : "forward",
+      engineId: targetClip.matte?.engine ?? "auto",
+      prompts: targetClip.matte?.prompts,
+    });
+
+    return () => {
+      cancelClipMatteAnalysis(clipKey);
+    };
+  }, [needsSubjectMask, hasBehindSubjectText, hasScopedTrackEffect, matteFingerprint, clips]);
 
   // Instant cached-frame preview layer during paused hover/scrubbing while <video> seeks
   useEffect(() => {
@@ -4135,6 +4202,10 @@ export function VideoPlayer({
                           : clip.type === "caption"
                           ? Math.max(Number(visualStyle.zIndex) || 10, maxActiveMediaZ + 20, 90)
                           : Number(visualStyle.zIndex) || 10,
+                        opacity:
+                          overlay.behindSubject && isPlaying && !matteReadyForMask
+                            ? 0
+                            : visualStyle.opacity,
                         mixBlendMode:
                           currentBlendMode !== "normal"
                             ? (currentBlendMode as any)
@@ -4488,9 +4559,99 @@ export function VideoPlayer({
             <canvas
               ref={subjectMaskCanvasRef}
               className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
-              style={{ zIndex: hasBehindSubjectText ? maxActiveMediaZ + 2 : maxActiveMediaZ + 1 }}
+              style={{
+                zIndex: hasBehindSubjectText ? maxActiveMediaZ + 2 : maxActiveMediaZ + 1,
+                opacity: isPlaying && !matteReadyForMask ? 0 : undefined,
+              }}
             />
           )}
+
+          {needsSubjectMask && matteProgress && matteProgress.status === "analyzing" && (
+            <div className="absolute top-3 right-3 z-50 px-2.5 py-1 rounded-md bg-black/75 border border-white/10 text-[11px] text-zinc-200 pointer-events-none tabular-nums">
+              Matte {matteProgress.percent}%
+            </div>
+          )}
+
+          {needsSubjectMask && matteProgress && matteProgress.status === "error" && (
+            <div className="absolute top-3 right-3 z-50 px-2.5 py-1 rounded-md bg-red-950/90 border border-red-500/30 text-[11px] text-red-200 pointer-events-none">
+              Matte error: {matteProgress.error || "failed"}
+            </div>
+          )}
+
+          {/* Interactive SAM Point & Box Selection Overlay */}
+          {!activeMatteBrush &&
+            (() => {
+              const samClip = activeVisualClips.find(
+                (c) => c.matte?.enabled && c.matte?.engine === "onnx-sam"
+              );
+              if (!samClip) return null;
+              return (
+                <div
+                  className="absolute inset-0 z-40 cursor-crosshair touch-none"
+                  title="Click to select object (Alt+Click to exclude) or drag a box"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    const pt = getMatteNormalizedPoint(e.clientX, e.clientY);
+                    samDragStartRef.current = { x: pt.x, y: pt.y };
+                    setSamBoxPreview(null);
+                  }}
+                  onPointerMove={(e) => {
+                    if (!samDragStartRef.current) return;
+                    const pt = getMatteNormalizedPoint(e.clientX, e.clientY);
+                    const start = samDragStartRef.current;
+                    if (Math.hypot(pt.x - start.x, pt.y - start.y) > 0.015) {
+                      setSamBoxPreview([
+                        Math.min(start.x, pt.x),
+                        Math.min(start.y, pt.y),
+                        Math.max(start.x, pt.x),
+                        Math.max(start.y, pt.y),
+                      ]);
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    if (!samDragStartRef.current) return;
+                    const start = samDragStartRef.current;
+                    const pt = getMatteNormalizedPoint(e.clientX, e.clientY);
+                    samDragStartRef.current = null;
+                    setSamBoxPreview(null);
+                    const dist = Math.hypot(pt.x - start.x, pt.y - start.y);
+                    const prompt: MatteSelectionPrompt =
+                      dist > 0.015
+                        ? {
+                            type: "box",
+                            box: [
+                              Math.min(start.x, pt.x),
+                              Math.min(start.y, pt.y),
+                              Math.max(start.x, pt.x),
+                              Math.max(start.y, pt.y),
+                            ],
+                          }
+                        : {
+                            type: "point",
+                            points: [{ x: pt.x, y: pt.y, label: e.altKey ? 0 : 1 }],
+                          };
+                    window.dispatchEvent(
+                      new CustomEvent("loupe-matte-prompt-update", {
+                        detail: { clipId: samClip.id, prompt },
+                      })
+                    );
+                  }}
+                >
+                  {samBoxPreview && (
+                    <div
+                      className="absolute border-2 border-sky-400 bg-sky-400/15 pointer-events-none"
+                      style={{
+                        left: `${samBoxPreview[0] * 100}%`,
+                        top: `${samBoxPreview[1] * 100}%`,
+                        width: `${(samBoxPreview[2] - samBoxPreview[0]) * 100}%`,
+                        height: `${(samBoxPreview[3] - samBoxPreview[1]) * 100}%`,
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Interactive Matte Brush Refine Overlay */}
           {activeMatteBrush &&
