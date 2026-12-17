@@ -15,6 +15,8 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { MediaCacheDb } from "./media-aggregator/cache-db.mjs";
+import { searchUnifiedMedia, downloadAndRecordAsset } from "./media-aggregator/aggregator.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SKILLS_PACK_DIR = path.resolve(__dirname, "..", "skills", "loupe");
@@ -39,6 +41,19 @@ function loadLoupeSkillsPack() {
 }
 
 const execFileAsync = promisify(execFile);
+
+let _mediaCacheDb = null;
+function getMediaCacheDb() {
+  if (_mediaCacheDb) return _mediaCacheDb;
+  const dbPath = path.resolve(__dirname, "..", ".loupe", "cache", "media_aggregator.sqlite");
+  _mediaCacheDb = new MediaCacheDb(dbPath);
+  return _mediaCacheDb;
+}
+function getLoupeMediaDir() {
+  const dir = path.resolve(__dirname, "..", ".loupe", "media");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
 
 const BRIDGE_PORT = 9876;
 const PROTOCOL_VERSION = "2024-11-05";
@@ -128,6 +143,74 @@ function sendWsFrame(socket, text) {
 
 // 1. WebSocket Bridge Server for the Web Editor (Zero External Dependencies)
 const server = http.createServer((req, res) => {
+  const origin = req.headers["origin"] || "*";
+  if (req.url?.startsWith("/stock-")) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.method === "POST") {
+      let rawBody = "";
+      req.on("data", (chunk) => {
+        rawBody += chunk;
+        if (rawBody.length > 5 * 1024 * 1024) req.destroy();
+      });
+      req.on("end", async () => {
+        try {
+          const body = JSON.parse(rawBody || "{}");
+          const cacheDb = getMediaCacheDb();
+          if (req.url === "/stock-local") {
+            const assets = cacheDb.searchDownloadedAssets(
+              String(body.query || ""),
+              Array.isArray(body.categories) ? body.categories : [],
+              Number(body.limit || 30)
+            );
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, assets }));
+            return;
+          }
+          if (req.url === "/stock-search") {
+            const result = await searchUnifiedMedia({
+              query: String(body.query || ""),
+              categories: Array.isArray(body.categories) ? body.categories : ["video", "music", "sound_effects", "images"],
+              commercialOnly: body.commercialOnly !== false,
+              limit: Number(body.limit || 24),
+              keys: body.keys || {},
+              cacheDb,
+            });
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.url === "/stock-import") {
+            const asset = body.asset || cacheDb.getAssetById(String(body.id || ""));
+            if (!asset) {
+              res.writeHead(404, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ ok: false, error: "Asset not found" }));
+              return;
+            }
+            const dl = await downloadAndRecordAsset({
+              asset,
+              targetDir: getLoupeMediaDir(),
+              cacheDb,
+            });
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, asset, ...dl }));
+            return;
+          }
+        } catch (err) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+          return;
+        }
+      });
+      return;
+    }
+  }
   if (req.url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ status: "ok", editorConnected: !!activeEditorSocket }));
@@ -833,6 +916,55 @@ const MCP_TOOLS = [
         editSessionId: { type: "string", description: "Session ID from begin_edit_session" },
       },
       required: ["editSessionId"],
+    },
+  },
+  {
+    name: "search_local_library",
+    description:
+      "Local-first media check: search already-downloaded audio, video, and image assets in .loupe/media/ and the local SQLite index before querying external stock APIs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Optional search keywords" },
+        categories: {
+          type: "array",
+          items: { type: "string", enum: ["music", "sound_effects", "video", "images", "textures", "3d_models"] },
+        },
+        limit: { type: "number", description: "Max results (default 20)" },
+      },
+    },
+  },
+  {
+    name: "search_stock_media",
+    description:
+      "Search across key-free and user-keyed stock media providers (Incompetech, Lots of Sounds, Openverse, NASA, Wikimedia Commons, Pexels, Pixabay, Freesound, Jamendo) with 24h SQLite caching. Use after search_local_library if no local asset fits.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search query, e.g. 'cinematic whoosh' or 'mountain landscape'" },
+        categories: {
+          type: "array",
+          items: { type: "string", enum: ["music", "sound_effects", "video", "images", "textures", "3d_models"] },
+        },
+        commercialOnly: { type: "boolean", description: "Filter out non-commercial NC/ND assets (default true)" },
+        limit: { type: "number", description: "Max results (default 15)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "import_stock_media",
+    description:
+      "Download a stock media asset by id (from search_stock_media or search_local_library) into .loupe/media/, save its .license.json credit sidecar, and optionally place it on the timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Normalized asset ID returned by search_stock_media" },
+        trackId: { type: "string", description: "Optional timeline track ID (e.g. 'v1', 'a1')" },
+        startTime: { type: "number", description: "Optional timeline start time in seconds" },
+        addToTimeline: { type: "boolean", description: "Insert clip onto timeline after downloading (default true)" },
+      },
+      required: ["id"],
     },
   },
   {
@@ -1642,8 +1774,103 @@ rl.on("line", async (line) => {
         transcribe: "TRANSCRIBE",
       };
 
+      if (toolName === "search_local_library") {
+        try {
+          const cacheDb = getMediaCacheDb();
+          const assets = cacheDb.searchDownloadedAssets(
+            String(args?.query || ""),
+            Array.isArray(args?.categories) ? args.categories : [],
+            Number(args?.limit || 20)
+          );
+          sendMcpResponse(id, {
+            content: [{ type: "text", text: JSON.stringify({ count: assets.length, assets }, null, 2) }],
+          });
+        } catch (err) {
+          sendMcpResponse(id, { isError: true, content: [{ type: "text", text: err?.message || String(err) }] });
+        }
+        return;
+      }
+
+      if (toolName === "search_stock_media") {
+        try {
+          const cacheDb = getMediaCacheDb();
+          const result = await searchUnifiedMedia({
+            query: String(args?.query || ""),
+            categories: Array.isArray(args?.categories)
+              ? args.categories
+              : ["video", "music", "sound_effects", "images"],
+            commercialOnly: args?.commercialOnly !== false,
+            limit: Number(args?.limit || 15),
+            keys: {
+              pexelsApiKey: process.env.PEXELS_API_KEY,
+              pixabayApiKey: process.env.PIXABAY_API_KEY,
+              freesoundApiKey: process.env.FREESOUND_API_KEY,
+              jamendoClientId: process.env.JAMENDO_CLIENT_ID,
+              lotsOfSoundsApiKey: process.env.LOS_API_KEY,
+              nasaApiKey: process.env.NASA_API_KEY,
+            },
+            cacheDb,
+          });
+          sendMcpResponse(id, {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          });
+        } catch (err) {
+          sendMcpResponse(id, { isError: true, content: [{ type: "text", text: err?.message || String(err) }] });
+        }
+        return;
+      }
+
+      if (toolName === "import_stock_media") {
+        try {
+          const cacheDb = getMediaCacheDb();
+          const asset = cacheDb.getAssetById(String(args?.id || ""));
+          if (!asset) {
+            sendMcpResponse(id, {
+              isError: true,
+              content: [{ type: "text", text: `Asset "${args?.id}" not found in local index. Run search_stock_media first.` }],
+            });
+            return;
+          }
+          const dl = await downloadAndRecordAsset({
+            asset,
+            targetDir: getLoupeMediaDir(),
+            cacheDb,
+          });
+          if (args?.addToTimeline !== false && activeEditorSocket) {
+            const isAudio = asset.category === "music" || asset.category === "sound_effects";
+            await sendToEditor("ADD_CLIP", {
+              type: isAudio ? "audio" : asset.category === "images" ? "image" : "video",
+              name: asset.title,
+              filePath: dl.localPath,
+              trackId: args?.trackId || (isAudio ? "a1" : "v1"),
+              start: typeof args?.startTime === "number" ? args.startTime : undefined,
+              duration: asset.duration || (isAudio ? 8 : 5),
+            });
+          }
+          sendMcpResponse(id, {
+            content: [{ type: "text", text: JSON.stringify({ imported: true, asset, ...dl }, null, 2) }],
+          });
+        } catch (err) {
+          sendMcpResponse(id, { isError: true, content: [{ type: "text", text: err?.message || String(err) }] });
+        }
+        return;
+      }
+
       if (toolName === "import_video_url") {
         const execFileAsync = promisify(execFile);
+
+let _mediaCacheDb = null;
+function getMediaCacheDb() {
+  if (_mediaCacheDb) return _mediaCacheDb;
+  const dbPath = path.resolve(__dirname, "..", ".loupe", "cache", "media_aggregator.sqlite");
+  _mediaCacheDb = new MediaCacheDb(dbPath);
+  return _mediaCacheDb;
+}
+function getLoupeMediaDir() {
+  const dir = path.resolve(__dirname, "..", ".loupe", "media");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
         const url = String(args?.url ?? "").trim();
         if (!url) {
           sendMcpResponse(id, {
