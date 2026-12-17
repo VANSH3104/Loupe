@@ -66,22 +66,9 @@ export interface SubtitlesPanelProps {
     reTimedCues: CaptionCue[]
   ) => void;
   onSeekToTime?: (timeSec: number) => void;
+  onAddCaptionsToTimeline?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onConvertCaptionsToTextClips?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
 }
-
-const SAMPLE_TRANSCRIPT_WORDS: TranscriptWord[] = [
-  { text: "Welcome", start: 0.0, end: 0.45 },
-  { text: "to", start: 0.48, end: 0.62 },
-  { text: "um", start: 0.68, end: 0.98, isFiller: true },
-  { text: "Loupe", start: 1.05, end: 1.42 },
-  { text: "Studio.", start: 1.45, end: 1.92 },
-  { text: "Let's", start: 2.95, end: 3.25 },
-  { text: "uh", start: 3.3, end: 3.55, isFiller: true },
-  { text: "cut", start: 3.6, end: 3.85 },
-  { text: "the", start: 3.88, end: 4.02 },
-  { text: "pauses", start: 4.05, end: 4.48 },
-  { text: "cleanly.", start: 4.52, end: 5.0 },
-];
 
 function formatCueTime(sec: number): string {
   const clamped = Math.max(0, sec);
@@ -130,6 +117,7 @@ export function SubtitlesPanel({
   onChangeCaptionStyle,
   onSetTranscriptData,
   onSeekToTime,
+  onAddCaptionsToTimeline,
 }: SubtitlesPanelProps) {
   const [capTab, setCapTab] = useState<"presets" | "transcript">("presets");
   const [allPresets, setAllPresets] = useState<ExtendedCaptionPreset[]>(() =>
@@ -159,14 +147,6 @@ export function SubtitlesPanel({
       const records = await listTranscriptsInLoupe();
       if (cancelled) return;
       setBundleTranscripts(records);
-      if (captionCues.length === 0) {
-        const doneRecord = records.find((r) => r.status === "done" && r.data && Array.isArray((r.data as any).words));
-        if (doneRecord) {
-          const d = doneRecord.data as { words: TranscriptWord[]; cues?: CaptionCue[] };
-          const cues = Array.isArray(d.cues) && d.cues.length > 0 ? d.cues : groupWordsIntoCues(d.words);
-          onSetTranscriptData?.(d.words, cues);
-        }
-      }
     };
     void syncTranscriptsFromDisk();
     const timer = setInterval(() => {
@@ -176,7 +156,7 @@ export function SubtitlesPanel({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [captionCues.length, onSetTranscriptData]);
+  }, []);
 
   const [translateLang, setTranslateLang] = useState("Hindi");
   const [isTranslating, setIsTranslating] = useState(false);
@@ -199,13 +179,6 @@ export function SubtitlesPanel({
       }));
     });
     onSetTranscriptData?.(nextWords, cues);
-  };
-
-  const handleLoadSampleTranscript = () => {
-    setTranscribeError(null);
-    const cues = groupWordsIntoCues(SAMPLE_TRANSCRIPT_WORDS);
-    onSetTranscriptData?.(SAMPLE_TRANSCRIPT_WORDS, cues);
-    setShowManualLoader(false);
   };
 
   const handleLoadManualTranscript = () => {
@@ -736,7 +709,7 @@ export function SubtitlesPanel({
                       </button>
                     }
                   />
-                  <TooltipContent side="bottom">Paste or load sample text</TooltipContent>
+                  <TooltipContent side="bottom">Paste transcript text</TooltipContent>
                 </Tooltip>
 
                 <Tooltip>
@@ -755,6 +728,20 @@ export function SubtitlesPanel({
                   <TooltipContent side="bottom">Upload .SRT or .VTT</TooltipContent>
                 </Tooltip>
               </div>
+
+              <button
+                type="button"
+                disabled={captionCues.length === 0}
+                onClick={() => onAddCaptionsToTimeline?.(captionCues, captionStyleId)}
+                className="w-full h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 disabled:pointer-events-none border border-white/[0.08] text-zinc-100 text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>
+                  {captionCues.length > 0
+                    ? `Add Captions to Timeline (${captionCues.length})`
+                    : "Add Captions to Timeline"}
+                </span>
+              </button>
 
               <input
                 ref={srtInputRef}
@@ -780,13 +767,6 @@ export function SubtitlesPanel({
                 <div className="pt-2 border-t border-[#24252d] space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] text-zinc-400">Paste transcript</span>
-                    <button
-                      type="button"
-                      onClick={handleLoadSampleTranscript}
-                      className="text-[10px] text-zinc-300 hover:text-white underline cursor-pointer"
-                    >
-                      Load sample
-                    </button>
                   </div>
                   <textarea
                     rows={3}
