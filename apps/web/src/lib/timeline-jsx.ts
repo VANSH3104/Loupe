@@ -219,6 +219,7 @@ export function serializeTimelineToTsx(payload: TimelineTsxPayload): string {
         }
       }
       if (c.transform) attrs.push(`transform={${JSON.stringify(c.transform)}}`);
+      if (c.matte) attrs.push(`matte={${JSON.stringify(c.matte)}}`);
       if (c.motionTransition) attrs.push(`motionTransition={${JSON.stringify(c.motionTransition)}}`);
       if (c.colorGrade) attrs.push(`colorGrade={${JSON.stringify(c.colorGrade)}}`);
       if (c.effectConfig) attrs.push(`effectConfig={${JSON.stringify(c.effectConfig)}}`);
@@ -493,6 +494,7 @@ export function parseTimelineTsx(
       if (typeof attrs.stagePresetId === "string") nextClip.stagePresetId = attrs.stagePresetId;
       if (typeof attrs.stagePresetName === "string") nextClip.stagePresetName = attrs.stagePresetName;
       if (Array.isArray(attrs.stageSlots)) nextClip.stageSlots = attrs.stageSlots as any;
+      if (attrs.matte && typeof attrs.matte === "object") nextClip.matte = attrs.matte as any;
 
       const styleObj =
         attrs.style && typeof attrs.style === "object" ? (attrs.style as Record<string, unknown>) : null;
