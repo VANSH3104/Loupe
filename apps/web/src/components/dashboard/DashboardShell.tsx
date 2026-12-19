@@ -10,6 +10,8 @@ import {
   Folder,
   Clock,
   Layers,
+  Keyboard,
+  Settings,
 } from "lucide-react";
 import {
   Dialog,
@@ -189,51 +191,80 @@ export function DashboardShell() {
   };
 
   return (
-    <div
-      className="flex-1 flex flex-col bg-[#0e0f13] text-zinc-100 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8 select-none font-sans relative"
-      style={{
-        backgroundImage:
-          "radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255,255,255,0.045), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px)",
-        backgroundSize: "100% 100%, 48px 48px, 48px 48px",
-      }}
-    >
-      <div className="max-w-6xl mx-auto w-full space-y-6">
-        {/* Hidden File Input for Open Project */}
-        <input
-          type="file"
-          ref={fileInputRef}
-          onChange={handleFileInputChange}
-          accept=".json,.edit"
-          className="hidden"
-        />
+    <div className="flex-1 flex bg-[#0e0f13] text-zinc-100 overflow-hidden select-none font-sans">
+      {/* Hidden File Input for Open Project */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleFileInputChange}
+        accept=".json,.edit"
+        className="hidden"
+      />
 
-        {/* Header & Action Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#24252d] pb-5">
-          <div className="space-y-1">
+      {/* Left Welcome Sidebar (Concat-inspired) */}
+      <aside className="w-56 shrink-0 border-r border-[#24252d] bg-[#0c0d11] p-4 flex flex-col justify-between">
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setIsCreateModalOpen(true)}
+            className="w-full h-9 px-3 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New project</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full h-9 px-3 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-zinc-200 hover:text-white font-medium text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Open project</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePickLibraryFolder}
+            className="w-full h-9 px-3 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-zinc-200 hover:text-white font-medium text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            title={`Library folder: ${projectLocation}`}
+          >
+            <Folder className="w-3.5 h-3.5 text-zinc-400" />
+            <span className="truncate">{shortFolderName}</span>
+          </button>
+        </div>
+
+        <div className="space-y-1 pt-4 border-t border-[#1e2028]">
+          <button
+            type="button"
+            onClick={() => navigate({ to: "/settings" })}
+            className="w-full h-8 px-2.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[#14151a] text-xs flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+            <span>Keyboard shortcuts</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate({ to: "/settings" })}
+            className="w-full h-8 px-2.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[#14151a] text-xs flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Settings</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Right Welcome Workspace */}
+      <main className="flex-1 overflow-y-auto px-6 py-6 sm:px-10 sm:py-8">
+        <div className="max-w-5xl mx-auto w-full space-y-6">
+          {/* Header & Search */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div className="flex items-center gap-2.5">
-              <h1 className="text-xl font-semibold text-zinc-100 tracking-tight">
-                Projects
+              <h1 className="text-2xl font-semibold text-zinc-100 tracking-tight">
+                Welcome back
               </h1>
               <span className="px-2 py-0.5 rounded-md bg-[#14151a] border border-[#24252d] text-[11px] font-mono text-zinc-400 tabular-nums">
                 {projects.length}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-              <span>Saved in</span>
-              <button
-                type="button"
-                onClick={handlePickLibraryFolder}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-zinc-200 text-[11px] font-medium transition-colors cursor-pointer"
-                title={`Library folder: ${projectLocation}`}
-              >
-                <Folder className="w-3 h-3 text-zinc-400" />
-                <span>{shortFolderName}</span>
-              </button>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Search Input */}
             <div className="relative flex-1 sm:flex-initial">
               <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -244,29 +275,7 @@ export function DashboardShell() {
                 className="w-full sm:w-56 h-8 bg-[#14151a] border border-[#24252d] rounded-lg pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
               />
             </div>
-
-            {/* Open Project or .loupe Folder from Disk */}
-            <button
-              type="button"
-              onClick={handlePickLibraryFolder}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-zinc-200 hover:text-white font-medium text-xs transition-colors cursor-pointer"
-              title="Open a .loupe project folder or scan a projects directory"
-            >
-              <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
-              <span>Open Folder</span>
-            </button>
-
-            {/* New Project Button */}
-            <button
-              type="button"
-              onClick={() => setIsCreateModalOpen(true)}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Project</span>
-            </button>
           </div>
-        </div>
 
         {/* Projects Grid or Clean Empty State */}
         {filteredProjects.length === 0 ? (
@@ -408,96 +417,106 @@ export function DashboardShell() {
         <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
           <DialogContent
             showCloseButton={false}
-            className="bg-[#14151a] border border-[#24252d] text-zinc-100 ring-0 sm:max-w-md p-5"
+            className="bg-[#1b1c22] border border-[#2c2e38] text-zinc-100 ring-0 sm:max-w-lg p-6 rounded-2xl"
           >
             <form onSubmit={handleCreateProject} className="space-y-4">
-              <DialogHeader className="border-b border-[#24252d] pb-3">
-                <DialogTitle className="text-sm font-semibold text-zinc-100">
-                  Create New Project
+              <div className="flex items-center justify-between border-b border-[#2c2e38] pb-3">
+                <div className="w-6" />
+                <DialogTitle className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+                  <Plus className="w-3.5 h-3.5" style={{ color: "var(--loupe-accent, #38bdf8)" }} />
+                  <span>New project</span>
                 </DialogTitle>
-                <DialogDescription className="text-xs text-zinc-400">
-                  Choose a title, aspect ratio, and library folder.
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-medium text-zinc-300">Project Name</label>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  placeholder="e.g. YouTube Podcast Cut #1"
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                  className="w-full bg-[#0e0f13] border border-[#24252d] focus:border-zinc-400 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none transition-colors"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-medium text-zinc-300">Aspect Ratio</label>
-                <div className="grid grid-cols-4 gap-2">
-                  {(["16:9", "9:16", "1:1", "21:9"] as const).map((ratio) => (
-                    <button
-                      key={ratio}
-                      type="button"
-                      onClick={() => setNewProjectAspect(ratio)}
-                      className={`py-2 rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
-                        newProjectAspect === ratio
-                          ? "bg-zinc-100 border-zinc-100 text-[#0e0f13] font-semibold"
-                          : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:text-zinc-100 hover:border-[#343642]"
-                      }`}
-                    >
-                      {ratio}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-medium text-zinc-300">Where</label>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 flex items-center gap-2 bg-[#0e0f13] border border-[#24252d] focus-within:border-zinc-400 rounded-lg px-2.5 py-1.5 transition-colors">
-                    <FolderOpen className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                    <input
-                      type="text"
-                      value={projectLocation}
-                      onChange={(e) => setProjectLocation(e.target.value)}
-                      placeholder="~/.ai-editor/projects"
-                      className="w-full bg-transparent text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none"
-                    />
-                  </div>
-                  <select
-                    value={projectLocation}
-                    onChange={(e) => setProjectLocation(e.target.value)}
-                    className="bg-[#181920] hover:bg-[#22242e] border border-[#2a2c38] text-zinc-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none transition-colors cursor-pointer"
-                  >
-                    <option value={DEFAULT_DISK_PATH}>Default</option>
-                    <option value="~/Movies/Projects">Movies</option>
-                    <option value="~/Documents/Projects">Documents</option>
-                    <option value="~/Desktop/Projects">Desktop</option>
-                  </select>
-                </div>
-              </div>
-
-              <DialogFooter className="pt-3 border-t border-[#24252d] flex-row justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="h-8 px-3 rounded-lg bg-[#1c1e26] border border-[#2f323f] text-xs font-medium text-zinc-200 hover:bg-[#262934] cursor-pointer"
+                  className="text-zinc-400 hover:text-zinc-100 text-xs px-1.5 py-0.5 rounded cursor-pointer"
                 >
-                  Cancel
+                  ✕
                 </button>
+              </div>
+              <DialogDescription className="text-xs text-zinc-400">
+                The frame, the rate and the background can all be changed later in Project settings.
+              </DialogDescription>
+
+              <div className="space-y-3 divide-y divide-[#282a34] text-xs">
+                <div className="pt-1 flex items-center justify-between gap-4">
+                  <label className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-400 w-24 shrink-0">
+                    Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    placeholder="Untitled project"
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                    className="flex-1 bg-transparent border-none text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="pt-3 flex items-center justify-between gap-4">
+                  <label className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-400 w-24 shrink-0">
+                    Location
+                  </label>
+                  <input
+                    type="text"
+                    value={projectLocation}
+                    onChange={(e) => setProjectLocation(e.target.value)}
+                    placeholder={DEFAULT_DISK_PATH}
+                    className="flex-1 bg-transparent text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none"
+                  />
+                  <select
+                    value={projectLocation}
+                    onChange={(e) => setProjectLocation(e.target.value)}
+                    className="bg-transparent text-xs font-medium cursor-pointer focus:outline-none"
+                    style={{ color: "var(--loupe-accent, #38bdf8)" }}
+                  >
+                    <option value={DEFAULT_DISK_PATH} className="bg-[#1b1c22] text-zinc-100">Choose...</option>
+                    <option value="~/Movies/Projects" className="bg-[#1b1c22] text-zinc-100">Movies</option>
+                    <option value="~/Documents/Projects" className="bg-[#1b1c22] text-zinc-100">Documents</option>
+                    <option value="~/Desktop/Projects" className="bg-[#1b1c22] text-zinc-100">Desktop</option>
+                  </select>
+                </div>
+
+                <div className="pt-3 flex items-start justify-between gap-4">
+                  <label className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-400 w-24 shrink-0 pt-1.5">
+                    Shape
+                  </label>
+                  <div className="flex-1 grid grid-cols-4 gap-2">
+                    {(["16:9", "9:16", "1:1", "21:9"] as const).map((ratio) => (
+                      <button
+                        key={ratio}
+                        type="button"
+                        onClick={() => setNewProjectAspect(ratio)}
+                        className={`h-8 rounded-full text-xs font-mono border transition-colors cursor-pointer ${
+                          newProjectAspect === ratio
+                            ? "bg-[#262834] border-zinc-200 text-zinc-100 font-medium"
+                            : "bg-transparent border-[#2e303c] text-zinc-400 hover:text-zinc-100 hover:border-[#424554]"
+                        }`}
+                      >
+                        {ratio}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 flex items-center gap-3">
                 <button
                   type="submit"
-                  className="h-8 px-4 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer"
+                  className="h-9 px-5 rounded-full bg-zinc-100 hover:bg-white text-[#14151a] font-semibold text-xs transition-colors cursor-pointer"
                 >
-                  Create &amp; Open
+                  Create
                 </button>
-              </DialogFooter>
+                <span className="text-[11px] text-zinc-400">
+                  The project folder is created now; the edit autosaves into it.
+                </span>
+              </div>
             </form>
           </DialogContent>
         </Dialog>
       </div>
+      </main>
     </div>
   );
 }
