@@ -6,6 +6,10 @@ import type {
 } from "./types";
 import { MediaPipeImageProvider } from "./providers/mediapipe-provider";
 import { OnnxWorkerProvider } from "./providers/onnx-provider";
+import {
+  TauriNativeVisionProvider,
+  persistMaskToLoupeDiskCache,
+} from "./providers/tauri-vision-provider";
 
 export class SegmentationProviderRegistry {
   private readonly providers = new Map<
@@ -14,9 +18,10 @@ export class SegmentationProviderRegistry {
   >();
 
   constructor() {
-    this.register(new MediaPipeImageProvider());
+    this.register(new TauriNativeVisionProvider());
     this.register(new OnnxWorkerProvider("onnx-rmbg"));
     this.register(new OnnxWorkerProvider("onnx-sam"));
+    this.register(new MediaPipeImageProvider());
   }
 
   register(provider: ISegmentationProvider): void {
@@ -38,12 +43,12 @@ export class SegmentationProviderRegistry {
     if (hasPointOrBoxPrompt) {
       return ["onnx-sam"];
     }
-    if (requested === "onnx-sam") return ["onnx-sam", "onnx-rmbg", "mediapipe"];
-    if (requested === "onnx-rmbg") return ["onnx-rmbg", "mediapipe"];
+    if (requested === "onnx-sam") return ["onnx-sam", "tauri-onnx", "onnx-rmbg", "mediapipe"];
+    if (requested === "onnx-rmbg") return ["tauri-onnx", "onnx-rmbg", "mediapipe"];
+    if (requested === "tauri-onnx") return ["tauri-onnx", "onnx-rmbg", "mediapipe"];
     if (requested === "mediapipe") return ["mediapipe"];
-    // "auto": prefer fast MediaPipe first if already warmed or low-end PC,
-    // while allowing explicit HD/ONNX upgrade
-    return ["mediapipe", "onnx-rmbg"];
+    // "auto": prefer native Tauri ONNX first, then HD WebGPU/WASM RMBG ONNX, with MediaPipe as last-resort fallback
+    return ["tauri-onnx", "onnx-rmbg", "mediapipe"];
   }
 
   async segmentWithFallback(
@@ -61,14 +66,16 @@ export class SegmentationProviderRegistry {
       try {
         const res = await provider.segmentFrame(input);
         if (res) {
-          // If fast human-only MediaPipe finds virtually no person (<1.5% foreground)
-          // and a general-object ONNX fallback follows in the chain, try the fallback.
-          if (
-            engineId === "mediapipe" &&
-            res.confidence < 0.015 &&
-            order.indexOf(engineId) < order.length - 1
-          ) {
-            continue;
+          if (engineId !== "tauri-onnx") {
+            void persistMaskToLoupeDiskCache({
+              mediaKey: input.clipId,
+              sourcePtsSec: input.sourcePtsSec,
+              subject: hasPrompt ? "object" : "auto",
+              modelId: engineId,
+              width: res.width,
+              height: res.height,
+              mask: res.mask,
+            });
           }
           return res;
         }
