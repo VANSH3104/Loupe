@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, LayoutGrid, Pause, Play, SlidersHorizontal, Trash2, X } from "lucide-react";
 import type { ClipMotionTransition, TimelineClip } from "@/types/editor";
 import { evaluateCutTransition, isDirectionalPreset, isDualClipTransition, type EasingType } from "@/lib/motion-engine";
 import { CAMERA_MOTION_CATEGORIES, CAMERA_MOTION_PRESETS, getMotionPresetCategory } from "@/lib/stage-presets";
 import { renderMotionIcon } from "@/components/sidebar/MotionPanel";
+import { computeGrading } from "@/components/player/VideoPlayer";
 import { StepperPill } from "@/components/ui/stepper-pill";
 import { SliderRow } from "@/components/ui/slider-row";
 
@@ -71,6 +72,11 @@ export function MotionInspectorPanel({
   const rafRef = useRef<number | null>(null);
   const progressRef = useRef(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const outgoingVideoRef = useRef<HTMLVideoElement | null>(null);
+  const clipFilterCss = useMemo(
+    () => computeGrading(clip.colorGrade, `motion-inspector-${clip.id}`).filterCss,
+    [clip.colorGrade, clip.id]
+  );
 
   useEffect(() => {
     if (!mt || isPaused) return;
@@ -93,12 +99,13 @@ export function MotionInspectorPanel({
   }, [mt?.presetId, mt?.duration, mt?.easing, mt?.intensity, isPaused]);
 
   useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    if (isPaused) {
-      v.pause();
-    } else {
-      v.play().catch(() => {});
+    for (const v of [videoRef.current, outgoingVideoRef.current]) {
+      if (!v) continue;
+      if (isPaused) {
+        v.pause();
+      } else {
+        v.play().catch(() => {});
+      }
     }
   }, [isPaused]);
 
@@ -306,17 +313,21 @@ export function MotionInspectorPanel({
               className="absolute inset-0 w-full h-full will-change-transform"
             >
               {previewImg ? (
-                <img src={previewImg} alt="Outgoing clip" className="w-full h-full object-cover brightness-75" />
+                <img src={previewImg} alt="Outgoing clip" className="w-full h-full object-cover brightness-50 grayscale contrast-125" />
               ) : isVideoClip ? (
                 <video
+                  ref={outgoingVideoRef}
                   src={clip.url}
                   muted
                   playsInline
                   loop
                   autoPlay
-                  className="w-full h-full object-cover brightness-75"
+                  className="w-full h-full object-cover brightness-50 grayscale contrast-125"
                 />
               ) : null}
+              <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 border border-white/10 text-[9px] font-mono text-zinc-400 pointer-events-none">
+                A
+              </span>
             </div>
           )}
           {isVideoClip ? (
@@ -338,26 +349,36 @@ export function MotionInspectorPanel({
                 style={{
                   transform: `scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg) translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0)`,
                   transformOrigin: "center center",
+                  filter: clipFilterCss,
                 }}
                 className="w-full h-full object-cover will-change-transform"
               />
             </div>
           ) : previewImg ? (
-            <img
-              src={previewImg}
-              alt={clip.name}
+            <div
               style={{
-                transform: `translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0) scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg)`,
-                transformOrigin: "center center",
+                clipPath: evalMotion.clipPath,
+                opacity: evalMotion.opacity ?? 1,
               }}
-              className="w-full h-full object-cover will-change-transform"
-            />
+              className="absolute inset-0 w-full h-full overflow-hidden"
+            >
+              <img
+                src={previewImg}
+                alt={clip.name}
+                style={{
+                  transform: `translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0) scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg)`,
+                  transformOrigin: "center center",
+                  filter: clipFilterCss,
+                }}
+                className="w-full h-full object-cover will-change-transform"
+              />
+            </div>
           ) : (
             <div
               style={{
                 transform: `translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0) scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg)`,
               }}
-              className="w-full h-full bg-gradient-to-br from-[#1f2230] to-[#12131a] flex items-center justify-center text-[11px] font-mono text-zinc-400"
+              className="w-full h-full bg-[#14151a] flex items-center justify-center text-[11px] font-mono text-zinc-400"
             >
               {mt.shortLabel || mt.name || "MT"}
             </div>
