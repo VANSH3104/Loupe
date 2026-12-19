@@ -13,7 +13,7 @@ import {
 } from "../segmentation";
 
 function makeFakeProvider(
-  id: "mediapipe" | "onnx-rmbg" | "onnx-sam",
+  id: "tauri-onnx" | "onnx-rmbg" | "onnx-sam",
   impl: (input: SegmentationFrameInput) => Promise<SegmentationMaskResult | null>
 ): ISegmentationProvider {
   return {
@@ -28,27 +28,27 @@ function makeFakeProvider(
 }
 
 describe("SegmentationProviderRegistry", () => {
-  it("routes point and box prompts to onnx-sam and auto requests to fallback order", () => {
+  it("routes point and box prompts to onnx-sam and auto requests to native/ONNX order", () => {
     const registry = new SegmentationProviderRegistry();
-    expect(registry.resolveEngineOrder("auto", false)).toEqual(["mediapipe", "onnx-rmbg"]);
-    expect(registry.resolveEngineOrder("onnx-rmbg", false)).toEqual(["onnx-rmbg", "mediapipe"]);
+    expect(registry.resolveEngineOrder("auto", false)).toEqual(["tauri-onnx", "onnx-rmbg", "mediapipe"]);
+    expect(registry.resolveEngineOrder("onnx-rmbg", false)).toEqual(["tauri-onnx", "onnx-rmbg", "mediapipe"]);
     expect(registry.resolveEngineOrder("auto", true)).toEqual(["onnx-sam"]);
     expect(registry.resolveEngineOrder("mediapipe", true)).toEqual(["onnx-sam"]);
   });
 
-  it("falls back to secondary provider when primary provider throws or returns null", async () => {
+  it("falls back to onnx-rmbg when primary tauri-onnx provider throws or returns null", async () => {
     const registry = new SegmentationProviderRegistry();
-    const failing = makeFakeProvider("onnx-rmbg", async () => {
-      throw new Error("WebGPU unavailable");
+    const failing = makeFakeProvider("tauri-onnx", async () => {
+      throw new Error("Native ONNX unavailable");
     });
-    const fallback = makeFakeProvider("mediapipe", async (input) => ({
+    const fallback = makeFakeProvider("onnx-rmbg", async (input) => ({
       frameIndex: input.frameIndex,
       sourcePtsSec: input.sourcePtsSec,
       width: 2,
       height: 2,
       mask: new Uint8Array([0, 255, 255, 0]),
       confidence: 0.5,
-      engineId: "mediapipe",
+      engineId: "onnx-rmbg",
       inferenceMs: 4,
     }));
 
@@ -64,11 +64,11 @@ describe("SegmentationProviderRegistry", () => {
         height: 2,
         rgbaData: new Uint8ClampedArray(16),
       },
-      "onnx-rmbg"
+      "auto"
     );
 
     expect(res).not.toBeNull();
-    expect(res?.engineId).toBe("mediapipe");
+    expect(res?.engineId).toBe("onnx-rmbg");
     expect(res?.frameIndex).toBe(12);
     expect(Array.from(res?.mask ?? [])).toEqual([0, 255, 255, 0]);
   });
