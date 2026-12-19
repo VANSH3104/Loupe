@@ -333,6 +333,7 @@ export interface MatteParams {
 export interface MatteBrushStroke {
   id: string;
   mode: "add" | "remove" | "restore";
+  scope?: "matte" | "text" | "effect";
   points: Array<{ x: number; y: number }>; // normalized 0..1
   radius: number;   // normalized 0.005..0.15
   softness: number; // 0..1
