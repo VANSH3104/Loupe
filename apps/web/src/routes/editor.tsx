@@ -108,6 +108,7 @@ import {
   isTauriRuntime,
   resolveBrowserLoupeFileUrl,
   copyFileToLoupe,
+  listLoupeMatteDirs,
   writeLoupeText,
   sanitizeBundleFilename,
 } from "@/lib/loupe-bundle-fs";
@@ -740,13 +741,97 @@ function StudioEditorPage() {
     clipId: string;
     mode: "add" | "remove" | "restore";
     radius: number;
+    scope?: "matte" | "text" | "effect";
+    windowDurationSec?: number;
   } | null>(null);
 
   useEffect(() => {
-    if (activeMatteBrush && selectedClipId !== activeMatteBrush.clipId) {
+    setActiveMatteBrush((prev) => {
+      if (!prev) return null;
+      const sel = clips.find((c) => c.id === selectedClipId);
+      if (sel && (sel.type === "effect" || sel.type === "text" || Boolean(sel.textOverlay?.text) || sel.id === prev.clipId)) {
+        return prev;
+      }
+      return null;
+    });
+  }, [selectedClipId]);
+
+  useEffect(() => {
+    if (!activeMatteBrush) return;
+    if (activeSidebarTab !== "inspector" && activeSidebarTab !== "effects") {
       setActiveMatteBrush(null);
+      return;
     }
-  }, [activeMatteBrush, selectedClipId]);
+
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      if (
+        target.closest('[data-matte-brush-overlay="true"]') ||
+        target.closest('[data-matte-brush-controls="true"]')
+      ) {
+        return;
+      }
+      setActiveMatteBrush(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setActiveMatteBrush(null);
+      }
+    };
+
+    window.addEventListener("pointerdown", handlePointerDownOutside, true);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDownOutside, true);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeMatteBrush, activeSidebarTab]);
+
+  useEffect(() => {
+    const seenFolders = new Set<string>();
+    const syncMatteFolderDeletion = async () => {
+      const dirs = await listLoupeMatteDirs();
+      if (!dirs) return;
+      const currentSet = new Set(dirs);
+      let deletedAny = false;
+      for (const prevDir of seenFolders) {
+        if (!currentSet.has(prevDir)) {
+          deletedAny = true;
+          seenFolders.delete(prevDir);
+        }
+      }
+      for (const d of dirs) seenFolders.add(d);
+      if (deletedAny) {
+        clearSubjectMaskCache();
+        setClips((prev) =>
+          prev.map((c) => {
+            if (!c.matte) return c;
+            const hasMatteData = c.matte.enabled || (c.matte.strokes?.length ?? 0) > 0;
+            if (!hasMatteData) return c;
+            return {
+              ...c,
+              matte: {
+                ...c.matte,
+                enabled: false,
+                strokes: [],
+              },
+            };
+          })
+        );
+        window.dispatchEvent(new CustomEvent("loupe-matte-frame-ready"));
+      }
+    };
+
+    void syncMatteFolderDeletion();
+    window.addEventListener("focus", syncMatteFolderDeletion);
+    const timer = setInterval(syncMatteFolderDeletion, 3000);
+    return () => {
+      window.removeEventListener("focus", syncMatteFolderDeletion);
+      clearInterval(timer);
+    };
+  }, []);
   const handleAddMatteBrushStroke = useCallback(
     (
       clipId: string,
@@ -763,8 +848,8 @@ function StudioEditorPage() {
         prev.map((c) => {
           if (c.id !== clipId) return c;
           const base = c.matte ?? {
-            enabled: true,
-            outputMode: "cutout" as const,
+            enabled: false,
+            outputMode: "foreground-behind" as const,
             modelId: "mediapipe-selfie-segmenter-v1",
             params: {
               edgeRefinement: 0.65,
@@ -4689,6 +4774,16 @@ function StudioEditorPage() {
     },
     [currentTime, recordHistory, timelineTracks]
   );
+
+  // Listen for Voiceover quick trigger from Timeline toolbar
+  useEffect(() => {
+    const onOpenVoiceover = () => {
+      setActiveTab("audio");
+      setIsLeftCollapsed(false);
+    };
+    window.addEventListener("loupe-open-voiceover", onOpenVoiceover);
+    return () => window.removeEventListener("loupe-open-voiceover", onOpenVoiceover);
+  }, []);
 
   // Expose AI Timeline Control globally
   useEffect(() => {
