@@ -12,8 +12,7 @@ export interface MatteEditHistoryEntry {
  *  - < 0.5 (0): remove from foreground
  */
 export class MatteEditor {
-  private brushCanvas: HTMLCanvasElement | null = null;
-  private lastSignature = "";
+  private brushLayers = new Map<string, { canvas: HTMLCanvasElement; lastSignature: string }>();
   private undoStack = new Map<string, MatteBrushStroke[][]>();
   private redoStack = new Map<string, MatteBrushStroke[][]>();
 
@@ -57,7 +56,8 @@ export class MatteEditor {
     strokes: MatteBrushStroke[],
     width: number,
     height: number,
-    timeSec: number
+    timeSec: number,
+    layerKey = "default"
   ): HTMLCanvasElement | null {
     const activeStrokes = strokes.filter(
       (s) =>
@@ -66,24 +66,27 @@ export class MatteEditor {
     );
     if (activeStrokes.length === 0) return null;
 
-    if (!this.brushCanvas) {
-      this.brushCanvas = document.createElement("canvas");
+    let layer = this.brushLayers.get(layerKey);
+    if (!layer) {
+      layer = { canvas: document.createElement("canvas"), lastSignature: "" };
+      this.brushLayers.set(layerKey, layer);
     }
-    if (this.brushCanvas.width !== width || this.brushCanvas.height !== height) {
-      this.brushCanvas.width = width;
-      this.brushCanvas.height = height;
-      this.lastSignature = "";
+    const canvas = layer.canvas;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      layer.lastSignature = "";
     }
 
     const sig = `${width}x${height}:${activeStrokes
       .map((s) => `${s.id}:${s.mode}:${s.points.length}:${s.radius}:${s.softness}`)
       .join("|")}`;
-    if (sig === this.lastSignature) {
-      return this.brushCanvas;
+    if (sig === layer.lastSignature) {
+      return canvas;
     }
-    this.lastSignature = sig;
+    layer.lastSignature = sig;
 
-    const ctx = this.brushCanvas.getContext("2d");
+    const ctx = canvas.getContext("2d");
     if (!ctx) return null;
 
     // Neutral gray (128) = no modification to AI matte
@@ -130,6 +133,6 @@ export class MatteEditor {
       ctx.restore();
     }
 
-    return this.brushCanvas;
+    return canvas;
   }
 }
