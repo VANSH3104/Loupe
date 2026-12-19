@@ -1,4 +1,4 @@
-export type SegmentationEngineId = "auto" | "onnx-rmbg" | "onnx-sam" | "mediapipe";
+export type SegmentationEngineId = "auto" | "tauri-onnx" | "onnx-rmbg" | "onnx-sam" | "mediapipe";
 
 export type SelectionPrompt =
   | { type: "auto" }
