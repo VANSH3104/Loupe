@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { compileTextEffectCode, registerCustomTextEffect } from "@/lib/text-effect-runner";
+import { MatteBrushControls, type MatteBrushState } from "@/components/sidebar/MatteBrushControls";
 import { createDefaultClipMatteState } from "@/lib/matting/types";
 import { prewarmSubjectSegmenter } from "@/lib/subject-segmentation";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
@@ -63,6 +64,8 @@ export interface TextInspectorTabsProps {
   onOpenCaptionThemes?: () => void;
   clips?: TimelineClip[];
   onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
+  activeMatteBrush?: MatteBrushState | null;
+  onChangeMatteBrush?: (brush: MatteBrushState | null) => void;
 }
 
 export function TextInspectorTabs({
@@ -75,6 +78,8 @@ export function TextInspectorTabs({
   onOpenCaptionThemes,
   clips = [],
   onUpdateClip,
+  activeMatteBrush = null,
+  onChangeMatteBrush,
 }: TextInspectorTabsProps) {
   const overlay = clip.textOverlay ?? { text: clip.name || "Text" };
   const [showAdvancedCode, setShowAdvancedCode] = useState(false);
@@ -318,6 +323,16 @@ export function TextInspectorTabs({
                   unit="%"
                   onChange={(v) => updateMatteParam("spillRemoval", v / 100)}
                 />
+                {onChangeMatteBrush && (
+                  <MatteBrushControls
+                    targetClip={targetClip}
+                    activeMatteBrush={activeMatteBrush}
+                    onChangeMatteBrush={onChangeMatteBrush}
+                    onUpdateClip={onUpdateClip}
+                    label="Refine Subject Mask Brush"
+                    scope="text"
+                  />
+                )}
               </div>
             );
           })()}
