@@ -938,6 +938,8 @@ export function ClipInspectorPanel({
             onOpenCaptionThemes={onOpenCaptionThemes}
             clips={clips}
             onUpdateClip={onUpdateClip}
+            activeMatteBrush={activeMatteBrush}
+            onChangeMatteBrush={onChangeMatteBrush}
           />
         </div>
       ) : activeMode === "general" ? (
@@ -1571,7 +1573,10 @@ export function ClipInspectorPanel({
             {/* CARD 3.6: MASK & REFINE BRUSH (Independent of Background & Matte)     */}
             {/* --------------------------------------------------------------------- */}
             {isVisual && onChangeMatteBrush && (
-              <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
+              <div
+                data-matte-brush-controls="true"
+                className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden"
+              >
                 <div
                   onClick={() => toggleSection("matteBrush")}
                   className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-white/[0.02] transition"
@@ -1579,34 +1584,39 @@ export function ClipInspectorPanel({
                   <div className="flex items-center gap-2">
                     <Paintbrush className="w-3.5 h-3.5 text-zinc-300" />
                     <span className="text-xs font-bold text-white tracking-tight">Mask &amp; Refine Brush</span>
-                    {activeMatteBrush?.clipId === selectedClip.id && (
+                    {activeMatteBrush?.clipId === selectedClip.id &&
+                      (activeMatteBrush?.scope ?? "matte") === "matte" && (
                       <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-[#0e0f13] text-[9.5px] font-semibold capitalize">
                         {activeMatteBrush.mode}
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                    {(selectedClip.matte?.strokes?.length ?? 0) > 0 && (
+                    {(selectedClip.matte?.strokes?.filter((s) => (s.scope ?? "matte") === "matte").length ?? 0) > 0 && (
                       <button
                         type="button"
                         onClick={() => {
+                          const remaining = (selectedClip.matte?.strokes ?? []).filter(
+                            (s) => (s.scope ?? "matte") !== "matte"
+                          );
                           const isManualOnly = selectedClip.matte?.outputMode === "manual";
                           onUpdateClip?.(selectedClip.id, {
                             matte: {
                               ...selectedClip.matte!,
-                              enabled: isManualOnly ? false : selectedClip.matte!.enabled,
-                              strokes: [],
+                              enabled: isManualOnly && remaining.length === 0 ? false : selectedClip.matte!.enabled,
+                              strokes: remaining,
                             },
                           });
                         }}
                         className="text-[10px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
                       >
-                        Clear ({selectedClip.matte!.strokes.length})
+                        Clear ({selectedClip.matte!.strokes.filter((s) => (s.scope ?? "matte") === "matte").length})
                       </button>
                     )}
                     <Switch
                       checked={
-                        activeMatteBrush?.clipId === selectedClip.id ||
+                        (activeMatteBrush?.clipId === selectedClip.id &&
+                          (activeMatteBrush?.scope ?? "matte") === "matte") ||
                         (Boolean(selectedClip.matte?.enabled) &&
                           selectedClip.matte?.outputMode === "manual")
                       }
@@ -1653,8 +1663,8 @@ export function ClipInspectorPanel({
 
                 {openSections.matteBrush && (
                   <div className="px-3.5 pb-3.5 pt-2 space-y-2.5 border-t border-[#1e1f27]">
-                    <div className="grid grid-cols-3 gap-1">
-                      {(["add", "remove", "restore"] as const).map((mode) => {
+                    <div className="grid grid-cols-2 gap-1">
+                      {(["add", "remove"] as const).map((mode) => {
                         const isBrushActive =
                           activeMatteBrush?.clipId === selectedClip.id &&
                           activeMatteBrush.mode === mode;
