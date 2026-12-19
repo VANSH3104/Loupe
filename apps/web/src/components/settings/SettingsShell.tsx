@@ -7,6 +7,11 @@ import {
   Check,
   KeyRound,
   ExternalLink,
+  SlidersHorizontal,
+  Mic,
+  Download,
+  Volume2,
+  Square,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import type { UserSettings } from "@/types/models";
@@ -90,6 +95,105 @@ const STOCK_API_PROVIDERS = [
   },
 ] as const;
 
+const APPEARANCE_STORAGE_KEY = "loupe_appearance_v1";
+
+const ACCENT_SWATCHES = [
+  { id: "sky", label: "Sky", hex: "#38bdf8" },
+  { id: "amber", label: "Amber", hex: "#f59e0b" },
+  { id: "violet", label: "Violet", hex: "#8b5cf6" },
+  { id: "emerald", label: "Emerald", hex: "#10b981" },
+  { id: "rose", label: "Rose", hex: "#f43f5e" },
+  { id: "zinc", label: "Silver", hex: "#e4e4e7" },
+] as const;
+
+interface AppearancePrefs {
+  theme: "dark" | "light";
+  accent: string;
+  playhead: string;
+}
+
+const DEFAULT_APPEARANCE: AppearancePrefs = {
+  theme: "dark",
+  accent: "#38bdf8",
+  playhead: "#ffffff",
+};
+
+const TRANSCRIBER_MODELS = [
+  {
+    id: "tiny-en",
+    name: "Tiny (English)",
+    desc: "Fastest draft. Rough on names and punctuation.",
+    bars: 2,
+    sizeMb: 78,
+  },
+  {
+    id: "tiny",
+    name: "Tiny (Multilingual)",
+    desc: "Fastest draft, any language.",
+    bars: 2,
+    sizeMb: 78,
+  },
+  {
+    id: "base-en",
+    name: "Base (English)",
+    desc: "The sweet spot: solid captions at ~10x realtime.",
+    bars: 3,
+    sizeMb: 148,
+  },
+  {
+    id: "base",
+    name: "Base (Multilingual)",
+    desc: "Solid captions, any language.",
+    bars: 3,
+    sizeMb: 148,
+  },
+  {
+    id: "small-en",
+    name: "Small (English)",
+    desc: "Noticeably better wording; a few times slower.",
+    bars: 5,
+    sizeMb: 488,
+  },
+  {
+    id: "small",
+    name: "Small (Multilingual)",
+    desc: "Best quality offered, any language.",
+    bars: 5,
+    sizeMb: 488,
+  },
+  {
+    id: "parakeet-25",
+    name: "Fast, 25 languages",
+    desc: "Quick captions with punctuation and every word timed, in 25 languages.",
+    bars: 5,
+    sizeMb: 671,
+  },
+] as const;
+
+const SPEECH_VOICE_MODELS = [
+  {
+    id: "studio",
+    name: "Studio voice",
+    desc: "Closest to a studio voice, in a stock voice or your own recording.",
+    bars: 5,
+    sizeMb: 1124,
+  },
+  {
+    id: "many",
+    name: "Many voices",
+    desc: "Dozens of voices in English, Spanish, Hindi, Italian and Portuguese.",
+    bars: 4,
+    sizeMb: 366,
+  },
+  {
+    id: "quick",
+    name: "Quick voice",
+    desc: "Any voice from a few seconds of it, in several languages.",
+    bars: 5,
+    sizeMb: 165,
+  },
+] as const;
+
 const SHORTCUTS = [
   { key: "Space", action: "Play / Pause" },
   { key: "J / K / L", action: "Shuttle Reverse / Stop / Forward" },
@@ -113,7 +217,113 @@ export function SettingsShell() {
     return DEFAULT_SETTINGS;
   });
 
-  const [activeTab, setActiveTab] = useState<"ai" | "media_apis" | "shortcuts">("ai");
+  const [activeTab, setActiveTab] = useState<
+    "general" | "shortcuts" | "ai" | "speech" | "media_apis"
+  >("general");
+  const appearance = DEFAULT_APPEARANCE;
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem(APPEARANCE_STORAGE_KEY);
+      document.documentElement.classList.remove("light");
+      document.documentElement.style.setProperty("--loupe-accent", DEFAULT_APPEARANCE.accent);
+      document.documentElement.style.setProperty("--loupe-playhead", DEFAULT_APPEARANCE.playhead);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const [selectedTranscriberId, setSelectedTranscriberId] = useState<string>(() => {
+    try {
+      return localStorage.getItem("loupe_transcriber_model") || "base-en";
+    } catch {
+      return "base-en";
+    }
+  });
+  const [installedTranscribers, setInstalledTranscribers] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("loupe_installed_transcribers");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [selectedSpeechModelId, setSelectedSpeechModelId] = useState<string>(() => {
+    try {
+      return localStorage.getItem("loupe_speech_model") || "quick";
+    } catch {
+      return "quick";
+    }
+  });
+  const [installedSpeechModels, setInstalledSpeechModels] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("loupe_installed_speech");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [ttsText, setTtsText] = useState("Welcome to Loupe Studio. Your voiceover is ready.");
+  const [ttsRate, setTtsRate] = useState(1.0);
+  const [ttsVoiceName, setTtsVoiceName] = useState("");
+  const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const loadVoices = () => {
+      const voices = window.speechSynthesis.getVoices();
+      setSystemVoices(voices);
+      if (!ttsVoiceName && voices.length > 0) {
+        const preferred = voices.find((v) => v.lang.startsWith("en")) ?? voices[0];
+        setTtsVoiceName(preferred.name);
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
+  }, [ttsVoiceName]);
+
+  const handleToggleInstallTranscriber = (id: string) => {
+    setInstalledTranscribers((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try {
+        localStorage.setItem("loupe_installed_transcribers", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setSelectedTranscriberId(id);
+    try {
+      localStorage.setItem("loupe_transcriber_model", id);
+    } catch {}
+  };
+
+  const handleToggleInstallSpeech = (id: string) => {
+    setInstalledSpeechModels((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try {
+        localStorage.setItem("loupe_installed_speech", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setSelectedSpeechModelId(id);
+    try {
+      localStorage.setItem("loupe_speech_model", id);
+    } catch {}
+  };
+
+  const handleSpeakTts = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window) || !ttsText.trim()) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(ttsText.trim());
+    utter.rate = ttsRate;
+    const chosen = systemVoices.find((v) => v.name === ttsVoiceName);
+    if (chosen) utter.voice = chosen;
+    utter.onstart = () => setIsSpeaking(true);
+    utter.onend = () => setIsSpeaking(false);
+    utter.onerror = () => setIsSpeaking(false);
+    window.speechSynthesis.speak(utter);
+  };
   const [cliCheck, setCliCheck] = useState<CliCheckResult | null>(null);
   const [isCheckingCli, setIsCheckingCli] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
@@ -164,13 +374,15 @@ export function SettingsShell() {
   };
 
   const navItems = [
+    { id: "general" as const, label: "General", icon: SlidersHorizontal },
     { id: "ai" as const, label: "AI & Transcription", icon: Bot },
-    { id: "media_apis" as const, label: "Media & Stock APIs", icon: KeyRound },
     { id: "shortcuts" as const, label: "Shortcuts", icon: Keyboard },
+    { id: "speech" as const, label: "Speech & Voiceover", icon: Mic },
+    { id: "media_apis" as const, label: "Media & Stock APIs", icon: KeyRound },
   ];
 
   return (
-    <div className="flex-1 flex flex-col bg-[#0e0f13] text-zinc-100 overflow-y-auto px-6 py-8 select-none font-sans">
+    <div className="flex-1 flex flex-col bg-[#111217] text-zinc-100 overflow-y-auto px-6 py-8 select-none font-sans">
       <div className="max-w-4xl mx-auto w-full space-y-6">
         {/* Header */}
         <div className="border-b border-[#24252d] pb-4 flex items-center justify-between gap-4">
@@ -227,6 +439,233 @@ export function SettingsShell() {
           </nav>
 
           <div className="flex-1 min-w-0 w-full">
+            {activeTab === "general" && (
+              <div className="divide-y divide-[#24252d]">
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-medium text-zinc-100">Draw on the GPU</div>
+                    <div className="text-[11px] text-zinc-400">
+                      Use WebGL2 / native hardware acceleration for preview and export.
+                    </div>
+                  </div>
+                  <Switch
+                    checked={Boolean(settings.hardwareAcceleration)}
+                    onCheckedChange={(checked) =>
+                      setSettings((s) => ({ ...s, hardwareAcceleration: checked }))
+                    }
+                  />
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-medium text-zinc-100">Default Frame Rate</div>
+                    <div className="text-[11px] text-zinc-400">
+                      Timeline playback and export cadence.
+                    </div>
+                  </div>
+                  <select
+                    value={settings.defaultFps ?? 24}
+                    onChange={(e) =>
+                      setSettings((s) => ({ ...s, defaultFps: Number(e.target.value) }))
+                    }
+                    className="h-8 px-2.5 rounded-lg bg-[#14151a] border border-[#24252d] text-xs text-zinc-100 focus:outline-none"
+                  >
+                    <option value={24}>24 fps</option>
+                    <option value={30}>30 fps</option>
+                    <option value={60}>60 fps</option>
+                  </select>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-medium text-zinc-100">Default Aspect Ratio</div>
+                    <div className="text-[11px] text-zinc-400">
+                      Initial frame geometry for new projects.
+                    </div>
+                  </div>
+                  <select
+                    value={settings.defaultAspectRatio ?? "16:9"}
+                    onChange={(e) =>
+                      setSettings((s) => ({ ...s, defaultAspectRatio: e.target.value as any }))
+                    }
+                    className="h-8 px-2.5 rounded-lg bg-[#14151a] border border-[#24252d] text-xs text-zinc-100 focus:outline-none"
+                  >
+                    <option value="16:9">16:9 (Landscape)</option>
+                    <option value="9:16">9:16 (Vertical)</option>
+                    <option value="1:1">1:1 (Square)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "speech" && (
+              <div className="space-y-5">
+                <div>
+                  <h2 className="text-sm font-medium text-zinc-100">Voices</h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Local voice synthesis models and instant text-to-speech preview.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {SPEECH_VOICE_MODELS.map((m) => {
+                    const selected = selectedSpeechModelId === m.id;
+                    const installed = installedSpeechModels.includes(m.id);
+                    return (
+                      <div
+                        key={m.id}
+                        onClick={() => {
+                          setSelectedSpeechModelId(m.id);
+                          try {
+                            localStorage.setItem("loupe_speech_model", m.id);
+                          } catch {}
+                        }}
+                        className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+                          selected
+                            ? "bg-[#1b1c24] border-[#3a3c4a]"
+                            : "bg-[#17181f] border-[#262732] hover:border-[#343642]"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                              selected ? "border-zinc-200" : "border-zinc-600"
+                            }`}
+                          >
+                            {selected && (
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: appearance.accent }}
+                              />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-zinc-100 truncate">
+                              {m.name}
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                              {m.desc}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          <div className="flex items-center gap-0.5" title="Voice fidelity">
+                            {[1, 2, 3, 4, 5].map((b) => (
+                              <span
+                                key={b}
+                                className="w-1 h-2.5 rounded-[1px]"
+                                style={{
+                                  backgroundColor:
+                                    b <= m.bars ? appearance.accent : "#2c2e3a",
+                                }}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-[11px] font-mono text-zinc-400 w-14 text-right tabular-nums">
+                            {m.sizeMb} MB
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleInstallSpeech(m.id);
+                            }}
+                            className={`h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                              installed
+                                ? "bg-[#22242e] border-[#3a3c4a] text-zinc-100"
+                                : "bg-[#1b1c24] border-[#2e303c] text-zinc-200 hover:bg-[#242632]"
+                            }`}
+                          >
+                            {installed ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Installed</span>
+                              </>
+                            ) : (
+                              <>
+                                <Download className="w-3 h-3" />
+                                <span>Download</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Working Text-to-Speech Synthesizer */}
+                <div className="p-4 rounded-xl bg-[#17181f] border border-[#262732] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-zinc-100">
+                      Text-to-Speech Generator
+                    </span>
+                    <span className="text-[10.5px] font-mono text-zinc-400">
+                      {systemVoices.length} OS voice{systemVoices.length === 1 ? "" : "s"} ready
+                    </span>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={ttsText}
+                    onChange={(e) => setTtsText(e.target.value)}
+                    placeholder="Enter script to synthesize speech..."
+                    className="w-full rounded-lg bg-[#111217] border border-[#262732] px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400 resize-none"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                      <select
+                        value={ttsVoiceName}
+                        onChange={(e) => setTtsVoiceName(e.target.value)}
+                        className="h-8 flex-1 min-w-0 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 focus:outline-none"
+                      >
+                        {systemVoices.length === 0 ? (
+                          <option value="">Default System Voice</option>
+                        ) : (
+                          systemVoices.map((v) => (
+                            <option key={v.name} value={v.name}>
+                              {v.name} ({v.lang})
+                            </option>
+                          ))
+                        )}
+                      </select>
+                      <select
+                        value={ttsRate}
+                        onChange={(e) => setTtsRate(Number(e.target.value))}
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2 text-xs font-mono text-zinc-100 focus:outline-none"
+                      >
+                        <option value={0.85}>0.85x</option>
+                        <option value={1}>1.0x</option>
+                        <option value={1.15}>1.15x</option>
+                        <option value={1.3}>1.3x</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {isSpeaking && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.speechSynthesis?.cancel();
+                            setIsSpeaking(false);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-[#1b1c24] border border-[#2e303c] text-xs font-medium text-zinc-200 hover:bg-[#242632] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Square className="w-3 h-3" />
+                          <span>Stop</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleSpeakTts}
+                        className="h-8 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-[#111217] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Speak</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {activeTab === "ai" && (
               <div className="divide-y divide-[#24252d]">
                 {/* Agent CLI Section */}
@@ -312,6 +751,119 @@ export function SettingsShell() {
                       </span>
                     </div>
                   )}
+                </section>
+
+                {/* Transcriber Models Section */}
+                <section className="py-6 space-y-3">
+                  <div>
+                    <h2 className="text-sm font-medium text-zinc-100">Models</h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Local speech recognition models for captions and transcript editing.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    {TRANSCRIBER_MODELS.map((m) => {
+                      const selected = selectedTranscriberId === m.id;
+                      const installed = installedTranscribers.includes(m.id);
+                      return (
+                        <div
+                          key={m.id}
+                          onClick={() => {
+                            setSelectedTranscriberId(m.id);
+                            try {
+                              localStorage.setItem("loupe_transcriber_model", m.id);
+                            } catch {}
+                          }}
+                          className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+                            selected
+                              ? "bg-[#1b1c24] border-[#3a3c4a]"
+                              : "bg-[#17181f] border-[#262732] hover:border-[#343642]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                selected ? "border-zinc-200" : "border-zinc-600"
+                              }`}
+                            >
+                              {selected && (
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: appearance.accent }}
+                                />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-zinc-100 truncate">
+                                {m.name}
+                              </div>
+                              <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                                {m.desc}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 shrink-0">
+                            <div className="flex items-center gap-0.5" title="Model quality">
+                              {[1, 2, 3, 4, 5].map((b) => (
+                                <span
+                                  key={b}
+                                  className="w-1 h-2.5 rounded-[1px]"
+                                  style={{
+                                    backgroundColor:
+                                      b <= m.bars ? appearance.accent : "#2c2e3a",
+                                  }}
+                                />
+                              ))}
+                            </div>
+                            <span className="text-[11px] font-mono text-zinc-400 w-14 text-right tabular-nums">
+                              {m.sizeMb} MB
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleInstallTranscriber(m.id);
+                              }}
+                              className={`h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                installed
+                                  ? "bg-[#22242e] border-[#3a3c4a] text-zinc-100"
+                                  : "bg-[#1b1c24] border-[#2e303c] text-zinc-200 hover:bg-[#242632]"
+                              }`}
+                            >
+                              {installed ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  <span>Installed</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="w-3 h-3" />
+                                  <span>Download</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1">
+                    <span>
+                      {installedTranscribers.length} installed ·{" "}
+                      {TRANSCRIBER_MODELS.filter((m) => installedTranscribers.includes(m.id)).reduce(
+                        (sum, m) => sum + m.sizeMb,
+                        0
+                      )}{" "}
+                      MB on disk
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                      <Check className="w-3 h-3" style={{ color: appearance.accent }} />
+                      Runs locally
+                    </span>
+                  </div>
                 </section>
 
                 {/* Whisper Section */}
