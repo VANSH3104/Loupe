@@ -204,18 +204,18 @@ export class MatteRenderer {
   private scratchAlpha: Uint8Array | null = null;
 
   clear(canvas: HTMLCanvasElement): void {
-    const existing = this.glCache.get(canvas);
+    const existing = this.glCache.has(canvas)
+      ? this.glCache.get(canvas)
+      : this.getWebGLResources(canvas);
     if (existing) {
       const { gl } = existing;
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return;
     }
-    if (!this.glCache.has(canvas)) {
-      const ctx = canvas.getContext("2d");
-      if (ctx && typeof ctx.clearRect === "function") {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-      }
+    const ctx = canvas.getContext("2d");
+    if (ctx && typeof ctx.clearRect === "function") {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
   }
 
@@ -387,15 +387,36 @@ export class MatteRenderer {
     }
 
     maskCtx.putImageData(imgData, 0, 0);
+    if (brushCanvas && brushCanvas.width > 0 && brushCanvas.height > 0) {
+      const scaledBrush = document.createElement("canvas");
+      scaledBrush.width = mw;
+      scaledBrush.height = mh;
+      const sbCtx = scaledBrush.getContext("2d");
+      if (sbCtx) {
+        sbCtx.drawImage(brushCanvas, 0, 0, mw, mh);
+        const bData = sbCtx.getImageData(0, 0, mw, mh).data;
+        const mImg = maskCtx.getImageData(0, 0, mw, mh);
+        const mData = mImg.data;
+        const total = mw * mh;
+        for (let i = 0; i < total; i++) {
+          const p = i * 4;
+          const b = bData[p] / 255;
+          if (b > 0.505) {
+            const t = Math.min(1, (b - 0.5) * 2);
+            mData[p + 3] = Math.round(mData[p + 3] + (255 - mData[p + 3]) * t);
+          } else if (b < 0.495) {
+            const t = Math.min(1, (0.5 - b) * 2);
+            mData[p + 3] = Math.round(mData[p + 3] * (1 - t));
+          }
+        }
+        maskCtx.putImageData(mImg, 0, 0);
+      }
+    }
     ctx.clearRect(0, 0, srcW, srcH);
     ctx.globalCompositeOperation = "source-over";
     ctx.drawImage(source, 0, 0, srcW, srcH);
     ctx.globalCompositeOperation = "destination-in";
     ctx.drawImage(maskCanvas, 0, 0, srcW, srcH);
-    if (brushCanvas) {
-      // In 2D fallback, apply brush add/remove softly if present
-      ctx.globalCompositeOperation = "source-over";
-    }
     ctx.globalCompositeOperation = "source-over";
     return true;
   }
