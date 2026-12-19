@@ -7,6 +7,7 @@ import {
   isTexImageReady,
   renderShaderToCanvas,
 } from "@/lib/webgl-shader-pass";
+import { getFastPlayableUrl, warmFastPlayableUrl } from "@/lib/subject-segmentation";
 
 export function computeEffectEnvelope(
   ec: {
@@ -86,7 +87,7 @@ export function CodeShaderOverlay({
     (c) =>
       (c.type === "code" ||
         c.type === "shader" ||
-        (c.type === "effect" && Boolean(c.effectConfig?.code?.trim()))) &&
+        ((c.type === "effect" || c.type === "adjustment") && Boolean(c.effectConfig?.code?.trim()))) &&
       !c.disabled &&
       effectiveTime >= c.start &&
       effectiveTime < c.start + c.duration
@@ -96,8 +97,8 @@ export function CodeShaderOverlay({
 
   const resolveTrackZIndex = (clip: TimelineClip): number => {
     if (
-      clip.effectConfig?.applyTo === "background" ||
-      clip.effectConfig?.category === "backgrounds"
+      clip.effectConfig?.category === "backgrounds" &&
+      clip.effectConfig?.applyTo !== "background"
     ) {
       return 2;
     }
@@ -146,6 +147,8 @@ function ClipCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenGlRef = useRef<HTMLCanvasElement | null>(null);
+  const shadowVideoRef = useRef<HTMLVideoElement | null>(null);
+  const shadowSrcRef = useRef<string | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -199,7 +202,8 @@ function ClipCanvas({
     const blitToVisible2d = (
       sourceCanvas: HTMLCanvasElement,
       applyTo: string,
-      maskEl: HTMLCanvasElement | null
+      maskEl: HTMLCanvasElement | null,
+      alpha = 1
     ) => {
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
@@ -209,21 +213,63 @@ function ClipCanvas({
       if (!ctx2d) return;
       ctx2d.clearRect(0, 0, width, height);
       ctx2d.globalCompositeOperation = "source-over";
+      ctx2d.globalAlpha = Math.max(0, Math.min(1, alpha));
       ctx2d.drawImage(sourceCanvas, 0, 0, width, height);
+      ctx2d.globalAlpha = 1;
       if (maskEl && maskEl.width > 0 && maskEl.height > 0 && (applyTo === "subject" || applyTo === "background")) {
         drawContainedMask(ctx2d, maskEl, applyTo === "subject" ? "destination-in" : "destination-out");
       }
     };
 
+    const resolveUntaintedSource = (src: TexImageSource | null): TexImageSource | null => {
+      if (typeof HTMLVideoElement !== "undefined" && src instanceof HTMLVideoElement) {
+        const rawUrl = src.currentSrc || src.src || "";
+        const isTauriAsset =
+          rawUrl.startsWith("asset://") || rawUrl.startsWith("http://asset.localhost");
+        if (isTauriAsset) {
+          const fastUrl = getFastPlayableUrl(rawUrl);
+          if (fastUrl && fastUrl !== rawUrl) {
+            if (!shadowVideoRef.current) {
+              const sv = document.createElement("video");
+              sv.muted = true;
+              sv.playsInline = true;
+              sv.preload = "auto";
+              shadowVideoRef.current = sv;
+            }
+            const sv = shadowVideoRef.current;
+            if (shadowSrcRef.current !== fastUrl) {
+              shadowSrcRef.current = fastUrl;
+              sv.src = fastUrl;
+              sv.onloadeddata = () => drawFrame();
+              sv.onseeked = () => drawFrame();
+            }
+            if (Math.abs(sv.currentTime - src.currentTime) > 0.05 && Number.isFinite(src.currentTime)) {
+              try {
+                sv.currentTime = src.currentTime;
+              } catch {
+                // ignore seek errors
+              }
+            }
+            if (sv.readyState >= 2) return sv;
+          } else {
+            warmFastPlayableUrl(rawUrl, () => drawFrame());
+          }
+        }
+      }
+      return src;
+    };
+
     const drawFrame = (): boolean => {
       try {
-        const src = resolveSource();
-        attachListeners(src);
+        const rawSrc = resolveSource();
+        attachListeners(rawSrc);
+        const src = resolveUntaintedSource(rawSrc);
         const applyTo = clip.effectConfig?.applyTo ?? "all";
         const maskEl = applyTo !== "all" ? getMaskElement?.() ?? null : null;
         const waitingForMask = (applyTo === "subject" || applyTo === "background") && (!maskEl || maskEl.width === 0 || maskEl.height === 0);
 
-        if (clip.type === "effect" && clip.effectConfig?.code && isGlslShaderCode(clip.effectConfig.code)) {
+        const isEffectLike = clip.type === "effect" || clip.type === "adjustment";
+        if (isEffectLike && clip.effectConfig?.code && isGlslShaderCode(clip.effectConfig.code)) {
           const env = computeEffectEnvelope(clip.effectConfig, localTime, clip.duration);
           const amountNorm = (Math.max(0, Math.min(100, clip.effectConfig.amount ?? 100)) / 100) * env;
           const uniforms: Record<string, number> = {
@@ -251,8 +297,13 @@ function ClipCanvas({
           if (!res.ok && res.error) {
             console.warn("[CodeShaderOverlay] GLSL render error:", res.error);
           }
-          blitToVisible2d(glCanvas, applyTo, maskEl);
-          return isTexImageReady(src) && !waitingForMask;
+          if (waitingForMask) {
+            const ctx2d = canvas.getContext("2d");
+            ctx2d?.clearRect(0, 0, width, height);
+            return false;
+          }
+          blitToVisible2d(glCanvas, applyTo, maskEl, amountNorm);
+          return isTexImageReady(src);
         }
         if (clip.type === "shader") {
           if (!offscreenGlRef.current) {
@@ -278,7 +329,7 @@ function ClipCanvas({
           return isTexImageReady(src);
         }
 
-        if (clip.type === "code" || (clip.type === "effect" && clip.effectConfig?.code && !isGlslShaderCode(clip.effectConfig.code))) {
+        if (clip.type === "code" || (isEffectLike && clip.effectConfig?.code && !isGlslShaderCode(clip.effectConfig.code))) {
           if (canvas.width !== width || canvas.height !== height) {
             canvas.width = width;
             canvas.height = height;
@@ -290,6 +341,16 @@ function ClipCanvas({
           const { fn } = compileCodeClip(rawCode);
           if (fn) {
             const dur = Math.max(0.001, clip.duration);
+            const env =
+              isEffectLike && clip.effectConfig
+                ? computeEffectEnvelope(clip.effectConfig, localTime, clip.duration)
+                : 1;
+            const amountNorm =
+              isEffectLike && clip.effectConfig
+                ? (Math.max(0, Math.min(100, clip.effectConfig.amount ?? 100)) / 100) * env
+                : 1;
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, Math.min(1, amountNorm));
             fn({
               ctx,
               width,
@@ -299,6 +360,7 @@ function ClipCanvas({
               progress: Math.min(1, Math.max(0, localTime / dur)),
               params: (clip.type === "code" ? clip.codeConfig?.params : clip.effectConfig?.params) ?? {},
             });
+            ctx.restore();
           }
           if (maskEl && maskEl.width > 0 && maskEl.height > 0 && (applyTo === "subject" || applyTo === "background")) {
             drawContainedMask(ctx, maskEl, applyTo === "subject" ? "destination-in" : "destination-out");

@@ -12,6 +12,7 @@
 
 import type {
   ClipMatteState,
+  MatteBrushStroke,
   MatteEngineId,
   MatteParams,
   MatteSelectionPrompt,
@@ -54,9 +55,12 @@ export const matteRenderer = new MatteRenderer();
 export const aiMatteAssistant = new AIMatteAssistant();
 export const matteRequestTracker = new MatteRequestTracker();
 
-const MAX_INFERENCE_EDGE = 384;
+const MAX_INFERENCE_EDGE = 512;
 
 let maskBufferCanvas: HTMLCanvasElement | null = null;
+let effectMaskBufferCanvas: HTMLCanvasElement | null = null;
+let textMaskBufferCanvas: HTMLCanvasElement | null = null;
+let cachedInvertedTextMaskDataUrl: string | null = null;
 let frameSnapshotCanvas: HTMLCanvasElement | null = null;
 let inferenceWorkCanvas: HTMLCanvasElement | null = null;
 let lastSegmenterError: string | null = null;
@@ -98,6 +102,32 @@ const telemetry: MatteSyncTelemetry = {
   maxCompositeMs: 0,
   lastError: null,
 };
+
+export function getSubjectAlphaMaskCanvas(): HTMLCanvasElement | null {
+  return maskBufferCanvas && maskBufferCanvas.width > 0 && maskBufferCanvas.height > 0
+    ? maskBufferCanvas
+    : null;
+}
+
+export function getEffectAlphaMaskCanvas(): HTMLCanvasElement | null {
+  return effectMaskBufferCanvas &&
+    effectMaskBufferCanvas.width > 0 &&
+    effectMaskBufferCanvas.height > 0
+    ? effectMaskBufferCanvas
+    : getSubjectAlphaMaskCanvas();
+}
+
+export function getInvertedTextMaskDataUrl(): string | null {
+  return cachedInvertedTextMaskDataUrl;
+}
+
+export function getTextAlphaMaskCanvas(): HTMLCanvasElement | null {
+  return textMaskBufferCanvas &&
+    textMaskBufferCanvas.width > 0 &&
+    textMaskBufferCanvas.height > 0
+    ? textMaskBufferCanvas
+    : null;
+}
 
 export function getMatteSyncTelemetry(): MatteSyncTelemetry {
   return { ...telemetry };
@@ -180,6 +210,69 @@ export interface ComposeMaskOptions {
   alreadyStabilized?: boolean;
   params?: MatteParams;
   brushCanvas?: HTMLCanvasElement | null;
+  effectBrushCanvas?: HTMLCanvasElement | null;
+  textBrushCanvas?: HTMLCanvasElement | null;
+  computeTextMask?: boolean;
+}
+
+function write2DAlphaMaskCanvas(
+  maskCanvas: HTMLCanvasElement,
+  confidence: Float32Array | Uint8Array,
+  mw: number,
+  mh: number,
+  params: MatteParams,
+  invertMask: boolean,
+  brushCanvas?: HTMLCanvasElement | null
+): void {
+  if (maskCanvas.width !== mw || maskCanvas.height !== mh) {
+    maskCanvas.width = mw;
+    maskCanvas.height = mh;
+  }
+  const mCtx = maskCanvas.getContext("2d");
+  if (!mCtx) return;
+  const imgData = mCtx.createImageData(mw, mh);
+  const dst = imgData.data;
+  const total = mw * mh;
+  const center = 0.54 - (params.edgeShift ?? 0) * 0.16;
+  const halfW = 0.065 + (params.edgeFeather ?? 0.25) * 0.24;
+  const lo = Math.max(0, Math.min(0.98, center - halfW));
+  const hi = Math.max(lo + 0.02, Math.min(1, center + halfW));
+  for (let i = 0; i < total; i++) {
+    const raw = confidence instanceof Uint8Array ? confidence[i] / 255 : confidence[i];
+    const t = Math.max(0, Math.min(1, (raw - lo) / (hi - lo)));
+    const smooth = t * t * (3 - 2 * t);
+    const a = Math.round(smooth * 255);
+    const p = i * 4;
+    dst[p] = 255;
+    dst[p + 1] = 255;
+    dst[p + 2] = 255;
+    dst[p + 3] = invertMask ? 255 - a : a;
+  }
+  mCtx.putImageData(imgData, 0, 0);
+  if (brushCanvas && brushCanvas.width > 0 && brushCanvas.height > 0) {
+    const scaledBrush = document.createElement("canvas");
+    scaledBrush.width = mw;
+    scaledBrush.height = mh;
+    const sbCtx = scaledBrush.getContext("2d");
+    if (sbCtx) {
+      sbCtx.drawImage(brushCanvas, 0, 0, mw, mh);
+      const bData = sbCtx.getImageData(0, 0, mw, mh).data;
+      const mImg = mCtx.getImageData(0, 0, mw, mh);
+      const mData = mImg.data;
+      for (let i = 0; i < total; i++) {
+        const p = i * 4;
+        const b = bData[p] / 255;
+        if (b > 0.505) {
+          const t = Math.min(1, (b - 0.5) * 2);
+          mData[p + 3] = Math.round(mData[p + 3] + (255 - mData[p + 3]) * t);
+        } else if (b < 0.495) {
+          const t = Math.min(1, (0.5 - b) * 2);
+          mData[p + 3] = Math.round(mData[p + 3] * (1 - t));
+        }
+      }
+      mCtx.putImageData(mImg, 0, 0);
+    }
+  }
 }
 
 /**
@@ -221,6 +314,57 @@ export function composeForegroundCutout(
     );
   }
 
+  // Keep `maskCanvas` (2D backing canvas) populated with exact RGBA alpha (255,255,255,a)
+  // so `CodeShaderOverlay` (`destination-in` / `destination-out`) always has a valid 2D mask
+  // even when `matteRenderer` uses WebGL2 on `targetCanvas`.
+  write2DAlphaMaskCanvas(
+    maskCanvas,
+    confidence,
+    mw,
+    mh,
+    params,
+    invertMask,
+    options?.brushCanvas
+  );
+  if (effectMaskBufferCanvas) {
+    write2DAlphaMaskCanvas(
+      effectMaskBufferCanvas,
+      confidence,
+      mw,
+      mh,
+      params,
+      invertMask,
+      options?.effectBrushCanvas
+    );
+  }
+  if (options?.computeTextMask && textMaskBufferCanvas) {
+    write2DAlphaMaskCanvas(
+      textMaskBufferCanvas,
+      confidence,
+      mw,
+      mh,
+      params,
+      false,
+      options?.textBrushCanvas
+    );
+    const tCtx = textMaskBufferCanvas.getContext("2d");
+    if (tCtx) {
+      const tImg = tCtx.getImageData(0, 0, mw, mh);
+      const tData = tImg.data;
+      const total = mw * mh;
+      for (let i = 0; i < total; i++) {
+        const p = i * 4;
+        tData[p + 3] = 255 - tData[p + 3];
+      }
+      tCtx.putImageData(tImg, 0, 0);
+      try {
+        cachedInvertedTextMaskDataUrl = textMaskBufferCanvas.toDataURL("image/png");
+      } catch {
+        cachedInvertedTextMaskDataUrl = null;
+      }
+    }
+  }
+
   return matteRenderer.render(
     source,
     srcW,
@@ -258,10 +402,14 @@ export interface NativeFrameFallback {
   fps?: number;
   mediaKey?: string;
   clipId?: string;
+  clipName?: string;
   isPlaying?: boolean;
   previewMode?: PreviewSyncMode;
   quality?: "preview" | "export";
   matteState?: ClipMatteState;
+  effectStrokes?: MatteBrushStroke[];
+  textStrokes?: MatteBrushStroke[];
+  computeTextMask?: boolean;
 }
 
 const shadowBlobUrls = new Map<string, string>();
@@ -406,7 +554,7 @@ async function resolveUntaintedSource(
     return await loadBlobAsImage(blob);
   }
 
-  const cachedBlobUrl = shadowBlobUrls.get(srcUrl);
+  const cachedBlobUrl = shadowBlobUrls.get(srcUrl) ?? (await ensureShadowBlobUrl(srcUrl));
   if (cachedBlobUrl) {
     if (!shadowVideoEl) {
       shadowVideoEl = document.createElement("video");
@@ -428,8 +576,6 @@ async function resolveUntaintedSource(
       Boolean(nativeFallback?.isPlaying)
     );
     if (synced) return synced;
-  } else {
-    void ensureShadowBlobUrl(srcUrl);
   }
 
   if (nativeFallback?.isPlaying) {
@@ -512,6 +658,12 @@ export async function renderForegroundPersonMask(
   if (!maskBufferCanvas) {
     maskBufferCanvas = document.createElement("canvas");
   }
+  if (!effectMaskBufferCanvas) {
+    effectMaskBufferCanvas = document.createElement("canvas");
+  }
+  if (!textMaskBufferCanvas) {
+    textMaskBufferCanvas = document.createElement("canvas");
+  }
 
   const isVideo = source instanceof HTMLVideoElement;
   const effectiveClipKey =
@@ -528,6 +680,9 @@ export async function renderForegroundPersonMask(
   const matteState = nativeFallback?.matteState;
   const params = normalizeMatteParams(matteState?.params);
   const strokes = matteState?.strokes ?? [];
+  const effectStrokes = nativeFallback?.effectStrokes ?? strokes;
+  const textStrokes = nativeFallback?.textStrokes ?? [];
+  const computeTextMask = Boolean(nativeFallback?.computeTextMask);
   const invertMask = matteState?.outputMode === "erase-subject";
   const isManualOnly = matteState?.outputMode === "manual";
   const requestedEngine: MatteEngineId = matteState?.engine ?? "auto";
@@ -585,7 +740,17 @@ export async function renderForegroundPersonMask(
       return false;
     }
     const brushCanvas =
-      strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec) : null;
+      strokes.length > 0
+        ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec, "subject")
+        : null;
+    const effectBrushCanvas =
+      effectStrokes.length > 0
+        ? matteEditor.rasterizeBrushLayer(effectStrokes, outW, outH, timeSec, "effect")
+        : null;
+    const textBrushCanvas =
+      computeTextMask && textStrokes.length > 0
+        ? matteEditor.rasterizeBrushLayer(textStrokes, outW, outH, timeSec, "text")
+        : null;
     const tComp0 = performance.now();
     const ok = composeForegroundCutout(
       drawable,
@@ -603,6 +768,9 @@ export async function renderForegroundPersonMask(
         alreadyStabilized: true,
         params,
         brushCanvas,
+        effectBrushCanvas,
+        textBrushCanvas,
+        computeTextMask,
       }
     );
     const compMs = performance.now() - tComp0;
@@ -614,6 +782,17 @@ export async function renderForegroundPersonMask(
       telemetry.lastPtsDeltaMs = Math.abs(rawVideoPts - (cached.sourceTimeSec ?? timeSec)) * 1000;
       telemetry.lastCompositeMs = compMs;
       telemetry.maxCompositeMs = Math.max(telemetry.maxCompositeMs, compMs);
+      const editSig =
+        strokes.length > 0
+          ? strokes
+              .filter((s) => !s.timeRange || (timeSec >= s.timeRange[0] && timeSec <= s.timeRange[1]))
+              .map((s) => `${s.id}:${s.points.length}:${s.timeRange?.join("-") ?? "all"}`)
+              .join("|")
+          : undefined;
+      const diskFolderKey = nativeFallback?.clipName
+      ? `${nativeFallback.clipName}-${nativeFallback.clipId || "clip"}`
+      : nativeFallback?.clipId || effectiveClipKey;
+    void persistSubjectMaskToLoupe(diskFolderKey, maskBufferCanvas, timeSec, frameIndex, editSig || undefined);
     }
     return ok;
   }
@@ -703,7 +882,17 @@ export async function renderForegroundPersonMask(
   });
 
   const brushCanvas =
-    strokes.length > 0 ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec) : null;
+    strokes.length > 0
+      ? matteEditor.rasterizeBrushLayer(strokes, outW, outH, timeSec, "subject")
+      : null;
+  const effectBrushCanvas =
+    effectStrokes.length > 0
+      ? matteEditor.rasterizeBrushLayer(effectStrokes, outW, outH, timeSec, "effect")
+      : null;
+  const textBrushCanvas =
+    computeTextMask && textStrokes.length > 0
+      ? matteEditor.rasterizeBrushLayer(textStrokes, outW, outH, timeSec, "text")
+      : null;
   const tComp0 = performance.now();
   const ok = composeForegroundCutout(
     snapshot,
@@ -721,6 +910,9 @@ export async function renderForegroundPersonMask(
       alreadyStabilized: true,
       params,
       brushCanvas,
+      effectBrushCanvas,
+      textBrushCanvas,
+      computeTextMask,
     }
   );
   const compMs = performance.now() - tComp0;
@@ -735,7 +927,17 @@ export async function renderForegroundPersonMask(
     telemetry.lastFrameLatencyMs = infMs + compMs;
     telemetry.maxInferenceMs = Math.max(telemetry.maxInferenceMs, infMs);
     telemetry.maxCompositeMs = Math.max(telemetry.maxCompositeMs, compMs);
-    void persistSubjectMaskToLoupe(effectiveClipKey, maskBufferCanvas, timeSec, frameIndex);
+    const editSig =
+      strokes.length > 0
+        ? strokes
+            .filter((s) => !s.timeRange || (timeSec >= s.timeRange[0] && timeSec <= s.timeRange[1]))
+            .map((s) => `${s.id}:${s.points.length}:${s.timeRange?.join("-") ?? "all"}`)
+            .join("|")
+        : undefined;
+    const diskFolderKey = nativeFallback?.clipName
+      ? `${nativeFallback.clipName}-${nativeFallback.clipId || "clip"}`
+      : nativeFallback?.clipId || effectiveClipKey;
+    void persistSubjectMaskToLoupe(diskFolderKey, maskBufferCanvas, timeSec, frameIndex, editSig || undefined);
   }
   return ok;
 }

@@ -75,7 +75,7 @@ export function isGlslShaderCode(code?: string | null): boolean {
   );
 }
 
-export function normalizeFragmentShader(src: string): string {
+export function normalizeFragmentShader(src: string, extraUniformNames: string[] = []): string {
   const trimmed = src.trim();
   if (!trimmed) return DEFAULT_FRAGMENT_SHADER;
   if (trimmed.startsWith("#version 300 es")) return trimmed;
@@ -91,16 +91,44 @@ export function normalizeFragmentShader(src: string): string {
   const hasPrecision = /\bprecision\s+(highp|mediump|lowp)\s+float\s*;/.test(body);
   const hasVuv = /\bin\s+vec2\s+v_uv\b/.test(body);
 
-  const header = [
+  const hasDecl = (name: string) => new RegExp(`\\buniform\\s+[^;]*\\b${name}\\b`).test(body);
+  const usesIdent = (name: string) => new RegExp(`\\b${name}\\b`).test(body);
+
+  const headerLines = [
     "#version 300 es",
     hasPrecision ? "" : "precision highp float;",
     hasVuv ? "" : "in vec2 v_uv;",
     hasFragColorOut ? "" : "out vec4 fragColor;",
-    isShadertoy && !/\biTime\b/.test(body) ? "uniform float u_time;" : "",
-    isShadertoy && !/\biResolution\b/.test(body) ? "uniform vec2 u_resolution;" : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  ];
+
+  if ((isShadertoy && !/\biTime\b/.test(body)) || (usesIdent("u_time") && !hasDecl("u_time"))) {
+    headerLines.push("uniform float u_time;");
+  }
+  if ((isShadertoy && !/\biResolution\b/.test(body)) || (usesIdent("u_resolution") && !hasDecl("u_resolution"))) {
+    headerLines.push("uniform vec2 u_resolution;");
+  }
+  for (const scalar of ["u_duration", "u_progress", "u_hasInput"]) {
+    if (usesIdent(scalar) && !hasDecl(scalar)) {
+      headerLines.push(`uniform float ${scalar};`);
+    }
+  }
+  for (const sampler of ["u_input", "u_texture", "u_tex", "iChannel0"]) {
+    if (usesIdent(sampler) && !hasDecl(sampler)) {
+      headerLines.push(`uniform sampler2D ${sampler};`);
+    }
+  }
+  for (const rawKey of extraUniformNames) {
+    const snake = rawKey.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
+    const uName = snake.startsWith("u_") ? snake : `u_${snake}`;
+    if (usesIdent(uName) && !hasDecl(uName)) {
+      headerLines.push(`uniform float ${uName};`);
+    }
+    if (rawKey !== uName && usesIdent(rawKey) && !hasDecl(rawKey)) {
+      headerLines.push(`uniform float ${rawKey};`);
+    }
+  }
+
+  const header = headerLines.filter(Boolean).join("\n");
 
   if (isShadertoy && !/void\s+main\s*\(/.test(body)) {
     return `${header}\n${body}\nvoid main() {\n  mainImage(fragColor, v_uv * max(u_resolution, vec2(1.0)));\n}\n`;
@@ -111,9 +139,10 @@ export function normalizeFragmentShader(src: string): string {
 
 function getOrBuildProgram(
   gl: WebGL2RenderingContext,
-  fragmentSource: string
+  fragmentSource: string,
+  extraUniformNames: string[] = []
 ): { cached: CachedProgram | null; error: string | null } {
-  const normalized = normalizeFragmentShader(fragmentSource);
+  const normalized = normalizeFragmentShader(fragmentSource, extraUniformNames);
   const existing = programCache.get(gl);
   if (existing && existing.source === normalized) {
     return { cached: existing, error: null };
@@ -204,7 +233,12 @@ export function renderShaderToCanvas(
   });
   if (!gl) return { ok: false, error: "WebGL2 not supported" };
 
-  const { cached, error } = getOrBuildProgram(gl, fragmentSource || DEFAULT_FRAGMENT_SHADER);
+  const extraUniforms = params.uniforms ? Object.keys(params.uniforms) : [];
+  const { cached, error } = getOrBuildProgram(
+    gl,
+    fragmentSource || DEFAULT_FRAGMENT_SHADER,
+    extraUniforms
+  );
   if (!cached) return { ok: false, error: error ?? "Shader compilation failed" };
 
   if (canvas.width !== params.width || canvas.height !== params.height) {
