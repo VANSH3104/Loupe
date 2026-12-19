@@ -89,7 +89,10 @@ import { CodeShaderOverlay, computeEffectEnvelope, getTrackLayerZIndex } from ".
 import { SceneOverlay } from "./SceneOverlay";
 import {
   cancelClipMatteAnalysis,
+  getEffectAlphaMaskCanvas,
   getFastPlayableUrl,
+  getInvertedTextMaskDataUrl,
+  getSubjectAlphaMaskCanvas,
   preAnalyzeClipMattes,
   prewarmSubjectSegmenter,
   renderForegroundPersonMask,
@@ -209,6 +212,8 @@ interface VideoPlayerProps {
     clipId: string;
     mode: "add" | "remove" | "restore";
     radius: number;
+    scope?: "matte" | "text" | "effect";
+    windowDurationSec?: number;
   } | null;
   onAddMatteBrushStroke?: (
     clipId: string,
@@ -1174,6 +1179,7 @@ export function VideoPlayer({
   const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrubPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const subjectMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const effectMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageCompositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeSubjectSourceRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const mediaElementByClipIdRef = useRef<Record<string, HTMLImageElement | HTMLVideoElement | null>>({});
@@ -1290,10 +1296,11 @@ export function VideoPlayer({
     [clips, effectiveTime, trackOrderIds]
   );
 
-  const { activeTrackEffectFilter, activeSubjectEffectFilter, hasScopedTrackEffect } = useMemo(
-    () => getTrackEffectFiltersForClip("", false),
-    [getTrackEffectFiltersForClip]
-  );
+  const { activeTrackEffectFilter, activeSubjectEffectFilter, hasScopedTrackEffect, hasScopedCssEffect } = useMemo(() => {
+    const res = getTrackEffectFiltersForClip("", false);
+    const hasCss = res.hasScoped && Boolean(res.trackFilter || res.subjectFilter);
+    return { ...res, hasScopedCssEffect: hasCss };
+  }, [getTrackEffectFiltersForClip]);
 
   const getMatteNormalizedPoint = useCallback((clientX: number, clientY: number) => {
     const el = subjectMaskCanvasRef.current ?? activeSubjectSourceRef.current ?? stageContainerRef.current;
@@ -1369,9 +1376,22 @@ export function VideoPlayer({
   const latestClipsRef = useRef(clips);
   latestClipsRef.current = clips;
   const [matteReadyForMask, setMatteReadyForMask] = useState(true);
+  const [textMaskUrl, setTextMaskUrl] = useState<string | null>(null);
   const [matteProgress, setMatteProgress] = useState<MatteAnalysisProgress | null>(null);
   const samDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const [samBoxPreview, setSamBoxPreview] = useState<[number, number, number, number] | null>(null);
+  const [liveMatteStroke, setLiveMatteStroke] = useState<{
+    clipId: string;
+    stroke: {
+      id: string;
+      mode: "add" | "remove" | "restore";
+      scope?: "matte" | "text" | "effect";
+      points: Array<{ x: number; y: number }>;
+      radius: number;
+      softness: number;
+    };
+  } | null>(null);
+  const lastLiveStrokeEmitRef = useRef<number>(0);
 
   useEffect(() => {
     return subscribeMatteAnalysisProgress((progress) => {
@@ -1392,10 +1412,10 @@ export function VideoPlayer({
         )
         .map(
           (c) =>
-            `${c.id}:${c.matte?.enabled ? 1 : 0}:${c.matte?.outputMode ?? "fg"}:${JSON.stringify(c.matte?.params ?? {})}:${c.matte?.strokes?.length ?? 0}`
+            `${c.id}:${c.matte?.enabled ? 1 : 0}:${c.matte?.outputMode ?? "fg"}:${JSON.stringify(c.matte?.params ?? {})}:${(c.matte?.strokes ?? []).map((s) => `${s.id}:${s.timeRange?.join("-") ?? "all"}`).join(",")}`
         )
-        .join("|"),
-    [clips]
+        .join("|") + `|live:${liveMatteStroke?.clipId ?? ""}:${liveMatteStroke?.stroke.points.length ?? 0}`,
+    [clips, liveMatteStroke]
   );
 
   useEffect(() => {
@@ -1411,23 +1431,6 @@ export function VideoPlayer({
         clearTimeout(retryTimer);
         retryTimer = null;
       }
-      const sourceEl = activeSubjectSourceRef.current ?? videoRef.current;
-      const canvasEl = subjectMaskCanvasRef.current;
-      if (!sourceEl || !canvasEl) return;
-
-      // Mirror exact CSS geometry/filters from the active media element so the
-      // foreground cutout aligns 1:1 with panned, scaled, rotated, or graded media.
-      canvasEl.style.transform = sourceEl.style.transform;
-      canvasEl.style.transformOrigin = sourceEl.style.transformOrigin || "center";
-      canvasEl.style.clipPath = sourceEl.style.clipPath;
-      canvasEl.style.borderRadius = sourceEl.style.borderRadius;
-      canvasEl.style.opacity = sourceEl.dataset.matteOpacity || sourceEl.style.opacity || "1";
-      const targetCanvasZ = hasBehindSubjectText
-        ? String(maxActiveMediaZ + 2)
-        : sourceEl.dataset.matteZ || String(maxActiveMediaZ + 1);
-      if (canvasEl.style.zIndex !== targetCanvasZ) {
-        canvasEl.style.zIndex = targetCanvasZ;
-      }
       const tNow = syncState.timelineTimeSec;
       const latestCutoutClip = latestClipsRef.current.find(
         (c) =>
@@ -1441,23 +1444,67 @@ export function VideoPlayer({
       );
       const syncedId = syncState.activeClip?.id;
       const freshSynced = syncedId
-        ? latestClipsRef.current.find((c) => c.id === syncedId)
+        ? latestClipsRef.current.find(
+            (c) => c.id === syncedId && (c.type === "video" || c.type === "image")
+          )
         : undefined;
-      const activeVisualClip = latestCutoutClip ?? freshSynced ?? syncState.activeClip;
+      const activeMediaAtTime =
+        latestClipsRef.current.find(
+          (c) =>
+            (c.type === "video" || c.type === "image") &&
+            tNow >= c.start &&
+            tNow < c.start + c.duration
+        ) ??
+        latestClipsRef.current.find((c) => c.type === "video" || c.type === "image");
+      const activeVisualClip =
+        latestCutoutClip ??
+        freshSynced ??
+        (syncState.activeClip?.type === "video" || syncState.activeClip?.type === "image"
+          ? syncState.activeClip
+          : undefined) ??
+        activeMediaAtTime;
 
-      const baseFilter = sourceEl.style.filter || "";
+      const sourceEl =
+        (activeVisualClip ? mediaElementByClipIdRef.current[activeVisualClip.id] : null) ??
+        activeSubjectSourceRef.current ??
+        videoRef.current;
+      const canvasEl = subjectMaskCanvasRef.current;
+      if (!sourceEl || !canvasEl) {
+        retryTimer = setTimeout(() => {
+          if (!disposed) syncMaskFromState(timelineSync.getSnapshot());
+        }, 120);
+        return;
+      }
+
+      // Mirror exact CSS geometry/filters from the active media element so the
+      // foreground cutout aligns 1:1 with panned, scaled, rotated, or graded media.
+      canvasEl.style.transform = sourceEl.style.transform;
+      canvasEl.style.transformOrigin = sourceEl.style.transformOrigin || "center";
+      canvasEl.style.clipPath = sourceEl.style.clipPath;
+      canvasEl.style.borderRadius = sourceEl.style.borderRadius;
+      canvasEl.style.opacity =
+        !hasClipMatteCutout && !hasScopedCssEffect
+          ? "0"
+          : sourceEl.dataset.matteOpacity || sourceEl.style.opacity || "1";
+      const targetCanvasZ =
+        sourceEl.dataset.matteZ || String(maxActiveMediaZ + 1);
+      if (canvasEl.style.zIndex !== targetCanvasZ) {
+        canvasEl.style.zIndex = targetCanvasZ;
+      }
+
       const isEraseSubject =
         Boolean(activeVisualClip?.matte?.enabled) &&
         activeVisualClip?.matte?.outputMode === "erase-subject";
       const clipFx = getTrackEffectFiltersForClip(activeVisualClip?.trackId ?? "", false);
+      const ownGradeCss = computeGrading(
+        activeVisualClip?.colorGrade || colorGrade,
+        activeVisualClip?.id ?? "subject-mask"
+      ).filterCss || "";
       if (clipFx.hasScoped) {
-        const stripped = clipFx.trackFilter
-          ? baseFilter.replace(clipFx.trackFilter, "").trim()
-          : baseFilter;
         const scopedFilter = isEraseSubject ? clipFx.trackFilter : clipFx.subjectFilter;
-        canvasEl.style.filter = [stripped, scopedFilter].filter(Boolean).join(" ");
+        canvasEl.style.filter = [ownGradeCss, scopedFilter].filter(Boolean).join(" ");
       } else {
-        canvasEl.style.filter = baseFilter;
+        canvasEl.style.filter = [ownGradeCss, clipFx.trackFilter].filter(Boolean).join(" ");
       }
       const maskCacheKey = activeVisualClip
         ? resolveMediaIdentity(activeVisualClip)
@@ -1474,15 +1521,32 @@ export function VideoPlayer({
         maskOpacity: 1.0,
       };
       const rawMatte = activeVisualClip?.matte;
+      const liveAppend =
+        liveMatteStroke && liveMatteStroke.clipId === activeVisualClip?.id
+          ? [liveMatteStroke.stroke]
+          : [];
+      const allStrokes = [...(rawMatte?.strokes ?? []), ...liveAppend];
+      const primaryScope: "matte" | "effect" = hasClipMatteCutout
+        ? "matte"
+        : "effect";
+      const effectScopedStrokes = allStrokes.filter(
+        (s) => (s.scope ?? "matte") === "effect"
+      );
+      const textScopedStrokes = allStrokes.filter(
+        (s) => (s.scope ?? "matte") === "text"
+      );
+      const scopedStrokes = allStrokes.filter(
+        (s) => (s.scope ?? "matte") === primaryScope
+      );
       const effectiveMatteState = rawMatte?.enabled
-        ? rawMatte
+        ? { ...rawMatte, strokes: scopedStrokes }
         : needsSubjectMask
         ? {
             enabled: true,
             modelId: "mediapipe-selfie-v1",
             version: 1,
             outputMode: "foreground-behind" as const,
-            strokes: rawMatte?.strokes ?? [],
+            strokes: scopedStrokes,
             params: rawMatte?.params ?? defaultMatteParams,
           }
         : rawMatte;
@@ -1494,14 +1558,21 @@ export function VideoPlayer({
         fps: syncState.fps,
         mediaKey: syncState.mediaKey ?? maskCacheKey,
         clipId: activeVisualClip?.id,
+        clipName: activeVisualClip?.name,
         isPlaying: syncState.isPlaying,
         previewMode: syncState.mode,
         quality: "preview",
         matteState: effectiveMatteState,
+        effectStrokes: effectScopedStrokes,
+        textStrokes: textScopedStrokes,
+        computeTextMask: hasBehindSubjectText,
       }).then((drew) => {
         if (disposed || mySeq !== maskReqSeq) return;
         setMatteReadyForMask(drew || !syncState.isPlaying);
         if (drew) {
+          if (hasBehindSubjectText) {
+            setTextMaskUrl(getInvertedTextMaskDataUrl());
+          }
           window.dispatchEvent(new CustomEvent("subject-mask-updated"));
         } else {
           retryTimer = setTimeout(() => {
@@ -1546,7 +1617,7 @@ export function VideoPlayer({
       }
       unsubscribe();
     };
-  }, [needsSubjectMask, hasBehindSubjectText, hasScopedTrackEffect, activeTrackEffectFilter, activeSubjectEffectFilter, subjectSourceEpoch, matteFingerprint, maxActiveMediaZ, videoRef]);
+  }, [needsSubjectMask, hasBehindSubjectText, hasScopedTrackEffect, hasScopedCssEffect, activeTrackEffectFilter, activeSubjectEffectFilter, subjectSourceEpoch, matteFingerprint, maxActiveMediaZ, videoRef]);
 
   // Background pre-analysis for active video clips needing subject masks
   useEffect(() => {
@@ -1627,7 +1698,7 @@ export function VideoPlayer({
 
       previewCanvas.style.transform = sourceEl.style.transform;
       previewCanvas.style.transformOrigin = sourceEl.style.transformOrigin || "center";
-      previewCanvas.style.clipPath = sourceEl.style.clipPath;
+      previewCanvas.style.clipPath = sourceEl.style.clipPath || (sourceEl.parentElement?.style.clipPath ?? "");
       previewCanvas.style.borderRadius = sourceEl.style.borderRadius;
       previewCanvas.style.filter = sourceEl.style.filter;
       previewCanvas.style.opacity = sourceEl.style.opacity || "1";
@@ -3755,7 +3826,16 @@ export function VideoPlayer({
                 const motionClipPath = motionResult?.clipPath;
 
                 const isTextOrCaption = clip.type === "text" || clip.type === "caption" || Boolean(clip.textOverlay?.text);
-                const clipZ = getTrackLayerZIndex(clip.trackId, trackOrderIds, 10 + idx);
+                const baseClipZ = getTrackLayerZIndex(clip.trackId, trackOrderIds, 10 + idx);
+                const isIncomingDualTransition = Boolean(
+                  mtEval &&
+                    clip.motionTransition &&
+                    isDualClipTransition(clip.motionTransition.presetId) &&
+                    effectiveTime <
+                      clip.start +
+                        Math.min(clip.duration / 2, Math.max(0.2, clip.motionTransition.duration || 1.5) / 2)
+                );
+                const clipZ = isIncomingDualTransition ? baseClipZ + 1 : baseClipZ;
                 const clipTrackFilter = getTrackEffectFiltersForClip(clip.trackId, isTextOrCaption).trackFilter;
 
                 const visualStyle: React.CSSProperties = {
@@ -3892,6 +3972,7 @@ export function VideoPlayer({
                       {isColorSplitCompare && isSelected && (
                         <img
                           src={getFastPlayableUrl(clip.url)}
+                        crossOrigin={getFastPlayableUrl(clip.url)?.startsWith("http") ? "anonymous" : undefined}
                         data-fast-epoch={fastBlobEpoch}
                           alt={`${clip.name} (Original)`}
                           style={{
@@ -3908,6 +3989,7 @@ export function VideoPlayer({
                           if (el) activeSubjectSourceRef.current = el;
                         }}
                         src={getFastPlayableUrl(clip.url)}
+                        crossOrigin={getFastPlayableUrl(clip.url)?.startsWith("http") ? "anonymous" : undefined}
                         data-fast-epoch={fastBlobEpoch}
                         data-matte-opacity={String(visualStyle.opacity ?? 1)}
                         data-matte-z={
@@ -3973,6 +4055,7 @@ export function VideoPlayer({
                       {isColorSplitCompare && isSelected && (
                         <video
                           src={getFastPlayableUrl(clip.url)}
+                        crossOrigin={getFastPlayableUrl(clip.url)?.startsWith("http") ? "anonymous" : undefined}
                         data-fast-epoch={fastBlobEpoch}
                           playsInline
                           muted
@@ -4055,6 +4138,7 @@ export function VideoPlayer({
                           }
                         }}
                         src={getFastPlayableUrl(clip.url)}
+                        crossOrigin={getFastPlayableUrl(clip.url)?.startsWith("http") ? "anonymous" : undefined}
                         data-fast-epoch={fastBlobEpoch}
                         poster={clip.thumbnailUrl}
                         preload="auto"
@@ -4197,11 +4281,23 @@ export function VideoPlayer({
                         ...visualStyle,
                         zIndex: overlay.behindSubject
                           ? (Number(visualStyle.zIndex) || 10) > maxActiveMediaZ
-                            ? maxActiveMediaZ + 1
+                            ? maxActiveMediaZ + 2
                             : Number(visualStyle.zIndex) || 10
                           : clip.type === "caption"
                           ? Math.max(Number(visualStyle.zIndex) || 10, maxActiveMediaZ + 20, 90)
                           : Number(visualStyle.zIndex) || 10,
+                        ...(overlay.behindSubject && textMaskUrl
+                          ? {
+                              maskImage: `url("${textMaskUrl}")`,
+                              WebkitMaskImage: `url("${textMaskUrl}")`,
+                              maskSize: "contain",
+                              WebkitMaskSize: "contain",
+                              maskPosition: "center",
+                              WebkitMaskPosition: "center",
+                              maskRepeat: "no-repeat",
+                              WebkitMaskRepeat: "no-repeat",
+                            }
+                          : {}),
                         opacity:
                           overlay.behindSubject && isPlaying && !matteReadyForMask
                             ? 0
@@ -4214,6 +4310,7 @@ export function VideoPlayer({
                       className={`absolute inset-0 flex ${alignClass} px-6 pointer-events-none ${posClass}`}
                     >
                       <div
+                        data-behind-subject-text={overlay.behindSubject ? "true" : undefined}
                         onMouseDown={(e) => {
                           if (isInlineEditing) {
                             e.stopPropagation();
@@ -4502,6 +4599,7 @@ export function VideoPlayer({
                     <video
                       ref={videoRef}
                       src={videoUrl}
+                      crossOrigin={videoUrl?.startsWith("http") ? "anonymous" : undefined}
                       playsInline
                       onLoadedData={() => setSubjectSourceEpoch((n) => n + 1)}
                       onSeeked={() => setSubjectSourceEpoch((n) => n + 1)}
@@ -4560,16 +4658,15 @@ export function VideoPlayer({
               ref={subjectMaskCanvasRef}
               className="absolute inset-0 w-full h-full object-contain pointer-events-none origin-center"
               style={{
-                zIndex: hasBehindSubjectText ? maxActiveMediaZ + 2 : maxActiveMediaZ + 1,
-                opacity: isPlaying && !matteReadyForMask ? 0 : undefined,
+                zIndex: maxActiveMediaZ + 1,
+                opacity:
+                  !hasClipMatteCutout && !hasScopedCssEffect
+                    ? 0
+                    : isPlaying && !matteReadyForMask
+                      ? 0
+                      : undefined,
               }}
             />
-          )}
-
-          {needsSubjectMask && matteProgress && matteProgress.status === "analyzing" && (
-            <div className="absolute top-3 right-3 z-50 px-2.5 py-1 rounded-md bg-black/75 border border-white/10 text-[11px] text-zinc-200 pointer-events-none tabular-nums">
-              Matte {matteProgress.percent}%
-            </div>
           )}
 
           {needsSubjectMask && matteProgress && matteProgress.status === "error" && (
@@ -4656,10 +4753,14 @@ export function VideoPlayer({
           {/* Interactive Matte Brush Refine Overlay */}
           {activeMatteBrush &&
             onAddMatteBrushStroke &&
-            (!selectedClipId || selectedClipId === activeMatteBrush.clipId) &&
             activeVisualClips.some((c) => c.id === activeMatteBrush.clipId) && (
             <div
-              className="absolute inset-0 z-40 cursor-none touch-none"
+              data-matte-brush-overlay="true"
+              className="absolute inset-0 z-[200] cursor-none touch-none"
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+              }}
               onPointerLeave={() => setBrushCursor(null)}
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -4672,7 +4773,20 @@ export function VideoPlayer({
                   y: e.clientY - boxRect.top,
                   sizePx,
                 });
-                (e.currentTarget as any).__matteStrokePts = [{ x: mapped.x, y: mapped.y }];
+                const initialPts = [{ x: mapped.x, y: mapped.y }];
+                (e.currentTarget as any).__matteStrokePts = initialPts;
+                lastLiveStrokeEmitRef.current = performance.now();
+                setLiveMatteStroke({
+                  clipId: activeMatteBrush.clipId,
+                  stroke: {
+                    id: "live_stroke",
+                    mode: activeMatteBrush.mode,
+                    scope: activeMatteBrush.scope ?? "matte",
+                    points: [...initialPts],
+                    radius: activeMatteBrush.radius,
+                    softness: activeMatteBrush.mode === "restore" ? 0 : 0.35,
+                  },
+                });
               }}
               onPointerMove={(e) => {
                 const mapped = getMatteNormalizedPoint(e.clientX, e.clientY);
@@ -4687,18 +4801,52 @@ export function VideoPlayer({
                 const pts = (e.currentTarget as any).__matteStrokePts as Array<{ x: number; y: number }> | undefined;
                 if (!pts) return;
                 pts.push({ x: mapped.x, y: mapped.y });
+                const now = performance.now();
+                if (now - lastLiveStrokeEmitRef.current >= 80) {
+                  lastLiveStrokeEmitRef.current = now;
+                  setLiveMatteStroke({
+                    clipId: activeMatteBrush.clipId,
+                    stroke: {
+                      id: "live_stroke",
+                      mode: activeMatteBrush.mode,
+                      scope: activeMatteBrush.scope ?? "matte",
+                      points: [...pts],
+                      radius: activeMatteBrush.radius,
+                      softness: activeMatteBrush.mode === "restore" ? 0 : 0.35,
+                    },
+                  });
+                }
               }}
               onPointerUp={(e) => {
                 const pts = (e.currentTarget as any).__matteStrokePts as Array<{ x: number; y: number }> | undefined;
                 (e.currentTarget as any).__matteStrokePts = undefined;
+                setLiveMatteStroke(null);
                 if (!pts || pts.length === 0) return;
+                let timeRange: [number, number] | undefined;
+                if (activeMatteBrush.windowDurationSec && activeMatteBrush.windowDurationSec > 0) {
+                  const targetClip = activeVisualClips.find(
+                    (c) => c.id === activeMatteBrush.clipId
+                  );
+                  const srcT = targetClip
+                    ? resolveClipSourceTime(targetClip, effectiveTime)
+                    : timelineSync.getSnapshot().sourceTimeSec;
+                  const dur = activeMatteBrush.windowDurationSec;
+                  const start = Math.max(0, srcT - dur / 2);
+                  timeRange = [Number(start.toFixed(2)), Number((start + dur).toFixed(2))];
+                }
                 onAddMatteBrushStroke(activeMatteBrush.clipId, {
                   id: `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                   mode: activeMatteBrush.mode,
+                  scope: activeMatteBrush.scope ?? "matte",
                   points: pts,
                   radius: activeMatteBrush.radius,
                   softness: activeMatteBrush.mode === "restore" ? 0 : 0.35,
+                  ...(timeRange ? { timeRange } : {}),
                 });
+              }}
+              onPointerCancel={(e) => {
+                (e.currentTarget as any).__matteStrokePts = undefined;
+                setLiveMatteStroke(null);
               }}
             >
               {brushCursor && (
@@ -4770,7 +4918,11 @@ export function VideoPlayer({
                   videoRef.current ??
                   document.querySelector<HTMLCanvasElement>("canvas[data-scene-clip-id]")
             }
-            getMaskElement={() => subjectMaskCanvasRef.current}
+            getMaskElement={() =>
+              getEffectAlphaMaskCanvas() ??
+              getSubjectAlphaMaskCanvas() ??
+              subjectMaskCanvasRef.current
+            }
             trackOrderIds={trackOrderIds}
           />
           <SceneOverlay
