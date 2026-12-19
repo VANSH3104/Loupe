@@ -197,9 +197,13 @@ export function timelineClipToElement(
       });
 
     case "adjustment":
+    case "effect":
+    case "shader":
+    case "code":
+    case "transition":
       return registry.create<EffectElement>("effect", {
         ...common,
-        effectKind: "adjustment",
+        effectKind: clipType === "adjustment" ? "adjustment" : clipType,
         parameters: (clip.colorGrade as Record<string, number | string | boolean>) ?? {},
       });
 

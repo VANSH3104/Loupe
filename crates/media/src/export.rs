@@ -282,6 +282,8 @@ pub struct ExportSettings {
     pub format: String,
     #[serde(default = "default_codec")]
     pub codec: String,
+    #[serde(default)]
+    pub ten_bit: bool,
 }
 
 fn default_width() -> u32 { 1920 }
@@ -433,35 +435,46 @@ pub fn render_timeline_job(
     let mut codec_attempts: Vec<Vec<String>> = Vec::new();
     match settings.codec.as_str() {
         "prores" => {
-            codec_attempts.push(vec!["-c:v".into(), "prores_ks".into(), "-profile:v".into(), "3".into()]);
+            codec_attempts.push(vec![
+                "-c:v".into(),
+                "prores_ks".into(),
+                "-profile:v".into(),
+                "3".into(),
+                "-pix_fmt".into(),
+                "yuv422p10le".into(),
+            ]);
         }
         "vp9" => {
-            codec_attempts.push(vec!["-c:v".into(), "libvpx-vp9".into()]);
+            let mut vp9 = vec![
+                "-c:v".into(),
+                "libvpx-vp9".into(),
+                "-pix_fmt".into(),
+                if settings.ten_bit { "yuv420p10le" } else { "yuv420p" }.into(),
+            ];
+            if settings.ten_bit {
+                vp9.push("-profile:v".into());
+                vp9.push("2".into());
+            }
+            if let Some(bitrate) = settings.video_bitrate_kbps {
+                vp9.push("-b:v".into());
+                vp9.push(format!("{}k", bitrate));
+            } else {
+                vp9.push("-crf".into());
+                vp9.push("24".into());
+                vp9.push("-b:v".into());
+                vp9.push("0".into());
+            }
+            codec_attempts.push(vp9);
         }
         _ => {
-            #[cfg(target_os = "macos")]
-            {
-                let mut vt = vec![
-                    "-c:v".into(),
-                    "h264_videotoolbox".into(),
-                    "-allow_sw".into(),
-                    "1".into(),
-                    "-pix_fmt".into(),
-                    "yuv420p".into(),
-                ];
-                if let Some(bitrate) = settings.video_bitrate_kbps {
-                    vt.push("-b:v".into());
-                    vt.push(format!("{}k", bitrate));
-                }
-                codec_attempts.push(vt);
-            }
+            let h264_pix_fmt = if settings.ten_bit { "yuv420p10le" } else { "yuv420p" };
             let mut x264 = vec![
                 "-c:v".into(),
                 "libx264".into(),
                 "-preset".into(),
                 "medium".into(),
                 "-pix_fmt".into(),
-                "yuv420p".into(),
+                h264_pix_fmt.into(),
             ];
             if let Some(bitrate) = settings.video_bitrate_kbps {
                 x264.push("-b:v".into());
@@ -470,7 +483,29 @@ pub fn render_timeline_job(
                 x264.push("-crf".into());
                 x264.push("18".into());
             }
-            codec_attempts.push(x264);
+
+            if settings.ten_bit {
+                // 10-bit H.264 requires libx264 (yuv420p10le); keep 8-bit hardware as fallback
+                codec_attempts.push(x264);
+            } else {
+                #[cfg(target_os = "macos")]
+                {
+                    let mut vt = vec![
+                        "-c:v".into(),
+                        "h264_videotoolbox".into(),
+                        "-allow_sw".into(),
+                        "1".into(),
+                        "-pix_fmt".into(),
+                        "yuv420p".into(),
+                    ];
+                    if let Some(bitrate) = settings.video_bitrate_kbps {
+                        vt.push("-b:v".into());
+                        vt.push(format!("{}k", bitrate));
+                    }
+                    codec_attempts.push(vt);
+                }
+                codec_attempts.push(x264);
+            }
         }
     }
 
@@ -488,7 +523,11 @@ pub fn render_timeline_job(
         attempt.args(&base_args);
         attempt.args(codec_args);
         if has_audio_stream {
-            attempt.arg("-c:a").arg("aac").arg("-b:a").arg("192k");
+            if settings.format == "webm" || settings.codec == "vp9" {
+                attempt.arg("-c:a").arg("libopus").arg("-b:a").arg("192k");
+            } else {
+                attempt.arg("-c:a").arg("aac").arg("-b:a").arg("192k");
+            }
         }
         attempt.arg("-t").arg(format!("{:.3}", total_duration));
         attempt.arg(&temp_path);

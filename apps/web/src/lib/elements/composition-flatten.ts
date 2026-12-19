@@ -409,6 +409,10 @@ export function flattenComposition(
           align: t.textAlign,
         }),
       });
+    } else if (el.type === "effect") {
+      // Effect / shader / adjustment / transition layers are composited by UnifiedWebGLCompositor
+      // and forwarded to native export without blocking preflight.
+      continue;
     } else if (el.type === "custom" && (el as CustomElement).customKind === "scene") {
       // Scene nodes are software-composited in preview/export without blocking preflight.
       visualLayers.push({

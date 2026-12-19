@@ -20,6 +20,7 @@ export interface ExportSettings {
   video_bitrate_kbps?: number;
   format?: string;
   codec?: string;
+  ten_bit?: boolean;
 }
 
 /**
