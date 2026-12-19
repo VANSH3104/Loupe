@@ -37,7 +37,8 @@ export interface PreAnalyzeOptions {
   onProgress?: (progress: MatteAnalysisProgress) => void;
 }
 
-const MAX_INFERENCE_EDGE = 384;
+const MAX_INFERENCE_EDGE = 512;
+const DEFAULT_MASK_RATE = 10;
 const PROGRESS_THROTTLE_MS = 200;
 
 function yieldMainThread(): Promise<void> {
@@ -192,7 +193,7 @@ export class ClipMatteAnalyzer {
     this.activeJobs.set(clipKey, controller);
     const { signal } = controller;
 
-    const fps = sanitizeMatteFps(rawFps);
+    const fps = sanitizeMatteFps(rawFps ?? DEFAULT_MASK_RATE);
     const totalClipFrames = Math.max(1, Math.ceil(Math.max(0.1, durationSec) * fps));
     const centerFrame = Math.min(totalClipFrames - 1, timeSecToFrameIndex(centerTimeSec, fps));
 
