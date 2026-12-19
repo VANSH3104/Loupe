@@ -50,6 +50,7 @@ fn test_export_job_lifecycle_cleanup_and_duplicate_rejection() {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         },
     );
     let fail_status = get_export_job_status("job_lifecycle_fail_1").expect("fail status");
@@ -261,6 +262,7 @@ fn test_real_media_export_and_ffprobe_validation() {
         video_bitrate_kbps: None,
         format: "mp4".to_string(),
         codec: "h264".to_string(),
+        ten_bit: false,
     };
 
     let exported = render_timeline_job("real_job_1", &tl, &settings)
@@ -374,6 +376,7 @@ fn test_concurrent_exports_and_isolated_cancellation() {
                 video_bitrate_kbps: None,
                 format: "mp4".to_string(),
                 codec: "h264".to_string(),
+                ten_bit: false,
             },
         )
     });
@@ -390,6 +393,7 @@ fn test_concurrent_exports_and_isolated_cancellation() {
                 video_bitrate_kbps: None,
                 format: "mp4".to_string(),
                 codec: "h264".to_string(),
+                ten_bit: false,
             },
         )
     });
@@ -462,6 +466,7 @@ fn test_concurrent_exports_and_isolated_cancellation() {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         },
     );
     assert!(bad_res.is_err());
@@ -617,6 +622,7 @@ fn test_composition_flatten_overlays_real_ffmpeg_export() {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         },
     )
     .expect("m11 real export");
@@ -889,6 +895,7 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         },
     )
     .expect("representative real export");

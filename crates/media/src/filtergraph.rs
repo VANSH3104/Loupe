@@ -619,6 +619,7 @@ mod tests {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         };
         let fg = build_filtergraph(&[clip], &[], &settings, 5.0)
             .expect("filtergraph should build");
@@ -659,6 +660,7 @@ mod tests {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         }, 5.0).expect("filtergraph should build for slot");
 
         assert!(fg.filter_complex.contains("scale=1920:1080"));
@@ -711,6 +713,7 @@ mod tests {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         }, 5.0).expect("filtergraph should build");
 
         assert!(fg.filter_complex.contains("hflip"));
@@ -735,6 +738,7 @@ mod tests {
             video_bitrate_kbps: None,
             format: "mp4".to_string(),
             codec: "h264".to_string(),
+            ten_bit: false,
         }, 5.0).unwrap_err();
         assert!(err.contains("duration"));
     }
@@ -824,6 +828,7 @@ mod tests {
                 video_bitrate_kbps: None,
                 format: "mp4".to_string(),
                 codec: "h264".to_string(),
+                ten_bit: false,
             },
             5.0,
         )
