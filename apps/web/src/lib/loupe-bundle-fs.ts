@@ -890,11 +890,41 @@ export function clearPersistedSubjectMaskKeys(clipKey?: string): void {
   }
 }
 
+export async function listLoupeMatteDirs(
+  override?: Partial<LoupeTarget>
+): Promise<string[] | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    try {
+      const res = await fetch("/__loupe_fs/list?dir=cache/mattes");
+      if (!res.ok) return [];
+      const entries = (await res.json()) as string[];
+      return entries.filter((name) => Boolean(name) && !name.startsWith("."));
+    } catch {
+      return null;
+    }
+  }
+  if (!isTauriRuntime()) return null;
+  const target = getActiveLoupeTarget(override);
+  if (!target) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const entries = await invoke<string[]>("list_loupe_dir", {
+      projectId: target.projectId,
+      customDir: target.customDir,
+      relDir: "cache/mattes",
+    });
+    return entries.filter((name) => Boolean(name) && !name.startsWith("."));
+  } catch {
+    return [];
+  }
+}
+
 export async function persistSubjectMaskToLoupe(
   clipKey: string,
   maskCanvas: HTMLCanvasElement,
   timeSec = 0,
-  frameIndex?: number
+  frameIndex?: number,
+  editSignature?: string
 ): Promise<string | null> {
   if (!isTauriRuntime() && !isBrowserLoupeFsAvailable()) return null;
   const safeKey = sanitizeBundleFilename(clipKey, "subject");
@@ -903,7 +933,8 @@ export async function persistSubjectMaskToLoupe(
       ? Math.max(0, Math.round(frameIndex))
       : null;
   const bucketMs = Math.round(Math.max(0, timeSec) * 4) * 250;
-  const dedupeKey = idx !== null ? `${safeKey}@f${idx}` : `${safeKey}@${bucketMs}`;
+  const baseKey = idx !== null ? `${safeKey}@f${idx}` : `${safeKey}@${bucketMs}`;
+  const dedupeKey = editSignature ? `${baseKey}:${editSignature}` : baseKey;
   if (savedMaskKeys.has(dedupeKey)) return null;
   savedMaskKeys.add(dedupeKey);
   const blob = await new Promise<Blob | null>((resolve) =>
