@@ -1092,6 +1092,106 @@ const MCP_TOOLS = [
       required: ["query"],
     },
   },
+  {
+    name: "get_beats",
+    description: "Detects beat timestamps, beat strengths, and estimated tempo from an audio or video clip's waveform.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string", description: "Clip ID, short ID (e.g. a1, c1), or clip name" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "get_audio_stats",
+    description: "Analyzes clip audio energy (0-100), silence regions, detected beats, and waveform availability.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string", description: "Clip ID, short ID (e.g. a1, c1), or clip name" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "find_dead_air",
+    description: "Finds silent/dead-air segments on a clip from waveform peaks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string", description: "Clip ID, short ID, or clip name" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "find_filler_and_flubs",
+    description: "Finds filler words (um, uh, like) and repeated/flubbed takes via local Whisper transcription.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string", description: "Clip ID, short ID, or clip name" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "detect_scenes",
+    description: "Detects visual scene boundaries in a video clip.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string", description: "Clip ID, short ID, or clip name" },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "beat_sync_cuts",
+    description: "Builds a beat-synced montage by splitting/trimming visual clips to detected music beats with an optional cut-density profile.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        musicClipId: { type: "string", description: "Optional audio/music clip ID (defaults to first audio clip)" },
+        density: { type: "string", enum: ["sparse", "medium", "dense"], description: "Target cut density" },
+      },
+    },
+  },
+  {
+    name: "set_background_matte",
+    description: "Controls AI background removal/cutout matte, edge refinement, and independent scoped mask brush strokes (scope: 'matte' | 'text' | 'effect') on a video or image clip.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string", description: "Clip ID, short ID, or clip name" },
+        enabled: { type: "boolean", description: "Enable or disable background matte" },
+        outputMode: { type: "string", enum: ["cutout", "erase-subject", "foreground-behind", "manual"] },
+        edgeRefinement: { type: "number", minimum: 0, maximum: 1 },
+        edgeFeather: { type: "number", minimum: 0, maximum: 1 },
+        edgeShift: { type: "number", minimum: -1, maximum: 1 },
+        hairDetail: { type: "number", minimum: 0, maximum: 1 },
+        spillRemoval: { type: "number", minimum: 0, maximum: 1 },
+        clearScope: { type: "string", enum: ["matte", "text", "effect", "all"] },
+        strokes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              mode: { type: "string", enum: ["add", "remove", "restore"] },
+              scope: { type: "string", enum: ["matte", "text", "effect"] },
+              points: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } }, required: ["x", "y"] } },
+              radius: { type: "number" },
+              softness: { type: "number" },
+              timeRange: { type: "array", items: { type: "number" }, description: "Optional [startSec, endSec] source time window" },
+            },
+            required: ["mode", "points"],
+          },
+        },
+      },
+      required: ["clipId", "enabled"],
+    },
+  },
 ];
 
 // 3. Headless Analysis, NLE Export & Media QC Helpers
@@ -2073,16 +2173,31 @@ function getLoupeMediaDir() {
         "upgrade_scene_node",
         "save_scene_template",
         "replace_clip_media",
+        "get_beats",
+        "get_audio_stats",
+        "find_dead_air",
+        "find_filler_and_flubs",
+        "detect_scenes",
+        "beat_sync_cuts",
+        "set_background_matte",
       ]);
 
       if (agentForwardedTools.has(toolName)) {
+        const longTimeoutTools = new Set([
+          "get_beats",
+          "get_audio_stats",
+          "find_dead_air",
+          "find_filler_and_flubs",
+          "beat_sync_cuts",
+        ]);
         const res = await sendToEditor(
           "CALL_AGENT_TOOL",
           { name: toolName, arguments: args ?? {} },
-          10000
+          longTimeoutTools.has(toolName) ? 60000 : 10000
         );
         sendMcpResponse(id, {
           content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+          isError: !res?.success,
         });
         return;
       }
