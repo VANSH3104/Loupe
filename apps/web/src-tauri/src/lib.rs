@@ -17,6 +17,7 @@ use std::time::UNIX_EPOCH;
 use tauri::Manager;
 
 mod pty_manager;
+mod vision;
 
 static REGISTRY: Mutex<Option<AssetRegistry>> = Mutex::new(None);
 static LOUPE_FS_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
@@ -110,6 +111,75 @@ where
     let res = f(registry)?;
     let _ = registry.save_to_file(get_registry_path());
     Ok(res)
+}
+
+#[tauri::command]
+fn vision_model_status() -> vision::VisionModelStatus {
+    let models_dir = get_app_storage_dir().join("models");
+    vision::model_status(&models_dir)
+}
+
+#[tauri::command]
+fn vision_get_cached_mask(
+    project_dir: String,
+    media_key: String,
+    time_ms: u64,
+    subject: String,
+) -> Result<Option<vision::CachedMaskResponse>, String> {
+    vision::get_cached_mask(Path::new(&project_dir), &media_key, time_ms, &subject)
+}
+
+#[tauri::command]
+fn vision_save_cached_mask(
+    project_dir: String,
+    media_key: String,
+    time_ms: u64,
+    subject: String,
+    model_id: String,
+    width: u32,
+    height: u32,
+    mask: Vec<u8>,
+) -> Result<(), String> {
+    vision::save_cached_mask(
+        Path::new(&project_dir),
+        &media_key,
+        time_ms,
+        &subject,
+        &model_id,
+        width,
+        height,
+        &mask,
+    )
+}
+
+#[tauri::command]
+fn vision_segment_frame(
+    project_dir: String,
+    media_key: String,
+    time_ms: u64,
+    subject: String,
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    reset_state: Option<bool>,
+) -> Result<vision::CachedMaskResponse, String> {
+    let models_dir = get_app_storage_dir().join("models");
+    vision::segment_frame_native(
+        Path::new(&project_dir),
+        &models_dir,
+        &media_key,
+        time_ms,
+        &subject,
+        &rgba,
+        width,
+        height,
+        reset_state.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+fn vision_clear_mask_cache(project_dir: String, media_key: String) -> Result<(), String> {
+    vision::clear_mask_cache(Path::new(&project_dir), &media_key)
 }
 
 #[tauri::command]
@@ -1939,6 +2009,11 @@ pub fn run() {
         load_run_recovery_state,
         delete_provider_credential,
         import_video_url,
+        vision_model_status,
+        vision_get_cached_mask,
+        vision_save_cached_mask,
+        vision_segment_frame,
+        vision_clear_mask_cache,
     ])
     .setup(|app| {
       let handle = app.handle();
