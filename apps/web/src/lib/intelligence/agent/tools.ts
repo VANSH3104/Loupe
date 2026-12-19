@@ -1406,6 +1406,40 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         edgeShift: { type: "number", minimum: -1, maximum: 1 },
         hairDetail: { type: "number", minimum: 0, maximum: 1 },
         spillRemoval: { type: "number", minimum: 0, maximum: 1 },
+        clearScope: {
+          type: "string",
+          enum: ["matte", "text", "effect", "all"],
+        },
+        strokes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              mode: { type: "string", enum: ["add", "remove", "restore"] },
+              scope: { type: "string", enum: ["matte", "text", "effect"] },
+              points: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    x: { type: "number", minimum: 0, maximum: 1 },
+                    y: { type: "number", minimum: 0, maximum: 1 },
+                  },
+                  required: ["x", "y"],
+                },
+              },
+              radius: { type: "number", minimum: 0.005, maximum: 0.15 },
+              softness: { type: "number", minimum: 0, maximum: 1 },
+              timeRange: {
+                type: "array",
+                items: { type: "number" },
+                minItems: 2,
+                maxItems: 2,
+              },
+            },
+            required: ["mode", "points"],
+          },
+        },
         dryRun: { type: "boolean" },
       },
       required: ["clipId", "enabled"],
@@ -1420,6 +1454,19 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         edgeShift: z.number().min(-1).max(1).optional(),
         hairDetail: z.number().min(0).max(1).optional(),
         spillRemoval: z.number().min(0).max(1).optional(),
+        clearScope: z.enum(["matte", "text", "effect", "all"]).optional(),
+        strokes: z
+          .array(
+            z.object({
+              mode: z.enum(["add", "remove", "restore"]),
+              scope: z.enum(["matte", "text", "effect"]).optional(),
+              points: z.array(z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) })).min(1),
+              radius: z.number().min(0.005).max(0.15).optional(),
+              softness: z.number().min(0).max(1).optional(),
+              timeRange: z.tuple([z.number().min(0), z.number().min(0)]).optional(),
+            })
+          )
+          .optional(),
         dryRun: z.boolean().optional(),
       })
     ),
@@ -1435,12 +1482,27 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       }
       const prev = clip.matte;
       const nextMode = args.outputMode ?? (args.enabled ? prev?.outputMode ?? "cutout" : "foreground-behind");
+      let baseStrokes = prev?.strokes ?? [];
+      if (args.clearScope === "all") {
+        baseStrokes = [];
+      } else if (args.clearScope) {
+        baseStrokes = baseStrokes.filter((s) => (s.scope ?? "matte") !== args.clearScope);
+      }
+      const addedStrokes = (args.strokes ?? []).map((s, idx) => ({
+        id: `ai_stroke_${Date.now()}_${idx}`,
+        mode: s.mode,
+        scope: s.scope ?? "matte",
+        points: s.points,
+        radius: s.radius ?? 0.04,
+        softness: s.softness ?? (s.mode === "restore" ? 0 : 0.35),
+        ...(s.timeRange ? { timeRange: s.timeRange } : {}),
+      }));
       const nextMatte = {
         enabled: args.enabled,
         outputMode: nextMode,
         modelId: prev?.modelId ?? "mediapipe-selfie-segmenter-v1",
         version: prev?.version ?? 3,
-        strokes: prev?.strokes ?? [],
+        strokes: [...baseStrokes, ...addedStrokes],
         params: {
           edgeRefinement: args.edgeRefinement ?? prev?.params?.edgeRefinement ?? 0.65,
           edgeFeather: args.edgeFeather ?? prev?.params?.edgeFeather ?? 0.25,
@@ -1454,7 +1516,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       };
       return runBatchWithDiff(
         [{ type: "UPDATE_CLIP", clipId: clip.id, patch: { matte: nextMatte } }],
-        `Updated background matte on ${shortId} (enabled=${args.enabled}, mode=${nextMode}).`,
+        `Updated background matte on ${shortId} (enabled=${args.enabled}, mode=${nextMode}, strokes=${nextMatte.strokes.length}).`,
         args.dryRun,
         state
       );
