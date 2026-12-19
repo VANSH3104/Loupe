@@ -45,6 +45,7 @@ failureConditions: []
 - Internal: `list_resources({ type: "motions" })` and `list_resources({ type: "text_animations" })`.
 - MCP: `suggest_assets({ kinds: ["camera-motion", "text-motion"] })`.
 - Always check `references/motion-presets.md` and reuse an existing preset before authoring custom keyframes.
+- For product promo shot recipes (`cursor-flyover`, `2.5d-ui-tilt`, `callout-focus-hold`, `whip-cut-seam`, `payoff-pullback`), load `references/product-promo-shots.md`.
 
 ## 2. Exact Tool Contracts (Internal vs. MCP)
 - **Internal `set_motion_preset`**:

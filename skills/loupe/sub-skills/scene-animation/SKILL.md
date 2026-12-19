@@ -91,3 +91,6 @@ Call `list_skill_packs` first and reuse matching templates before writing custom
 - Show concise labels, numbers, and short 2–5 word headlines on screen — never full spoken paragraphs.
 - `4px` spacing grid (`16px–24px` card padding), max 2 font weights (`400`/`500`/`600`), `>= 4.5:1` contrast, `0.35s` `ease-out` entrance, `0.25s` `ease-in` exit, `60ms–100ms` stagger.
 - Verify every beat with `inspect_frame` and `verify_timeline`, and save reusable custom scenes with `save_scene_template`.
+
+## 5. On-Demand Reference Guides
+- Load `references/motion-direction-and-acting.md` for storyboard-first / 3-direction pitching, character acting (boiling linework, anticipation, squash & stretch, held reactions), camera-follows-diagram readability, and event-synced SFX layering (crack + rumble separation).

@@ -99,6 +99,54 @@
       "name": "Export Preflight, NLE Interchange & QC",
       "file": "sub-skills/export-qc/SKILL.md",
       "description": "Runs pre-render preflight checks, exports EDL/FCPXML/Chapters, and runs post-render -14 LUFS media QC."
+    },
+    {
+      "id": "scene-isometric",
+      "name": "Isometric Infographic & Diagram Scene",
+      "file": "sub-skills/scene-isometric/SKILL.md",
+      "description": "Builds axonometric/isometric system explainers and camera-guided step diagrams with readable labels during every move."
+    },
+    {
+      "id": "scene-papercut",
+      "name": "Paper-Cut & Stop-Motion Collage Scene",
+      "file": "sub-skills/scene-papercut/SKILL.md",
+      "description": "Builds tactile layered-paper and stop-motion story scenes with torn edges, cast shadows, and subtle stepped boil."
+    },
+    {
+      "id": "scene-ink-wash",
+      "name": "Ink Wash & Watercolor Scene",
+      "file": "sub-skills/scene-ink-wash/SKILL.md",
+      "description": "Builds calm atmospheric ink wash and watercolor explainer scenes with organic brush bleed and warm rice-paper grounds."
+    },
+    {
+      "id": "scene-blueprint",
+      "name": "Blueprint & Technical CAD Scene",
+      "file": "sub-skills/scene-blueprint/SKILL.md",
+      "description": "Builds technical CAD, schematic, and drafting-sheet scenes with grid ticks, leader callouts, and tabular-nums specs."
+    },
+    {
+      "id": "scene-editorial",
+      "name": "Swiss Grid Editorial & Bold Launch Scene",
+      "file": "sub-skills/scene-editorial/SKILL.md",
+      "description": "Builds Swiss-grid kinetic typography, crisp editorial slides, and high-contrast brutalist launch beats."
+    },
+    {
+      "id": "scene-pixelfx",
+      "name": "Pixel-Art Procedural FX Scene",
+      "file": "sub-skills/scene-pixelfx/SKILL.md",
+      "description": "Builds crisp low-res procedural pixel-art weather, lightning, rain, and sparks with nearest-neighbor upscaling and coupled lighting."
+    },
+    {
+      "id": "scene-shotcraft",
+      "name": "Product Promo & Screen-Recording ShotCraft",
+      "file": "sub-skills/scene-shotcraft/SKILL.md",
+      "description": "Turns real product screenshots and screen recordings into crisp launch promos with cursor-flyover and callout shot recipes."
+    },
+    {
+      "id": "sound-design-sfx",
+      "name": "Event-Synced SFX & Audio Layering",
+      "file": "sub-skills/sound-design-sfx/SKILL.md",
+      "description": "Designs timestamp-locked layered SFX (transient + decaying tail), click/whoosh cues, silence-for-impact beats, and music ducking."
     }
   ]
 }

@@ -53,7 +53,7 @@ failureConditions:
 - **Valid `renderer` values**: `"canvas-2d"` | `"svg-canvas"` | `"three-3d"` | `"glsl"`.
 - **Valid `mode` values**: `"overlay"` (above video), `"background"` (behind video/subject), `"slide"`, `"panel"`.
 - **Code-First Signature**: `compileSceneCode` executes either top-level statements (wrapped into `render(ctx, env)` destructuring `{ t, duration, width, height, params, source }`) or an explicit `function render(ctx, env)` / `draw(ctx, env)`. *(Note: separate `code` clips use `draw({ ctx, width, height, time, duration, progress, params })`.)*
-- **Never** import React/DOM packages (`motion`, `lucide-react`) or rely on `p5` globals inside `codeOverride`. See `references/canvas-2d-patterns.md` for reusable easing/theme helpers.
+- **Never** import React/DOM packages (`motion`, `lucide-react`) or rely on `p5` globals inside `codeOverride`. See `references/canvas-2d-patterns.md` for reusable easing/theme helpers, and `references/procedural-fx-and-3d.md` for crisp low-res pixel FX (`imageSmoothingEnabled = false`), event-coupled lighting, Three.js (`three-3d`) chart/orbit choreography, and the optional Blender MCP → `.glb` character pipeline.
 - Stage Grid placement uses `apply_stage_grid({ presetId, duration? })` (MCP-only; editor auto-assigns tracks).
 
 ## 3. Few-Shot JSON Examples

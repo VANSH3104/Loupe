@@ -84,6 +84,14 @@ Loupe is the parent orchestrator for **all** sub-skills in `skills/loupe/sub-ski
 | Beat-synced montage, music cuts, speed ramps, multi-clip reels | `sub-skills/beat-sync-montage/SKILL.md` (`beat-sync-montage`) | Density-arc rhythm cutting, `set_speed` / `speedRamps`, cut-seam motion |
 | Split-screen, PiP, multi-cam Stage Grid, aspect reframing | `sub-skills/stage-grid-reframe/SKILL.md` (`stage-grid-reframe`) | `apply_stage_grid` cell binding, `reframe` / `set_aspect_ratio`, subject recentering |
 | Export preflight, EDL/FCPXML/Chapters, `-14 LUFS` media QC | `sub-skills/export-qc/SKILL.md` (`export-qc`) | Preflight checks, `export_nle_timeline`, `qc_media_file` verification |
+| Isometric infographics, system flows, camera-guided diagrams | `sub-skills/scene-isometric/SKILL.md` (`scene-isometric`) | Axonometric `scene` diagrams with readable labels mid-pan |
+| Paper-cut, collage, tactile stop-motion stories | `sub-skills/scene-papercut/SKILL.md` (`scene-papercut`) | Layered paper cutouts, cast shadows, 10–12 fps stepped boil |
+| Chinese ink wash, watercolor, poetic brush explainers | `sub-skills/scene-ink-wash/SKILL.md` (`scene-ink-wash`) | Warm rice-paper ground, translucent brush bleed, calm drift |
+| Technical CAD, blueprints, schematic spec callouts | `sub-skills/scene-blueprint/SKILL.md` (`scene-blueprint`) | Grid ticks, draft-on strokes, hairline leaders, `tabular-nums` |
+| Swiss grid editorial, brutalist launch cards, kinetic type | `sub-skills/scene-editorial/SKILL.md` (`scene-editorial`) | 12-column grid, stark hierarchy, masked wipe reveals |
+| Pixel-art rain, storm, lightning, sparks, retro FX | `sub-skills/scene-pixelfx/SKILL.md` (`scene-pixelfx`) | Low-res `320×180` buffer, nearest-neighbor upscale, coupled lighting |
+| Product promo, screen-recording demo, cursor flyover | `sub-skills/scene-shotcraft/SKILL.md` (`scene-shotcraft`) | Real-UI fidelity, `cursor-flyover`, `2.5d-ui-tilt`, whip-cut seams |
+| Layered SFX, thunder/clicks/whooshes, audio sync | `sub-skills/sound-design-sfx/SKILL.md` (`sound-design-sfx`) | Transient + tail cue splitting, `±0.03s` sync, music ducking |
 
 ## Core Rules
 1. **Load Sub-Skills Selectively (Save Tokens & Latency)**: Load at most 1–2 sub-skills via `load_skill({ name })` and **only** when specialized multi-step rules are needed. Load `references/*.md` via `load_skill({ name, reference })` only when deeper tables/contracts are required. Handle direct single-step edits (`split`, `trim`, `delete_range`, `mute`, `volume`, single property tweaks) without loading any sub-skill.
