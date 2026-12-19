@@ -553,7 +553,11 @@ function readCustomVideoEffects(): VideoEffectPreset[] {
     const raw = localStorage.getItem(CUSTOM_VIDEO_EFFECTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((fx: any) => ({
+      ...fx,
+      params: Array.isArray(fx?.params) ? fx.params : [],
+    }));
   } catch {
     return [];
   }

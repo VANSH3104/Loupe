@@ -21,6 +21,7 @@ import { SliderRow } from "@/components/ui/slider-row";
 import { Switch } from "@/components/ui/switch";
 import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
+import { MatteBrushControls, type MatteBrushState } from "@/components/sidebar/MatteBrushControls";
 import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
 import {
   buildEditWithAiPrompt,
@@ -78,6 +79,8 @@ export interface EffectsPanelProps {
   onPreviewTextClip?: (startTime: number) => void;
   /** Prefills the chat composer with a template request (never auto-sent). */
   onRequestAi?: (text: string) => void;
+  activeMatteBrush?: MatteBrushState | null;
+  onChangeMatteBrush?: (brush: MatteBrushState | null) => void;
 }
 
 export function EffectsPanel({
@@ -91,6 +94,8 @@ export function EffectsPanel({
   onUpdateClip,
   onPreviewTextClip,
   onRequestAi,
+  activeMatteBrush = null,
+  onChangeMatteBrush,
 }: EffectsPanelProps) {
   const [targetTab, setTargetTab] = useState<EffectsTargetTab>("video");
 
@@ -716,6 +721,20 @@ export function EffectsPanel({
               (() => {
                 const ec = selectedEffectClip.effectConfig;
                 const presetSchema = videoEffects.find((v) => v.id === ec.effectId);
+                const isNewOrCustomEffect =
+                  !presetSchema ||
+                  Boolean(ec.customCode?.trim()) ||
+                  (Boolean(ec.code?.trim()) &&
+                    ec.code.trim() !== (presetSchema.code ?? "").trim());
+                const rawSchema = Array.isArray(ec.paramsSchema)
+                  ? ec.paramsSchema
+                  : Array.isArray(presetSchema?.params)
+                    ? presetSchema.params
+                    : [];
+                const paramDefs = rawSchema.filter(
+                  (p): p is NonNullable<typeof p> =>
+                    Boolean(p && typeof p === "object" && p.key)
+                );
                 const updateEffectConfig = (
                   patch: Partial<NonNullable<TimelineClip["effectConfig"]>>
                 ) => {
@@ -736,34 +755,39 @@ export function EffectsPanel({
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const customId = `fx_user_${Date.now().toString(36)}`;
-                            registerCustomVideoEffect({
-                              id: customId,
-                              name: `${ec.name} (Custom)`,
-                              category: presetSchema?.category ?? "custom",
-                              description: `Saved from "${ec.name}"`,
-                              defaultDuration: selectedEffectClip.duration || 2.0,
-                              defaultAmount: ec.amount ?? 100,
-                              defaultFadeIn: ec.fadeIn ?? 0.25,
-                              defaultFadeOut: ec.fadeOut ?? 0.25,
-                              defaultApplyTo: ec.applyTo ?? "all",
-                              params: ec.params ?? {},
-                              paramsSchema: ec.paramsSchema ?? presetSchema?.paramsSchema ?? [],
-                              code: ec.customCode ?? presetSchema?.code,
-                              fragmentShader: ec.fragmentShader ?? presetSchema?.fragmentShader,
-                            });
-                            setSavedEffectId(selectedEffectClip.id);
-                            setTimeout(() => setSavedEffectId(null), 1800);
-                          }}
-                          title="Save this effect to the Effects library"
-                          className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800/80 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 transition cursor-pointer"
-                        >
-                          <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
-                          <span>{savedEffectId === selectedEffectClip.id ? "Saved" : "Save"}</span>
-                        </button>
+                        {isNewOrCustomEffect && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const customId = `fx_user_${Date.now().toString(36)}`;
+                              registerCustomVideoEffect({
+                                id: customId,
+                                name: `${ec.name} (Custom)`,
+                                category: presetSchema?.category ?? "custom",
+                                description: `Saved from "${ec.name}"`,
+                                defaultDuration: selectedEffectClip.duration || 2.0,
+                                defaultAmount: ec.amount ?? 100,
+                                defaultFadeIn: ec.fadeIn ?? 0.25,
+                                defaultFadeOut: ec.fadeOut ?? 0.25,
+                                defaultApplyTo: ec.applyTo ?? "all",
+                                params: Array.isArray(ec.paramsSchema)
+                                  ? ec.paramsSchema
+                                  : Array.isArray(presetSchema?.params)
+                                    ? presetSchema.params
+                                    : [],
+                                code: ec.customCode ?? presetSchema?.code,
+                                fragmentShader: ec.fragmentShader ?? presetSchema?.fragmentShader,
+                              });
+                              setSavedEffectId(selectedEffectClip.id);
+                              setTimeout(() => setSavedEffectId(null), 1800);
+                            }}
+                            title="Save this effect to the Effects library"
+                            className="inline-flex items-center gap-1 h-7 rounded-md border border-[#24252d] bg-[#1a1c22] hover:bg-[#24252d] px-2.5 text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                          >
+                            <BookmarkPlus className="w-3.5 h-3.5 text-zinc-400" />
+                            <span>{savedEffectId === selectedEffectClip.id ? "Saved" : "Save"}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onSelectClip?.("")}
@@ -829,35 +853,47 @@ export function EffectsPanel({
                           ))}
                         </div>
                       </div>
+                      {(ec.applyTo === "subject" || ec.applyTo === "background") &&
+                        selectedVisualClip &&
+                        onChangeMatteBrush && (
+                          <div className="pt-1.5">
+                            <MatteBrushControls
+                              targetClip={selectedVisualClip}
+                              activeMatteBrush={activeMatteBrush}
+                              onChangeMatteBrush={onChangeMatteBrush}
+                              onUpdateClip={onUpdateClip}
+                              label="Refine Effect Mask Brush"
+                              scope="effect"
+                            />
+                          </div>
+                        )}
                     </div>
 
-                    <div className="p-2.5 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2">
-                      <span className="text-[10.5px] font-semibold text-zinc-300 block">
-                        Parameters
+                    <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
+                      <span className="text-[11px] font-semibold text-zinc-200 block">
+                        {paramDefs.length > 0 ? "Parameters" : "Animation"}
                       </span>
-                      {(ec.paramsSchema ?? presetSchema?.params ?? [])
-                        .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p === "object" && p.key))
-                        .map((p) => (
-                          <SliderRow
-                            key={p.key}
-                            label={p.label || p.key}
-                            value={Number(ec.params?.[p.key] ?? p.defaultValue ?? 0)}
-                            min={typeof p.min === "number" ? p.min : 0}
-                            max={typeof p.max === "number" ? p.max : 100}
-                            step={typeof p.step === "number" && p.step > 0 ? p.step : 1}
-                            decimals={(typeof p.step === "number" ? p.step : 1) < 1 ? 1 : 0}
-                            unit={p.unit ?? ""}
-                            labelWidth="w-24"
-                            onChange={(v) =>
-                              updateEffectConfig({
-                                params: { ...(ec.params ?? {}), [p.key]: v },
-                              })
-                            }
-                          />
-                        ))}
+                      {paramDefs.map((p) => (
+                        <SliderRow
+                          key={p.key}
+                          label={p.label || p.key}
+                          value={Number(ec.params?.[p.key] ?? p.defaultValue ?? 0)}
+                          min={typeof p.min === "number" ? p.min : 0}
+                          max={typeof p.max === "number" ? p.max : 100}
+                          step={typeof p.step === "number" && p.step > 0 ? p.step : 1}
+                          decimals={(typeof p.step === "number" ? p.step : 1) < 1 ? 1 : 0}
+                          unit={p.unit ?? ""}
+                          labelWidth="w-20"
+                          onChange={(v) =>
+                            updateEffectConfig({
+                              params: { ...(ec.params ?? {}), [p.key]: v },
+                            })
+                          }
+                        />
+                      ))}
 
-                      <div className="flex items-center justify-between py-1">
-                        <span className="text-xs text-zinc-300 font-medium">
+                      <div className="flex items-center justify-between py-0.5">
+                        <span className="text-[11px] text-zinc-300 font-medium">
                           Animate In &amp; Out
                         </span>
                         <Switch
@@ -878,7 +914,7 @@ export function EffectsPanel({
                             step={0.1}
                             decimals={1}
                             unit="s"
-                            labelWidth="w-24"
+                            labelWidth="w-20"
                             onChange={(v) => updateEffectConfig({ entryDuration: v })}
                           />
                           <SliderRow
@@ -889,7 +925,7 @@ export function EffectsPanel({
                             step={0.1}
                             decimals={1}
                             unit="s"
-                            labelWidth="w-24"
+                            labelWidth="w-20"
                             onChange={(v) => updateEffectConfig({ exitDuration: v })}
                           />
                         </>

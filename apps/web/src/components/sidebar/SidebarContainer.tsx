@@ -390,20 +390,46 @@ export function SidebarContainer({
             onApplyWireframeTemplate={onApplyWireframeTemplate}
           />
         )}
-        {activeTab === "effects" && (
-          <EffectsPanel
-            selectedTextClip={selectedTextClip}
-            selectedVisualClip={activeVisualClip || selectedClip || null}
-            selectedEffectClip={selectedClip?.type === "effect" ? selectedClip : null}
-            onAddEffectClip={onAddEffectClip}
-            onAddMediaClipAtClientX={onAddMediaClipAtClientX}
-            onSelectClip={onSelectClip}
-            onUpdateTextOverlay={onUpdateTextOverlay}
-            onUpdateClip={onUpdateClip}
-            onPreviewTextClip={onPreviewTextClip}
-            onRequestAi={onRequestAi}
-          />
-        )}
+        {activeTab === "effects" && (() => {
+          const resolvedEffectVisualClip =
+            (activeVisualClip &&
+            (activeVisualClip.type === "video" || activeVisualClip.type === "image")
+              ? activeVisualClip
+              : null) ??
+            (selectedClip &&
+            (selectedClip.type === "video" || selectedClip.type === "image")
+              ? selectedClip
+              : null) ??
+            timelineClips?.find(
+              (c) =>
+                (c.type === "video" || c.type === "image") &&
+                (currentTime ?? 0) >= c.start &&
+                (currentTime ?? 0) < c.start + c.duration
+            ) ??
+            timelineClips?.find((c) => c.type === "video" || c.type === "image") ??
+            null;
+          return (
+            <EffectsPanel
+              selectedTextClip={selectedTextClip}
+              selectedVisualClip={resolvedEffectVisualClip}
+              selectedEffectClip={
+                selectedClip?.type === "effect" ||
+                (selectedClip?.type === "adjustment" && Boolean(selectedClip?.effectConfig))
+                  ? selectedClip
+                  : null
+              }
+              onAddEffectClip={onAddEffectClip}
+              onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+              onSelectClip={onSelectClip}
+              onUpdateTextOverlay={onUpdateTextOverlay}
+              onUpdateClip={onUpdateClip}
+              onPreviewTextClip={onPreviewTextClip}
+              onRequestAi={onRequestAi}
+              activeMatteBrush={activeMatteBrush}
+              onChangeMatteBrush={onChangeMatteBrush}
+            />
+          );
+        })()}
         {activeTab === "audio" && (
           <AudioPanel
             onAddSoundAsset={onAddSoundAsset}

@@ -34,6 +34,7 @@ import {
   ChevronUp,
   ChevronDown,
   BookmarkPlus,
+  Mic,
 } from "lucide-react";
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import {
@@ -2155,6 +2156,22 @@ export const Timeline = memo(function Timeline({
                 );
               })()}
 
+            {/* Voiceover Quick Trigger */}
+            <ActionTooltip title="Voiceover / Speech">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(new CustomEvent("loupe-open-voiceover"));
+                  }
+                }}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <Mic className="w-4 h-4" />
+              </Button>
+            </ActionTooltip>
+
             {/* Snapshot Camera Button */}
             <ActionTooltip title="Capture Snapshot Frame">
               <Button
@@ -2703,7 +2720,7 @@ export const Timeline = memo(function Timeline({
               onDropFiles?.(e.dataTransfer.files);
             }
           }}
-          className="flex-1 h-full overflow-x-auto overflow-y-auto relative bg-[#090a0f] scrollbar-thin"
+          className="flex-1 h-full overflow-x-auto overflow-y-auto overscroll-contain will-change-scroll relative bg-[#090a0f] scrollbar-thin"
         >
           <div style={{ width: `${timelineContentWidth}px` }} className="min-h-full relative flex flex-col">
             {/* TIME RULER (28px) */}
@@ -3023,7 +3040,7 @@ export const Timeline = memo(function Timeline({
                       const isTextClip = clip.type === "text";
                       const isCaptionClip = clip.type === "caption" || track.type === "caption" || track.id.startsWith("caption");
                       const isCodeOrShaderClip = clip.type === "code" || clip.type === "shader";
-                      const isEffectClip = clip.type === "effect";
+                      const isEffectClip = clip.type === "effect" || (clip.type === "adjustment" && Boolean(clip.effectConfig));
                       const isPlaceholder = isPlaceholderMediaClip(clip);
                       const hasAnimationBadge = Boolean(
                         clip.motionTransition ||
@@ -3121,8 +3138,8 @@ export const Timeline = memo(function Timeline({
                                 : "bg-sky-600/85 border-sky-300/60 hover:bg-sky-500/95 hover:border-sky-200 z-10"
                               : isEffectClip
                               ? isSelected
-                                ? "bg-violet-600 border-white ring-1 ring-white/90 shadow-md z-30"
-                                : "bg-violet-600/85 border-violet-300/60 hover:bg-violet-500/95 hover:border-violet-200 z-10"
+                                ? "bg-cyan-600 border-white ring-1 ring-white/90 shadow-md z-30"
+                                : "bg-cyan-600/85 border-cyan-300/60 hover:bg-cyan-500/95 hover:border-cyan-200 z-10"
                               : isTextClip
                               ? isSelected
                                 ? "bg-amber-600 border-white ring-1 ring-white/90 shadow-md z-30"
@@ -3149,7 +3166,7 @@ export const Timeline = memo(function Timeline({
                           </div>
 
                           {/* Adjustment / Color Grade Layer matching Image 6 */}
-                          {clip.type === "adjustment" || clip.name.toLowerCase().includes("color grade") ? (
+                          {(clip.type === "adjustment" && !clip.effectConfig) || clip.name.toLowerCase().includes("color grade") ? (
                             <div className="w-full h-full relative flex items-center px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-amber-600/95 via-amber-500/90 to-amber-700/95 border border-amber-400/50 rounded-md shadow-sm">
                               <div className="flex items-center gap-1.5 z-10">
                                 <Palette className="w-3.5 h-3.5 text-amber-200" />
