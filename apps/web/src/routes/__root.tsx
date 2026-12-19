@@ -77,6 +77,32 @@ function DevAgentation() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  useEffect(() => {
+    const applyAppearance = () => {
+      try {
+        const raw = localStorage.getItem('loupe_appearance_v1')
+        if (!raw) return
+        const prefs = JSON.parse(raw) as { theme?: string; accent?: string; playhead?: string }
+        document.documentElement.classList.toggle('light', prefs.theme === 'light')
+        if (prefs.accent) {
+          document.documentElement.style.setProperty('--loupe-accent', prefs.accent)
+        }
+        if (prefs.playhead) {
+          document.documentElement.style.setProperty('--loupe-playhead', prefs.playhead)
+        }
+      } catch {
+        // ignore invalid appearance cache
+      }
+    }
+    applyAppearance()
+    window.addEventListener('loupe-appearance-updated', applyAppearance)
+    window.addEventListener('storage', applyAppearance)
+    return () => {
+      window.removeEventListener('loupe-appearance-updated', applyAppearance)
+      window.removeEventListener('storage', applyAppearance)
+    }
+  }, [])
+
   return (
     <html lang="en">
       <head>
