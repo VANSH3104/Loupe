@@ -74,15 +74,18 @@ const makeGlow = (
     textShadow: `0 0 ${Math.round(sp * 0.5)}px ${c}, 0 0 ${Math.round(sp * 1.4)}px ${c}`,
     opacity: 0.72 + (inten / 100) * 0.28,
   }),
-  buildCode: (c, inten, sp) => `function effect(ctx) {
-  const pulse = 0.85 + 0.15 * Math.sin(ctx.time * 4.2 + ctx.index * 0.25);
+  buildCode: (c, inten, sp) => {
+    const glow1 = Math.max(2, Math.round((sp * inten) / 140));
+    const glow2 = Math.max(8, Math.round((sp * inten) / 55));
+    const pulseAmt = id === "fx_neon_glow" || id === "fx_bloom" || id === "fx_electric_glow" ? 0.14 : 0;
+    return `function effect(ctx) {
+  const pulse = ${pulseAmt > 0 ? `0.86 + ${pulseAmt} * Math.sin(ctx.time * 4.2 + ctx.index * 0.35)` : "1"};
   return {
-    scale: 1 + ${(inten / 100) * 0.06} * Math.sin(ctx.time * 3.5),
-    opacity: ctx.easeOut(ctx.clamp(ctx.progress * 3)),
-    blur: Math.max(0, (1 - pulse) * ${(sp * 0.12).toFixed(2)}),
-    color: "${c}",
+    opacity: pulse,
+    textShadow: \`0 0 ${glow1}px ${c}, 0 0 ${glow2}px ${c}\`,
   };
-}`,
+}`;
+  },
 });
 
 export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
@@ -106,10 +109,12 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.65,
     animationId: "blur-in",
     previewStyle: () => ({ color: "#ffffff", filter: "blur(1.4px)", opacity: 0.88 }),
-    buildCode: (_c, _inten, sp) => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.4));
-  return { blur: (1 - p) * ${Math.max(4, sp)}, scale: 1.06 - 0.06 * p, opacity: p };
-}`,
+    buildCode: (_c, inten, sp) => {
+      const blurPx = Math.max(0.8, (sp * (inten / 100)) * 0.28).toFixed(2);
+      return `function effect(ctx) {
+  return { blur: ${blurPx}, opacity: 0.92 };
+}`;
+    },
   },
   {
     id: "fx_motion_blur",
@@ -122,10 +127,13 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.55,
     animationId: "slide-left",
     previewStyle: () => ({ color: "#ffffff", textShadow: "-6px 0 6px rgba(255,255,255,0.45)" }),
-    buildCode: (_c, inten, sp) => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.5));
-  return { x: (1 - p) * -40, blur: (1 - p) * ${(sp * 0.7).toFixed(1)}, opacity: p };
-}`,
+    buildCode: (c, inten, sp) => {
+      const streak = Math.max(3, Math.round((sp * inten) / 140));
+      const blur = Math.max(2, Math.round(sp * 0.5));
+      return `function effect(ctx) {
+  return { textShadow: \`-${streak}px 0 ${blur}px ${c}, -${streak * 2}px 0 ${blur + 2}px rgba(255,255,255,0.28)\` };
+}`;
+    },
   },
   {
     id: "fx_frosted_glass",
@@ -144,10 +152,17 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
       padding: "2px 7px",
       borderRadius: "6px",
     }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.2));
-  return { scale: 0.92 + 0.08 * p, blur: (1 - p) * 6, opacity: p };
-}`,
+    buildCode: (_c, inten, sp) => {
+      const blurPx = Math.max(0.4, (sp * (inten / 100)) * 0.12).toFixed(2);
+      return `function effect(ctx) {
+  return {
+    opacity: 0.88,
+    blur: ${blurPx},
+    color: "rgba(255,255,255,0.9)",
+    textShadow: "0 1px 8px rgba(226,232,240,0.45)",
+  };
+}`;
+    },
   },
   {
     id: "fx_soft_focus",
@@ -160,10 +175,12 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.8,
     animationId: "fade",
     previewStyle: () => ({ color: "#f8fafc", textShadow: "0 0 8px rgba(255,255,255,0.55)" }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2));
-  return { blur: (1 - p) * 5, opacity: p };
-}`,
+    buildCode: (c, inten, sp) => {
+      const halo = Math.max(4, Math.round((sp * inten) / 100));
+      return `function effect(ctx) {
+  return { blur: 0.6, textShadow: \`0 0 ${halo}px ${c}\` };
+}`;
+    },
   },
 
   // Glitch (5)
@@ -178,11 +195,16 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.6,
     animationId: "glitch",
     previewStyle: (c) => ({ color: "#ffffff", textShadow: `2px 0 0 ${c}, -2px 0 0 #06b6d4` }),
-    buildCode: (_c, inten) => `function effect(ctx) {
-  const active = ctx.progress < 0.35 ? 1 : 0;
-  const amp = active * ${(inten / 100) * 7};
-  return { x: Math.sin(ctx.time * 48 + ctx.index * 2) * amp, opacity: 1 };
-}`,
+    buildCode: (c, inten, sp) => {
+      const offset = Math.max(1.5, ((sp * inten) / 220)).toFixed(1);
+      return `function effect(ctx) {
+  const jitter = Math.sin(ctx.time * 24 + ctx.index * 1.7) * 0.6;
+  return {
+    textShadow: \`${offset}px 0 0 ${c}, -${offset}px 0 0 #06b6d4\`,
+    x: jitter,
+  };
+}`;
+    },
   },
   {
     id: "fx_digital_glitch",
@@ -195,10 +217,14 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.55,
     animationId: "glitch",
     previewStyle: () => ({ color: "#ffffff", textShadow: "-2px -1px 0 #22d3ee, 2px 1px 0 #f43f5e" }),
-    buildCode: (_c, inten) => `function effect(ctx) {
-  const step = Math.floor(ctx.time * 18);
-  const amp = ctx.progress < 0.4 ? ${(inten / 100) * 9} : 0;
-  return { x: Math.sin(step * 7 + ctx.index) * amp, y: Math.cos(step * 3) * (amp * 0.35) };
+    buildCode: (c, inten) => `function effect(ctx) {
+  const step = Math.floor(ctx.time * 16);
+  const burst = (step % 7 === 0 || step % 11 === 0) ? ${(inten / 100) * 6} : 0;
+  return {
+    x: Math.sin(step * 7 + ctx.index) * burst,
+    y: Math.cos(step * 3) * (burst * 0.3),
+    textShadow: \`-2px -1px 0 ${c}, 2px 1px 0 #f43f5e\`,
+  };
 }`,
   },
   {
@@ -212,8 +238,12 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 1.0,
     animationId: "glitch",
     previewStyle: () => ({ color: "#f1f5f9", textShadow: "1.5px 0 0 #a855f7, -1.5px 0 0 #38bdf8" }),
-    buildCode: (_c, inten) => `function effect(ctx) {
-  return { x: Math.sin(ctx.time * 16 + ctx.index * 0.6) * ${(inten / 100) * 3.5}, opacity: 0.94 };
+    buildCode: (c, inten) => `function effect(ctx) {
+  return {
+    x: Math.sin(ctx.time * 16 + ctx.index * 0.6) * ${(inten / 100) * 2.5},
+    opacity: 0.94,
+    textShadow: \`1.5px 0 0 ${c}, -1.5px 0 0 #38bdf8\`,
+  };
 }`,
   },
   {
@@ -227,9 +257,13 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 1.3,
     animationId: "breathe",
     previewStyle: (c) => ({ color: "#ffffff", textShadow: `0 2px 10px ${c}` }),
-    buildCode: (_c, inten) => `function effect(ctx) {
+    buildCode: (c, inten, sp) => `function effect(ctx) {
   const wave = Math.sin(ctx.time * 4.5 - ctx.index * 0.55);
-  return { y: wave * ${(inten / 100) * 8}, rotate: wave * ${(inten / 100) * 4} };
+  return {
+    y: wave * ${(inten / 100) * 6},
+    rotate: wave * ${(inten / 100) * 3.5},
+    textShadow: \`0 2px ${Math.max(4, sp)}px ${c}\`,
+  };
 }`,
   },
   {
@@ -243,9 +277,9 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.9,
     animationId: "pulse",
     previewStyle: (c) => ({ color: c, textShadow: `0 0 8px ${c}` }),
-    buildCode: (c) => `function effect(ctx) {
+    buildCode: (c, _inten, sp) => `function effect(ctx) {
   const flick = 0.88 + 0.12 * Math.sin(ctx.time * 32);
-  return { opacity: flick, color: "${c}" };
+  return { opacity: flick, color: "${c}", textShadow: \`0 0 ${Math.max(4, sp)}px ${c}\` };
 }`,
   },
 
@@ -264,10 +298,16 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
       color: "#ffffff",
       textShadow: `1px 1px 0 ${c}, 2px 2px 0 ${c}, 3px 3px 0 #4c1d95, 4px 5px 10px rgba(0,0,0,0.7)`,
     }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.spring(ctx.clamp(ctx.progress * 2.2));
-  return { scale: 0.75 + 0.25 * p, y: (1 - p) * 18, opacity: ctx.clamp(p * 1.5) };
-}`,
+    buildCode: (c, inten, sp) => {
+      const depth = Math.max(4, Math.round((sp * inten) / 100));
+      const layers = Array.from({ length: depth }, (_, idx) => `${(idx + 1) * 1.5}px ${(idx + 1) * 1.5}px 0 ${c}`).join(", ");
+      const end = Math.round((depth + 1) * 1.5);
+      return `function effect(ctx) {
+  return {
+    textShadow: \`${layers}, ${end}px ${end + 2}px 10px rgba(0,0,0,0.75)\`,
+  };
+}`;
+    },
   },
   {
     id: "fx_bevel",
@@ -280,9 +320,10 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.65,
     animationId: "fade",
     previewStyle: () => ({ color: "#f8fafc", textShadow: "0 -1px 0 #ffffff, 0 2px 3px rgba(0,0,0,0.85)" }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.2));
-  return { scale: 0.94 + 0.06 * p, opacity: p };
+    buildCode: (c) => `function effect(ctx) {
+  return {
+    textShadow: \`0 -1px 0 ${c}, 0 2px 3px rgba(0,0,0,0.85)\`,
+  };
 }`,
   },
   {
@@ -300,9 +341,13 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
       WebkitBackgroundClip: "text",
       color: "transparent",
     }),
-    buildCode: (_c, inten) => `function effect(ctx) {
+    buildCode: (c, inten) => `function effect(ctx) {
   const wave = Math.sin(ctx.time * 3.8 - ctx.index * 0.45);
-  return { y: wave * ${(inten / 100) * 5}, scale: 1 + wave * 0.03 };
+  return {
+    color: wave > 0.35 ? "#ffffff" : "${c}",
+    textShadow: \`0 1px 0 #e2e8f0, 0 3px 10px rgba(56,189,248,0.45)\`,
+    y: wave * ${(inten / 100) * 2.5},
+  };
 }`,
   },
   {
@@ -316,10 +361,14 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.7,
     animationId: "rise-up",
     previewStyle: (c) => ({ color: "#ffffff", textShadow: `0 4px 0 ${c}, 0 8px 14px rgba(0,0,0,0.8)` }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.2));
-  return { y: (1 - p) * 20, opacity: p };
-}`,
+    buildCode: (c, inten, sp) => {
+      const drop = Math.max(3, Math.round((sp * inten) / 180));
+      return `function effect(ctx) {
+  return {
+    textShadow: \`0 ${drop}px 0 ${c}, 0 ${drop * 2}px 14px rgba(0,0,0,0.8)\`,
+  };
+}`;
+    },
   },
 
   // Texture (4)
@@ -338,9 +387,12 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
       WebkitBackgroundClip: "text",
       color: "transparent",
     }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.4));
-  return { scale: 0.96 + 0.04 * p, opacity: p };
+    buildCode: (c) => `function effect(ctx) {
+  const sheen = Math.sin(ctx.time * 3.2 - ctx.index * 0.5);
+  return {
+    color: sheen > 0.5 ? "#fef08a" : "${c}",
+    textShadow: "0 1px 0 #b45309, 0 2px 8px rgba(245,158,11,0.45)",
+  };
 }`,
   },
   {
@@ -358,9 +410,12 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
       WebkitBackgroundClip: "text",
       color: "transparent",
     }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.4));
-  return { opacity: p };
+    buildCode: (c) => `function effect(ctx) {
+  const sheen = Math.sin(ctx.time * 3.0 - ctx.index * 0.45);
+  return {
+    color: sheen > 0.4 ? "#ffffff" : "${c}",
+    textShadow: "0 1px 0 #64748b, 0 2px 6px rgba(148,163,184,0.4)",
+  };
 }`,
   },
   {
@@ -378,8 +433,13 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
       WebkitBackgroundClip: "text",
       color: "transparent",
     }),
-    buildCode: (_c, inten) => `function effect(ctx) {
-  return { y: Math.sin(ctx.time * 3.5 + ctx.index * 0.4) * ${(inten / 100) * 4}, opacity: 1 };
+    buildCode: () => `function effect(ctx) {
+  const palette = ["#38bdf8", "#c084fc", "#f472b6", "#818cf8"];
+  const idx = Math.floor((ctx.time * 2 + ctx.index * 0.4)) % palette.length;
+  return {
+    color: palette[Math.abs(idx)],
+    textShadow: "0 0 8px rgba(192,132,252,0.5)",
+  };
 }`,
   },
   {
@@ -393,8 +453,8 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 1.0,
     animationId: "fade",
     previewStyle: () => ({ color: "#f4f4f5", opacity: 0.9 }),
-    buildCode: () => `function effect(ctx) {
-  return { x: Math.sin(ctx.time * 40 + ctx.index) * 0.6, opacity: 0.95 };
+    buildCode: (c) => `function effect(ctx) {
+  return { x: Math.sin(ctx.time * 40 + ctx.index) * 0.5, opacity: 0.92, color: "${c}" };
 }`,
   },
 
@@ -410,17 +470,31 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 1.0,
     animationId: "pop-in",
     previewStyle: (c) => ({ color: "#fef3c7", textShadow: `0 0 10px ${c}, -7px -3px 4px ${c}, 7px 3px 4px ${c}` }),
-    buildCode: (c, inten) => `function effect(ctx) {
-  const delay = (ctx.index / Math.max(1, ctx.total)) * 0.45;
-  const p = ctx.spring(ctx.clamp((ctx.progress - delay) * 2.4));
-  const jitter = (1 - p) * ${(inten / 100) * 18};
+    buildCode: (c, inten, sp) => {
+      const count = Math.max(2, Math.min(5, Math.round(inten / 22)));
+      const radius = Math.max(10, sp * 1.6);
+      return `function effect(ctx) {
+  const particles = [];
+  for (let i = 0; i < ${count}; i++) {
+    const seed = ctx.index * 13.7 + i * 7.3;
+    const phase = (ctx.time * 0.75 + (seed % 1)) % 1;
+    const angle = seed * 2.4 + ctx.time * 0.8;
+    const dist = (0.35 + phase * 0.9) * ${radius};
+    particles.push({
+      dx: Math.cos(angle) * dist,
+      dy: Math.sin(angle) * dist - phase * 10,
+      size: (1 - phase * 0.5) * 4.5,
+      opacity: Math.sin(phase * Math.PI) * 0.95,
+      color: i % 2 === 0 ? "${c}" : "#fef3c7",
+      shape: "circle",
+    });
+  }
   return {
-    x: Math.sin(ctx.index * 3.1) * jitter,
-    y: Math.cos(ctx.index * 2.7) * jitter,
-    scale: 0.5 + 0.5 * p,
-    opacity: ctx.clamp(p * 1.4),
+    textShadow: \`0 0 10px ${c}\`,
+    particles,
   };
-}`,
+}`;
+    },
   },
   {
     id: "fx_spark_particles",
@@ -433,11 +507,29 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.9,
     animationId: "pop-in",
     previewStyle: (c) => ({ color: "#ffedd5", textShadow: `0 0 10px ${c}` }),
-    buildCode: (_c, inten) => `function effect(ctx) {
-  const p = ctx.spring(ctx.clamp(ctx.progress * 2.5));
-  const amp = (1 - p) * ${(inten / 100) * 22};
-  return { x: Math.cos(ctx.index * 4) * amp, y: Math.sin(ctx.index * 3) * amp, opacity: p };
-}`,
+    buildCode: (c, inten, sp) => {
+      const count = Math.max(2, Math.min(6, Math.round(inten / 18)));
+      const rise = Math.max(16, sp * 2.2);
+      return `function effect(ctx) {
+  const particles = [];
+  for (let i = 0; i < ${count}; i++) {
+    const seed = ctx.index * 9.1 + i * 5.7;
+    const life = (ctx.time * 1.15 + (seed % 1)) % 1;
+    particles.push({
+      dx: Math.sin(seed * 3.1 + life * 4) * ${Math.max(8, sp)},
+      dy: -life * ${rise} + Math.cos(seed) * 6,
+      size: (1 - life * 0.6) * 4,
+      opacity: (1 - life) * 0.95,
+      color: i % 2 === 0 ? "${c}" : "#fde047",
+      shape: "spark",
+    });
+  }
+  return {
+    textShadow: \`0 0 10px ${c}\`,
+    particles,
+  };
+}`;
+    },
   },
   {
     id: "fx_snow_drift",
@@ -450,10 +542,29 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 1.4,
     animationId: "drop-in",
     previewStyle: () => ({ color: "#f0f9ff", textShadow: "0 0 10px rgba(186,230,253,0.75)" }),
-    buildCode: (_c, inten) => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2));
-  return { y: (1 - p) * -22 + Math.sin(ctx.time * 2 + ctx.index) * ${(inten / 100) * 3}, opacity: p };
-}`,
+    buildCode: (c, inten, sp) => {
+      const count = Math.max(2, Math.min(5, Math.round(inten / 22)));
+      const fall = Math.max(18, sp * 2.4);
+      return `function effect(ctx) {
+  const particles = [];
+  for (let i = 0; i < ${count}; i++) {
+    const seed = ctx.index * 11.3 + i * 4.9;
+    const life = (ctx.time * 0.55 + (seed % 1)) % 1;
+    particles.push({
+      dx: Math.sin(ctx.time * 2 + seed) * ${Math.max(10, sp * 1.2)},
+      dy: (life - 0.5) * ${fall},
+      size: 3 + (i % 2) * 1.5,
+      opacity: Math.sin(life * Math.PI) * 0.9,
+      color: "${c}",
+      shape: "circle",
+    });
+  }
+  return {
+    textShadow: \`0 0 10px ${c}\`,
+    particles,
+  };
+}`;
+    },
   },
   {
     id: "fx_confetti_pop",
@@ -466,10 +577,31 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.85,
     animationId: "bounce",
     previewStyle: () => ({ color: "#ffffff", textShadow: "-2px 0 0 #38bdf8, 2px 0 0 #f472b6" }),
-    buildCode: (_c, inten) => `function effect(ctx) {
-  const p = ctx.spring(ctx.clamp(ctx.progress * 2.3));
-  return { rotate: (1 - p) * (ctx.index % 2 === 0 ? 18 : -18), scale: 0.6 + 0.4 * p, opacity: p };
-}`,
+    buildCode: (c, inten, sp) => {
+      const count = Math.max(2, Math.min(5, Math.round(inten / 20)));
+      const spread = Math.max(12, sp * 1.8);
+      return `function effect(ctx) {
+  const palette = ["${c}", "#38bdf8", "#facc15", "#4ade80"];
+  const particles = [];
+  for (let i = 0; i < ${count}; i++) {
+    const seed = ctx.index * 6.7 + i * 8.3;
+    const life = (ctx.time * 0.85 + (seed % 1)) % 1;
+    const angle = seed * 2.1;
+    particles.push({
+      dx: Math.cos(angle) * life * ${spread},
+      dy: Math.sin(angle) * life * ${spread} + life * life * 12,
+      size: 4.5,
+      opacity: Math.sin(life * Math.PI) * 0.95,
+      color: palette[(ctx.index + i) % palette.length],
+      shape: "square",
+    });
+  }
+  return {
+    textShadow: \`-1.5px 0 0 #38bdf8, 1.5px 0 0 ${c}\`,
+    particles,
+  };
+}`;
+    },
   },
 
   // Shadow (4)
@@ -484,9 +616,8 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.6,
     animationId: "fade",
     previewStyle: () => ({ color: "#ffffff", textShadow: "0 4px 10px rgba(0,0,0,0.9)" }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.5));
-  return { opacity: p };
+    buildCode: (c, _inten, sp) => `function effect(ctx) {
+  return { textShadow: \`0 4px ${Math.max(4, sp)}px ${c}\` };
 }`,
   },
   {
@@ -500,10 +631,13 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.65,
     animationId: "slide-left",
     previewStyle: (c) => ({ color: "#ffffff", textShadow: `1px 1px 0 ${c}, 2px 2px 0 ${c}, 3px 3px 0 ${c}, 4px 4px 0 ${c}` }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.4));
-  return { x: (1 - p) * -14, y: (1 - p) * -14, opacity: p };
-}`,
+    buildCode: (c, inten, sp) => {
+      const steps = Math.max(3, Math.round((sp * inten) / 140));
+      const layers = Array.from({ length: steps }, (_, idx) => `${idx + 1}px ${idx + 1}px 0 ${c}`).join(", ");
+      return `function effect(ctx) {
+  return { textShadow: \`${layers}\` };
+}`;
+    },
   },
   {
     id: "fx_retro_shadow",
@@ -516,24 +650,26 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.6,
     animationId: "pop-in",
     previewStyle: (c) => ({ color: "#ffffff", textShadow: `2.5px 2.5px 0 ${c}` }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.spring(ctx.clamp(ctx.progress * 2.4));
-  return { scale: 0.8 + 0.2 * p, opacity: p };
-}`,
+    buildCode: (c, _inten, sp) => {
+      const off = Math.max(2, sp * 0.6).toFixed(1);
+      return `function effect(ctx) {
+  return { textShadow: \`${off}px ${off}px 0 ${c}\` };
+}`;
+    },
   },
   {
     id: "fx_offset_outline",
     name: "Offset Outline",
     category: "shadow",
     description: "High-contrast crisp border outline.",
-    defaultColor: "#000000",
+    defaultColor: "#a855f7",
     defaultIntensity: 90,
     defaultSpread: 4,
     defaultDuration: 0.5,
     animationId: "none",
     previewStyle: () => ({ color: "#ffffff", WebkitTextStroke: "1px #a855f7" }),
-    buildCode: () => `function effect(ctx) {
-  return { opacity: 1 };
+    buildCode: (c, _inten, sp) => `function effect(ctx) {
+  return { strokeColor: "${c}", strokeWidth: ${Math.max(1, sp * 0.25).toFixed(1)} };
 }`,
   },
 
@@ -553,9 +689,10 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
       WebkitBackgroundClip: "text",
       color: "transparent",
     }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.2));
-  return { opacity: p, scale: 0.95 + 0.05 * p };
+    buildCode: (c) => `function effect(ctx) {
+  const palette = ["${c}", "#ec4899", "#f59e0b"];
+  const idx = ctx.index % palette.length;
+  return { color: palette[idx], textShadow: "0 2px 8px rgba(0,0,0,0.45)" };
 }`,
   },
   {
@@ -569,9 +706,8 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.75,
     animationId: "pop-in",
     previewStyle: (c) => ({ color: c, textShadow: "2px 2px 0 #1e1b4b" }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2.5));
-  return { scale: 0.9 + 0.1 * p, opacity: p };
+    buildCode: (c) => `function effect(ctx) {
+  return { color: "${c}", textShadow: "2px 2px 0 #1e1b4b" };
 }`,
   },
   {
@@ -585,9 +721,8 @@ export const BUILTIN_TEXT_EFFECT_TEMPLATES: readonly TextEffectTemplate[] = [
     defaultDuration: 0.9,
     animationId: "fade",
     previewStyle: () => ({ color: "#fef3c7", textShadow: "1px 2px 0 rgba(120,53,15,0.8)" }),
-    buildCode: () => `function effect(ctx) {
-  const p = ctx.easeOut(ctx.clamp(ctx.progress * 2));
-  return { opacity: p * 0.95 };
+    buildCode: (c) => `function effect(ctx) {
+  return { color: "${c}", opacity: 0.95, textShadow: "1px 2px 0 rgba(120,53,15,0.85)" };
 }`,
   },
 ];
