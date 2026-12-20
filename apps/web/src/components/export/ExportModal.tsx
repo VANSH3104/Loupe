@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { toast } from "sonner";
 import {
   AlertCircle,
   AlertTriangle,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { exportTimelineNative, type ExportSettings } from "@/lib/media-engine";
 import { buildFramePlan, UnifiedWebGLCompositor } from "@/lib/unified-webgl-compositor";
+import { isGlslShaderCode } from "@/lib/webgl-shader-pass";
 import {
   getEffectAlphaMaskCanvas,
   getFastPlayableUrl,
@@ -33,6 +35,91 @@ import {
   exportTimelineToFcpxml,
 } from "@/lib/nle-export";
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
+import type { CaptionCue, CaptionStyleId } from "@/lib/captions-engine";
+import { getActiveProject } from "@/lib/project-store";
+import { getStoredUserSettings } from "@/lib/ai-service";
+import { runOfflineStreamExport, type StreamAudioClipPayload } from "@/lib/offline-stream-export";
+
+const USE_LEGACY_MEDIA_RECORDER_FALLBACK = false;
+
+const LAST_EXPORT_DIR_KEY = "loupe_last_export_dir";
+
+function readSavedExportDir(): string {
+  if (typeof localStorage === "undefined") return "~/Movies/Loupe";
+  try {
+    const saved = localStorage.getItem(LAST_EXPORT_DIR_KEY)?.trim().replace(/[/\\]+$/, "");
+    return saved || "~/Movies/Loupe";
+  } catch {
+    return "~/Movies/Loupe";
+  }
+}
+
+function saveExportDirFromPath(fullPath: string): void {
+  if (typeof localStorage === "undefined") return;
+  const idx = Math.max(fullPath.lastIndexOf("/"), fullPath.lastIndexOf("\\"));
+  if (idx <= 0) return;
+  const dir = fullPath.slice(0, idx).trim().replace(/[/\\]+$/, "");
+  if (!dir) return;
+  try {
+    localStorage.setItem(LAST_EXPORT_DIR_KEY, dir);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function requiresCanvasCompositorExport(
+  clips: ReadonlyArray<TimelineClip>
+): { needed: boolean; reason: string | null } {
+  for (const c of clips) {
+    if (c.disabled) continue;
+    if (c.type === "scene" || c.type === "code" || c.type === "shader" || c.type === "stage") {
+      return { needed: true, reason: `Uses ${c.type} layers rendered by the canvas compositor` };
+    }
+    if (c.matte?.enabled) {
+      return { needed: true, reason: `Uses subject matte on "${c.name}"` };
+    }
+    if (c.type === "effect" || c.type === "adjustment") {
+      return { needed: true, reason: `Uses ${c.type} layer "${c.effectConfig?.name || c.name}"` };
+    }
+    if (c.type === "text" || c.type === "caption" || c.textOverlay?.text) {
+      return { needed: true, reason: "Text/caption requires the canvas compositor" };
+    }
+    if (c.textOverlay?.behindSubject) {
+      return { needed: true, reason: "Uses text-behind-subject occlusion" };
+    }
+    if (
+      c.motionTransition ||
+      (c.transform?.keyframes && Object.keys(c.transform.keyframes).length > 0) ||
+      (typeof c.transform?.rotation === "number" && Math.abs(c.transform.rotation) > 0.01) ||
+      (typeof c.cornerRadius === "number" && c.cornerRadius > 0) ||
+      (typeof c.speed === "number" && Math.abs(c.speed - 1) > 0.001) ||
+      c.reverse ||
+      (c.speedRamps && c.speedRamps.length > 0)
+    ) {
+      return { needed: true, reason: `Uses motion, speed, or transform on "${c.name}"` };
+    }
+    if (
+      (c.type === "video" || c.type === "image") &&
+      c.url &&
+      !resolveAbsoluteClipFilePath(c.filePath)
+    ) {
+      return { needed: true, reason: `Clip "${c.name}" is only in browser memory (no local file path)` };
+    }
+  }
+  return { needed: false, reason: null };
+}
+
+function resolveAbsoluteClipFilePath(rawPath?: string | null): string | null {
+  if (!rawPath || !rawPath.trim()) return null;
+  const p = rawPath.trim();
+  if (p.startsWith("/") || p.startsWith("~") || /^[A-Za-z]:[\\/]/.test(p)) {
+    return p;
+  }
+  const activeLoc = getActiveProject()?.location?.trim().replace(/[/\\]+$/, "");
+  if (!activeLoc) return p;
+  const cleanedRel = p.replace(/^[/\\]+/, "");
+  return `${activeLoc}/${cleanedRel}`;
+}
 import type { TimelineClip, TimelineTrack } from "@/types/editor";
 
 interface QcTimeRange {
@@ -69,10 +156,14 @@ interface ExportModalProps {
   elements?: readonly CreativeElement[];
   tracks: TimelineTrack[];
   aspectRatio: string;
+  captionCues?: CaptionCue[];
+  captionStyleId?: CaptionStyleId;
 }
 
 type ResolutionKey = "1080p" | "4k" | "720p" | "vertical";
-type CodecKey = "h264" | "prores" | "vp9";
+type CodecKey = "h264" | "prores" | "vp9" | "mp3" | "wav";
+
+const AUDIO_BITRATE_OPTIONS = [128, 192, 256, 320] as const;
 
 const FPS_OPTIONS: Array<{ value: number; label: string; tag: string }> = [
   { value: 24, label: "24 fps", tag: "Cinema" },
@@ -83,12 +174,15 @@ const FPS_OPTIONS: Array<{ value: number; label: string; tag: string }> = [
 const CODEC_OPTIONS: Array<{
   id: CodecKey;
   label: string;
-  ext: "mp4" | "mov" | "webm";
+  ext: "mp4" | "mov" | "webm" | "mp3" | "wav";
   tag: string;
+  audioOnly?: boolean;
 }> = [
   { id: "h264", label: "H.264", ext: "mp4", tag: "MP4" },
   { id: "prores", label: "ProRes 422", ext: "mov", tag: "Master" },
   { id: "vp9", label: "VP9", ext: "webm", tag: "WebM" },
+  { id: "mp3", label: "MP3 Audio", ext: "mp3", tag: "Audio", audioOnly: true },
+  { id: "wav", label: "WAV Audio", ext: "wav", tag: "Lossless", audioOnly: true },
 ];
 
 function computeDimensionsForPreset(
@@ -138,38 +232,94 @@ async function renderBrowserWebmExport(params: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Failed to acquire 2D canvas context for browser export.");
 
-  // Preload image/video elements for clips with URLs
+  // Preload image/video elements for clips with URLs.
+  // Avoid setting crossOrigin on blob:/data:/tauri/asset.localhost URLs (WKWebView rejects them).
+  const needsCorsAttr = (url: string) => {
+    if (!/^https?:\/\//i.test(url)) return false;
+    try {
+      const parsed = new URL(url, window.location.href);
+      if (parsed.origin === window.location.origin) return false;
+      if (parsed.hostname === "asset.localhost" || parsed.hostname === "tauri.localhost") return false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const mediaMap = new Map<string, HTMLVideoElement | HTMLImageElement>();
   await Promise.all(
     clips.map(async (clip) => {
-      const resolvedUrl = getFastPlayableUrl(clip.url) || clip.url;
+      const rawUrl = clip.url;
+      const resolvedUrl = getFastPlayableUrl(rawUrl) || rawUrl;
       if (!resolvedUrl) return;
       if (clip.type === "image") {
         await new Promise<void>((resolve) => {
-          const img = new Image();
-          img.crossOrigin = "anonymous";
-          img.onload = () => {
-            mediaMap.set(clip.id, img);
-            resolve();
+          let retried = false;
+          const tryLoad = (url: string, withCors: boolean) => {
+            const img = new Image();
+            if (withCors) img.crossOrigin = "anonymous";
+            img.onload = () => {
+              mediaMap.set(clip.id, img);
+              resolve();
+            };
+            img.onerror = () => {
+              if (withCors && !retried) {
+                retried = true;
+                tryLoad(url, false);
+              } else if (rawUrl && url !== rawUrl && !retried) {
+                retried = true;
+                tryLoad(rawUrl, needsCorsAttr(rawUrl));
+              } else {
+                resolve();
+              }
+            };
+            img.src = url;
           };
-          img.onerror = () => resolve();
-          img.src = resolvedUrl;
+          tryLoad(resolvedUrl, needsCorsAttr(resolvedUrl));
         });
       } else if (clip.type === "video" || !clip.type) {
         await new Promise<void>((resolve) => {
-          const vid = document.createElement("video");
-          vid.crossOrigin = "anonymous";
-          vid.muted = true;
-          vid.playsInline = true;
-          vid.preload = "auto";
-          const done = () => resolve();
-          vid.onloadeddata = () => {
-            mediaMap.set(clip.id, vid);
-            done();
+          let settled = false;
+          let retried = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            resolve();
           };
-          vid.onerror = done;
-          vid.src = resolvedUrl;
-          setTimeout(done, 4000);
+          const timer = setTimeout(finish, 6000);
+          const tryLoad = (url: string, withCors: boolean) => {
+            const vid = document.createElement("video");
+            if (withCors) vid.crossOrigin = "anonymous";
+            vid.muted = true;
+            vid.playsInline = true;
+            vid.preload = "auto";
+            const onReady = () => {
+              clearTimeout(timer);
+              mediaMap.set(clip.id, vid);
+              finish();
+            };
+            vid.onloadeddata = onReady;
+            vid.oncanplay = onReady;
+            vid.onerror = () => {
+              if (withCors && !retried) {
+                retried = true;
+                tryLoad(url, false);
+              } else if (rawUrl && url !== rawUrl && !retried) {
+                retried = true;
+                tryLoad(rawUrl, needsCorsAttr(rawUrl));
+              } else {
+                clearTimeout(timer);
+                finish();
+              }
+            };
+            vid.src = url;
+            try {
+              vid.load();
+            } catch {
+              // ignore
+            }
+          };
+          tryLoad(resolvedUrl, needsCorsAttr(resolvedUrl));
         });
       }
     })
@@ -290,10 +440,10 @@ async function renderBrowserWebmExport(params: {
 
       let maskReady = false;
       if (needsMask && primaryVisual && primaryMedia) {
-        const activeEffectClip = plan.effectLayers.find(
-          (fx) => fx.clip.effectConfig?.applyTo === "subject" || fx.clip.effectConfig?.applyTo === "background"
-        )?.clip;
-        const activeTextClip = plan.textLayers.find((tx) => tx.textOverlay?.behindSubject);
+        const allStrokes = primaryVisual.matte?.strokes ?? [];
+        const matteStrokes = allStrokes.filter((s) => (s.scope ?? "matte") === "matte");
+        const effectStrokes = allStrokes.filter((s) => s.scope === "effect");
+        const textStrokes = allStrokes.filter((s) => s.scope === "text");
         const speed = primaryVisual.speed || 1;
         const sourceTime = Math.max(0, (primaryVisual.sourceIn || 0) + (t - primaryVisual.start) * speed);
         maskReady = await renderForegroundPersonMask(primaryMedia, maskTargetCanvas, {
@@ -306,9 +456,11 @@ async function renderBrowserWebmExport(params: {
           isPlaying: false,
           previewMode: "scrub",
           quality: "export",
-          matteState: primaryVisual.matte,
-          effectStrokes: activeEffectClip?.matte?.strokes,
-          textStrokes: activeTextClip?.matte?.strokes,
+          matteState: primaryVisual.matte
+            ? { ...primaryVisual.matte, strokes: matteStrokes }
+            : undefined,
+          effectStrokes,
+          textStrokes,
           computeTextMask: hasBehindText,
         });
       }
@@ -358,15 +510,48 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   elements,
   tracks,
   aspectRatio,
+  captionCues,
+  captionStyleId,
 }) => {
   const [resolution, setResolution] = useState<ResolutionKey>(
     aspectRatio === "9:16" ? "vertical" : "1080p"
   );
   const [fps, setFps] = useState<number>(30);
   const [codec, setCodec] = useState<CodecKey>("h264");
-  const [bitrateMbps, setBitrateMbps] = useState<number>(8);
+  const bitrateEditedRef = useRef<boolean>(false);
+  const recommendedBitrateMbps = (res: ResolutionKey, targetFps: number, vt: boolean) => {
+    const base =
+      res === "4k"
+        ? targetFps >= 50
+          ? 50
+          : 35
+        : res === "720p"
+          ? targetFps >= 50
+            ? 8
+            : 5
+          : targetFps >= 50
+            ? 14
+            : 8;
+    return Math.min(120, Math.round(vt ? base * 1.25 : base));
+  };
+  const [bitrateMbps, setBitrateMbps] = useState<number>(() =>
+    recommendedBitrateMbps(
+      aspectRatio === "9:16" ? "vertical" : "1080p",
+      30,
+      getStoredUserSettings().hardwareAcceleration !== false
+    )
+  );
   const bitrate = bitrateMbps * 1000;
+  const [audioBitrateKbps, setAudioBitrateKbps] = useState<number>(192);
+  const isAudioOnly = codec === "mp3" || codec === "wav";
   const [tenBitColor, setTenBitColor] = useState<boolean>(false);
+  const [hardwareAccel, setHardwareAccel] = useState<boolean>(
+    () => getStoredUserSettings().hardwareAcceleration !== false
+  );
+  useEffect(() => {
+    if (bitrateEditedRef.current) return;
+    setBitrateMbps(recommendedBitrateMbps(resolution, fps, hardwareAccel && codec === "h264" && !tenBitColor));
+  }, [resolution, fps, hardwareAccel, codec, tenBitColor]);
   const [previewTimeSec, setPreviewTimeSec] = useState<number>(0);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewThumbUrl = useMemo(() => {
@@ -375,7 +560,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   }, [clips]);
   const [outputPath, setOutputPath] = useState<string>(() => {
     const cleanName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export";
-    return `~/Movies/Loupe/${cleanName}_export.mp4`;
+    return `${readSavedExportDir()}/${cleanName}_export.mp4`;
   });
   const [nleFeedback, setNleFeedback] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
@@ -391,6 +576,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [qcReport, setQcReport] = useState<MediaQcReport | null>(null);
   const [qcError, setQcError] = useState<string | null>(null);
   const lastBlobUrlRef = useRef<string | null>(null);
+  const cancelRequestedRef = useRef<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -407,11 +593,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     const cleanName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export";
     const ext = CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4";
+    const savedDir = readSavedExportDir();
     setOutputPath((prev) => {
-      if (prev.startsWith("~/Movies/Loupe/") || prev.startsWith("/tmp/")) {
-        return `~/Movies/Loupe/${cleanName}_export.${ext}`;
-      }
-      return prev;
+      const idx = Math.max(prev.lastIndexOf("/"), prev.lastIndexOf("\\"));
+      const currentDir = idx > 0 ? prev.slice(0, idx) : savedDir;
+      const targetDir = currentDir || savedDir;
+      return `${targetDir}/${cleanName}_export.${ext}`;
     });
   }, [isOpen, projectName, aspectRatio, codec]);
 
@@ -429,7 +616,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const handleSelectCodec = (nextCodec: CodecKey) => {
     setCodec(nextCodec);
     const ext = CODEC_OPTIONS.find((c) => c.id === nextCodec)?.ext ?? "mp4";
-    setOutputPath((prev) => prev.replace(/\.(mp4|mov|webm)$/i, "") + `.${ext}`);
+    setOutputPath((prev) => prev.replace(/\.(mp4|mov|webm|mp3|wav)$/i, "") + `.${ext}`);
   };
 
   const handleBrowseOutputPath = async () => {
@@ -462,8 +649,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const { invoke } = await import("@tauri-apps/api/core");
         const dir = await invoke<string | null>("pick_directory");
         if (dir) {
-          const sep = dir.endsWith("/") || dir.endsWith("\\") ? "" : "/";
-          setOutputPath(`${dir}${sep}${suggestedName}`);
+          const cleanDir = dir.replace(/[/\\]+$/, "");
+          const sep = dir.includes("\\") ? "\\" : "/";
+          const nextPath = `${cleanDir}${sep}${suggestedName}`;
+          setOutputPath(nextPath);
+          saveExportDirFromPath(nextPath);
         }
       } catch {
         // picker unavailable or cancelled
@@ -500,14 +690,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       0
     );
     const activeTracks = tracks.filter((t) => !t.hidden).length;
-    const estMb = Math.max(0.1, (bitrate * Math.max(1, durationSec)) / 8192);
+    const { width: estW, height: estH } = resolveDimensions();
+    const proresKbps = Math.round(
+      220000 * ((estW * estH * fps) / (1920 * 1080 * 30))
+    );
+    const totalKbps =
+      codec === "wav"
+        ? 1536
+        : codec === "mp3"
+          ? audioBitrateKbps
+          : codec === "prores"
+            ? (proresKbps + audioBitrateKbps) * 1.02
+            : (bitrate + audioBitrateKbps) * 1.02;
+    const estMb = Math.max(0.1, (totalKbps * Math.max(1, durationSec)) / 8192);
     return {
       durationSec,
       activeTracks,
       clipCount: clips.length,
       estSizeLabel: estMb >= 100 ? `~${Math.round(estMb)} MB` : `~${estMb.toFixed(1)} MB`,
     };
-  }, [clips, tracks, bitrate]);
+  }, [clips, tracks, bitrate, audioBitrateKbps, codec, resolution, fps]);
 
   const handleDownloadNle = (format: "edl" | "fcpxml" | "chapters") => {
     const safeName = projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_timeline";
@@ -591,7 +793,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         name: c.name,
         asset_id: c.id,
         track_id: c.trackId || (c.type === "audio" ? "a1" : "v1"),
-        clip_type: c.type === "audio" ? "Audio" : "Video",
+        clip_type: c.type === "audio" ? "audio" : "video",
         timeline_range: { start: c.start, duration: c.duration },
         source_range: { start: c.sourceIn || c.offset || 0, duration: c.duration },
         speed: c.speed || 1.0,
@@ -600,7 +802,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         color: c.color || "#3b82f6",
         muted: c.muted || false,
         disabled: c.disabled || false,
-        file_path: c.filePath || null,
+        file_path: resolveAbsoluteClipFilePath(c.filePath),
         transform: c.transform || null,
         motion_transition: c.motionTransition || null,
         motion_samples:
@@ -696,7 +898,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       tracks: tracks.map((t, idx) => ({
         id: t.id,
         name: t.name,
-        track_type: t.type === "audio" ? "Audio" : "Video",
+        track_type: t.type === "audio" ? "audio" : "video",
         index: idx,
         muted: t.muted || false,
         solo: t.solo || false,
@@ -708,10 +910,62 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       overlays: flattenedOverlays,
     };
 
+    const streamAudioClips: StreamAudioClipPayload[] = [];
+    const trackMap = new Map(tracks.map((t) => [t.id, t]));
+    for (const clip of clips) {
+      if (clip.disabled || clip.muted) continue;
+      if (clip.type !== "audio" && clip.type !== "video") continue;
+      const track = trackMap.get(clip.trackId);
+      if (track?.muted) continue;
+      const absPath = resolveAbsoluteClipFilePath(clip.filePath);
+      if (!absPath) continue;
+      const vol = (clip.volume ?? 1.0) * (track?.volume ?? 1.0);
+      if (!Number.isFinite(vol) || vol <= 0.0001) continue;
+      streamAudioClips.push({
+        file_path: absPath,
+        start: Math.max(0, clip.start),
+        duration: Math.max(0.05, clip.duration),
+        source_in: Math.max(0, clip.offset ?? clip.sourceIn ?? 0),
+        volume: vol,
+        speed: clip.speed || 1.0,
+        fade_in: clip.audioFadeIn ?? clip.fadeIn ?? null,
+        fade_out: clip.audioFadeOut ?? clip.fadeOut ?? null,
+      });
+    }
+
+    const compositorRoute = requiresCanvasCompositorExport(clips);
+    if (!compositorRoute.needed && captionCues?.length) {
+      compositorRoute.needed = true;
+      compositorRoute.reason = "Captions require the canvas compositor";
+    }
+    cancelRequestedRef.current = false;
     try {
-      if (isDesktopApp()) {
+      if (isDesktopApp() && isAudioOnly) {
+        const chosenDirIdx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
+        const chosenDir = chosenDirIdx > 0 ? outputPath.slice(0, chosenDirIdx) : readSavedExportDir();
+        const chosenSep = chosenDir.includes("\\") ? "\\" : "/";
+        const chosenBase = (
+          outputPath.split(/[/\\]/).pop() ||
+          `${projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export"}.${codec}`
+        ).replace(/\.(mp4|mov|webm|mp3|wav)$/i, "");
+        const targetPath = `${chosenDir}${chosenSep}${chosenBase || "loupe_export"}.${codec}`;
+
+        setExportProgress(25);
+        const { invoke } = await import("@tauri-apps/api/core");
+        const rendered = await invoke<string>("export_audio_only", {
+          outputPath: targetPath,
+          format: codec,
+          durationSec: telemetry.durationSec,
+          audioBitrateKbps,
+          audioClips: streamAudioClips,
+        });
+        setExportProgress(100);
+        setExportResult({ success: true, path: rendered });
+        toast.success(`Exported audio to ${rendered}`);
+      } else if (isDesktopApp() && !compositorRoute.needed) {
         const rendered = await exportTimelineNative(timelineData, settings);
         setExportResult({ success: true, path: rendered });
+        toast.success(`Exported to ${rendered}`);
 
         setIsRunningQc(true);
         try {
@@ -726,6 +980,47 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         } finally {
           setIsRunningQc(false);
         }
+      } else if (isDesktopApp() && !USE_LEGACY_MEDIA_RECORDER_FALLBACK) {
+        const chosenExt = CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4";
+        const chosenDirIdx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
+        const chosenDir = chosenDirIdx > 0 ? outputPath.slice(0, chosenDirIdx) : readSavedExportDir();
+        const chosenSep = chosenDir.includes("\\") ? "\\" : "/";
+        const chosenBase = (
+          outputPath.split(/[/\\]/).pop() ||
+          `${projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export"}.${chosenExt}`
+        ).replace(/\.(mp4|mov|webm|mp3|wav)$/i, "");
+        const targetPath = `${chosenDir}${chosenSep}${chosenBase || "loupe_export"}.${chosenExt}`;
+
+        const rendered = await runOfflineStreamExport({
+          clips,
+          audioClips: streamAudioClips,
+          trackOrderIds: tracks.map((t) => t.id),
+          captionCues,
+          captionStyleId,
+          outputPath: targetPath,
+          width,
+          height,
+          fps,
+          durationSec: telemetry.durationSec,
+          videoBitrateKbps: bitrate,
+          audioBitrateKbps,
+          codec,
+          tenBit: tenBitColor,
+          hardwareAccel,
+          isCancelled: () => cancelRequestedRef.current,
+          onProgress: (pct) => setExportProgress(pct),
+          onFrame: (renderedCanvas, t) => {
+            setPreviewTimeSec(t);
+            const target = previewCanvasRef.current;
+            if (!target) return;
+            const pctx = target.getContext("2d");
+            if (!pctx) return;
+            pctx.clearRect(0, 0, target.width, target.height);
+            pctx.drawImage(renderedCanvas, 0, 0, target.width, target.height);
+          },
+        });
+        setExportResult({ success: true, path: rendered });
+        toast.success(`Exported to ${rendered}`);
       } else {
         const blob = await renderBrowserWebmExport({
           clips,
@@ -751,24 +1046,55 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         const blobUrl = URL.createObjectURL(blob);
         lastBlobUrlRef.current = blobUrl;
-        const safeName =
-          (projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export") +
-          ".webm";
-        const link = document.createElement("a");
-        link.href = blobUrl;
-        link.download = safeName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setExportResult({
-          success: true,
-          path: safeName,
-          downloadUrl: blobUrl,
-          downloadName: safeName,
-        });
+        const chosenDirIdx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
+        const chosenDir = chosenDirIdx > 0 ? outputPath.slice(0, chosenDirIdx) : readSavedExportDir();
+        const chosenSep = chosenDir.includes("\\") ? "\\" : "/";
+        const chosenBase = (
+          outputPath.split(/[/\\]/).pop() ||
+          `${projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export"}.webm`
+        ).replace(/\.(mp4|mov|webm)$/i, "");
+        const safeName = `${chosenBase || "loupe_export"}.webm`;
+
+        if (isDesktopApp()) {
+          const targetPath = `${chosenDir}${chosenSep}${safeName}`;
+          const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+          const { invoke } = await import("@tauri-apps/api/core");
+          const savedPath = await invoke<string>("save_exported_bytes", {
+            outputPath: targetPath,
+            bytes,
+          });
+          setExportResult({
+            success: true,
+            path: savedPath,
+            downloadUrl: blobUrl,
+            downloadName: safeName,
+          });
+          toast.success(`Exported to ${savedPath}`);
+        } else {
+          const link = document.createElement("a");
+          link.href = blobUrl;
+          link.download = safeName;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setExportResult({
+            success: true,
+            path: safeName,
+            downloadUrl: blobUrl,
+            downloadName: safeName,
+          });
+          toast.success(`Downloaded ${safeName}`);
+        }
       }
     } catch (err: any) {
-      setExportResult({ success: false, error: err?.message || String(err) });
+      const msg = err?.message || String(err);
+      if (/cancelled by user/i.test(msg)) {
+        setExportResult({ success: false, error: "Export cancelled" });
+        toast.info("Export cancelled");
+      } else {
+        setExportResult({ success: false, error: msg });
+        toast.error(`Export failed: ${msg}`);
+      }
     } finally {
       setIsExporting(false);
     }
@@ -808,27 +1134,34 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const maskTarget = document.createElement("canvas");
         maskTarget.width = pw;
         maskTarget.height = ph;
-        const activeEffectClip = plan.effectLayers.find(
-          (fx) => fx.clip.effectConfig?.applyTo === "subject" || fx.clip.effectConfig?.applyTo === "background"
-        )?.clip;
-        const activeTextClip = plan.textLayers.find((tx) => tx.textOverlay?.behindSubject);
+        const allStrokes = primaryVisual.matte?.strokes ?? [];
+        const matteStrokes = allStrokes.filter((s) => (s.scope ?? "matte") === "matte");
+        const effectStrokes = allStrokes.filter((s) => s.scope === "effect");
+        const textStrokes = allStrokes.filter((s) => s.scope === "text");
         const speed = primaryVisual.speed || 1;
         const sourceTime = Math.max(0, (primaryVisual.sourceIn || 0) + (previewTimeSec - primaryVisual.start) * speed);
-        maskReady = await renderForegroundPersonMask(primaryMedia, maskTarget, {
-          filePath: primaryVisual.filePath || "",
-          timeSec: sourceTime,
-          fps,
-          mediaKey: primaryVisual.id,
-          clipId: primaryVisual.id,
-          clipName: primaryVisual.name,
-          isPlaying: false,
-          previewMode: "scrub",
-          quality: "preview",
-          matteState: primaryVisual.matte,
-          effectStrokes: activeEffectClip?.matte?.strokes,
-          textStrokes: activeTextClip?.matte?.strokes,
-          computeTextMask: hasBehindText,
-        });
+        maskReady = await renderForegroundPersonMask(
+          primaryMedia,
+          maskTarget,
+          primaryVisual.id,
+          {
+            filePath: primaryVisual.filePath || "",
+            timeSec: sourceTime,
+            fps,
+            mediaKey: primaryVisual.id,
+            clipId: primaryVisual.id,
+            clipName: primaryVisual.name,
+            isPlaying: false,
+            previewMode: "scrub",
+            quality: "preview",
+            matteState: primaryVisual.matte
+              ? { ...primaryVisual.matte, strokes: matteStrokes }
+              : undefined,
+            effectStrokes,
+            textStrokes,
+            computeTextMask: hasBehindText,
+          }
+        );
       }
       if (cancelled || !previewCanvasRef.current) return;
       compositor.renderFrame(
@@ -1036,7 +1369,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                         <span className="text-zinc-400">Format</span>
                         <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
-                          {width} × {height} · {fps} fps · {codec.toUpperCase()} · {bitrateMbps}M{isDesktop && tenBitColor ? " · 10-bit" : ""}
+                          {isAudioOnly
+                            ? codec === "wav"
+                              ? "WAV · 48 kHz · 16-bit PCM Stereo"
+                              : `MP3 · 48 kHz · ${audioBitrateKbps} kbps Stereo`
+                            : codec === "prores"
+                              ? `${width} × ${height} · ${fps} fps · PRORES 422 HQ · ${audioBitrateKbps}k`
+                              : `${width} × ${height} · ${fps} fps · ${codec.toUpperCase()} · ${bitrateMbps}M · ${audioBitrateKbps}k${isDesktop && tenBitColor ? " · 10-bit" : ""}`}
                         </span>
                       </div>
                       <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -1060,94 +1399,176 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <h3 className="text-xs font-semibold text-zinc-100">Output</h3>
                   <div className="space-y-2.5 text-xs">
                     <div className="flex items-center justify-between gap-3 py-1">
-                      <span className="text-zinc-400">Resolution</span>
-                      <select
-                        value={resolution}
-                        onChange={(e) => setResolution(e.target.value as ResolutionKey)}
-                        className="w-44 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs text-zinc-100 focus:outline-none cursor-pointer"
-                      >
-                        {resolutionPresets.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label} ({opt.dims})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 py-1">
-                      <span className="text-zinc-400">Frame rate</span>
-                      <select
-                        value={fps}
-                        onChange={(e) => setFps(Number(e.target.value))}
-                        className="w-44 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs text-zinc-100 focus:outline-none cursor-pointer"
-                      >
-                        {FPS_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label} ({opt.tag})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 py-1">
-                      <span className="text-zinc-400">Codec</span>
+                      <span className="text-zinc-400">Format</span>
                       <select
                         value={codec}
                         onChange={(e) => handleSelectCodec(e.target.value as CodecKey)}
                         className="w-44 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs text-zinc-100 focus:outline-none cursor-pointer"
                       >
                         {CODEC_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id} disabled={!isDesktop && opt.id === "prores"}>
-                            {opt.label} ({!isDesktop && opt.id === "prores" ? "Desktop only" : opt.tag})
+                          <option
+                            key={opt.id}
+                            value={opt.id}
+                            disabled={!isDesktop && (opt.id === "prores" || opt.audioOnly)}
+                          >
+                            {opt.label} ({!isDesktop && (opt.id === "prores" || opt.audioOnly) ? "Desktop only" : opt.tag})
                           </option>
                         ))}
                       </select>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 py-1">
-                      <span className="text-zinc-400">Bitrate</span>
-                      <div className="w-44 flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={2}
-                          max={60}
-                          value={bitrateMbps}
-                          onChange={(e) => setBitrateMbps(Math.max(2, Math.min(60, Number(e.target.value) || 8)))}
-                          className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs font-mono text-zinc-100 focus:outline-none"
-                        />
-                        <span className="h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-[11px] text-zinc-400 flex items-center">
-                          Mbps
+                    {!isAudioOnly && (
+                      <>
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <span className="text-zinc-400">Resolution</span>
+                          <select
+                            value={resolution}
+                            onChange={(e) => setResolution(e.target.value as ResolutionKey)}
+                            className="w-44 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs text-zinc-100 focus:outline-none cursor-pointer"
+                          >
+                            {resolutionPresets.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label} ({opt.dims})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <span className="text-zinc-400">Frame rate</span>
+                          <select
+                            value={fps}
+                            onChange={(e) => setFps(Number(e.target.value))}
+                            className="w-44 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs text-zinc-100 focus:outline-none cursor-pointer"
+                          >
+                            {FPS_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label} ({opt.tag})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {codec === "prores" ? (
+                          <div className="flex items-center justify-between gap-3 py-1">
+                            <span className="text-zinc-400">Profile</span>
+                            <span className="w-44 text-right text-[11px] font-mono text-zinc-300">
+                              422 HQ · Fixed quality
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="space-y-1 py-1">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-zinc-400">Bitrate</span>
+                              <div className="w-44 flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={2}
+                                  max={120}
+                                  value={bitrateMbps}
+                                  onChange={(e) => {
+                                    bitrateEditedRef.current = true;
+                                    setBitrateMbps(Math.max(2, Math.min(120, Number(e.target.value) || 8)));
+                                  }}
+                                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs font-mono text-zinc-100 focus:outline-none"
+                                />
+                                <span className="h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-[11px] text-zinc-400 flex items-center">
+                                  Mbps
+                                </span>
+                              </div>
+                            </div>
+                            {codec === "h264" && isDesktop && !tenBitColor && hardwareAccel && (
+                              <p className="text-[10px] text-zinc-500 text-right">
+                                VideoToolbox is fast; raise bitrate ~1.5x for x264-equivalent quality.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {codec !== "wav" && (
+                      <div className="flex items-center justify-between gap-3 py-1">
+                        <span className="text-zinc-400">Audio bitrate</span>
+                        <select
+                          value={audioBitrateKbps}
+                          onChange={(e) => setAudioBitrateKbps(Number(e.target.value))}
+                          className="w-44 h-8 px-2.5 rounded-lg bg-[#17181f] border border-[#24252d] text-xs font-mono text-zinc-100 focus:outline-none cursor-pointer"
+                        >
+                          {AUDIO_BITRATE_OPTIONS.map((kbps) => (
+                            <option key={kbps} value={kbps}>
+                              {kbps} kbps
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {codec === "h264" && isDesktop && !tenBitColor && (
+                      <div className="flex items-center justify-between gap-3 py-1">
+                        <div className="flex flex-col">
+                          <span className="text-zinc-400">Hardware encode (VT)</span>
+                          <span className="text-[10px] text-zinc-500">
+                            {hardwareAccel ? "Fast VideoToolbox" : "libx264 higher quality per Mbps"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setHardwareAccel((v) => !v)}
+                          title="Toggle VideoToolbox hardware encoding vs libx264"
+                          className={`w-9 h-5 rounded-full border transition-colors p-0.5 cursor-pointer ${
+                            hardwareAccel
+                              ? "bg-zinc-100 border-zinc-100"
+                              : "bg-[#17181f] border-[#2e303c]"
+                          }`}
+                        >
+                          <span
+                            className={`block w-3.5 h-3.5 rounded-full transition-transform ${
+                              hardwareAccel ? "translate-x-4 bg-[#14151a]" : "translate-x-0 bg-zinc-400"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
+
+                    {codec === "wav" && (
+                      <div className="flex items-center justify-between gap-3 py-1">
+                        <span className="text-zinc-400">Sample format</span>
+                        <span className="w-44 text-right text-[11px] font-mono text-zinc-300">
+                          48 kHz · 16-bit PCM
                         </span>
                       </div>
-                    </div>
+                    )}
 
-                    <div className="flex items-center justify-between gap-3 py-1">
-                      <div className="flex flex-col">
-                        <span className="text-zinc-400">10-bit colour</span>
-                        {!isDesktop && (
-                          <span className="text-[10px] text-zinc-500">Desktop FFmpeg only</span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!isDesktop}
-                        onClick={() => setTenBitColor((v) => !v)}
-                        title={!isDesktop ? "10-bit colour requires desktop FFmpeg export" : "Toggle 10-bit colour"}
-                        className={`w-9 h-5 rounded-full border transition-colors p-0.5 ${
-                          !isDesktop ? "opacity-40 cursor-not-allowed " : "cursor-pointer "
-                        }${
-                          isDesktop && tenBitColor
-                            ? "bg-zinc-100 border-zinc-100"
-                            : "bg-[#17181f] border-[#2e303c]"
-                        }`}
-                      >
-                        <span
-                          className={`block w-3.5 h-3.5 rounded-full transition-transform ${
-                            isDesktop && tenBitColor ? "translate-x-4 bg-[#14151a]" : "translate-x-0 bg-zinc-400"
+                    {!isAudioOnly && (
+                      <div className="flex items-center justify-between gap-3 py-1">
+                        <div className="flex flex-col">
+                          <span className="text-zinc-400">10-bit colour</span>
+                          {!isDesktop && (
+                            <span className="text-[10px] text-zinc-500">Desktop FFmpeg only</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!isDesktop}
+                          onClick={() => setTenBitColor((v) => !v)}
+                          title={!isDesktop ? "10-bit colour requires desktop FFmpeg export" : "Toggle 10-bit colour"}
+                          className={`w-9 h-5 rounded-full border transition-colors p-0.5 ${
+                            !isDesktop ? "opacity-40 cursor-not-allowed " : "cursor-pointer "
+                          }${
+                            isDesktop && tenBitColor
+                              ? "bg-zinc-100 border-zinc-100"
+                              : "bg-[#17181f] border-[#2e303c]"
                           }`}
-                        />
-                      </button>
-                    </div>
+                        >
+                          <span
+                            className={`block w-3.5 h-3.5 rounded-full transition-transform ${
+                              isDesktop && tenBitColor ? "translate-x-4 bg-[#14151a]" : "translate-x-0 bg-zinc-400"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1156,22 +1577,59 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <div className="space-y-2.5">
                     <h3 className="text-xs font-semibold text-zinc-100">Destination</h3>
                     {isDesktop ? (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={outputPath}
-                            onChange={(e) => setOutputPath(e.target.value)}
-                            className="flex-1 min-w-0 h-8 bg-[#17181f] border border-[#24252d] rounded-lg px-2.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-zinc-400 transition"
-                          />
-                          <button
-                            type="button"
-                            onClick={handleBrowseOutputPath}
-                            className="h-8 px-2.5 rounded-lg bg-[#1b1c24] hover:bg-[#242632] border border-[#2e303c] text-xs text-zinc-200 flex items-center gap-1.5 transition shrink-0 cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
-                            <span>Browse</span>
-                          </button>
+                      <div className="space-y-2">
+                        <div className="space-y-1">
+                          <label className="text-[10.5px] font-medium text-zinc-400">File name</label>
+                          <div className="flex items-center">
+                            <input
+                              type="text"
+                              value={(outputPath.split(/[/\\]/).pop() || "").replace(/\.(mp4|mov|webm|mp3|wav)$/i, "")}
+                              onChange={(e) => {
+                                const ext = CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4";
+                                const rawBase = e.target.value
+                                  .replace(/[/\\]/g, "")
+                                  .replace(/\.(mp4|mov|webm|mp3|wav)$/i, "");
+                                const idx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
+                                const dir = idx > 0 ? outputPath.slice(0, idx) : readSavedExportDir();
+                                const sep = dir.includes("\\") ? "\\" : "/";
+                                setOutputPath(`${dir}${sep}${rawBase}.${ext}`);
+                              }}
+                              placeholder="my_export"
+                              className="flex-1 min-w-0 h-8 bg-[#17181f] border border-[#24252d] border-r-0 rounded-l-lg px-2.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-zinc-400 transition"
+                            />
+                            <span className="h-8 px-2.5 bg-[#121318] border border-[#24252d] rounded-r-lg text-[11px] font-mono text-zinc-400 flex items-center select-none shrink-0">
+                              .{CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4"}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10.5px] font-medium text-zinc-400">Folder</label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={(() => {
+                                const idx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
+                                return idx > 0 ? outputPath.slice(0, idx) : readSavedExportDir();
+                              })()}
+                              onChange={(e) => {
+                                const dir = e.target.value.replace(/[/\\]+$/, "");
+                                const name = outputPath.split(/[/\\]/).pop() || "loupe_export.mp4";
+                                const sep = dir.includes("\\") ? "\\" : "/";
+                                const next = `${dir}${sep}${name}`;
+                                setOutputPath(next);
+                                saveExportDirFromPath(next);
+                              }}
+                              className="flex-1 min-w-0 h-8 bg-[#17181f] border border-[#24252d] rounded-lg px-2.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-zinc-400 transition"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleBrowseOutputPath}
+                              className="h-8 px-2.5 rounded-lg bg-[#1b1c24] hover:bg-[#242632] border border-[#2e303c] text-xs text-zinc-200 flex items-center gap-1.5 transition shrink-0 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
+                              <span>Browse</span>
+                            </button>
+                          </div>
                         </div>
                         <p className="text-[10.5px] font-mono text-zinc-500 truncate">{outputPath}</p>
                       </div>
@@ -1240,7 +1698,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <p className="font-medium">
                       {exportResult.success ? "Render complete" : "Export failed"}
                     </p>
-                    <p className="font-mono text-[11px] truncate opacity-80">
+                    <p className="font-mono text-[11px] break-all max-h-24 overflow-y-auto opacity-80">
                       {exportResult.success ? exportResult.path : exportResult.error}
                     </p>
                     {exportResult.success && exportResult.downloadUrl && (
@@ -1336,11 +1794,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="px-6 py-3.5 bg-[#14151a] border-t border-[#24252d] flex items-center justify-between gap-3 shrink-0">
               <button
                 type="button"
-                onClick={onClose}
-                disabled={isExporting}
-                className="px-3 py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] transition disabled:opacity-40 cursor-pointer"
+                onClick={() => {
+                  if (isExporting) {
+                    cancelRequestedRef.current = true;
+                  } else {
+                    onClose();
+                  }
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] transition cursor-pointer"
               >
-                Close
+                {isExporting ? "Cancel" : "Close"}
               </button>
 
               <button
@@ -1353,7 +1816,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span className="tabular-nums">
-                      {isDesktop ? "Rendering..." : `Rendering ${exportProgress}%`}
+                      {exportProgress > 0 ? `Rendering ${exportProgress}%` : "Rendering..."}
                     </span>
                   </>
                 ) : (
