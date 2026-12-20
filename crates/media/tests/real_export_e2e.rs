@@ -919,3 +919,156 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
 
     let _ = std::fs::remove_dir_all(&test_dir);
 }
+
+#[test]
+fn test_export_matrix_all_codecs_and_fps() {
+    use ai_editor_media::timeline::Track;
+    let ffmpeg = "ffmpeg".to_string();
+    if !Command::new(&ffmpeg).arg("-version").output().map(|o| o.status.success()).unwrap_or(false) {
+        eprintln!("SKIP test_export_matrix_all_codecs_and_fps: ffmpeg not found");
+        return;
+    }
+
+    let test_dir = std::env::temp_dir().join(format!("loupe_matrix_e2e_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).expect("create matrix test dir");
+
+    let vid_path = test_dir.join("src.mp4");
+    let aud_path = test_dir.join("src.wav");
+    assert!(
+        Command::new(&ffmpeg)
+            .args([
+                "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=1.2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            ])
+            .arg(&vid_path)
+            .status()
+            .expect("gen src video")
+            .success(),
+        "failed to generate src.mp4"
+    );
+    assert!(
+        Command::new(&ffmpeg)
+            .args(["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.2"])
+            .arg(&aud_path)
+            .status()
+            .expect("gen src audio")
+            .success(),
+        "failed to generate src.wav"
+    );
+
+    let mut tl = NleTimeline::new(30.0);
+    tl.tracks.push(Track {
+        id: "v1".to_string(),
+        name: "Video 1".to_string(),
+        track_type: TrackType::Video,
+        index: 0,
+        muted: false,
+        solo: false,
+        locked: false,
+        visible: true,
+        volume: 1.0,
+    });
+    tl.tracks.push(Track {
+        id: "a1".to_string(),
+        name: "Audio 1".to_string(),
+        track_type: TrackType::Audio,
+        index: 1,
+        muted: false,
+        solo: false,
+        locked: false,
+        visible: true,
+        volume: 1.0,
+    });
+    tl.clips.insert("v1_c1".to_string(), TimelineClip {
+        id: "v1_c1".to_string(),
+        name: "src.mp4".to_string(),
+        asset_id: "a_src".to_string(),
+        track_id: "v1".to_string(),
+        clip_type: TrackType::Video,
+        timeline_range: TimeRange { start: 0.0, duration: 1.0 },
+        source_range: TimeRange { start: 0.0, duration: 1.0 },
+        speed: 1.0,
+        volume: 1.0,
+        linked_clip_id: None,
+        color: "#3b82f6".to_string(),
+        muted: false,
+        disabled: false,
+        file_path: Some(vid_path.to_string_lossy().to_string()),
+        transform: None,
+        color_grade: None,
+        text_overlay: None,
+        fade_in: None,
+        fade_out: None,
+        slot_placement: None,
+        stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
+        resolved_composition: None,
+    });
+    tl.clips.insert("a1_c1".to_string(), TimelineClip {
+        id: "a1_c1".to_string(),
+        name: "src.wav".to_string(),
+        asset_id: "a_aud".to_string(),
+        track_id: "a1".to_string(),
+        clip_type: TrackType::Audio,
+        timeline_range: TimeRange { start: 0.0, duration: 1.0 },
+        source_range: TimeRange { start: 0.0, duration: 1.0 },
+        speed: 1.0,
+        volume: 1.0,
+        linked_clip_id: None,
+        color: "#10b981".to_string(),
+        muted: false,
+        disabled: false,
+        file_path: Some(aud_path.to_string_lossy().to_string()),
+        transform: None,
+        color_grade: None,
+        text_overlay: None,
+        fade_in: None,
+        fade_out: None,
+        slot_placement: None,
+        stage_slots: None,
+        matte_mask_path: None,
+        matte_invert: false,
+        resolved_composition: None,
+    });
+
+    let cases: &[(&str, &str, &str, f64, bool)] = &[
+        ("h264_24_8bit", "mp4", "h264", 24.0, false),
+        ("h264_30_8bit", "mp4", "h264", 30.0, false),
+        ("h264_60_8bit", "mp4", "h264", 60.0, false),
+        ("h264_30_10bit", "mp4", "h264", 30.0, true),
+        ("vp9_30_8bit", "webm", "vp9", 30.0, false),
+        ("vp9_60_8bit", "webm", "vp9", 60.0, false),
+        ("prores_30_10bit", "mov", "prores", 30.0, true),
+    ];
+
+    for (label, format, codec, fps, ten_bit) in cases {
+        let out_file = test_dir.join(format!("{}.{}", label, format));
+        let job_id = format!("matrix_{}", label);
+        let rendered = render_timeline_job(
+            &job_id,
+            &tl,
+            &ExportSettings {
+                output_path: out_file.to_string_lossy().to_string(),
+                width: 320,
+                height: 180,
+                fps: *fps,
+                video_bitrate_kbps: None,
+                format: format.to_string(),
+                codec: codec.to_string(),
+                ten_bit: *ten_bit,
+            },
+        )
+        .unwrap_or_else(|e| panic!("Export case {} failed: {}", label, e));
+
+        let validation = validate_exported_output(&rendered, 1.0, true, true);
+        assert!(
+            validation.valid,
+            "Validation failed for {}: {:?}",
+            label, validation.errors
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}
