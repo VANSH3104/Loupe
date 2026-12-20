@@ -48,7 +48,12 @@ export function getCustomSaveDirectory(): string {
 
 export function setCustomSaveDirectory(dir: string) {
   try {
-    localStorage.setItem(CUSTOM_DIR_KEY, dir.trim());
+    const normalized = dir.trim().replace(/\/+$/, "");
+    if (!normalized) return;
+    localStorage.setItem(CUSTOM_DIR_KEY, normalized);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("loupe-save-dir-changed", { detail: normalized }));
+    }
   } catch (err) {
     console.error("Failed to save custom directory", err);
   }
