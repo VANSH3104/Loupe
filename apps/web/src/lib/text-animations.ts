@@ -238,6 +238,48 @@ function applyEasing(rawT: number, easing?: string): number {
   }
 }
 
+export interface TextAnimationPresetParams {
+  opacityScale?: number;
+  translateX?: number;
+  translateY?: number;
+  scaleFrom?: number;
+  rotation?: number;
+  blurPx?: number;
+  glitchFreq?: number;
+  glitchAmp?: number;
+}
+
+/**
+ * Shared preset motion parameters for `evaluatePresetAtVisibility`.
+ * Keeping all amplitudes, scales, blurs, and rotations in one table ensures
+ * preview and export stay in sync when tuning presets.
+ */
+export const TEXT_ANIMATION_PRESET_PARAMS: Partial<Record<TextAnimationId, TextAnimationPresetParams>> = {
+  "blur-in": { blurPx: 14 },
+  glitch: { glitchFreq: 47.3, glitchAmp: 14 },
+  "rise-up": { opacityScale: 1.25, translateY: 48 },
+  "drop-in": { opacityScale: 1.25, translateY: -48 },
+  "slide-left": { opacityScale: 1.25, translateX: -80 },
+  "slide-right": { opacityScale: 1.25, translateX: 80 },
+  "settle-up": { translateY: 18 },
+  "settle-down": { translateY: -18 },
+  "zoom-in": { opacityScale: 1.2, scaleFrom: 0.6 },
+  "zoom-out": { opacityScale: 1.2, scaleFrom: 1.4 },
+  "pop-in": { opacityScale: 1.8, scaleFrom: 0.5 },
+  "focus-pop": { scaleFrom: 1.18, blurPx: 10 },
+  "rotate-in": { opacityScale: 1.2, rotation: -18, scaleFrom: 0.85 },
+  bounce: { opacityScale: 1.6, scaleFrom: 0.4 },
+  breathe: { scaleFrom: 0.96, translateY: 10 },
+  pulse: { scaleFrom: 0.92 },
+  slam: { opacityScale: 2.2, scaleFrom: 2.4, blurPx: 8 },
+  "swing-in": { opacityScale: 1.6, rotation: -35, translateY: -20, scaleFrom: 0.9 },
+  "elastic-pop": { opacityScale: 2, scaleFrom: 0.5 },
+  "whip-left": { opacityScale: 2, translateX: -240, blurPx: 12 },
+  "whip-right": { opacityScale: 2, translateX: 240, blurPx: 12 },
+  "cinematic-rise": { translateY: 28, scaleFrom: 1.08, blurPx: 16 },
+  float: { translateY: 10 },
+};
+
 /**
  * Evaluate a single preset at `visibility` in [0, 1], where 0 is hidden/off-stage
  * and 1 is fully settled at identity.
@@ -252,6 +294,7 @@ function evaluatePresetAtVisibility(
   const inv = 1 - v;
   // On exit, directional move animations continue in their natural travel direction.
   const dirSign = phase === "in" ? 1 : -1;
+  const p = TEXT_ANIMATION_PRESET_PARAMS[presetId];
 
   switch (presetId) {
     case "none":
@@ -261,7 +304,7 @@ function evaluatePresetAtVisibility(
       return { ...IDENTITY_FRAME, opacity: v };
 
     case "blur-in":
-      return { ...IDENTITY_FRAME, opacity: v, blurPx: inv * 14 };
+      return { ...IDENTITY_FRAME, opacity: v, blurPx: inv * (p?.blurPx ?? 14) };
 
     case "typewriter":
       return {
@@ -276,8 +319,9 @@ function evaluatePresetAtVisibility(
       };
 
     case "glitch": {
-      const jitter =
-        inv > 0.001 ? Math.sin(rawProgress * 47.3) * inv * 14 : 0;
+      const freq = p?.glitchFreq ?? 47.3;
+      const amp = p?.glitchAmp ?? 14;
+      const jitter = inv > 0.001 ? Math.sin(rawProgress * freq) * inv * amp : 0;
       return {
         ...IDENTITY_FRAME,
         opacity: v < 0.2 ? 0.4 + v * 3 : 1,
@@ -287,137 +331,129 @@ function evaluatePresetAtVisibility(
     }
 
     case "rise-up":
-      return {
-        ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.25),
-        translateY: inv * 48 * dirSign,
-      };
-
     case "drop-in":
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.25),
-        translateY: -inv * 48 * dirSign,
+        opacity: clamp01(v * (p?.opacityScale ?? 1.25)),
+        translateY: inv * (p?.translateY ?? 48) * dirSign,
       };
 
     case "slide-left":
-      return {
-        ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.25),
-        translateX: -inv * 80 * dirSign,
-      };
-
     case "slide-right":
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.25),
-        translateX: inv * 80 * dirSign,
+        opacity: clamp01(v * (p?.opacityScale ?? 1.25)),
+        translateX: inv * (p?.translateX ?? 80) * dirSign,
       };
 
     case "settle-up":
-      return {
-        ...IDENTITY_FRAME,
-        opacity: v,
-        translateY: inv * 18 * dirSign,
-      };
-
     case "settle-down":
       return {
         ...IDENTITY_FRAME,
         opacity: v,
-        translateY: -inv * 18 * dirSign,
+        translateY: inv * (p?.translateY ?? 18) * dirSign,
       };
 
     case "zoom-in":
+    case "zoom-out": {
+      const s0 = p?.scaleFrom ?? 0.6;
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.2),
-        scale: 0.6 + 0.4 * v,
+        opacity: clamp01(v * (p?.opacityScale ?? 1.2)),
+        scale: s0 + (1 - s0) * v,
       };
-
-    case "zoom-out":
-      return {
-        ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.2),
-        scale: 1.4 - 0.4 * v,
-      };
+    }
 
     case "pop-in": {
+      const s0 = p?.scaleFrom ?? 0.5;
       const backProgress =
         phase === "in"
           ? applyEasing(rawProgress, "back-out")
           : 1 - applyEasing(rawProgress, "ease-in");
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.8),
-        scale: 0.5 + 0.5 * backProgress,
+        opacity: clamp01(v * (p?.opacityScale ?? 1.8)),
+        scale: s0 + (1 - s0) * backProgress,
       };
     }
 
-    case "focus-pop":
+    case "focus-pop": {
+      const s0 = p?.scaleFrom ?? 1.18;
       return {
         ...IDENTITY_FRAME,
         opacity: v,
-        scale: 1.18 - 0.18 * v,
-        blurPx: inv * 10,
+        scale: s0 + (1 - s0) * v,
+        blurPx: inv * (p?.blurPx ?? 10),
       };
+    }
 
-    case "rotate-in":
+    case "rotate-in": {
+      const s0 = p?.scaleFrom ?? 0.85;
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.2),
-        rotation: inv * -18 * dirSign,
-        scale: 0.85 + 0.15 * v,
+        opacity: clamp01(v * (p?.opacityScale ?? 1.2)),
+        rotation: inv * (p?.rotation ?? -18) * dirSign,
+        scale: s0 + (1 - s0) * v,
       };
+    }
 
     case "bounce": {
+      const s0 = p?.scaleFrom ?? 0.4;
       const springScale =
         phase === "in"
           ? 1 - Math.cos(rawProgress * Math.PI * 2.5) * Math.exp(-rawProgress * 4.5) * 0.65
-          : 0.4 + 0.6 * v;
+          : s0 + (1 - s0) * v;
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.6),
+        opacity: clamp01(v * (p?.opacityScale ?? 1.6)),
         scale: springScale,
       };
     }
 
-    case "breathe":
+    case "breathe": {
+      const s0 = p?.scaleFrom ?? 0.96;
       return {
         ...IDENTITY_FRAME,
         opacity: v,
-        scale: 0.96 + 0.04 * v,
-        translateY: inv * 10 * dirSign,
+        scale: s0 + (1 - s0) * v,
+        translateY: inv * (p?.translateY ?? 10) * dirSign,
       };
+    }
 
-    case "pulse":
+    case "pulse": {
+      const s0 = p?.scaleFrom ?? 0.92;
       return {
         ...IDENTITY_FRAME,
         opacity: v,
-        scale: 0.92 + 0.08 * v,
+        scale: s0 + (1 - s0) * v,
       };
+    }
 
-    case "slam":
+    case "slam": {
+      const s0 = p?.scaleFrom ?? 2.4;
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 2.2),
-        scale: 1 + inv * 1.4,
-        blurPx: inv * 8,
+        opacity: clamp01(v * (p?.opacityScale ?? 2.2)),
+        scale: 1 + inv * (s0 - 1),
+        blurPx: inv * (p?.blurPx ?? 8),
       };
+    }
 
     case "swing-in": {
+      const s0 = p?.scaleFrom ?? 0.9;
       const swing =
         phase === "in" ? 1 - applyEasing(rawProgress, "back-out") : inv;
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 1.6),
-        rotation: -35 * swing * dirSign,
-        translateY: -inv * 20,
-        scale: 0.9 + 0.1 * v,
+        opacity: clamp01(v * (p?.opacityScale ?? 1.6)),
+        rotation: (p?.rotation ?? -35) * swing * dirSign,
+        translateY: inv * (p?.translateY ?? -20),
+        scale: s0 + (1 - s0) * v,
       };
     }
 
     case "elastic-pop": {
+      const s0 = p?.scaleFrom ?? 0.5;
       const elastic =
         phase === "in"
           ? rawProgress >= 1
@@ -426,41 +462,36 @@ function evaluatePresetAtVisibility(
           : v;
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 2),
-        scale: 0.5 + 0.5 * elastic,
+        opacity: clamp01(v * (p?.opacityScale ?? 2)),
+        scale: s0 + (1 - s0) * elastic,
       };
     }
 
     case "whip-left":
-      return {
-        ...IDENTITY_FRAME,
-        opacity: clamp01(v * 2),
-        translateX: -inv * 240 * dirSign,
-        blurPx: inv * 12,
-      };
-
     case "whip-right":
       return {
         ...IDENTITY_FRAME,
-        opacity: clamp01(v * 2),
-        translateX: inv * 240 * dirSign,
-        blurPx: inv * 12,
+        opacity: clamp01(v * (p?.opacityScale ?? 2)),
+        translateX: inv * (p?.translateX ?? -240) * dirSign,
+        blurPx: inv * (p?.blurPx ?? 12),
       };
 
-    case "cinematic-rise":
+    case "cinematic-rise": {
+      const s0 = p?.scaleFrom ?? 1.08;
       return {
         ...IDENTITY_FRAME,
         opacity: v,
-        translateY: inv * 28 * dirSign,
-        scale: 1 + inv * 0.08,
-        blurPx: inv * 16,
+        translateY: inv * (p?.translateY ?? 28) * dirSign,
+        scale: 1 + inv * (s0 - 1),
+        blurPx: inv * (p?.blurPx ?? 16),
       };
+    }
 
     case "float":
       return {
         ...IDENTITY_FRAME,
         opacity: v,
-        translateY: inv * 10 * dirSign,
+        translateY: inv * (p?.translateY ?? 10) * dirSign,
       };
 
     default:
