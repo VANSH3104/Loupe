@@ -42,6 +42,7 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
   const [editorError, setEditorError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeItemRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return defaultSkillRegistry.subscribe(() => {
@@ -91,6 +92,11 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
       setActiveIndex(Math.max(0, filtered.length - 1));
     }
   }, [filtered.length, activeIndex]);
+
+  useEffect(() => {
+    if (!open || editorMode !== "none") return;
+    activeItemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, open, editorMode]);
 
   if (!open) return null;
 
@@ -317,9 +323,9 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
             </button>
           </div>
 
-          <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5 scrollbar-thin">
+          <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5 scrollbar-thin">
             {filtered.length === 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-zinc-500">
+              <div className="px-3 py-6 text-center text-xs text-zinc-500">
                 No matching skills
               </div>
             ) : (
@@ -331,14 +337,15 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
                     ? "Master"
                     : item.origin === "user"
                       ? "Custom"
-                      : "Sub-skill";
+                      : null;
                 return (
                   <div
                     key={item.id}
+                    ref={selected ? activeItemRef : null}
                     onMouseEnter={() => setActiveIndex(idx)}
-                    className={`group w-full px-2.5 py-2 rounded-lg flex items-start gap-2.5 border transition-colors ${
+                    className={`group relative w-full rounded-lg border transition-colors ${
                       selected
-                        ? "bg-[#191b23] border-white/[0.1] text-zinc-100"
+                        ? "bg-[#1a1c24] border-white/[0.1] text-zinc-100"
                         : "border-transparent text-zinc-300 hover:bg-white/[0.03]"
                     }`}
                   >
@@ -348,61 +355,98 @@ export function SlashSkillMenu({ open, onClose, onSelect }: SlashSkillMenuProps)
                         onSelect(item);
                         onClose();
                       }}
-                      className="flex-1 min-w-0 text-left flex items-start gap-2.5 cursor-pointer"
+                      className="w-full px-2.5 py-2 text-left flex items-start gap-2.5 cursor-pointer"
                     >
-                      <div className="w-5 h-5 rounded-md bg-white/[0.04] border border-white/[0.06] flex items-center justify-center text-zinc-400 mt-0.5 shrink-0">
-                        <Command className="w-3 h-3" strokeWidth={1.5} />
+                      <div
+                        className={`w-6 h-6 rounded-md border flex items-center justify-center mt-0.5 shrink-0 transition-colors ${
+                          item.origin === "loupe"
+                            ? "bg-zinc-100/10 border-zinc-300/25 text-zinc-100"
+                            : item.origin === "user"
+                              ? "bg-violet-500/10 border-violet-400/25 text-violet-300"
+                              : selected
+                                ? "bg-white/[0.08] border-white/[0.14] text-zinc-200"
+                                : "bg-white/[0.04] border-white/[0.07] text-zinc-400"
+                        }`}
+                      >
+                        <Command className="w-3 h-3" strokeWidth={1.6} />
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2 min-w-0">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-xs font-medium text-zinc-100 truncate">
-                              {item.label}
+                      <div className="min-w-0 flex-1 pr-1 group-hover:pr-12 transition-[padding]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[12px] font-medium text-zinc-100 truncate">
+                            {item.label}
+                          </span>
+                          {originLabel && (
+                            <span
+                              className={`text-[9.5px] font-medium px-1.5 py-px rounded border shrink-0 ${
+                                item.origin === "loupe"
+                                  ? "bg-zinc-100/10 border-zinc-300/20 text-zinc-200"
+                                  : "bg-violet-500/10 border-violet-400/20 text-violet-300"
+                              }`}
+                            >
+                              {originLabel}
                             </span>
-                            <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-                              /{item.id}
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-mono text-zinc-500 shrink-0">
-                            {originLabel}
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                          <span className="text-[10px] font-mono text-zinc-300 bg-white/[0.04] border border-white/[0.06] rounded px-1 py-px shrink-0">
+                            /{item.id}
+                          </span>
+                          <span className="text-[11px] text-zinc-500 truncate">
+                            {item.description}
                           </span>
                         </div>
-                        <p className="text-[11px] text-zinc-500 truncate mt-0.5">
-                          {item.description}
-                        </p>
                       </div>
                     </button>
 
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 mt-0.5">
+                    <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 pl-2 bg-gradient-to-l from-[#1a1c24] via-[#1a1c24] to-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditEditor(item);
+                        }}
+                        title={`Edit /${item.id}`}
+                        aria-label={`Edit /${item.id}`}
+                        className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" strokeWidth={1.5} />
+                      </button>
+                      {!isProtectedMaster && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openEditEditor(item);
+                            defaultSkillRegistry.removeSlashSkill(item.id);
                           }}
-                          title={`Edit /${item.id}`}
-                          className="p-1 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.08] transition cursor-pointer"
+                          title={`Remove /${item.id}`}
+                          aria-label={`Remove /${item.id}`}
+                          className="p-1.5 rounded-md text-zinc-400 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
                         >
-                          <Pencil className="w-3 h-3" strokeWidth={1.5} />
+                          <Trash2 className="w-3 h-3" strokeWidth={1.5} />
                         </button>
-                        {!isProtectedMaster && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              defaultSkillRegistry.removeSlashSkill(item.id);
-                            }}
-                            title={`Remove /${item.id}`}
-                            className="p-1 rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" strokeWidth={1.5} />
-                          </button>
-                        )}
-                      </div>
+                      )}
+                    </div>
                   </div>
                 );
               })
             )}
+          </div>
+
+          <div className="px-3 py-1.5 border-t border-white/[0.06] bg-[#0b0c10] flex items-center justify-between text-[10px] text-zinc-500 select-none">
+            <div className="flex items-center gap-2.5">
+              <span>
+                <kbd className="font-mono text-zinc-400">↑↓</kbd> Navigate
+              </span>
+              <span>
+                <kbd className="font-mono text-zinc-400">↵</kbd> Insert
+              </span>
+              <span>
+                <kbd className="font-mono text-zinc-400">Esc</kbd> Close
+              </span>
+            </div>
+            <span className="font-mono text-zinc-600 tabular-nums">
+              {filtered.length} skills
+            </span>
           </div>
         </>
       )}

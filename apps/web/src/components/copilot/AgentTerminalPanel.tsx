@@ -648,6 +648,37 @@ export function AgentTerminalPanel({
       <div className="relative flex-1 min-h-0 flex flex-col p-2 bg-[#0e0f13]">
         <div className="relative flex-1 min-h-0 w-full rounded-lg border border-[#1f212b] bg-[#0b0c11] overflow-hidden shadow-inner [&_.xterm]:h-full [&_.xterm-viewport]:scrollbar-thin [&_.xterm-viewport]:scrollbar-thumb-zinc-700/60 [&_.xterm-viewport]:scrollbar-track-transparent">
           <div ref={containerRef} className="w-full h-full px-2 py-1.5" />
+          {cliCheck && !cliCheck.installed && (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center bg-[#0e0f13]/95 backdrop-blur-sm">
+              <div className="w-10 h-10 rounded-xl bg-[#14151a] border border-[#24252d] flex items-center justify-center text-zinc-300 mb-3">
+                <TerminalIcon className="w-4 h-4" />
+              </div>
+              <p className="text-xs font-semibold text-zinc-100">
+                Connect a CLI agent first
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-1 max-w-[230px]">
+                {cliCheck.error || "No supported CLI (Claude, Codex, or Gemini) was found. Configure one in Settings to start."}
+              </p>
+              <div className="flex items-center gap-2 mt-4">
+                <button
+                  type="button"
+                  onClick={() => void startSession(false)}
+                  className="h-8 px-3 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-zinc-200 hover:text-white text-xs font-medium transition-colors cursor-pointer"
+                >
+                  Retry
+                </button>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="h-8 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Connect CLI
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
         {isDragOver && (
           <div className="absolute inset-2 rounded-lg border-2 border-dashed border-zinc-400/70 bg-[#14151a]/90 flex items-center justify-center pointer-events-none">
