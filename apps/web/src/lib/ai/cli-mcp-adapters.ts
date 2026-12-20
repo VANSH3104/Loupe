@@ -1,4 +1,4 @@
-export type SupportedCliAgentId = "claude" | "agy" | "opencode" | "custom";
+export type SupportedCliAgentId = "claude" | "agy" | "opencode" | "codex" | "custom";
 
 export interface CliMcpConfigFile {
   /** Relative path inside the `.loupe/` project bundle. */
@@ -71,6 +71,16 @@ const opencodeAdapter: CliMcpAdapter = {
   }),
 };
 
+const codexAdapter: CliMcpAdapter = {
+  id: "codex",
+  displayName: "Codex CLI",
+  binaryName: "codex",
+  buildMcpConfig: (mcpServerPath) => ({
+    relPath: ".codex/config.toml",
+    content: `[mcp_servers.loupe]\ncommand = "node"\nargs = [${JSON.stringify(mcpServerPath)}]\n`,
+  }),
+};
+
 const customAdapter: CliMcpAdapter = {
   id: "custom",
   displayName: "Custom CLI",
@@ -85,6 +95,7 @@ const ADAPTERS: Record<SupportedCliAgentId, CliMcpAdapter> = {
   claude: claudeAdapter,
   agy: agyAdapter,
   opencode: opencodeAdapter,
+  codex: codexAdapter,
   custom: customAdapter,
 };
 
@@ -96,7 +107,7 @@ export function getCliMcpAdapter(agentId: string | undefined): CliMcpAdapter {
 }
 
 export function listSupportedCliAdapters(): readonly CliMcpAdapter[] {
-  return [claudeAdapter, agyAdapter, opencodeAdapter, customAdapter];
+  return [claudeAdapter, agyAdapter, opencodeAdapter, codexAdapter, customAdapter];
 }
 
 /**
@@ -105,7 +116,7 @@ export function listSupportedCliAdapters(): readonly CliMcpAdapter[] {
  */
 export function buildBundleMcpConfigFiles(mcpServerPath: string): Record<string, string> {
   const files: Record<string, string> = {};
-  for (const adapter of [claudeAdapter, agyAdapter, opencodeAdapter]) {
+  for (const adapter of [claudeAdapter, agyAdapter, opencodeAdapter, codexAdapter]) {
     const cfg = adapter.buildMcpConfig(mcpServerPath);
     files[cfg.relPath] = cfg.content;
   }
