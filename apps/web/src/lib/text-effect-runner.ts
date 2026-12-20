@@ -25,6 +25,15 @@ export interface CharEffectContext {
   spring: (t: number, overshoot?: number) => number;
 }
 
+export interface CharParticle {
+  dx: number;
+  dy: number;
+  size: number;
+  opacity: number;
+  color?: string;
+  shape?: "circle" | "spark" | "square";
+}
+
 export interface CharEffectFrame {
   x?: number;
   y?: number;
@@ -33,6 +42,10 @@ export interface CharEffectFrame {
   opacity?: number;
   blur?: number;
   color?: string;
+  textShadow?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  particles?: CharParticle[];
 }
 
 export type CompiledCharEffect = (ctx: CharEffectContext) => CharEffectFrame;
@@ -159,6 +172,19 @@ export function evaluateCustomTextEffect(
         spring,
       });
       if (!raw || typeof raw !== "object") return { opacity: 1 };
+      const particles = Array.isArray(raw.particles)
+        ? raw.particles
+            .slice(0, 16)
+            .filter((pt): pt is CharParticle => Boolean(pt && typeof pt === "object"))
+            .map((pt) => ({
+              dx: Number.isFinite(pt.dx) ? Math.max(-240, Math.min(240, pt.dx)) : 0,
+              dy: Number.isFinite(pt.dy) ? Math.max(-240, Math.min(240, pt.dy)) : 0,
+              size: Number.isFinite(pt.size) ? Math.max(1, Math.min(16, pt.size)) : 3,
+              opacity: Number.isFinite(pt.opacity) ? clamp(pt.opacity, 0, 1) : 1,
+              color: typeof pt.color === "string" ? pt.color : undefined,
+              shape: pt.shape === "spark" || pt.shape === "square" ? pt.shape : "circle",
+            }))
+        : undefined;
       return {
         x: Number.isFinite(raw.x) ? Math.max(-600, Math.min(600, raw.x!)) : 0,
         y: Number.isFinite(raw.y) ? Math.max(-600, Math.min(600, raw.y!)) : 0,
@@ -167,6 +193,10 @@ export function evaluateCustomTextEffect(
         opacity: Number.isFinite(raw.opacity) ? clamp(raw.opacity!, 0, 1) : 1,
         blur: Number.isFinite(raw.blur) ? Math.max(0, Math.min(40, raw.blur!)) : 0,
         color: typeof raw.color === "string" ? raw.color : undefined,
+        textShadow: typeof raw.textShadow === "string" ? raw.textShadow : undefined,
+        strokeColor: typeof raw.strokeColor === "string" ? raw.strokeColor : undefined,
+        strokeWidth: Number.isFinite(raw.strokeWidth) ? Math.max(0, Math.min(16, raw.strokeWidth!)) : undefined,
+        particles,
       };
     });
     return { frames, error: null };
