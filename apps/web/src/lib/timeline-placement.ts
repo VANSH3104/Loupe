@@ -388,7 +388,7 @@ export function resolveClipGroupMove(options: {
     const resolved = resolveNonOverlappingTrackAndStart({
       clips: placedClips,
       tracks,
-      nodeType: clip.type,
+      nodeType: clip.type === "adjustment" && clip.effectConfig ? "effect" : clip.type,
       preferredTrackId: preferredTrack,
       fallbackTrackId: clip.trackId,
       desiredStart,
