@@ -7,6 +7,7 @@ pub mod export;
 pub mod filtergraph;
 pub mod probe;
 pub mod qc;
+pub mod stream_export;
 pub mod timeline;
 pub mod transcode;
 
@@ -39,6 +40,10 @@ pub use filtergraph::{
 };
 pub use probe::{probe_file, AudioStreamInfo, MediaMetadata, SubtitleStreamInfo, VideoStreamInfo};
 pub use qc::*;
+pub use stream_export::{
+    cancel_stream_export, export_audio_only, finish_stream_export, push_stream_frame,
+    push_stream_frame_owned, start_stream_export, StreamAudioClip, StreamExportConfig,
+};
 pub use timeline::{NleTimeline, TimeRange, TimelineClip, Track, TrackType};
 pub use transcode::{generate_proxy_media, ProxyOptions};
 
