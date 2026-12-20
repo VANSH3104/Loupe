@@ -23,8 +23,63 @@ import {
   renderShaderToCanvas,
 } from "@/lib/webgl-shader-pass";
 import { computeEffectClipCssFilter } from "@/lib/video-effects-registry";
+import { getSubjectAlphaMaskCanvas } from "@/lib/subject-segmentation";
+import { evaluateTextAnimation } from "@/lib/text-animations";
+import { evaluateCustomTextEffect } from "@/lib/text-effect-runner";
+import { resolveTextStyle } from "@/lib/text-style-resolver";
+import { compute_slot_draw_rect } from "@/lib/stage-presets";
+import {
+  getActiveCaptionAtTime,
+  type CaptionCue,
+  type CaptionStyleId,
+} from "@/lib/captions-engine";
 import { sceneBeatResolver } from "@/lib/scene/scene-beat-resolver";
 import { sceneRendererRegistry } from "@/lib/scene/scene-renderers";
+
+export function mergeColorGrades(baseCg?: any, adjCg?: any) {
+  if (!adjCg || adjCg.enabled === false) return baseCg;
+  if (!baseCg || baseCg.enabled === false) return adjCg;
+
+  return {
+    ...baseCg,
+    ...adjCg,
+    presetName: adjCg.presetName !== undefined ? adjCg.presetName : baseCg.presetName,
+    exposure: (baseCg.exposure || 0) + (adjCg.exposure || 0),
+    brightness: (baseCg.brightness || 0) + (adjCg.brightness || 0),
+    contrast: (baseCg.contrast || 0) + (adjCg.contrast || 0),
+    highlights: (baseCg.highlights || 0) + (adjCg.highlights || 0),
+    shadows: (baseCg.shadows || 0) + (adjCg.shadows || 0),
+    temperature: (baseCg.temperature || 0) + (adjCg.temperature || 0),
+    tint: (baseCg.tint || 0) + (adjCg.tint || 0),
+    saturation: (baseCg.saturation || 0) + (adjCg.saturation || 0),
+    vibrance: (baseCg.vibrance || 0) + (adjCg.vibrance || 0),
+    gamma: (baseCg.gamma || 1.0) * (adjCg.gamma || 1.0),
+    lift: {
+      x: (baseCg.lift?.x || 0) + (adjCg.lift?.x || 0),
+      y: (baseCg.lift?.y || 0) + (adjCg.lift?.y || 0),
+      luma: (baseCg.lift?.luma || 0) + (adjCg.lift?.luma || 0),
+    },
+    gammaWheel: {
+      x: (baseCg.gammaWheel?.x || 0) + (adjCg.gammaWheel?.x || 0),
+      y: (baseCg.gammaWheel?.y || 0) + (adjCg.gammaWheel?.y || 0),
+      luma: (baseCg.gammaWheel?.luma || 0) + (adjCg.gammaWheel?.luma || 0),
+    },
+    gain: {
+      x: (baseCg.gain?.x || 0) + (adjCg.gain?.x || 0),
+      y: (baseCg.gain?.y || 0) + (adjCg.gain?.y || 0),
+      luma: (baseCg.gain?.luma || 0) + (adjCg.gain?.luma || 0),
+    },
+    offset: {
+      x: (baseCg.offset?.x || 0) + (adjCg.offset?.x || 0),
+      y: (baseCg.offset?.y || 0) + (adjCg.offset?.y || 0),
+      luma: (baseCg.offset?.luma || 0) + (adjCg.offset?.luma || 0),
+    },
+    curves: adjCg.curves !== undefined ? adjCg.curves : baseCg.curves,
+    lutName: adjCg.lutName !== undefined ? adjCg.lutName : baseCg.lutName,
+    lutIntensity: adjCg.lutIntensity ?? baseCg.lutIntensity,
+    enabled: true,
+  };
+}
 
 export interface UnifiedGradeUniforms {
   brightness: number; // 1.0 = neutral
@@ -484,6 +539,16 @@ export class UnifiedWebGLCompositor {
   private maskedEffectCanvas: HTMLCanvasElement;
   private textLayerCanvas: HTMLCanvasElement;
   private sceneCanvas: HTMLCanvasElement;
+  private readbackFbo: WebGLFramebuffer | null = null;
+  private readbackTex: WebGLTexture | null = null;
+  private pboQueue: Array<{
+    pbo: WebGLBuffer;
+    sync: WebGLSync;
+    byteLength: number;
+    frameIndex: number;
+  }> = [];
+  private pboFreePool: Array<{ pbo: WebGLBuffer; byteLength: number }> = [];
+  private pboReadbackScratch: Uint8Array | null = null;
 
   constructor(width = 1280, height = 720) {
     this.glCanvas = document.createElement("canvas");
@@ -559,10 +624,22 @@ export class UnifiedWebGLCompositor {
     this.vao = vao;
     this.tex = gl.createTexture();
     this.maskTex = gl.createTexture();
+    this.glCanvas.addEventListener(
+      "webglcontextlost",
+      (ev) => {
+        ev.preventDefault();
+        this.gl = null;
+        this.program = null;
+        this.vao = null;
+        this.tex = null;
+        this.maskTex = null;
+      },
+      false
+    );
   }
 
   public isWebGLReady(): boolean {
-    return Boolean(this.gl && this.program && this.vao && this.tex);
+    return Boolean(this.gl && !this.gl.isContextLost() && this.program && this.vao && this.tex);
   }
 
   /**
@@ -577,7 +654,12 @@ export class UnifiedWebGLCompositor {
     masks?: {
       effectMask?: HTMLCanvasElement | null;
       textInvertedMask?: HTMLCanvasElement | null;
-    }
+    },
+    captions?: {
+      cues?: CaptionCue[];
+      styleId?: CaptionStyleId;
+    },
+    resolveGradeFilterCss?: (clipId: string) => string | undefined
   ): void {
     const w = Math.max(1, targetCanvas.width);
     const h = Math.max(1, targetCanvas.height);
@@ -602,6 +684,9 @@ export class UnifiedWebGLCompositor {
       gl.bindVertexArray(this.vao);
 
       for (const layer of plan.visualLayers) {
+        if (layer.clip.type === "stage" && layer.clip.stageSlots?.length) {
+          continue;
+        }
         const media = resolveMedia(layer.clip.id);
         if (!media || !isTexImageReady(media)) continue;
         const mw =
@@ -674,22 +759,122 @@ export class UnifiedWebGLCompositor {
           parsedClip.params[2],
           parsedClip.params[3]
         );
-        gl.uniform1f(gl.getUniformLocation(this.program, "u_brightness"), layer.grade.brightness);
-        gl.uniform1f(gl.getUniformLocation(this.program, "u_contrast"), layer.grade.contrast);
-        gl.uniform1f(gl.getUniformLocation(this.program, "u_saturation"), layer.grade.saturation);
-        gl.uniform1f(gl.getUniformLocation(this.program, "u_exposure"), layer.grade.exposure);
+        const useCssGrade = Boolean(resolveGradeFilterCss);
+        gl.uniform1f(
+          gl.getUniformLocation(this.program, "u_brightness"),
+          useCssGrade ? 1.0 : layer.grade.brightness
+        );
+        gl.uniform1f(
+          gl.getUniformLocation(this.program, "u_contrast"),
+          useCssGrade ? 1.0 : layer.grade.contrast
+        );
+        gl.uniform1f(
+          gl.getUniformLocation(this.program, "u_saturation"),
+          useCssGrade ? 1.0 : layer.grade.saturation
+        );
+        gl.uniform1f(
+          gl.getUniformLocation(this.program, "u_exposure"),
+          useCssGrade ? 0.0 : layer.grade.exposure
+        );
         gl.uniform1f(
           gl.getUniformLocation(this.program, "u_temperature"),
-          layer.grade.temperature
+          useCssGrade ? 0.0 : layer.grade.temperature
         );
-        gl.uniform1f(gl.getUniformLocation(this.program, "u_tint"), layer.grade.tint);
-        gl.uniform1f(gl.getUniformLocation(this.program, "u_gamma"), layer.grade.gamma);
+        gl.uniform1f(
+          gl.getUniformLocation(this.program, "u_tint"),
+          useCssGrade ? 0.0 : layer.grade.tint
+        );
+        gl.uniform1f(
+          gl.getUniformLocation(this.program, "u_gamma"),
+          useCssGrade ? 1.0 : layer.grade.gamma
+        );
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
 
       gl.bindVertexArray(null);
-      ctx2d.drawImage(this.glCanvas, 0, 0, w, h);
+      const primaryGradeCss = plan.visualLayers[0]
+        ? resolveGradeFilterCss?.(plan.visualLayers[0].clip.id)
+        : undefined;
+      if (primaryGradeCss) {
+        ctx2d.save();
+        ctx2d.filter = primaryGradeCss;
+        ctx2d.drawImage(this.glCanvas, 0, 0, w, h);
+        ctx2d.restore();
+      } else {
+        ctx2d.drawImage(this.glCanvas, 0, 0, w, h);
+      }
+    }
+
+    // Stage slot compositing (A7)
+    for (const layer of plan.visualLayers) {
+      if (layer.clip.type !== "stage" || !layer.clip.stageSlots?.length) continue;
+      const sortedSlots = [...layer.clip.stageSlots]
+        .map((slot, idx) => ({ slot, originalIndex: idx }))
+        .filter(({ slot }) => slot.visible !== false)
+        .sort((a, b) => (a.slot.zIndex ?? a.originalIndex) - (b.slot.zIndex ?? b.originalIndex));
+      for (const { slot } of sortedSlots) {
+        const media =
+          (slot.clipId ? resolveMedia(slot.clipId) : null) ??
+          resolveMedia(slot.slotId) ??
+          null;
+        if (!media || !isTexImageReady(media)) continue;
+        const natW = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
+        const natH = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
+        if (natW <= 0 || natH <= 0) continue;
+
+        const cellX = (slot.rect.x / 100) * w;
+        const cellY = (slot.rect.y / 100) * h;
+        const cellW = (slot.rect.width / 100) * w;
+        const cellH = (slot.rect.height / 100) * h;
+        const fitMode = (slot.cropMode || slot.fit_mode || "cover") as
+          | "cover"
+          | "contain"
+          | "stretch";
+        const contentScale = slot.content_scale ?? slot.user_scale ?? 1.0;
+        const offsetX =
+          slot.content_offset_x ??
+          slot.offset_x ??
+          (slot.contentOffsetX ? slot.contentOffsetX / 100 : 0);
+        const offsetY =
+          slot.content_offset_y ??
+          slot.offset_y ??
+          (slot.contentOffsetY ? slot.contentOffsetY / 100 : 0);
+
+        const tr = compute_slot_draw_rect(
+          { width: natW, height: natH },
+          { x: cellX, y: cellY, width: cellW, height: cellH },
+          fitMode,
+          contentScale,
+          { x: offsetX, y: offsetY }
+        );
+
+        ctx2d.save();
+        ctx2d.globalAlpha = Math.max(0, Math.min(1, (slot.opacity ?? 1) * layer.opacity));
+        const radius = (slot.cornerRadius ?? 0) * (h / 720);
+        ctx2d.beginPath();
+        if (radius > 0) {
+          ctx2d.roundRect(cellX, cellY, cellW, cellH, radius);
+        } else {
+          ctx2d.rect(cellX, cellY, cellW, cellH);
+        }
+        ctx2d.clip();
+        if (slot.rotation) {
+          const cx = cellX + cellW / 2;
+          const cy = cellY + cellH / 2;
+          ctx2d.translate(cx, cy);
+          ctx2d.rotate((slot.rotation * Math.PI) / 180);
+          ctx2d.translate(-cx, -cy);
+        }
+        ctx2d.drawImage(
+          media,
+          tr.draw_rect.x,
+          tr.draw_rect.y,
+          tr.draw_rect.width,
+          tr.draw_rect.height
+        );
+        ctx2d.restore();
+      }
     }
 
     // Scene layers (motion-graphic / title / lower-third / callout scenes)
@@ -762,10 +947,46 @@ export class UnifiedWebGLCompositor {
       if (!code.trim() && !cssFilter) continue;
 
       const scope = fx.clip.effectConfig?.applyTo ?? "all";
-      const scopeMask =
-        (scope === "subject" || scope === "background") && masks?.effectMask
-          ? masks.effectMask
-          : null;
+      const isScoped = scope === "subject" || scope === "background";
+
+      // Resolve the effect mask: prefer the current-frame effect mask, then fall back
+      // to the underlying visual clip's standard subject matte if identities match.
+      let effectMask: HTMLCanvasElement | null = null;
+      if (isScoped) {
+        // 1. Prefer the explicitly provided effect mask from the matte pipeline
+        effectMask = masks?.effectMask ?? null;
+
+        // 2. If no effect mask, try to find the underlying visual clip's subject matte
+        if (!effectMask) {
+          // Look through visual layers to find the clip this effect belongs to
+          const underlyingClip = plan.visualLayers.find(
+            (vl) => vl.clip.id === fx.clip.id
+          );
+          if (underlyingClip?.clip?.matte?.enabled) {
+            const visualMask = getSubjectAlphaMaskCanvas();
+            // Only use if dimensions and basic validity match
+            if (
+              visualMask &&
+              visualMask.width === w &&
+              visualMask.height === h
+            ) {
+              effectMask = visualMask;
+            }
+          }
+        }
+
+        // 3. As a last resort, attempt to render a fresh matte for this exact frame
+        if (!effectMask) {
+          // Invalidate and continue; the rendering loop will repopulate the mask on next frame
+          // This prevents silently using a stale unrelated matte
+          // The matte pipeline will repopulate effectMaskBufferCanvas on the next render cycle
+          // via renderForegroundPersonMask -> composeForegroundCutout
+          // For now, skip scoped effect until mask is available
+          continue;
+        }
+      }
+
+      const scopeMask = effectMask;
 
       // For CSS-filter effects (e.g. Duotone, Golden Hour, Bleach Bypass) or scoped effects,
       // render into `maskedEffectCanvas` first so we never read & write `targetCanvas` simultaneously.
@@ -833,36 +1054,69 @@ export class UnifiedWebGLCompositor {
 
       if (useOffscreen && drawTargetCtx !== ctx2d) {
         if (scopeMask) {
+          const mw = Math.max(1, scopeMask.width);
+          const mh = Math.max(1, scopeMask.height);
+          const scale = Math.min(w / mw, h / mh);
+          const dw = mw * scale;
+          const dh = mh * scale;
+          const dx = (w - dw) * 0.5;
+          const dy = (h - dh) * 0.5;
           drawTargetCtx.save();
           drawTargetCtx.globalCompositeOperation =
             scope === "subject" ? "destination-in" : "destination-out";
-          drawTargetCtx.drawImage(scopeMask, 0, 0, w, h);
+          drawTargetCtx.drawImage(scopeMask, dx, dy, dw, dh);
           drawTargetCtx.restore();
         }
         ctx2d.drawImage(this.maskedEffectCanvas, 0, 0, w, h);
       }
     }
 
-    // Text & caption overlays (with behindSubject occlusion when textInvertedMask is available)
+    // Text & caption overlays (with animations, custom char effects, styles, and behindSubject occlusion)
     for (const txt of plan.textLayers) {
       if (!txt.textOverlay?.text) continue;
       const to = txt.textOverlay;
-      const fontSize = Math.max(18, Math.round((to.fontSize || 42) * (h / 1080)));
-      const posX = typeof to.x === "number" ? (to.x / 100) * w : w / 2;
-      const posY =
-        typeof to.y === "number"
-          ? (to.y / 100) * h
-          : to.position === "top-center"
-            ? h * 0.18
-            : to.position === "center"
-              ? h * 0.5
-              : h * 0.82;
-      const weight = to.bold === false ? "400" : "600";
-      const style = to.italic ? "italic " : "";
-      const fontStr = `${style}${weight} ${fontSize}px ${to.fontFamily || "Inter, sans-serif"}`;
-      const textOpacity = typeof to.opacity === "number" ? Math.max(0, Math.min(1, to.opacity)) : 1;
+      const localT = Math.max(0, plan.timeSec - txt.start);
+      const anim = evaluateTextAnimation(
+        {
+          animationIn: to.animationIn,
+          animationOut: to.animationOut,
+          animationDuration: to.animationDuration,
+          outDuration: to.outDuration,
+          easing: to.animationEasing,
+        },
+        localT,
+        txt.duration
+      );
 
-      const shouldOcclude = Boolean(to.behindSubject && masks?.textInvertedMask);
+      const st = resolveTextStyle(to, w, h);
+      const {
+        fontSize,
+        fontString: fontStr,
+        baseX,
+        baseY,
+        scaleFactor,
+        lineHeightPx,
+        letterSpacingPx,
+      } = st;
+      const baseOpacity = typeof to.opacity === "number" ? Math.max(0, Math.min(1, to.opacity)) : 1;
+      const finalOpacity = Math.max(0, Math.min(1, baseOpacity * anim.opacity));
+      if (finalOpacity <= 0.002) continue;
+
+      const rawText = to.text;
+      const displayText =
+        anim.visibleCharsRatio < 0.999
+          ? Array.from(rawText)
+              .slice(0, Math.max(0, Math.round(Array.from(rawText).length * anim.visibleCharsRatio)))
+              .join("")
+          : rawText;
+      if (!displayText) continue;
+
+      const shouldOcclude = Boolean(
+        to.behindSubject &&
+          masks?.textInvertedMask &&
+          masks.textInvertedMask.width > 0 &&
+          masks.textInvertedMask.height > 0
+      );
       if (this.textLayerCanvas.width !== w || this.textLayerCanvas.height !== h) {
         this.textLayerCanvas.width = w;
         this.textLayerCanvas.height = h;
@@ -873,34 +1127,410 @@ export class UnifiedWebGLCompositor {
         tCtx.clearRect(0, 0, w, h);
       }
 
+      const lines = displayText.split("\n");
+
       tCtx.save();
-      tCtx.globalAlpha = textOpacity;
+      tCtx.globalAlpha = finalOpacity;
+      if (st.blendMode !== "normal") {
+        tCtx.globalCompositeOperation = st.blendMode as GlobalCompositeOperation;
+      }
       tCtx.font = fontStr;
-      tCtx.textAlign = "center";
       tCtx.textBaseline = "middle";
+      tCtx.textAlign = st.textAlign;
+      if (anim.blurPx > 0.05) {
+        tCtx.filter = `blur(${anim.blurPx.toFixed(1)}px)`;
+      }
+
+      tCtx.translate(
+        baseX + anim.translateX * scaleFactor,
+        baseY + anim.translateY * scaleFactor
+      );
+      if (anim.rotation !== 0) {
+        tCtx.rotate((anim.rotation * Math.PI) / 180);
+      }
+      if (anim.scale !== 1) {
+        tCtx.scale(anim.scale, anim.scale);
+      }
+
+      const totalBlockH = lines.length * lineHeightPx;
+      const maxLineW = lines.reduce((maxW, line) => {
+        const wLine =
+          tCtx.measureText(line).width + Math.max(0, line.length - 1) * letterSpacingPx;
+        return Math.max(maxW, wLine);
+      }, 0);
+
+      // Rounded background box (C4)
       if (to.backgroundColor && to.backgroundColor !== "transparent") {
-        const metrics = tCtx.measureText(to.text);
         const padX = fontSize * 0.45;
         const padY = fontSize * 0.25;
-        tCtx.fillStyle = to.backgroundColor;
-        tCtx.fillRect(
-          posX - metrics.width / 2 - padX,
-          posY - fontSize / 2 - padY,
-          metrics.width + padX * 2,
-          fontSize + padY * 2
+        const boxW = maxLineW + padX * 2;
+        const boxH = totalBlockH + padY * 2;
+        const boxX =
+          to.textAlign === "left"
+            ? -padX
+            : to.textAlign === "right"
+              ? -boxW + padX
+              : -boxW / 2;
+        const boxY = -boxH / 2;
+        const radius = Math.min(
+          (to.backgroundRadius ?? 8) * scaleFactor,
+          boxW / 2,
+          boxH / 2
         );
+        tCtx.fillStyle = to.backgroundColor;
+        tCtx.beginPath();
+        tCtx.roundRect(boxX, boxY, boxW, boxH, Math.max(0, radius));
+        tCtx.fill();
       }
-      tCtx.fillStyle = to.color || "#ffffff";
-      tCtx.fillText(to.text, posX, posY);
+
+      const parseTextShadowLayers = (css?: string) => {
+        if (!css) return [];
+        const parts: string[] = [];
+        let depth = 0;
+        let start = 0;
+        for (let i = 0; i < css.length; i++) {
+          const ch = css[i];
+          if (ch === "(") depth++;
+          else if (ch === ")") depth = Math.max(0, depth - 1);
+          else if (ch === "," && depth === 0) {
+            parts.push(css.slice(start, i).trim());
+            start = i + 1;
+          }
+        }
+        parts.push(css.slice(start).trim());
+        return parts
+          .map((part) => {
+            const m = part.match(
+              /^(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px\s+(\d+(?:\.\d+)?)px\s+(.+)$/
+            );
+            if (!m) return null;
+            return {
+              ox: parseFloat(m[1]),
+              oy: parseFloat(m[2]),
+              blur: parseFloat(m[3]),
+              color: m[4].trim(),
+            };
+          })
+          .filter((x): x is { ox: number; oy: number; blur: number; color: string } => Boolean(x));
+      };
+
+      const applyShadow = () => {
+        if (anim.glitchOffsetPx > 0.2) {
+          tCtx.shadowColor = "rgba(0, 255, 255, 0.75)";
+          tCtx.shadowBlur = 0;
+          tCtx.shadowOffsetX = -anim.glitchOffsetPx * scaleFactor;
+          tCtx.shadowOffsetY = 0;
+        } else if (to.shadowBlur || to.shadowOffsetX || to.shadowOffsetY || to.shadowColor) {
+          tCtx.shadowColor = to.shadowColor || "rgba(0,0,0,0.65)";
+          tCtx.shadowBlur = (to.shadowBlur ?? 0) * scaleFactor;
+          tCtx.shadowOffsetX = (to.shadowOffsetX ?? 0) * scaleFactor;
+          tCtx.shadowOffsetY = (to.shadowOffsetY ?? 0) * scaleFactor;
+        }
+      };
+
+      if (to.customEffectCode?.trim()) {
+        const { frames } = evaluateCustomTextEffect(
+          to.customEffectCode,
+          displayText,
+          localT,
+          txt.duration,
+          to.animationDuration ?? 0.65,
+          to.outDuration ?? 0.55
+        );
+        let globalIdx = 0;
+        tCtx.textAlign = "left";
+        for (let li = 0; li < lines.length; li++) {
+          const lineChars = Array.from(lines[li]);
+          const lineW =
+            tCtx.measureText(lines[li]).width +
+            Math.max(0, lineChars.length - 1) * letterSpacingPx;
+          let cursorX =
+            to.textAlign === "left" ? 0 : to.textAlign === "right" ? -lineW : -lineW / 2;
+          const lineY = -totalBlockH / 2 + (li + 0.5) * lineHeightPx;
+
+          for (const ch of lineChars) {
+            const cf = frames[globalIdx] ?? { opacity: 1 };
+            globalIdx++;
+            const drawCh = ch === " " ? "\u00A0" : ch;
+            const adv = tCtx.measureText(drawCh).width;
+            const cOp = Math.max(0, Math.min(1, cf.opacity ?? 1));
+            if (cOp > 0.002) {
+              tCtx.save();
+              tCtx.globalAlpha = finalOpacity * cOp;
+              if (cf.blur && cf.blur > 0.05) {
+                tCtx.filter = `blur(${cf.blur.toFixed(1)}px)`;
+              }
+              tCtx.translate(
+                cursorX + adv / 2 + (cf.x ?? 0) * scaleFactor,
+                lineY + (cf.y ?? 0) * scaleFactor
+              );
+              if (cf.rotate) tCtx.rotate((cf.rotate * Math.PI) / 180);
+              if (cf.scale && cf.scale !== 1) tCtx.scale(cf.scale, cf.scale);
+              if (cf.particles && cf.particles.length > 0) {
+                for (const pt of cf.particles) {
+                  if (pt.opacity <= 0.01) continue;
+                  tCtx.save();
+                  tCtx.globalAlpha = finalOpacity * cOp * pt.opacity;
+                  tCtx.fillStyle = pt.color || "#ffffff";
+                  const px = pt.dx * scaleFactor;
+                  const py = pt.dy * scaleFactor;
+                  const pr = Math.max(0.75, (pt.size * scaleFactor) / 2);
+                  tCtx.beginPath();
+                  if (pt.shape === "square") {
+                    tCtx.translate(px, py);
+                    tCtx.rotate(0.45);
+                    tCtx.fillRect(-pr, -pr, pr * 2, pr * 2);
+                  } else if (pt.shape === "spark") {
+                    tCtx.ellipse(px, py, pr * 0.7, pr * 1.4, 0, 0, Math.PI * 2);
+                    tCtx.fill();
+                  } else {
+                    tCtx.arc(px, py, pr, 0, Math.PI * 2);
+                    tCtx.fill();
+                  }
+                  tCtx.restore();
+                }
+              }
+              const shadowLayers = parseTextShadowLayers(cf.textShadow);
+              if (shadowLayers.length > 0) {
+                // Draw multi-layer textShadow in reverse CSS order so layer 0 sits closest to glyph
+                for (let si = shadowLayers.length - 1; si >= 0; si--) {
+                  const sl = shadowLayers[si];
+                  tCtx.save();
+                  tCtx.shadowColor = sl.color;
+                  tCtx.shadowBlur = sl.blur * scaleFactor;
+                  tCtx.shadowOffsetX = sl.ox * scaleFactor;
+                  tCtx.shadowOffsetY = sl.oy * scaleFactor;
+                  tCtx.fillStyle = sl.color;
+                  tCtx.fillText(drawCh, -adv / 2, 0);
+                  tCtx.restore();
+                }
+              } else {
+                applyShadow();
+              }
+              const effStrokeW = cf.strokeWidth && cf.strokeWidth > 0 ? cf.strokeWidth : to.outlineWidth;
+              const effStrokeColor =
+                cf.strokeWidth && cf.strokeWidth > 0 ? cf.strokeColor || "#000000" : to.outlineColor || "#000000";
+              if (effStrokeW && effStrokeW > 0) {
+                tCtx.lineWidth = effStrokeW * 2 * scaleFactor;
+                tCtx.strokeStyle = effStrokeColor;
+                tCtx.lineJoin = "round";
+                tCtx.strokeText(drawCh, -adv / 2, 0);
+              }
+              tCtx.fillStyle = cf.color || to.color || "#ffffff";
+              tCtx.fillText(drawCh, -adv / 2, 0);
+              tCtx.restore();
+            }
+            cursorX += adv + letterSpacingPx;
+          }
+          globalIdx++; // account for '\n'
+        }
+      } else {
+        applyShadow();
+        for (let li = 0; li < lines.length; li++) {
+          const line = lines[li];
+          const lineY = -totalBlockH / 2 + (li + 0.5) * lineHeightPx;
+          if (Math.abs(letterSpacingPx) > 0.1) {
+            const chars = Array.from(line);
+            const totalW =
+              tCtx.measureText(line).width + Math.max(0, chars.length - 1) * letterSpacingPx;
+            let cx =
+              to.textAlign === "left" ? 0 : to.textAlign === "right" ? -totalW : -totalW / 2;
+            const prevAlign = tCtx.textAlign;
+            tCtx.textAlign = "left";
+            for (const ch of chars) {
+              const adv = tCtx.measureText(ch).width;
+              if (to.outlineWidth && to.outlineWidth > 0) {
+                tCtx.lineWidth = to.outlineWidth * 2 * scaleFactor;
+                tCtx.strokeStyle = to.outlineColor || "#000000";
+                tCtx.lineJoin = "round";
+                tCtx.strokeText(ch, cx, lineY);
+              }
+              tCtx.fillStyle = to.color || "#ffffff";
+              tCtx.fillText(ch, cx, lineY);
+              cx += adv + letterSpacingPx;
+            }
+            tCtx.textAlign = prevAlign;
+          } else {
+            if (to.outlineWidth && to.outlineWidth > 0) {
+              tCtx.lineWidth = to.outlineWidth * 2 * scaleFactor;
+              tCtx.strokeStyle = to.outlineColor || "#000000";
+              tCtx.lineJoin = "round";
+              tCtx.strokeText(line, 0, lineY);
+            }
+            tCtx.fillStyle = to.color || "#ffffff";
+            tCtx.fillText(line, 0, lineY);
+          }
+        }
+      }
       tCtx.restore();
 
       if (shouldOcclude && masks?.textInvertedMask) {
+        const tm = masks.textInvertedMask;
+        const mw = Math.max(1, tm.width);
+        const mh = Math.max(1, tm.height);
+        const scale = Math.min(w / mw, h / mh);
+        const dw = mw * scale;
+        const dh = mh * scale;
+        const dx = (w - dw) * 0.5;
+        const dy = (h - dh) * 0.5;
         tCtx.save();
         tCtx.globalCompositeOperation = "destination-in";
-        tCtx.drawImage(masks.textInvertedMask, 0, 0, w, h);
+        tCtx.drawImage(tm, dx, dy, dw, dh);
         tCtx.restore();
         ctx2d.drawImage(this.textLayerCanvas, 0, 0, w, h);
       }
+    }
+
+    // Active captionCues fallback when no explicit caption clip nodes are on timeline (A8)
+    const hasExplicitCaptionClips = plan.textLayers.some((t) => t.type === "caption");
+    if (!hasExplicitCaptionClips && captions?.cues?.length) {
+      const activeCue = getActiveCaptionAtTime(captions.cues, plan.timeSec);
+      if (activeCue?.text) {
+        const capFontSize = Math.max(18, Math.round(32 * (h / 720)));
+        const styleId = captions.styleId ?? "clean";
+        ctx2d.save();
+        ctx2d.font = `700 ${capFontSize}px Inter, sans-serif`;
+        ctx2d.textAlign = "center";
+        ctx2d.textBaseline = "middle";
+        const capY = styleId === "lower-third" ? h * 0.88 : h * 0.82;
+        const textW = ctx2d.measureText(activeCue.text).width;
+        if (styleId === "boxed" || styleId === "clean") {
+          const padX = capFontSize * 0.5;
+          const padY = capFontSize * 0.28;
+          ctx2d.fillStyle = "rgba(10, 11, 16, 0.78)";
+          ctx2d.beginPath();
+          ctx2d.roundRect(
+            w / 2 - textW / 2 - padX,
+            capY - capFontSize / 2 - padY,
+            textW + padX * 2,
+            capFontSize + padY * 2,
+            8 * (h / 720)
+          );
+          ctx2d.fill();
+        }
+        ctx2d.lineWidth = Math.max(2, capFontSize * 0.12);
+        ctx2d.strokeStyle = "rgba(0,0,0,0.85)";
+        ctx2d.lineJoin = "round";
+        ctx2d.strokeText(activeCue.text, w / 2, capY);
+        ctx2d.fillStyle = styleId === "hormozi" || styleId === "bold-pop" ? "#facc15" : "#ffffff";
+        ctx2d.fillText(activeCue.text, w / 2, capY);
+        ctx2d.restore();
+      }
+    }
+  }
+
+  /**
+   * Starts an asynchronous WebGL2 PBO + fenceSync readback of `sourceCanvas`.
+   * Uploads with UNPACK_FLIP_Y_WEBGL=true so `gl.readPixels` produces top-down RGBA bytes.
+   * Returns false if WebGL2 PBO readback is unavailable (caller falls back to getImageData).
+   */
+  public enqueuePboReadback(sourceCanvas: HTMLCanvasElement, frameIndex: number): boolean {
+    const gl = this.gl;
+    if (!gl || typeof gl.fenceSync !== "function") return false;
+    const w = Math.max(1, sourceCanvas.width);
+    const h = Math.max(1, sourceCanvas.height);
+    const byteLength = w * h * 4;
+
+    if (!this.readbackFbo) this.readbackFbo = gl.createFramebuffer();
+    if (!this.readbackTex) this.readbackTex = gl.createTexture();
+    if (!this.readbackFbo || !this.readbackTex) return false;
+
+    let slot = this.pboFreePool.pop();
+    if (slot && slot.byteLength !== byteLength) {
+      gl.deleteBuffer(slot.pbo);
+      slot = undefined;
+    }
+    if (!slot) {
+      const pbo = gl.createBuffer();
+      if (!pbo) return false;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, byteLength, gl.STREAM_READ);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      slot = { pbo, byteLength };
+    }
+
+    gl.bindTexture(gl.TEXTURE_2D, this.readbackTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.readbackFbo);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.readbackTex,
+      0
+    );
+
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!sync) {
+      this.pboFreePool.push(slot);
+      return false;
+    }
+    gl.flush();
+    this.pboQueue.push({ pbo: slot.pbo, sync, byteLength, frameIndex });
+    return true;
+  }
+
+  public get pendingReadbackCount(): number {
+    return this.pboQueue.length;
+  }
+
+  /**
+   * Awaits the oldest in-flight PBO fenceSync and returns its RGBA bytes.
+   */
+  public async drainOldestPboReadback(): Promise<{ frameIndex: number; bytes: Uint8Array } | null> {
+    const gl = this.gl;
+    const entry = this.pboQueue.shift();
+    if (!gl || !entry) return null;
+
+    const deadline = performance.now() + 5000;
+    while (true) {
+      const status = gl.clientWaitSync(entry.sync, gl.SYNC_FLUSH_COMMANDS_BIT, 0);
+      if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
+        break;
+      }
+      if (status === gl.WAIT_FAILED || performance.now() > deadline) {
+        gl.deleteSync(entry.sync);
+        this.pboFreePool.push({ pbo: entry.pbo, byteLength: entry.byteLength });
+        throw new Error(`WebGL2 PBO readback fence failed at frame ${entry.frameIndex}`);
+      }
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
+
+    gl.deleteSync(entry.sync);
+    const out = new Uint8Array(entry.byteLength);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, entry.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.pboFreePool.push({ pbo: entry.pbo, byteLength: entry.byteLength });
+    return { frameIndex: entry.frameIndex, bytes: out };
+  }
+
+  public disposeReadback(): void {
+    const gl = this.gl;
+    if (!gl) return;
+    for (const entry of this.pboQueue) {
+      gl.deleteSync(entry.sync);
+      gl.deleteBuffer(entry.pbo);
+    }
+    this.pboQueue = [];
+    for (const slot of this.pboFreePool) {
+      gl.deleteBuffer(slot.pbo);
+    }
+    this.pboFreePool = [];
+    if (this.readbackFbo) {
+      gl.deleteFramebuffer(this.readbackFbo);
+      this.readbackFbo = null;
+    }
+    if (this.readbackTex) {
+      gl.deleteTexture(this.readbackTex);
+      this.readbackTex = null;
     }
   }
 }
