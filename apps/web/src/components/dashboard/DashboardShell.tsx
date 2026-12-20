@@ -12,6 +12,7 @@ import {
   Layers,
   Keyboard,
   Settings,
+  X,
 } from "lucide-react";
 import {
   Dialog,
@@ -44,9 +45,23 @@ export function DashboardShell() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectAspect, setNewProjectAspect] = useState<AspectRatio>("16:9");
-  const [projectLocation, setProjectLocation] = useState(getCustomSaveDirectory());
+  const [projectLocation, setProjectLocation] = useState(DEFAULT_DISK_PATH);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setProjectLocation(getCustomSaveDirectory());
+    const onSaveDirChanged = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      setProjectLocation(typeof next === "string" && next.trim() ? next : getCustomSaveDirectory());
+    };
+    window.addEventListener("loupe-save-dir-changed", onSaveDirChanged);
+    window.addEventListener("storage", onSaveDirChanged);
+    return () => {
+      window.removeEventListener("loupe-save-dir-changed", onSaveDirChanged);
+      window.removeEventListener("storage", onSaveDirChanged);
+    };
+  }, []);
 
   // Load real saved projects (localStorage + .loupe disk bundles)
   const refreshProjects = () => {
@@ -100,9 +115,10 @@ export function DashboardShell() {
     e.preventDefault();
     if (!newProjectName.trim()) return;
 
-    const chosenLoc = projectLocation.trim();
+    const chosenLoc = projectLocation.trim().replace(/\/+$/, "");
     if (chosenLoc) {
       setCustomSaveDirectory(chosenLoc);
+      setProjectLocation(chosenLoc);
     }
     createNewProject(newProjectName.trim(), newProjectAspect, chosenLoc);
     refreshProjects();
@@ -417,31 +433,34 @@ export function DashboardShell() {
         <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
           <DialogContent
             showCloseButton={false}
-            className="bg-[#1b1c22] border border-[#2c2e38] text-zinc-100 ring-0 sm:max-w-lg p-6 rounded-2xl"
+            className="bg-[#121318] border border-[#24252d] text-zinc-100 ring-0 sm:max-w-[460px] p-0 gap-0 rounded-xl shadow-2xl shadow-black/60 overflow-hidden"
           >
-            <form onSubmit={handleCreateProject} className="space-y-4">
-              <div className="flex items-center justify-between border-b border-[#2c2e38] pb-3">
-                <div className="w-6" />
-                <DialogTitle className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
-                  <Plus className="w-3.5 h-3.5" style={{ color: "var(--loupe-accent, #38bdf8)" }} />
-                  <span>New project</span>
-                </DialogTitle>
+            <form onSubmit={handleCreateProject} className="flex flex-col">
+              {/* Header */}
+              <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 border-b border-[#24252d]">
+                <DialogHeader className="gap-1">
+                  <DialogTitle className="text-sm font-semibold text-zinc-100 tracking-tight">
+                    New project
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-zinc-400">
+                    Frame, rate, and background can be changed later in settings.
+                  </DialogDescription>
+                </DialogHeader>
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="text-zinc-400 hover:text-zinc-100 text-xs px-1.5 py-0.5 rounded cursor-pointer"
+                  className="p-1 -mr-1 -mt-0.5 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-[#1c1e26] transition-colors cursor-pointer"
+                  aria-label="Close dialog"
                 >
-                  ✕
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-              <DialogDescription className="text-xs text-zinc-400">
-                The frame, the rate and the background can all be changed later in Project settings.
-              </DialogDescription>
 
-              <div className="space-y-3 divide-y divide-[#282a34] text-xs">
-                <div className="pt-1 flex items-center justify-between gap-4">
-                  <label className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-400 w-24 shrink-0">
-                    Name
+              {/* Fields */}
+              <div className="px-5 py-4 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-medium text-zinc-400">
+                    Project name
                   </label>
                   <input
                     type="text"
@@ -450,68 +469,104 @@ export function DashboardShell() {
                     placeholder="Untitled project"
                     value={newProjectName}
                     onChange={(e) => setNewProjectName(e.target.value)}
-                    className="flex-1 bg-transparent border-none text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none"
+                    className="w-full h-9 px-3 rounded-lg bg-[#0e0f13] border border-[#24252d] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition-colors"
                   />
                 </div>
 
-                <div className="pt-3 flex items-center justify-between gap-4">
-                  <label className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-400 w-24 shrink-0">
-                    Location
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-medium text-zinc-400">
+                    Save location
                   </label>
-                  <input
-                    type="text"
-                    value={projectLocation}
-                    onChange={(e) => setProjectLocation(e.target.value)}
-                    placeholder={DEFAULT_DISK_PATH}
-                    className="flex-1 bg-transparent text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none"
-                  />
-                  <select
-                    value={projectLocation}
-                    onChange={(e) => setProjectLocation(e.target.value)}
-                    className="bg-transparent text-xs font-medium cursor-pointer focus:outline-none"
-                    style={{ color: "var(--loupe-accent, #38bdf8)" }}
-                  >
-                    <option value={DEFAULT_DISK_PATH} className="bg-[#1b1c22] text-zinc-100">Choose...</option>
-                    <option value="~/Movies/Projects" className="bg-[#1b1c22] text-zinc-100">Movies</option>
-                    <option value="~/Documents/Projects" className="bg-[#1b1c22] text-zinc-100">Documents</option>
-                    <option value="~/Desktop/Projects" className="bg-[#1b1c22] text-zinc-100">Desktop</option>
-                  </select>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={projectLocation}
+                      onChange={(e) => setProjectLocation(e.target.value)}
+                      placeholder={DEFAULT_DISK_PATH}
+                      className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#0e0f13] border border-[#24252d] text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition-colors"
+                    />
+                    <select
+                      value={projectLocation}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setProjectLocation(next);
+                        setCustomSaveDirectory(next);
+                      }}
+                      className="h-9 px-2.5 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-xs text-zinc-200 cursor-pointer focus:outline-none focus:border-zinc-500 transition-colors shrink-0"
+                    >
+                      {![DEFAULT_DISK_PATH, "~/Movies/Projects", "~/Documents/Projects", "~/Desktop/Projects"].includes(projectLocation) && (
+                        <option value={projectLocation} className="bg-[#121318] text-zinc-100">Custom</option>
+                      )}
+                      <option value={DEFAULT_DISK_PATH} className="bg-[#121318] text-zinc-100">Default</option>
+                      <option value="~/Movies/Projects" className="bg-[#121318] text-zinc-100">Movies</option>
+                      <option value="~/Documents/Projects" className="bg-[#121318] text-zinc-100">Documents</option>
+                      <option value="~/Desktop/Projects" className="bg-[#121318] text-zinc-100">Desktop</option>
+                    </select>
+                  </div>
                 </div>
 
-                <div className="pt-3 flex items-start justify-between gap-4">
-                  <label className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-400 w-24 shrink-0 pt-1.5">
-                    Shape
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-medium text-zinc-400">
+                    Aspect ratio
                   </label>
-                  <div className="flex-1 grid grid-cols-4 gap-2">
-                    {(["16:9", "9:16", "1:1", "21:9"] as const).map((ratio) => (
-                      <button
-                        key={ratio}
-                        type="button"
-                        onClick={() => setNewProjectAspect(ratio)}
-                        className={`h-8 rounded-full text-xs font-mono border transition-colors cursor-pointer ${
-                          newProjectAspect === ratio
-                            ? "bg-[#262834] border-zinc-200 text-zinc-100 font-medium"
-                            : "bg-transparent border-[#2e303c] text-zinc-400 hover:text-zinc-100 hover:border-[#424554]"
-                        }`}
-                      >
-                        {ratio}
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-4 gap-2">
+                    {(["16:9", "9:16", "1:1", "21:9"] as const).map((ratio) => {
+                      const active = newProjectAspect === ratio;
+                      const boxClass =
+                        ratio === "9:16"
+                          ? "w-3.5 h-6"
+                          : ratio === "1:1"
+                            ? "w-5 h-5"
+                            : ratio === "21:9"
+                              ? "w-7 h-3"
+                              : "w-6 h-3.5";
+                      return (
+                        <button
+                          key={ratio}
+                          type="button"
+                          onClick={() => setNewProjectAspect(ratio)}
+                          className={`flex flex-col items-center justify-center gap-1.5 h-[62px] rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? "bg-[#1c1e26] border-zinc-200 text-zinc-100"
+                              : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:bg-[#14151a] hover:text-zinc-200 hover:border-[#343744]"
+                          }`}
+                        >
+                          <span
+                            className={`${boxClass} rounded-[3px] border transition-colors ${
+                              active ? "border-zinc-200 bg-white/10" : "border-zinc-600 bg-white/[0.02]"
+                            }`}
+                          />
+                          <span className="text-[11px] font-mono leading-none tabular-nums">
+                            {ratio}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
 
-              <div className="pt-3 flex items-center gap-3">
-                <button
-                  type="submit"
-                  className="h-9 px-5 rounded-full bg-zinc-100 hover:bg-white text-[#14151a] font-semibold text-xs transition-colors cursor-pointer"
-                >
-                  Create
-                </button>
-                <span className="text-[11px] text-zinc-400">
-                  The project folder is created now; the edit autosaves into it.
+              {/* Footer */}
+              <DialogFooter className="px-5 py-3.5 bg-[#0e0f13] border-t border-[#24252d] flex-row items-center justify-between sm:justify-between gap-3">
+                <span className="text-[11px] text-zinc-500">
+                  Autosaves into project folder
                 </span>
-              </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateModalOpen(false)}
+                    className="h-8 px-3 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-zinc-300 hover:text-white font-medium text-xs transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="h-8 px-4 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors cursor-pointer"
+                  >
+                    Create project
+                  </button>
+                </div>
+              </DialogFooter>
             </form>
           </DialogContent>
         </Dialog>

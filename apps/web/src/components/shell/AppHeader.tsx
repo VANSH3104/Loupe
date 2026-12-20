@@ -16,6 +16,16 @@ export function AppHeader() {
 
   useEffect(() => {
     setCurrentSaveDir(getCustomSaveDirectory());
+    const onSaveDirChanged = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      setCurrentSaveDir(typeof next === "string" && next.trim() ? next : getCustomSaveDirectory());
+    };
+    window.addEventListener("loupe-save-dir-changed", onSaveDirChanged);
+    window.addEventListener("storage", onSaveDirChanged);
+    return () => {
+      window.removeEventListener("loupe-save-dir-changed", onSaveDirChanged);
+      window.removeEventListener("storage", onSaveDirChanged);
+    };
   }, []);
 
   return (
