@@ -154,6 +154,20 @@ pub fn request_export_cancel() {
     }
 }
 
+pub(crate) fn expand_output_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            return PathBuf::from(home).join(rest);
+        }
+    } else if trimmed == "~" {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            return PathBuf::from(home);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
 pub fn build_temp_export_path(output_path: &Path, job_id: &str) -> PathBuf {
     let parent = output_path.parent().unwrap_or_else(|| Path::new("/tmp"));
     let fname = output_path
@@ -429,8 +443,18 @@ pub fn render_timeline_job(
     }
 
     let base_args: Vec<std::ffi::OsString> = cmd.get_args().map(|a| a.to_os_string()).collect();
-    let out_path = Path::new(&settings.output_path);
-    let temp_path = build_temp_export_path(out_path, job_id);
+    let out_path = expand_output_path(&settings.output_path);
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                let msg = format!("Failed to create export directory '{}': {}", parent.display(), e);
+                update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
+                return Err(msg);
+            }
+        }
+    }
+    let final_output_path = out_path.to_string_lossy().to_string();
+    let temp_path = build_temp_export_path(&out_path, job_id);
 
     let mut codec_attempts: Vec<Vec<String>> = Vec::new();
     match settings.codec.as_str() {
@@ -585,7 +609,7 @@ pub fn render_timeline_job(
         return Err(last_err);
     }
 
-    if let Err(e) = std::fs::rename(&temp_path, out_path) {
+    if let Err(e) = std::fs::rename(&temp_path, &out_path) {
         let _ = std::fs::remove_file(&temp_path);
         let msg = format!("Failed to finalize export file: {}", e);
         update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
@@ -596,8 +620,8 @@ pub fn render_timeline_job(
         job_id,
         ExportJobState::Completed,
         1.0,
-        Some(settings.output_path.clone()),
+        Some(final_output_path.clone()),
         None,
     );
-    Ok(settings.output_path.clone())
+    Ok(final_output_path)
 }
