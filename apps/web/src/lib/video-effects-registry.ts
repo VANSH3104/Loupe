@@ -73,10 +73,17 @@ export const BUILTIN_VIDEO_EFFECTS: readonly VideoEffectPreset[] = [
     grade: { contrast: 108, saturation: 120, brightness: 104 },
     code: `vec4 applyHalation(vec2 uv, float bloom, float warmth) {
   vec4 base = texture(u_input, uv);
-  vec2 texel = 1.0 / u_resolution;
-  vec4 blur = (texture(u_input, uv + vec2(texel.x * 4.0, 0.0)) + texture(u_input, uv - vec2(texel.x * 4.0, 0.0))) * 0.5;
-  float hi = smoothstep(0.65, 1.0, dot(blur.rgb, vec3(0.299, 0.587, 0.114)));
-  vec3 halo = vec3(1.0, 0.42 + warmth * 0.25, 0.18) * hi * bloom;
+  vec2 texel = 1.0 / max(u_resolution, vec2(1.0));
+  vec4 blur = (
+    texture(u_input, clamp(uv + vec2(texel.x * 4.0, 0.0), 0.0, 1.0)) +
+    texture(u_input, clamp(uv - vec2(texel.x * 4.0, 0.0), 0.0, 1.0)) +
+    texture(u_input, clamp(uv + vec2(0.0, texel.y * 4.0), 0.0, 1.0)) +
+    texture(u_input, clamp(uv - vec2(0.0, texel.y * 4.0), 0.0, 1.0))
+  ) * 0.25;
+  float hi = smoothstep(0.62, 1.0, dot(blur.rgb, vec3(0.299, 0.587, 0.114)));
+  float b = clamp(bloom / 100.0, 0.0, 1.0);
+  float w = clamp(warmth / 100.0, 0.0, 1.0);
+  vec3 halo = vec3(1.0, 0.42 + w * 0.25, 0.18) * hi * b * 0.55;
   return vec4(clamp(base.rgb + halo, 0.0, 1.0), base.a);
 }
 
@@ -102,12 +109,14 @@ void main() {
     code: `vec2 tileDistort(vec2 uv, float aspect) {
   vec2 tiles = aspect > 1.0 ? vec2(u_tiles, u_tiles / aspect) : vec2(u_tiles * aspect, u_tiles);
   vec2 fromCenter = fract(uv * tiles) - 0.5;
-  float edge = sin(uv.x * 32.0) * sin(uv.y * 32.0) * (u_roughness * 0.004);
-  return uv + fromCenter * (u_shift * 0.02) + edge;
+  float roughNorm = clamp(u_roughness / 100.0, 0.0, 1.0);
+  float shiftNorm = clamp(u_shift / 100.0, 0.0, 1.0);
+  float edge = sin(uv.x * 32.0) * sin(uv.y * 32.0) * (roughNorm * 0.008);
+  return uv + fromCenter * (shiftNorm * 0.18) + edge;
 }
 
 void main() {
-  float aspect = u_resolution.x / u_resolution.y;
+  float aspect = u_resolution.x / max(u_resolution.y, 1.0);
   vec2 q = clamp(tileDistort(vec2(v_uv.x, 1.0 - v_uv.y), aspect), 0.0, 1.0);
   fragColor = texture(u_input, vec2(q.x, 1.0 - q.y));
 }`,
@@ -314,7 +323,7 @@ void main() {
 }
 
 void main() {
-  vec2 q = clamp(twirlUV(v_uv, u_angle, u_radius), 0.0, 1.0);
+  vec2 q = clamp(twirlUV(v_uv, u_angle, clamp(u_radius / 100.0, 0.05, 1.0)), 0.0, 1.0);
   fragColor = texture(u_input, q);
 }`,
     source: "builtin",
