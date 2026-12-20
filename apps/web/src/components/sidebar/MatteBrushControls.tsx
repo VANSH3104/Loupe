@@ -33,7 +33,7 @@ export function MatteBrushControls({
   label = "Refine Mask Brush",
   scope = "matte",
 }: MatteBrushControlsProps) {
-  const [rangeMode, setRangeMode] = useState<"frame" | "window" | "all">("frame");
+  const [rangeMode, setRangeMode] = useState<"frame" | "window" | "all">("all");
   const [windowSec, setWindowSec] = useState<number>(5);
   const resolvedWindowSec =
     rangeMode === "frame" ? 0.1 : rangeMode === "window" ? windowSec : undefined;

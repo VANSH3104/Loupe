@@ -147,6 +147,32 @@ export function ClipInspectorPanel({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, [isMenuOpen]);
 
+  useEffect(() => {
+    if (!selectedClip) return;
+    const onPromptUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ clipId?: string; prompt?: any }>).detail;
+      if (!detail?.clipId || detail.clipId !== selectedClip.id || !detail.prompt || !onUpdateClip) {
+        return;
+      }
+      const base = selectedClip.matte ?? createDefaultClipMatteState(true, "cutout");
+      const existingPrompts = base.prompts ?? [];
+      const nextPrompts =
+        detail.prompt.type === "box"
+          ? [detail.prompt]
+          : [...existingPrompts.filter((p) => p.type === "point"), detail.prompt];
+      onUpdateClip(selectedClip.id, {
+        matte: {
+          ...base,
+          enabled: true,
+          engine: "onnx-sam",
+          prompts: nextPrompts,
+        },
+      });
+    };
+    window.addEventListener("loupe-matte-prompt-update", onPromptUpdate);
+    return () => window.removeEventListener("loupe-matte-prompt-update", onPromptUpdate);
+  }, [selectedClip?.id, selectedClip?.matte, onUpdateClip]);
+
   if (!selectedClip) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-6 text-center select-none text-slate-400 bg-[#0d0f17]">
@@ -180,31 +206,6 @@ export function ClipInspectorPanel({
   const isText = selectedClip.type === "text" || Boolean(selectedClip.textOverlay?.text);
   const isVisual = isVideo || isImage || isScene;
   const showTransformCard = isVisual;
-
-  useEffect(() => {
-    const onPromptUpdate = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ clipId?: string; prompt?: any }>).detail;
-      if (!detail?.clipId || detail.clipId !== selectedClip.id || !detail.prompt || !onUpdateClip) {
-        return;
-      }
-      const base = selectedClip.matte ?? createDefaultClipMatteState(true, "cutout");
-      const existingPrompts = base.prompts ?? [];
-      const nextPrompts =
-        detail.prompt.type === "box"
-          ? [detail.prompt]
-          : [...existingPrompts.filter((p) => p.type === "point"), detail.prompt];
-      onUpdateClip(selectedClip.id, {
-        matte: {
-          ...base,
-          enabled: true,
-          engine: "onnx-sam",
-          prompts: nextPrompts,
-        },
-      });
-    };
-    window.addEventListener("loupe-matte-prompt-update", onPromptUpdate);
-    return () => window.removeEventListener("loupe-matte-prompt-update", onPromptUpdate);
-  }, [selectedClip.id, selectedClip.matte, onUpdateClip]);
 
   // Safe helper to extract numeric value from scalar or {x, y}
   const getNum = (v: any, fallback: number = 0): number => {
@@ -599,7 +600,7 @@ export function ClipInspectorPanel({
                           className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
                         >
                           <span className="capitalize">Apply to {scope}</span>
-                          {selectedClip.effectConfig?.applyTo === scope && (
+                          {(selectedClip.effectConfig?.applyTo ?? "all") === scope && (
                             <span className="text-[10px] font-mono text-zinc-400">Active</span>
                           )}
                         </button>

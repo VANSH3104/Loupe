@@ -766,18 +766,11 @@ export function EffectsPanel({
                                 category: presetSchema?.category ?? "custom",
                                 description: `Saved from "${ec.name}"`,
                                 defaultDuration: selectedEffectClip.duration || 2.0,
-                                defaultAmount: ec.amount ?? 100,
-                                defaultFadeIn: ec.fadeIn ?? 0.25,
-                                defaultFadeOut: ec.fadeOut ?? 0.25,
-                                defaultApplyTo: ec.applyTo ?? "all",
-                                params: Array.isArray(ec.paramsSchema)
-                                  ? ec.paramsSchema
-                                  : Array.isArray(presetSchema?.params)
-                                    ? presetSchema.params
-                                    : [],
-                                code: ec.customCode ?? presetSchema?.code,
-                                fragmentShader: ec.fragmentShader ?? presetSchema?.fragmentShader,
+                                params: paramDefs,
+                                code: ec.code ?? ec.customCode ?? presetSchema?.code,
+                                source: "user",
                               });
+                              setVideoEffects(listVideoEffects());
                               setSavedEffectId(selectedEffectClip.id);
                               setTimeout(() => setSavedEffectId(null), 1800);
                             }}
@@ -834,15 +827,15 @@ export function EffectsPanel({
                         labelWidth="w-20"
                         onChange={(v) => updateEffectConfig({ fadeOut: v })}
                       />
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-xs text-zinc-300 font-medium">Apply to</span>
-                        <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d]">
+                      <div className="flex items-center justify-between gap-2 pt-1 min-w-0">
+                        <span className="text-[11px] text-zinc-300 font-medium shrink-0">Apply to</span>
+                        <div className="flex items-center gap-0.5 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d] shrink-0">
                           {(["all", "subject", "background"] as const).map((target) => (
                             <button
                               key={target}
                               type="button"
                               onClick={() => updateEffectConfig({ applyTo: target })}
-                              className={`px-2.5 py-1 rounded-md text-[11px] capitalize transition-colors cursor-pointer ${
+                              className={`px-2 py-1 rounded-md text-[11px] capitalize transition-colors cursor-pointer whitespace-nowrap ${
                                 (ec.applyTo ?? "all") === target
                                   ? "bg-[#24252d] text-zinc-100 font-medium"
                                   : "text-zinc-400 hover:text-zinc-200"
@@ -854,8 +847,7 @@ export function EffectsPanel({
                         </div>
                       </div>
                       {(ec.applyTo === "subject" || ec.applyTo === "background") &&
-                        selectedVisualClip &&
-                        onChangeMatteBrush && (
+                        (selectedVisualClip && onChangeMatteBrush ? (
                           <div className="pt-1.5">
                             <MatteBrushControls
                               targetClip={selectedVisualClip}
@@ -866,7 +858,11 @@ export function EffectsPanel({
                               scope="effect"
                             />
                           </div>
-                        )}
+                        ) : (
+                          <p className="text-[10.5px] text-zinc-500 pt-1">
+                            Uses the active video clip matte at the playhead to isolate the {ec.applyTo}.
+                          </p>
+                        ))}
                     </div>
 
                     <div className="p-3 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
@@ -954,36 +950,38 @@ export function EffectsPanel({
                             <span className="text-[10px] font-mono text-zinc-400">
                               GLSL Fragment Shader
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const schema = (ec.paramsSchema ?? presetSchema?.params ?? [])
-                                  .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p === "object" && p.key))
-                                  .map((p) => ({
-                                    ...p,
-                                    defaultValue: Number(ec.params?.[p.key] ?? p.defaultValue ?? 0),
-                                  }));
-                                const previewFilter = computeDynamicEffectFilterCss(
-                                  ec.params ?? {},
-                                  typeof (ec.params as Record<string, unknown>)?.filterCss === "string"
-                                    ? String((ec.params as Record<string, unknown>).filterCss)
-                                    : undefined
-                                );
-                                registerCustomVideoEffect({
-                                  name: ec.name.endsWith("(Custom)") ? ec.name : `${ec.name} (Custom)`,
-                                  category: "custom",
-                                  code: ec.code ?? presetSchema?.code,
-                                  previewFilter: previewFilter || undefined,
-                                  params: schema,
-                                });
-                                setVideoEffects(listVideoEffects());
-                                setSavedVideoToast(true);
-                                setTimeout(() => setSavedVideoToast(false), 1400);
-                              }}
-                              className="h-6 px-2.5 rounded-md bg-[#1c1e26] border border-[#2f323f] text-[10px] font-medium text-zinc-100 hover:bg-[#262934] hover:border-[#3e4252] transition-colors cursor-pointer"
-                            >
-                              {savedVideoToast ? "Saved" : "Save Custom"}
-                            </button>
+                            {(isNewOrCustomEffect || savedVideoToast) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const schema = (ec.paramsSchema ?? presetSchema?.params ?? [])
+                                    .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p === "object" && p.key))
+                                    .map((p) => ({
+                                      ...p,
+                                      defaultValue: Number(ec.params?.[p.key] ?? p.defaultValue ?? 0),
+                                    }));
+                                  const previewFilter = computeDynamicEffectFilterCss(
+                                    ec.params ?? {},
+                                    typeof (ec.params as Record<string, unknown>)?.filterCss === "string"
+                                      ? String((ec.params as Record<string, unknown>).filterCss)
+                                      : undefined
+                                  );
+                                  registerCustomVideoEffect({
+                                    name: ec.name.endsWith("(Custom)") ? ec.name : `${ec.name} (Custom)`,
+                                    category: "custom",
+                                    code: ec.code ?? presetSchema?.code,
+                                    previewFilter: previewFilter || undefined,
+                                    params: schema,
+                                  });
+                                  setVideoEffects(listVideoEffects());
+                                  setSavedVideoToast(true);
+                                  setTimeout(() => setSavedVideoToast(false), 1400);
+                                }}
+                                className="h-6 px-2.5 rounded-md bg-[#1c1e26] border border-[#2f323f] text-[10px] font-medium text-zinc-100 hover:bg-[#262934] hover:border-[#3e4252] transition-colors cursor-pointer"
+                              >
+                                {savedVideoToast ? "Saved" : "Save Custom"}
+                              </button>
+                            )}
                           </div>
                           <textarea
                             rows={7}
