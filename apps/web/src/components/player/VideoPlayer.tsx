@@ -101,12 +101,18 @@ import {
 } from "@/lib/subject-segmentation";
 import type { MatteAnalysisProgress } from "@/lib/segmentation";
 import {
+  DEFAULT_MATTE_PARAMS,
   resolveClipSourceTime,
   resolveClipSpeedAtTime,
   resolveMediaIdentity,
 } from "@/lib/matting";
 import { timelineSync, type TimelineSyncState } from "@/lib/timeline-sync";
 import { coalescedSeekVideo, videoFrameCache } from "@/lib/video-frame-cache";
+import {
+  GRADING_CURVE_COEFFS,
+  GRADING_LIMITS,
+  GRADING_WHEEL_WEIGHTS,
+} from "@/lib/grading-constants";
 import {
   Select,
   SelectContent,
@@ -313,7 +319,7 @@ function evaluateCurve(
   return values.join(" ");
 }
 
-function mergeColorGrades(baseCg?: any, adjCg?: any) {
+export function mergeColorGrades(baseCg?: any, adjCg?: any) {
   if (!adjCg || adjCg.enabled === false) return baseCg;
   if (!baseCg || baseCg.enabled === false) return adjCg;
 
@@ -615,15 +621,23 @@ export function computeGrading(inputCg?: any, id: string = "default") {
 
   // Wheel chromaticity influence on color temperature, tint, and hue
   // Right (+X) = Red/Warm, Left (-X) = Cyan/Cool
-  const netWarmCool = lx * 0.35 + mx * 0.55 + gx * 0.45 + ox * 0.65;
+  const netWarmCool =
+    lx * GRADING_WHEEL_WEIGHTS.lift +
+    mx * GRADING_WHEEL_WEIGHTS.gamma +
+    gx * GRADING_WHEEL_WEIGHTS.gain +
+    ox * GRADING_WHEEL_WEIGHTS.offset;
   // Down (+Y) = Magenta/Blue, Up (-Y) = Green/Yellow
-  const netTint = -ly * 0.35 - my * 0.55 - gy * 0.45 - oy * 0.65;
+  const netTint =
+    -ly * GRADING_WHEEL_WEIGHTS.lift -
+    my * GRADING_WHEEL_WEIGHTS.gamma -
+    gy * GRADING_WHEEL_WEIGHTS.gain -
+    oy * GRADING_WHEEL_WEIGHTS.offset;
 
-  temp += netWarmCool * 60;
-  tint += netTint * 60;
+  temp += netWarmCool * GRADING_WHEEL_WEIGHTS.tempScale;
+  tint += netTint * GRADING_WHEEL_WEIGHTS.tintScale;
 
-  const wheelHueShift = (Math.abs(netTint) > 0.02 || Math.abs(netWarmCool) > 0.02)
-    ? Math.atan2(netTint, netWarmCool) * (180 / Math.PI) * 0.4
+  const wheelHueShift = (Math.abs(netTint) > GRADING_WHEEL_WEIGHTS.hueDeadzone || Math.abs(netWarmCool) > GRADING_WHEEL_WEIGHTS.hueDeadzone)
+    ? Math.atan2(netTint, netWarmCool) * (180 / Math.PI) * GRADING_WHEEL_WEIGHTS.hueShiftScale
     : 0;
 
   // 4. Tone Curves Evaluation (Master RGB, R, G, B)
@@ -667,14 +681,14 @@ export function computeGrading(inputCg?: any, id: string = "default") {
       const y75 = monotoneCubicInterpolation(pts255, 192) / 255;
 
       const slope = (y75 - y25) / 0.5;
-      curveContrast += (slope - 1.0) * 240;
-      curveBrightness += avgDelta * 260;
+      curveContrast += (slope - 1.0) * GRADING_CURVE_COEFFS.masterContrastScale;
+      curveBrightness += avgDelta * GRADING_CURVE_COEFFS.masterBrightnessScale;
     }
   }
 
   // Tonal Range Curves: Shadows, Midtones, Highlights
   if (cg.curves?.shadows && cg.curves.shadows.length >= 2) {
-    const isId = cg.curves.shadows.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    const isId = cg.curves.shadows.every((p: any) => Math.abs(p.x - p.y) < GRADING_CURVE_COEFFS.identityEpsilon);
     if (!isId) {
       const sPts = cg.curves.shadows.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
       let shadowDelta = 0;
@@ -688,13 +702,13 @@ export function computeGrading(inputCg?: any, id: string = "default") {
         totalW += weight;
       }
       const avgShadow = shadowDelta / (totalW || 1);
-      curveShadowsOffset = avgShadow * 220;
-      curveContrast -= avgShadow * 70;
+      curveShadowsOffset = avgShadow * GRADING_CURVE_COEFFS.shadowsOffsetScale;
+      curveContrast -= avgShadow * GRADING_CURVE_COEFFS.shadowsContrastScale;
     }
   }
 
   if (cg.curves?.midtones && cg.curves.midtones.length >= 2) {
-    const isId = cg.curves.midtones.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    const isId = cg.curves.midtones.every((p: any) => Math.abs(p.x - p.y) < GRADING_CURVE_COEFFS.identityEpsilon);
     if (!isId) {
       const mPts = cg.curves.midtones.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
       let midDelta = 0;
@@ -708,14 +722,16 @@ export function computeGrading(inputCg?: any, id: string = "default") {
         totalW += weight;
       }
       const avgMid = midDelta / (totalW || 1);
-      curveMidtonesOffset = avgMid * 260;
+      curveMidtonesOffset = avgMid * GRADING_CURVE_COEFFS.midtonesOffsetScale;
       // Raising midtones gently expands tonal contrast
-      curveContrast += (avgMid > 0 ? avgMid * 50 : avgMid * 40);
+      curveContrast += avgMid > 0
+        ? avgMid * GRADING_CURVE_COEFFS.midtonesContrastPosScale
+        : avgMid * GRADING_CURVE_COEFFS.midtonesContrastNegScale;
     }
   }
 
   if (cg.curves?.highlights && cg.curves.highlights.length >= 2) {
-    const isId = cg.curves.highlights.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    const isId = cg.curves.highlights.every((p: any) => Math.abs(p.x - p.y) < GRADING_CURVE_COEFFS.identityEpsilon);
     if (!isId) {
       const hPts = cg.curves.highlights.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
       let highDelta = 0;
@@ -729,14 +745,14 @@ export function computeGrading(inputCg?: any, id: string = "default") {
         totalW += weight;
       }
       const avgHigh = highDelta / (totalW || 1);
-      curveHighlightsOffset = avgHigh * 220;
-      curveContrast += avgHigh * 70;
+      curveHighlightsOffset = avgHigh * GRADING_CURVE_COEFFS.highlightsOffsetScale;
+      curveContrast += avgHigh * GRADING_CURVE_COEFFS.highlightsContrastScale;
     }
   }
 
   // Individual R, G, B curves
   if (cg.curves?.r && cg.curves.r.length >= 2) {
-    const isId = cg.curves.r.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    const isId = cg.curves.r.every((p: any) => Math.abs(p.x - p.y) < GRADING_CURVE_COEFFS.identityEpsilon);
     if (!isId) {
       const rPts = cg.curves.r.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
       let totalDelta = 0;
@@ -745,11 +761,11 @@ export function computeGrading(inputCg?: any, id: string = "default") {
         const sy = monotoneCubicInterpolation(rPts, sx);
         totalDelta += (sy - sx) / 255;
       }
-      curveTemp += (totalDelta / 17) * 260;
+      curveTemp += (totalDelta / 17) * GRADING_CURVE_COEFFS.channelTempTintScale;
     }
   }
   if (cg.curves?.b && cg.curves.b.length >= 2) {
-    const isId = cg.curves.b.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    const isId = cg.curves.b.every((p: any) => Math.abs(p.x - p.y) < GRADING_CURVE_COEFFS.identityEpsilon);
     if (!isId) {
       const bPts = cg.curves.b.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
       let totalDelta = 0;
@@ -758,11 +774,11 @@ export function computeGrading(inputCg?: any, id: string = "default") {
         const sy = monotoneCubicInterpolation(bPts, sx);
         totalDelta += (sy - sx) / 255;
       }
-      curveTemp -= (totalDelta / 17) * 260;
+      curveTemp -= (totalDelta / 17) * GRADING_CURVE_COEFFS.channelTempTintScale;
     }
   }
   if (cg.curves?.g && cg.curves.g.length >= 2) {
-    const isId = cg.curves.g.every((p: any) => Math.abs(p.x - p.y) < 0.015);
+    const isId = cg.curves.g.every((p: any) => Math.abs(p.x - p.y) < GRADING_CURVE_COEFFS.identityEpsilon);
     if (!isId) {
       const gPts = cg.curves.g.map((p: any) => ({ x: p.x * 255, y: p.y * 255 }));
       let totalDelta = 0;
@@ -771,7 +787,7 @@ export function computeGrading(inputCg?: any, id: string = "default") {
         const sy = monotoneCubicInterpolation(gPts, sx);
         totalDelta += (sy - sx) / 255;
       }
-      curveTint -= (totalDelta / 17) * 260;
+      curveTint -= (totalDelta / 17) * GRADING_CURVE_COEFFS.channelTempTintScale;
     }
   }
 
@@ -878,20 +894,23 @@ export function computeGrading(inputCg?: any, id: string = "default") {
   const blacksEffect = ((cg.blacks || 0) * (isExplicitLook ? intensity : 1)) * 0.15;
 
   const finalContrast = Math.max(
-    10,
+    GRADING_LIMITS.contrastMin,
     Math.min(
-      300,
+      GRADING_LIMITS.contrastMax,
       100 + baseContrast + curveContrast + lutContrast - liftLuma * 25 + gammaLuma * 30 + (curveHighlightsOffset - curveShadowsOffset) * 0.5 + (whitesEffect - blacksEffect) * 0.4
     )
   );
   const finalBrightness = Math.max(
-    10,
+    GRADING_LIMITS.brightnessMin,
     Math.min(
-      300,
+      GRADING_LIMITS.brightnessMax,
       100 + exposure * 25 + briAdjustment + curveBriOffset + curveBrightness + curveShadowsOffset * 0.8 + curveMidtonesOffset * 1.0 + curveHighlightsOffset * 0.7 + liftLuma * 35 + gammaLuma * 20 + gainLuma * 40 + offsetLuma * 40 + gammaSliderEffect + highlightsEffect + shadowsEffect + whitesEffect + blacksEffect
     )
   );
-  const finalSaturation = Math.max(0, Math.min(300, (satPercent * satFactor + vibrance * 0.4 + lutSaturation)));
+  const finalSaturation = Math.max(
+    GRADING_LIMITS.saturationMin,
+    Math.min(GRADING_LIMITS.saturationMax, satPercent * satFactor + vibrance * 0.4 + lutSaturation)
+  );
   const finalHueRotate = hueRotateDeg + (tint * 0.4) + wheelHueShift + lutHueRotate;
 
   // Temperature / Warmth mapping
@@ -1263,7 +1282,7 @@ export function VideoPlayer({
       const subjectParts: string[] = [];
       let hasAnyScoped = false;
       for (const c of clips) {
-        if (c.type !== "effect" || c.disabled || !c.effectConfig) continue;
+        if ((c.type !== "effect" && c.type !== "adjustment") || c.disabled || !c.effectConfig) continue;
         if (effectiveTime < c.start || effectiveTime >= c.start + c.duration) continue;
         const fxIdx = trackOrderIds ? trackOrderIds.indexOf(c.trackId) : -1;
         if (isText) {
@@ -1412,7 +1431,7 @@ export function VideoPlayer({
         )
         .map(
           (c) =>
-            `${c.id}:${c.matte?.enabled ? 1 : 0}:${c.matte?.outputMode ?? "fg"}:${JSON.stringify(c.matte?.params ?? {})}:${(c.matte?.strokes ?? []).map((s) => `${s.id}:${s.timeRange?.join("-") ?? "all"}`).join(",")}`
+            `${c.id}:${c.matte?.enabled ? 1 : 0}:${c.matte?.outputMode ?? "fg"}:${JSON.stringify(c.matte?.params ?? {})}:${(c.matte?.strokes ?? []).map((s) => `${s.id}:${s.scope ?? "matte"}:${s.mode}:${s.points.length}:${s.timeRange?.join("-") ?? "all"}`).join(",")}`
         )
         .join("|") + `|live:${liveMatteStroke?.clipId ?? ""}:${liveMatteStroke?.stroke.points.length ?? 0}`,
     [clips, liveMatteStroke]
@@ -1511,14 +1530,11 @@ export function VideoPlayer({
         : "subject";
 
       const defaultMatteParams = {
+        ...DEFAULT_MATTE_PARAMS,
         edgeRefinement: 0.92,
         edgeFeather: 0.08,
-        edgeShift: 0,
         hairDetail: 0.85,
         spillRemoval: hasBehindSubjectText && !hasScopedTrackEffect ? 0.2 : 0.75,
-        temporalSmoothing: 0.65,
-        matteStrength: 1.0,
-        maskOpacity: 1.0,
       };
       const rawMatte = activeVisualClip?.matte;
       const liveAppend =
@@ -1526,17 +1542,14 @@ export function VideoPlayer({
           ? [liveMatteStroke.stroke]
           : [];
       const allStrokes = [...(rawMatte?.strokes ?? []), ...liveAppend];
-      const primaryScope: "matte" | "effect" = hasClipMatteCutout
-        ? "matte"
-        : "effect";
       const effectScopedStrokes = allStrokes.filter(
-        (s) => (s.scope ?? "matte") === "effect"
+        (s) => s.scope === "effect"
       );
       const textScopedStrokes = allStrokes.filter(
-        (s) => (s.scope ?? "matte") === "text"
+        (s) => s.scope === "text"
       );
       const scopedStrokes = allStrokes.filter(
-        (s) => (s.scope ?? "matte") === primaryScope
+        (s) => (s.scope ?? "matte") === "matte"
       );
       const effectiveMatteState = rawMatte?.enabled
         ? { ...rawMatte, strokes: scopedStrokes }
@@ -1604,10 +1617,19 @@ export function VideoPlayer({
     };
     window.addEventListener("loupe-matte-frame-ready", onFrameReady);
 
+    // Refresh text mask when subject mask updates (for behindSubject text)
+    const onSubjectMaskUpdated = () => {
+      if (!disposed && hasBehindSubjectText) {
+        setTextMaskUrl(getInvertedTextMaskDataUrl());
+      }
+    };
+    window.addEventListener("subject-mask-updated", onSubjectMaskUpdated);
+
     return () => {
       disposed = true;
       if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener("loupe-matte-frame-ready", onFrameReady);
+      window.removeEventListener("subject-mask-updated", onSubjectMaskUpdated);
       if (initialSource instanceof HTMLVideoElement) {
         initialSource.removeEventListener("loadeddata", handleSourceReady);
         initialSource.removeEventListener("seeked", handleSourceReady);
@@ -1799,15 +1821,31 @@ export function VideoPlayer({
       });
   }, [clips, effectiveTime, trackOrderIds]);
 
-  // Active Adjustment / Color Grade Layer at effectiveTime (if any)
+  // Merge all active Adjustment / Color Grade layers at effectiveTime (bottom-to-top)
   const activeAdjustmentClip = useMemo(() => {
-    return clips.find(
-      (c) =>
-        (c.type === "adjustment" || c.name.toLowerCase().includes("color grade")) &&
-        effectiveTime >= c.start - 0.005 &&
-        effectiveTime < c.start + c.duration
+    const activeAdjustments = clips
+      .filter(
+        (c) =>
+          !c.disabled &&
+          c.colorGrade &&
+          (c.type === "adjustment" || c.name.toLowerCase().includes("color grade")) &&
+          effectiveTime >= c.start - 0.005 &&
+          effectiveTime < c.start + c.duration
+      )
+      .sort((a, b) => {
+        if (!trackOrderIds || trackOrderIds.length === 0) return 0;
+        const idxA = trackOrderIds.indexOf(a.trackId);
+        const idxB = trackOrderIds.indexOf(b.trackId);
+        return idxB - idxA;
+      });
+    if (activeAdjustments.length === 0) return undefined;
+    if (activeAdjustments.length === 1) return activeAdjustments[0];
+    const merged = activeAdjustments.reduce<any>(
+      (acc, c) => (acc ? mergeColorGrades(acc, c.colorGrade) : c.colorGrade),
+      undefined
     );
-  }, [clips, effectiveTime]);
+    return { ...activeAdjustments[activeAdjustments.length - 1], colorGrade: merged };
+  }, [clips, effectiveTime, trackOrderIds]);
 
   // Active Stage Compositor Node (if playhead intersects a stage layout block)
   const activeStageClip = useMemo(() => {
@@ -2147,16 +2185,18 @@ export function VideoPlayer({
     if (preset === "Free") {
       return;
     }
-    if (preset === "Original" || preset === "16:9") {
-      setDraftCrop({ top: 0, bottom: 0, left: 0, right: 0 });
-    } else if (preset === "4:3") {
-      setDraftCrop({ top: 0, bottom: 0, left: 12.5, right: 12.5 });
-    } else if (preset === "1:1") {
-      setDraftCrop({ top: 0, bottom: 0, left: 21.875, right: 21.875 });
-    } else if (preset === "9:16") {
-      setDraftCrop({ top: 0, bottom: 0, left: 34.375, right: 34.375 });
-    } else if (preset === "21:9") {
-      setDraftCrop({ top: 12, bottom: 12, left: 0, right: 0 });
+    // Aspect crop percentages relative to a 16:9 baseline frame
+    const CROP_PRESET_RECTS: Record<string, { top: number; bottom: number; left: number; right: number }> = {
+      Original: { top: 0, bottom: 0, left: 0, right: 0 },
+      "16:9": { top: 0, bottom: 0, left: 0, right: 0 },
+      "4:3": { top: 0, bottom: 0, left: 12.5, right: 12.5 },
+      "1:1": { top: 0, bottom: 0, left: 21.875, right: 21.875 },
+      "9:16": { top: 0, bottom: 0, left: 34.375, right: 34.375 },
+      "21:9": { top: 12, bottom: 12, left: 0, right: 0 },
+    };
+    const nextCrop = CROP_PRESET_RECTS[preset];
+    if (nextCrop) {
+      setDraftCrop(nextCrop);
     }
   }, [onRecordHistory]);
 
@@ -3799,8 +3839,25 @@ export function VideoPlayer({
                 const finalRot = effRot + motionRot;
 
                 // Compute real-time Color Grading filter strictly for this specific clip (never bleed to other timeline clips)
-                const activeVisualClip = activeVisualClips[activeVisualClips.length - 1];
-                const activeTargetClipId = selectedClipId || activeVisualClip?.id || clips.find((c) => c.type === "video" || c.type === "image")?.id || clips[0]?.id;
+                const isBaseVisualLayer = (c: TimelineClip) =>
+                  c.type !== "text" &&
+                  c.type !== "caption" &&
+                  c.type !== "effect" &&
+                  c.type !== "adjustment" &&
+                  c.type !== "audio" &&
+                  c.type !== "code" &&
+                  c.type !== "shader";
+                const activeMediaClip = [...activeVisualClips]
+                  .reverse()
+                  .find(isBaseVisualLayer);
+                const selectedVisualClip = selectedClipId
+                  ? clips.find((c) => c.id === selectedClipId && isBaseVisualLayer(c))
+                  : undefined;
+                const activeTargetClipId =
+                  selectedVisualClip?.id ||
+                  activeMediaClip?.id ||
+                  clips.find(isBaseVisualLayer)?.id ||
+                  clips[0]?.id;
                 const isTargetedClip = isSelected || (clip.id === activeTargetClipId);
                 const baseGrade = isTargetedClip ? (clip.colorGrade || colorGrade) : clip.colorGrade;
                 const activeCg = activeAdjustmentClip?.colorGrade
@@ -4439,14 +4496,50 @@ export function VideoPlayer({
                                     <span
                                       key={idx}
                                       style={{
+                                        position: "relative",
                                         display: "inline-block",
                                         transform: `translate(${x}px, ${y}px) scale(${sc}) rotate(${rot}deg)`,
                                         opacity: op,
                                         filter: bl > 0.05 ? `blur(${bl.toFixed(2)}px)` : undefined,
                                         color: f.color ?? undefined,
+                                        textShadow: f.textShadow ?? undefined,
+                                        WebkitTextStroke:
+                                          f.strokeWidth && f.strokeWidth > 0
+                                            ? `${f.strokeWidth}px ${f.strokeColor || "#000000"}`
+                                            : undefined,
                                         willChange: "transform, opacity",
                                       }}
                                     >
+                                      {f.particles && f.particles.length > 0 && (
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute inset-0 overflow-visible"
+                                        >
+                                          {f.particles.map((pt, pIdx) => (
+                                            <span
+                                              key={pIdx}
+                                              style={{
+                                                position: "absolute",
+                                                left: `calc(50% + ${pt.dx.toFixed(1)}px)`,
+                                                top: `calc(50% + ${pt.dy.toFixed(1)}px)`,
+                                                width: `${pt.size.toFixed(1)}px`,
+                                                height:
+                                                  pt.shape === "spark"
+                                                    ? `${(pt.size * 1.8).toFixed(1)}px`
+                                                    : `${pt.size.toFixed(1)}px`,
+                                                borderRadius: pt.shape === "square" ? "1px" : "9999px",
+                                                backgroundColor: pt.color || "#ffffff",
+                                                opacity: pt.opacity,
+                                                boxShadow: `0 0 ${Math.max(2, pt.size).toFixed(1)}px ${pt.color || "#ffffff"}`,
+                                                transform:
+                                                  pt.shape === "square"
+                                                    ? "translate(-50%, -50%) rotate(25deg)"
+                                                    : "translate(-50%, -50%)",
+                                              }}
+                                            />
+                                          ))}
+                                        </span>
+                                      )}
                                       {ch === " " ? "\u00A0" : ch}
                                     </span>
                                   );
@@ -4907,22 +5000,66 @@ export function VideoPlayer({
             effectiveTime={effectiveTime}
             width={stageSize.width}
             height={stageSize.height}
-            sourceElement={activeSubjectSourceRef.current ?? videoRef.current}
-            getSourceElement={() =>
-              activeStageClip?.stageSlots?.length
+            sourceElement={
+              activeVisualClips.length > 0 || activeStageClip?.stageSlots?.length
+                ? activeSubjectSourceRef.current ?? videoRef.current
+                : null
+            }
+            getSourceElement={() => {
+              if (activeVisualClips.length === 0 && !activeStageClip?.stageSlots?.length) {
+                return null;
+              }
+              return activeStageClip?.stageSlots?.length
                 ? compositeStageToCanvas() ??
                   activeSubjectSourceRef.current ??
                   videoRef.current ??
                   document.querySelector<HTMLCanvasElement>("canvas[data-scene-clip-id]")
                 : activeSubjectSourceRef.current ??
                   videoRef.current ??
-                  document.querySelector<HTMLCanvasElement>("canvas[data-scene-clip-id]")
-            }
-            getMaskElement={() =>
-              getEffectAlphaMaskCanvas() ??
-              getSubjectAlphaMaskCanvas() ??
-              subjectMaskCanvasRef.current
-            }
+                  document.querySelector<HTMLCanvasElement>("canvas[data-scene-clip-id]");
+            }}
+            getMaskElement={() => {
+              // For scoped effects (subject/background), only use the effect-specific mask.
+              // Do NOT fall back to subject matte - that would leak subject brush edits into effects.
+              // If effect mask is unavailable, return null so CodeShaderOverlay waits/skips.
+              return getEffectAlphaMaskCanvas();
+            }}
+            getSourceFilterCss={(fxClip) => {
+              const isBaseVisual = (c: TimelineClip) =>
+                c.type !== "text" &&
+                c.type !== "caption" &&
+                c.type !== "effect" &&
+                c.type !== "adjustment" &&
+                c.type !== "audio" &&
+                c.type !== "code" &&
+                c.type !== "shader";
+              const fxIdx = trackOrderIds ? trackOrderIds.indexOf(fxClip.trackId) : -1;
+              const underlyingVisual = [...activeVisualClips]
+                .reverse()
+                .find((c) => {
+                  if (!isBaseVisual(c)) return false;
+                  if (!trackOrderIds || fxIdx < 0) return true;
+                  const cIdx = trackOrderIds.indexOf(c.trackId);
+                  return cIdx < 0 || cIdx >= fxIdx;
+                });
+              if (!underlyingVisual) return undefined;
+              const selectedVisualClip = selectedClipId
+                ? clips.find((c) => c.id === selectedClipId && isBaseVisual(c))
+                : undefined;
+              const activeTargetClipId =
+                selectedVisualClip?.id ||
+                underlyingVisual.id ||
+                clips.find(isBaseVisual)?.id ||
+                clips[0]?.id;
+              const isTargeted = underlyingVisual.id === activeTargetClipId;
+              const baseGrade = isTargeted
+                ? underlyingVisual.colorGrade || colorGrade
+                : underlyingVisual.colorGrade;
+              const activeCg = activeAdjustmentClip?.colorGrade
+                ? mergeColorGrades(baseGrade, activeAdjustmentClip.colorGrade)
+                : baseGrade;
+              return computeGrading(activeCg, underlyingVisual.id).filterCss || undefined;
+            }}
             trackOrderIds={trackOrderIds}
           />
           <SceneOverlay
@@ -5273,10 +5410,67 @@ export function VideoPlayer({
         <div
           onMouseEnter={() => setIsHoveringControls(true)}
           onMouseLeave={() => setIsHoveringControls(false)}
-          className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[10000] flex items-center gap-3.5 px-4 py-2 rounded-2xl bg-[#101116]/90 backdrop-blur-xl border border-[#24252d] shadow-2xl transition-all duration-300 ${
+          className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[10000] flex flex-col items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#101116]/90 backdrop-blur-xl border border-[#24252d] shadow-2xl transition-all duration-300 w-[min(560px,calc(100vw-2rem))] ${
             showControls ? "opacity-100 translate-y-0 pointer-events-auto" : "opacity-0 translate-y-4 pointer-events-none"
           }`}
         >
+          {/* Scrubbable Fullscreen Timebar */}
+          <div className="w-full flex items-center gap-2.5">
+            <span className="text-[10px] font-mono text-zinc-400 tabular-nums w-12 text-right shrink-0">
+              {formatTimecode(effectiveTime)}
+            </span>
+            <div
+              role="slider"
+              tabIndex={0}
+              aria-label="Preview playback time"
+              aria-valuemin={0}
+              aria-valuemax={Math.max(0, totalDuration)}
+              aria-valuenow={Math.min(effectiveTime, totalDuration)}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                const bar = e.currentTarget;
+                const seekToClientX = (clientX: number) => {
+                  const rect = bar.getBoundingClientRect();
+                  if (rect.width <= 0) return;
+                  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+                  setCurrentTime(Number((ratio * Math.max(0.01, totalDuration)).toFixed(3)));
+                };
+                bar.setPointerCapture?.(e.pointerId);
+                seekToClientX(e.clientX);
+                const onMove = (ev: PointerEvent) => seekToClientX(ev.clientX);
+                const onUp = () => {
+                  bar.releasePointerCapture?.(e.pointerId);
+                  window.removeEventListener("pointermove", onMove);
+                  window.removeEventListener("pointerup", onUp);
+                  window.removeEventListener("pointercancel", onUp);
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+                window.addEventListener("pointercancel", onUp);
+              }}
+              className="group relative flex-1 h-4 flex items-center cursor-pointer select-none"
+            >
+              <div className="w-full h-1 rounded-full bg-[#24252d] overflow-hidden">
+                <div
+                  className="h-full bg-zinc-100 rounded-full"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (effectiveTime / Math.max(0.01, totalDuration)) * 100))}%`,
+                  }}
+                />
+              </div>
+              <div
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white shadow-md opacity-0 group-hover:opacity-100 transition-opacity"
+                style={{
+                  left: `${Math.max(0, Math.min(100, (effectiveTime / Math.max(0.01, totalDuration)) * 100))}%`,
+                }}
+              />
+            </div>
+            <span className="text-[10px] font-mono text-zinc-500 tabular-nums w-12 shrink-0">
+              {formatTimecode(totalDuration)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3.5">
           {/* Return to start */}
           <button
             type="button"
@@ -5361,6 +5555,7 @@ export function VideoPlayer({
             <Minimize className="w-3.5 h-3.5" />
             <span>Exit</span>
           </button>
+          </div>
         </div>
       ) : (
         <div className="flex flex-col items-center gap-2 shrink-0 z-40 max-w-full">

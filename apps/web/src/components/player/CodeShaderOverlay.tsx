@@ -65,6 +65,8 @@ export interface CodeShaderOverlayProps {
   sourceElement?: TexImageSource | null;
   getSourceElement?: () => TexImageSource | null;
   getMaskElement?: () => HTMLCanvasElement | null;
+  getSourceFilterCss?: (clip: TimelineClip) => string | undefined;
+  sourceFilterCss?: string;
   trackOrderIds?: string[];
 }
 
@@ -81,6 +83,8 @@ export function CodeShaderOverlay({
   sourceElement,
   getSourceElement,
   getMaskElement,
+  getSourceFilterCss,
+  sourceFilterCss,
   trackOrderIds,
 }: CodeShaderOverlayProps) {
   const active = clips.filter(
@@ -107,23 +111,38 @@ export function CodeShaderOverlay({
 
   return (
     <>
-      {active.map((clip) => (
-        <div
-          key={clip.id}
-          className="absolute inset-0 pointer-events-none"
-          style={{ zIndex: resolveTrackZIndex(clip) }}
-        >
-          <ClipCanvas
-            clip={clip}
-            localTime={Math.max(0, effectiveTime - clip.start)}
-            width={Math.max(1, Math.round(Number.isFinite(width) ? width : 800))}
-            height={Math.max(1, Math.round(Number.isFinite(height) ? height : 450))}
-            sourceElement={sourceElement}
-            getSourceElement={getSourceElement}
-            getMaskElement={getMaskElement}
-          />
-        </div>
-      ))}
+      {active.map((clip) => {
+        const isEffectLike = clip.type === "effect" || clip.type === "adjustment";
+        const code = clip.effectConfig?.code || clip.shaderConfig?.fragmentSource || "";
+        const samplesSource =
+          (isEffectLike || clip.type === "shader") &&
+          Boolean(code) &&
+          isGlslShaderCode(code) &&
+          /\b(u_input|u_texture|u_tex|iChannel0)\b/.test(code);
+        const resolvedFilterCss = samplesSource
+          ? (getSourceFilterCss?.(clip) ?? sourceFilterCss)
+          : undefined;
+        return (
+          <div
+            key={clip.id}
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              zIndex: resolveTrackZIndex(clip),
+              filter: resolvedFilterCss || undefined,
+            }}
+          >
+            <ClipCanvas
+              clip={clip}
+              localTime={Math.max(0, effectiveTime - clip.start)}
+              width={Math.max(1, Math.round(Number.isFinite(width) ? width : 800))}
+              height={Math.max(1, Math.round(Number.isFinite(height) ? height : 450))}
+              sourceElement={sourceElement}
+              getSourceElement={getSourceElement}
+              getMaskElement={getMaskElement}
+            />
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -270,6 +289,12 @@ function ClipCanvas({
 
         const isEffectLike = clip.type === "effect" || clip.type === "adjustment";
         if (isEffectLike && clip.effectConfig?.code && isGlslShaderCode(clip.effectConfig.code)) {
+          const needsInput = /\b(u_input|u_texture|u_tex|iChannel0)\b/.test(clip.effectConfig.code);
+          if (needsInput && !isTexImageReady(src)) {
+            const ctx2d = canvas.getContext("2d");
+            ctx2d?.clearRect(0, 0, width, height);
+            return false;
+          }
           const env = computeEffectEnvelope(clip.effectConfig, localTime, clip.duration);
           const amountNorm = (Math.max(0, Math.min(100, clip.effectConfig.amount ?? 100)) / 100) * env;
           const uniforms: Record<string, number> = {
