@@ -31,6 +31,7 @@ import {
   MatteRenderer,
   MatteRequestTracker,
   MatteTemporalProcessor,
+  MAX_INFERENCE_EDGE,
   MATTING_MODEL_ID,
   MATTING_PIPELINE_VERSION,
   normalizeMatteParams,
@@ -54,8 +55,6 @@ export const matteEditor = new MatteEditor();
 export const matteRenderer = new MatteRenderer();
 export const aiMatteAssistant = new AIMatteAssistant();
 export const matteRequestTracker = new MatteRequestTracker();
-
-const MAX_INFERENCE_EDGE = 512;
 
 let maskBufferCanvas: HTMLCanvasElement | null = null;
 let effectMaskBufferCanvas: HTMLCanvasElement | null = null;
@@ -162,6 +161,10 @@ export function resetSubjectMaskCache(): void {
   matteTemporalProcessor.clear();
 }
 
+export function invalidateMatteTemporalState(clipId: string): void {
+  matteTemporalProcessor.clear(clipId);
+}
+
 export function subscribeMatteAnalysisProgress(
   listener: (progress: MatteAnalysisProgress) => void
 ): () => void {
@@ -212,6 +215,7 @@ export interface ComposeMaskOptions {
   brushCanvas?: HTMLCanvasElement | null;
   effectBrushCanvas?: HTMLCanvasElement | null;
   textBrushCanvas?: HTMLCanvasElement | null;
+  computeEffectMask?: boolean;
   computeTextMask?: boolean;
 }
 
@@ -326,14 +330,15 @@ export function composeForegroundCutout(
     invertMask,
     options?.brushCanvas
   );
-  if (effectMaskBufferCanvas) {
+  if (options?.computeEffectMask !== false && effectMaskBufferCanvas) {
+    // Always keep effect mask uninverted (subject=255, bg=0); callers choose destination-in/out.
     write2DAlphaMaskCanvas(
       effectMaskBufferCanvas,
       confidence,
       mw,
       mh,
       params,
-      invertMask,
+      false,
       options?.effectBrushCanvas
     );
   }
@@ -409,6 +414,7 @@ export interface NativeFrameFallback {
   matteState?: ClipMatteState;
   effectStrokes?: MatteBrushStroke[];
   textStrokes?: MatteBrushStroke[];
+  computeEffectMask?: boolean;
   computeTextMask?: boolean;
 }
 
@@ -682,6 +688,7 @@ export async function renderForegroundPersonMask(
   const strokes = matteState?.strokes ?? [];
   const effectStrokes = nativeFallback?.effectStrokes ?? strokes;
   const textStrokes = nativeFallback?.textStrokes ?? [];
+  const computeEffectMask = nativeFallback?.computeEffectMask ?? true;
   const computeTextMask = Boolean(nativeFallback?.computeTextMask);
   const invertMask = matteState?.outputMode === "erase-subject";
   const isManualOnly = matteState?.outputMode === "manual";
@@ -770,6 +777,7 @@ export async function renderForegroundPersonMask(
         brushCanvas,
         effectBrushCanvas,
         textBrushCanvas,
+        computeEffectMask,
         computeTextMask,
       }
     );
@@ -912,6 +920,7 @@ export async function renderForegroundPersonMask(
       brushCanvas,
       effectBrushCanvas,
       textBrushCanvas,
+      computeEffectMask,
       computeTextMask,
     }
   );
