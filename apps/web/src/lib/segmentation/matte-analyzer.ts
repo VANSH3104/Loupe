@@ -5,7 +5,7 @@ import {
   sanitizeMatteFps,
   timeSecToFrameIndex,
 } from "@/lib/matting/matte-cache";
-import { MATTING_MODEL_ID, MATTING_PIPELINE_VERSION } from "@/lib/matting/types";
+import { MAX_INFERENCE_EDGE, MATTING_MODEL_ID, MATTING_PIPELINE_VERSION } from "@/lib/matting/types";
 import { segmentationRegistry } from "./provider-registry";
 import {
   hashSelectionPrompts,
@@ -37,12 +37,20 @@ export interface PreAnalyzeOptions {
   onProgress?: (progress: MatteAnalysisProgress) => void;
 }
 
-const MAX_INFERENCE_EDGE = 512;
 const DEFAULT_MASK_RATE = 10;
 const PROGRESS_THROTTLE_MS = 200;
 
 function yieldMainThread(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 8));
+  const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (sched && typeof sched.yield === "function") {
+    return sched.yield();
+  }
+  if (typeof requestIdleCallback === "function") {
+    return new Promise((resolve) => {
+      requestIdleCallback(() => resolve(), { timeout: 16 });
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 4));
 }
 
 function buildDirectionalOrder(
@@ -148,13 +156,19 @@ async function seekVideoExact(
       if (settled) return;
       settled = true;
       cleanup();
-      resolve();
-    }, 800);
+      reject(new Error(`Analyzer seek timed out at ${target.toFixed(3)}s`));
+    }, 2000);
 
     videoEl.addEventListener("seeked", onSeeked);
     signal.addEventListener("abort", onAbort, { once: true });
     videoEl.currentTime = target;
   });
+
+  if (Math.abs(videoEl.currentTime - target) > 0.05) {
+    throw new Error(
+      `Analyzer seek landed at ${videoEl.currentTime.toFixed(3)}s instead of ${target.toFixed(3)}s`
+    );
+  }
 }
 
 export class ClipMatteAnalyzer {
