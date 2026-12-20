@@ -11,7 +11,6 @@ use serde::Serialize;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 pub const MASK_RATE: u32 = 10;
 pub const REACH_MS: u64 = 2500 / MASK_RATE as u64;
@@ -211,7 +210,7 @@ mod native_onnx {
     use super::*;
     use ort::session::Session;
     use ort::value::Tensor;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
 
     const PERSON_EDGE: u32 = 512;
 
