@@ -107,7 +107,7 @@ export function normalizeFragmentShader(src: string, extraUniformNames: string[]
   if ((isShadertoy && !/\biResolution\b/.test(body)) || (usesIdent("u_resolution") && !hasDecl("u_resolution"))) {
     headerLines.push("uniform vec2 u_resolution;");
   }
-  for (const scalar of ["u_duration", "u_progress", "u_hasInput"]) {
+  for (const scalar of ["u_duration", "u_progress", "u_hasInput", "u_amount", "u_intensity", "u_strength"]) {
     if (usesIdent(scalar) && !hasDecl(scalar)) {
       headerLines.push(`uniform float ${scalar};`);
     }
@@ -120,10 +120,10 @@ export function normalizeFragmentShader(src: string, extraUniformNames: string[]
   for (const rawKey of extraUniformNames) {
     const snake = rawKey.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
     const uName = snake.startsWith("u_") ? snake : `u_${snake}`;
-    if (usesIdent(uName) && !hasDecl(uName)) {
+    const usesPrefixed = usesIdent(uName);
+    if (usesPrefixed && !hasDecl(uName)) {
       headerLines.push(`uniform float ${uName};`);
-    }
-    if (rawKey !== uName && usesIdent(rawKey) && !hasDecl(rawKey)) {
+    } else if (!usesPrefixed && rawKey !== uName && usesIdent(rawKey) && !hasDecl(rawKey)) {
       headerLines.push(`uniform float ${rawKey};`);
     }
   }
