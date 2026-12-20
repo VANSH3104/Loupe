@@ -3,6 +3,8 @@ import type { ClipMatteState, MatteBrushStroke, MatteOutputMode, MatteParams } f
 export const MATTING_MODEL_ID = "mediapipe-selfie-segmenter-v1";
 export const MATTING_PIPELINE_VERSION = 3;
 
+export const MAX_INFERENCE_EDGE = 512;
+
 export const DEFAULT_MATTE_PARAMS: MatteParams = {
   edgeRefinement: 0.65,
   edgeFeather: 0.25,
