@@ -874,6 +874,19 @@ export const Timeline = memo(function Timeline({
             label: requiredKind === "caption" ? "Captions" : requiredKind === "text" ? "Text" : "Effects",
           };
         }
+        const firstAudioIdx = tracks.findIndex((t) => t.type === "audio");
+        let audioDividerY = Number.POSITIVE_INFINITY;
+        if (firstAudioIdx >= 0) {
+          audioDividerY = 0;
+          for (let i = 0; i < firstAudioIdx; i++) {
+            audioDividerY += tracks[i].type === "video" ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
+          }
+        }
+        // Never cross past the audio divider into the audio section.
+        if (relativeY >= audioDividerY) {
+          const fallback = matchingTracks[matchingTracks.length - 1];
+          return { trackId: fallback.id, isNew: false, label: fallback.name };
+        }
         const firstIdx = tracks.findIndex((t) => t.type === requiredKind);
         let topOffset = 0;
         for (let i = 0; i < firstIdx; i++) {
@@ -883,7 +896,11 @@ export const Timeline = memo(function Timeline({
         const sectionHeight = matchingTracks.length * AUDIO_LANE_HEIGHT;
         if (relY < -8 || relY >= sectionHeight + 8) {
           const prefix = requiredKind === "caption" ? "captions" : requiredKind === "text" ? "text" : "fx";
-          const nextNum = matchingTracks.length + 1;
+          const maxNum = matchingTracks.reduce((max, t) => {
+            const n = parseInt(t.id.replace(/\D/g, ""), 10);
+            return Number.isFinite(n) && n > max ? n : max;
+          }, 0);
+          const nextNum = maxNum + 1;
           return {
             trackId: `new-${requiredKind}`,
             isNew: true,
@@ -1188,9 +1205,9 @@ export const Timeline = memo(function Timeline({
   const handleClipDragStart = (e: React.PointerEvent, clip: TimelineClip) => {
     e.stopPropagation();
     e.preventDefault();
-    const targetEl = e.currentTarget as HTMLElement;
+    const captureEl = lanesContainerRef.current ?? (e.currentTarget as HTMLElement);
     try {
-      targetEl.setPointerCapture(e.pointerId);
+      captureEl.setPointerCapture(e.pointerId);
     } catch {}
 
     const isMulti = e.metaKey || e.ctrlKey;
@@ -1237,7 +1254,9 @@ export const Timeline = memo(function Timeline({
     const initialStart = clip.start;
     const minGroupStart = Math.min(...dragGroup.map((c) => initialStarts.get(c.id) ?? c.start));
     const initialScrollLeft = tracksScrollRef.current ? tracksScrollRef.current.scrollLeft : 0;
-    const clipTrackKind = getTrackKindForClipType(clip.type);
+    const clipNodeType =
+      clip.type === "adjustment" && clip.effectConfig ? "effect" : clip.type;
+    const clipTrackKind = getTrackKindForClipType(clipNodeType);
     let rafId: number | null = null;
     let hasMoved = false;
     let didRecordHistory = false;
@@ -1323,7 +1342,7 @@ export const Timeline = memo(function Timeline({
       setSnapGuideTime(currentSnapGuide);
 
       // Resolve hover track lane with boundary awareness (drag to create new track for video/audio only)
-      const res = resolveTrackAndHover(ev.clientY, (clip.type ?? clipTrackKind) as any);
+      const res = resolveTrackAndHover(ev.clientY, (clipNodeType ?? clipTrackKind) as any);
       setHoverDropTrackId(res.trackId);
 
       const resolvedTrackId = res.isNew
@@ -1333,9 +1352,9 @@ export const Timeline = memo(function Timeline({
           ? `a${tracks.filter((t) => t.type === "audio").length + 1}`
           : clipTrackKind === "video"
           ? `v${tracks.filter((t) => t.type === "video").length + 1}`
-          : resolveCompatibleTrackId({ nodeType: clip.type, fallbackTrackId: clip.trackId, tracks })
+          : resolveCompatibleTrackId({ nodeType: clipNodeType, fallbackTrackId: clip.trackId, tracks })
         : resolveCompatibleTrackId({
-            nodeType: clip.type,
+            nodeType: clipNodeType,
             preferredTrackId: res.trackId,
             fallbackTrackId: clip.trackId,
             tracks,
@@ -1348,11 +1367,18 @@ export const Timeline = memo(function Timeline({
       if (!rafId) {
         rafId = requestAnimationFrame(() => {
           if (pendingUpdates && !res.isNew) {
+            // Only update `start` mid-drag so changing `trackId` never unmounts the dragged clip DOM node
+            const liveUpdates = pendingUpdates.map(({ id, updates }) => ({
+              id,
+              updates: updates.start !== undefined ? { start: updates.start } : {},
+            }));
             if (onUpdateClips) {
-              onUpdateClips(pendingUpdates);
+              onUpdateClips(liveUpdates);
             } else {
-              for (const item of pendingUpdates) {
-                onUpdateClip?.(item.id, item.updates);
+              for (const item of liveUpdates) {
+                if (item.updates.start !== undefined) {
+                  onUpdateClip?.(item.id, item.updates);
+                }
               }
             }
           }
@@ -1361,9 +1387,23 @@ export const Timeline = memo(function Timeline({
       }
     };
 
+    const cleanupClipDrag = () => {
+      try {
+        captureEl.releasePointerCapture(e.pointerId);
+      } catch {}
+      if (rafId) cancelAnimationFrame(rafId);
+      setActiveDragClipId(null);
+      setHoverDropTrackId(null);
+      setSnapGuideTime(null);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", cleanupClipDrag);
+      window.removeEventListener("blur", cleanupClipDrag);
+    };
+
     const onPointerUp = () => {
       try {
-        targetEl.releasePointerCapture(e.pointerId);
+        captureEl.releasePointerCapture(e.pointerId);
       } catch {}
       if (rafId) cancelAnimationFrame(rafId);
 
@@ -1398,10 +1438,14 @@ export const Timeline = memo(function Timeline({
       setSnapGuideTime(null);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", cleanupClipDrag);
+      window.removeEventListener("blur", cleanupClipDrag);
     };
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", cleanupClipDrag);
+    window.addEventListener("blur", cleanupClipDrag);
   };
 
   // Marquee (Rubber-Band) Selection Handler on Empty Timeline Canvas
@@ -1506,9 +1550,9 @@ export const Timeline = memo(function Timeline({
   ) => {
     e.stopPropagation();
     e.preventDefault();
-    const targetEl = e.currentTarget as HTMLElement;
+    const captureEl = lanesContainerRef.current ?? (e.currentTarget as HTMLElement);
     try {
-      targetEl.setPointerCapture(e.pointerId);
+      captureEl.setPointerCapture(e.pointerId);
     } catch {}
     onSelectClip(clip.id);
 
@@ -3138,8 +3182,8 @@ export const Timeline = memo(function Timeline({
                                 : "bg-sky-600/85 border-sky-300/60 hover:bg-sky-500/95 hover:border-sky-200 z-10"
                               : isEffectClip
                               ? isSelected
-                                ? "bg-cyan-600 border-white ring-1 ring-white/90 shadow-md z-30"
-                                : "bg-cyan-600/85 border-cyan-300/60 hover:bg-cyan-500/95 hover:border-cyan-200 z-10"
+                                ? "bg-violet-600 border-white ring-1 ring-white/90 shadow-md z-30"
+                                : "bg-violet-600/85 border-violet-300/60 hover:bg-violet-500/95 hover:border-violet-200 z-10"
                               : isTextClip
                               ? isSelected
                                 ? "bg-amber-600 border-white ring-1 ring-white/90 shadow-md z-30"
@@ -3332,7 +3376,7 @@ export const Timeline = memo(function Timeline({
 
                           {/* Duration Pill at Bottom-Right (hidden on text clips for a clean text-only pill) */}
                           {!isTextClip && (
-                            <span className="absolute bottom-1 right-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border z-10 bg-black/80 text-white/90 border-white/10 backdrop-blur-xs">
+                            <span className="pointer-events-none absolute bottom-1 right-2 px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border z-10 bg-black/80 text-white/90 border-white/10 backdrop-blur-xs">
                               {clip.duration.toFixed(1)}s
                             </span>
                           )}

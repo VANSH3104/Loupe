@@ -6,7 +6,6 @@ import { StudioWorkspace } from "@/components/layout/StudioWorkspace";
 import { NavRail } from "@/components/sidebar/NavRail";
 import { SidebarContainer } from "@/components/sidebar/SidebarContainer";
 import { VideoPlayer } from "@/components/player/VideoPlayer";
-import { CopilotPanel } from "@/components/copilot/CopilotPanel";
 import {
   AgentTerminalPanel,
   dispatchSendToAgent,
@@ -37,7 +36,7 @@ import {
 } from "@/lib/timeline-placement";
 import { coalescedSeekVideo, videoFrameCache } from "@/lib/video-frame-cache";
 import { resolveMediaIdentity } from "@/lib/matting";
-import { clearSubjectMaskCache } from "@/lib/subject-segmentation";
+import { clearSubjectMaskCache, invalidateMatteTemporalState } from "@/lib/subject-segmentation";
 import {
   extractWireframeFromTimeline,
   instantiateWireframe,
@@ -749,7 +748,14 @@ function StudioEditorPage() {
     setActiveMatteBrush((prev) => {
       if (!prev) return null;
       const sel = clips.find((c) => c.id === selectedClipId);
-      if (sel && (sel.type === "effect" || sel.type === "text" || Boolean(sel.textOverlay?.text) || sel.id === prev.clipId)) {
+      if (
+        sel &&
+        (sel.type === "effect" ||
+          (sel.type === "adjustment" && Boolean(sel.effectConfig)) ||
+          sel.type === "text" ||
+          Boolean(sel.textOverlay?.text) ||
+          sel.id === prev.clipId)
+      ) {
         return prev;
       }
       return null;
@@ -873,6 +879,8 @@ function StudioEditorPage() {
           };
         })
       );
+      // Invalidate temporal smoothing so brush edits take effect immediately
+      invalidateMatteTemporalState(clipId);
     },
     [recordHistory, setClips]
   );
@@ -3000,28 +3008,49 @@ function StudioEditorPage() {
   const handleRelinkFolder = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const neededNames = new Set<string>();
+    const addNeeded = (rawName: string) => {
+      const lower = rawName.toLowerCase();
+      const clean = rawName
+        .replace(/\s*\(Audio MP3\)|\s*\(Audio\)|\s*\(Split\s*\d*\)/gi, "")
+        .trim()
+        .toLowerCase();
+      const base = clean.replace(/\.[^/.]+$/, "").toLowerCase();
+      neededNames.add(lower);
+      neededNames.add(clean);
+      neededNames.add(base);
+    };
     for (const m of uploadedMedia) {
       if (m.offline || !m.url) {
-        neededNames.add(m.name.toLowerCase());
-        neededNames.add(m.name.replace(/\.[^/.]+$/, "").toLowerCase());
+        addNeeded(m.name);
       }
     }
     for (const c of clips) {
       if (c.offline || (!c.url && (c.type === "video" || c.type === "audio" || c.type === "image"))) {
-        const clean = c.name
-          .replace(/\s*\(Audio MP3\)|\s*\(Audio\)|\s*\(Split\s*\d*\)/gi, "")
-          .trim()
-          .toLowerCase();
-        neededNames.add(c.name.toLowerCase());
-        neededNames.add(clean);
-        neededNames.add(c.name.replace(/\.[^/.]+$/, "").toLowerCase());
+        addNeeded(c.name);
+      }
+    }
+    // Clips with a stale/moved filePath or expired blob: URL show MEDIA OFFLINE in VideoPlayer
+    // even though `offline` is still false — include all media/clips so folder relink still works.
+    if (neededNames.size === 0) {
+      for (const m of uploadedMedia) addNeeded(m.name);
+      for (const c of clips) {
+        if (c.type === "video" || c.type === "audio" || c.type === "image") {
+          addNeeded(c.name);
+        }
       }
     }
     const fileList = Array.from(files).filter((file) => {
       if (neededNames.size === 0) return false;
       const lower = file.name.toLowerCase();
-      const base = file.name.replace(/\.[^/.]+$/, "").toLowerCase();
-      return neededNames.has(lower) || neededNames.has(base);
+      const base = lower.replace(/\.[^/.]+$/, "");
+      const stripped = lower.replace(/^[a-z0-9_]+-/, "");
+      const strippedBase = stripped.replace(/\.[^/.]+$/, "");
+      return (
+        neededNames.has(lower) ||
+        neededNames.has(base) ||
+        neededNames.has(stripped) ||
+        neededNames.has(strippedBase)
+      );
     });
     if (fileList.length === 0) {
       toast.info("No matching offline media files found in that folder");
@@ -3879,6 +3908,22 @@ function StudioEditorPage() {
   // Precision Drag-and-Drop placement directly onto the Stage Composition Canvas
   const handleDropMediaOnCanvas = useCallback(
     (media: UploadedMedia, screenX: number, screenY: number) => {
+      const anyMedia = media as any;
+      if (
+        anyMedia?.kind === "effect-preset" ||
+        anyMedia?.kind === "text-preset" ||
+        anyMedia?.kind === "scene-template"
+      ) {
+        const targetTrack =
+          anyMedia.kind === "effect-preset"
+            ? "fx1"
+            : anyMedia.kind === "scene-template"
+              ? "scene"
+              : "text";
+        handleAddMediaClipAt(anyMedia, targetTrack, currentTime);
+        return;
+      }
+
       recordHistory(`Drop ${media.name} to Canvas`);
 
       const canvasEl =
@@ -3889,13 +3934,14 @@ function StudioEditorPage() {
       const coords = screenToCanvasCoordinates(screenX, screenY, canvasEl);
       const rect = computeDroppedObjectRect(coords);
 
+      const url = typeof media?.url === "string" ? media.url : "";
       const isImage =
         media.type === "image" ||
-        media.url.endsWith(".png") ||
-        media.url.endsWith(".jpg") ||
-        media.url.endsWith(".jpeg") ||
-        media.url.endsWith(".webp") ||
-        media.url.includes("data:image");
+        url.endsWith(".png") ||
+        url.endsWith(".jpg") ||
+        url.endsWith(".jpeg") ||
+        url.endsWith(".webp") ||
+        url.includes("data:image");
 
       if (activeStageClip) {
         // Active Stage composition exists -> add as an independent video/image layer
@@ -6301,64 +6347,25 @@ Caption changes will be applied when you approve this plan.`
           />
         }
         rightPanel={
-          (getStoredUserSettings().executionBackend ?? "cli") === "cli" ? (
-            <AgentTerminalPanel
-              projectId={currentProject?.id || "default_project"}
-              projectName={projectName}
-              projectLocation={currentProject?.location}
-              currentTime={currentTime}
-              selectedClips={clips.filter((c) => selectedClipIds.includes(c.id))}
-              captureFrame={async () => {
-                const stageEl = document.querySelector<HTMLElement>("[data-loupe-stage]") ||
-                  (videoRef.current?.closest("div.relative") as HTMLElement | null);
-                const dataUrl = captureStageCompositeDataUrl(stageEl, {
-                  fallbackVideo: videoRef.current,
-                });
-                return dataUrl ? { dataUrl } : {};
-              }}
-              onOpenSettings={() => navigate({ to: "/settings" })}
-              onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
-              onCommitPlaygroundTimeline={(d) => handleCommitPlayground(d, false)}
-              onCommitPlaygroundTemplate={(d) => handleCommitPlayground(d, true)}
-            />
-          ) : (
-            <CopilotPanel
-              messages={chatMessages}
-              onSendMessage={handleSendPrompt}
-              selectedClip={selectedClip}
-              selectedClipCount={selectedClipIds.length}
-              transform={activeTransform}
-              onUpdateTransform={handleUpdateTransform}
-              onUpdateClipZoom={(s) => setVideoScale(s)}
-              onUpdateClipMirror={handleUpdateClipMirror}
-              onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
-              isAiThinking={isAiThinking}
-              onOpenSettings={() => setActiveSidebarTab("settings")}
-              sessions={chatSessions}
-              activeSessionId={activeChatSession?.id ?? null}
-              onSelectSession={handleSelectChatSession}
-              onNewChat={handleNewChat}
-              onRenameSession={handleRenameChatSession}
-              onDeleteSession={handleDeleteChatSession}
-              attachments={draftAttachments}
-              onRemoveAttachment={(id) =>
-                setDraftAttachments((prev) => prev.filter((a) => a.id !== id))
-              }
-              onFocusAttachment={handleFocusAttachment}
-              onAttachCurrentSelection={handleAttachCurrentSelection}
-              focusInputSignal={copilotFocusSignal}
-              prefillRequest={copilotPrefill}
-              executionMode={executionMode}
-              onChangeExecutionMode={setExecutionMode}
-              liveSteps={liveAgentSteps}
-              onAnswerClarification={handleAnswerClarification}
-              onApplyProposedPlan={handleApplyProposedPlan}
-              onDiscardProposedPlan={handleDiscardProposedPlan}
-              isCircleFrameActive={isCircleFrameActive}
-              onToggleCircleFrame={handleToggleCircleFrame}
-              hasAnnotatedRegion={draftAttachments.some((a) => Boolean(a.region || a.frameImageDataUrl))}
-            />
-          )
+          <AgentTerminalPanel
+            projectId={currentProject?.id || "default_project"}
+            projectName={projectName}
+            projectLocation={currentProject?.location}
+            currentTime={currentTime}
+            selectedClips={clips.filter((c) => selectedClipIds.includes(c.id))}
+            captureFrame={async () => {
+              const stageEl = document.querySelector<HTMLElement>("[data-loupe-stage]") ||
+                (videoRef.current?.closest("div.relative") as HTMLElement | null);
+              const dataUrl = captureStageCompositeDataUrl(stageEl, {
+                fallbackVideo: videoRef.current,
+              });
+              return dataUrl ? { dataUrl } : {};
+            }}
+            onOpenSettings={() => navigate({ to: "/settings" })}
+            onToggleCollapse={() => setIsRightCollapsed((p) => !p)}
+            onCommitPlaygroundTimeline={(d) => handleCommitPlayground(d, false)}
+            onCommitPlaygroundTemplate={(d) => handleCommitPlayground(d, true)}
+          />
         }
         timeline={
           <Timeline
@@ -6487,6 +6494,8 @@ Caption changes will be applied when you approve this plan.`
         elements={elements}
         tracks={timelineTracks}
         aspectRatio={aspectRatio}
+        captionCues={captionCues}
+        captionStyleId={captionStyleId}
       />
       {/* Global Drag Ghost Overlay for Smooth Pointer Drag */}
       <DragGhostOverlay />
