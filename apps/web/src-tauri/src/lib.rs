@@ -691,6 +691,94 @@ fn read_loupe_bundle(project_id: String, custom_dir: Option<String>) -> Result<V
 }
 
 #[tauri::command]
+async fn export_start(config: ai_editor_media::StreamExportConfig) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || ai_editor_media::start_stream_export(&config))
+        .await
+        .map_err(|e| format!("export_start task failed: {}", e))?
+}
+
+#[tauri::command]
+async fn export_push_frame(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let session_id = request
+        .headers()
+        .get("x-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Missing x-session-id header".to_string())?
+        .to_string();
+
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(data) => data.clone(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("export_push_frame requires a raw binary body".to_string());
+        }
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        ai_editor_media::push_stream_frame_owned(&session_id, bytes)
+    })
+    .await
+    .map_err(|e| format!("export_push_frame task failed: {}", e))?
+}
+
+#[tauri::command]
+async fn export_finish(session_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || ai_editor_media::finish_stream_export(&session_id))
+        .await
+        .map_err(|e| format!("export_finish task failed: {}", e))?
+}
+
+#[tauri::command]
+async fn export_cancel(session_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ai_editor_media::cancel_stream_export(&session_id))
+        .await
+        .map_err(|e| format!("export_cancel task failed: {}", e))?
+}
+
+#[tauri::command]
+fn export_audio_only(
+    output_path: String,
+    format: String,
+    duration_sec: f64,
+    audio_bitrate_kbps: u32,
+    audio_clips: Vec<ai_editor_media::StreamAudioClip>,
+) -> Result<String, String> {
+    ai_editor_media::export_audio_only(
+        &output_path,
+        &format,
+        duration_sec,
+        audio_bitrate_kbps,
+        &audio_clips,
+    )
+}
+
+#[tauri::command]
+fn save_exported_bytes(output_path: String, bytes: Vec<u8>) -> Result<String, String> {
+    let trimmed = output_path.trim();
+    if trimmed.is_empty() {
+        return Err("Export path cannot be empty".to_string());
+    }
+    let target = if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            PathBuf::from(home).join(rest)
+        } else {
+            PathBuf::from(trimmed)
+        }
+    } else {
+        PathBuf::from(trimmed)
+    };
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create export folder '{}': {}", parent.display(), e))?;
+        }
+    }
+    write_atomic_bytes(&target, &bytes)?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn write_loupe_file(
     project_id: String,
     custom_dir: Option<String>,
@@ -1952,6 +2040,12 @@ pub fn run() {
         pick_directory,
         list_saved_projects,
         read_loupe_bundle,
+        export_start,
+        export_push_frame,
+        export_finish,
+        export_cancel,
+        export_audio_only,
+        save_exported_bytes,
         write_loupe_file,
         write_loupe_text,
         merge_loupe_manifest,
