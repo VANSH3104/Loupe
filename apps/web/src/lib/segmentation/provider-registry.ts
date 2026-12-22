@@ -16,6 +16,12 @@ export class SegmentationProviderRegistry {
     Exclude<SegmentationEngineId, "auto">,
     ISegmentationProvider
   >();
+  private lastError: string | null = null;
+
+  /** Last provider failure (cleared on the next successful segmentation). */
+  getLastError(): string | null {
+    return this.lastError;
+  }
 
   constructor() {
     this.register(new TauriNativeVisionProvider());
@@ -59,6 +65,7 @@ export class SegmentationProviderRegistry {
       input.prompts?.some((p) => p.type === "point" || p.type === "box")
     );
     const order = this.resolveEngineOrder(requested, hasPrompt);
+    const failures: string[] = [];
 
     for (const engineId of order) {
       const provider = this.providers.get(engineId);
@@ -68,7 +75,7 @@ export class SegmentationProviderRegistry {
         if (res) {
           if (engineId !== "tauri-onnx") {
             void persistMaskToLoupeDiskCache({
-              mediaKey: input.clipId,
+              mediaKey: input.mediaKey ?? input.clipId,
               sourcePtsSec: input.sourcePtsSec,
               subject: hasPrompt ? "object" : "auto",
               modelId: engineId,
@@ -77,12 +84,19 @@ export class SegmentationProviderRegistry {
               mask: res.mask,
             });
           }
+          this.lastError = null;
           return res;
         }
-      } catch {
-        // try next fallback provider
+        failures.push(`${engineId}: no mask`);
+      } catch (err) {
+        // Record the failure and try the next fallback provider.
+        failures.push(`${engineId}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    this.lastError = failures.length
+      ? `All segmentation engines failed (${failures.join("; ")})`
+      : "No segmentation engine available";
+    console.warn("[segmentation]", this.lastError);
     return null;
   }
 

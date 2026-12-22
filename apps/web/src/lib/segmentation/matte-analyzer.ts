@@ -1,11 +1,12 @@
 import {
   computeMatteWindowRange,
   DEFAULT_MATTE_CACHE_MAX_BYTES,
+  inferenceEdgeForResolutionKey,
   MatteCache,
   sanitizeMatteFps,
   timeSecToFrameIndex,
 } from "@/lib/matting/matte-cache";
-import { MAX_INFERENCE_EDGE, MATTING_MODEL_ID, MATTING_PIPELINE_VERSION } from "@/lib/matting/types";
+import { MATTING_PIPELINE_VERSION } from "@/lib/matting/types";
 import { segmentationRegistry } from "./provider-registry";
 import {
   hashSelectionPrompts,
@@ -227,10 +228,11 @@ export class ClipMatteAnalyzer {
 
     const frameOrder = buildDirectionalOrder(centerFrame, startFrame, endFrame, direction);
     const promptHash = hashSelectionPrompts(prompts);
-    const effectiveEngine =
-      prompts?.some((p) => p.type === "point" || p.type === "box")
-        ? "onnx-sam"
-        : engineId;
+    const hasPointOrBox = Boolean(prompts?.some((p) => p.type === "point" || p.type === "box"));
+    const effectiveEngine = hasPointOrBox ? "onnx-sam" : engineId;
+    // Cache entries are keyed by the engine that produced them; probe every engine
+    // this request can resolve to.
+    const candidateEngines = segmentationRegistry.resolveEngineOrder(engineId, hasPointOrBox);
 
     const emit = (patch: Partial<MatteAnalysisProgress>) => {
       const completed = patch.completed ?? 0;
@@ -263,7 +265,8 @@ export class ClipMatteAnalyzer {
 
       const srcW = videoEl.videoWidth || 640;
       const srcH = videoEl.videoHeight || 360;
-      const scale = Math.min(1, MAX_INFERENCE_EDGE / Math.max(srcW, srcH));
+      const maxEdge = inferenceEdgeForResolutionKey(resolutionKey);
+      const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
       const workW = Math.max(64, Math.round(srcW * scale));
       const workH = Math.max(64, Math.round(srcH * scale));
 
@@ -282,14 +285,7 @@ export class ClipMatteAnalyzer {
       for (const frameIndex of frameOrder) {
         if (signal.aborted) return;
 
-        const cacheKey = cache.makeFrameKey(
-          clipKey,
-          frameIndex,
-          resolutionKey,
-          effectiveEngine === "auto" ? MATTING_MODEL_ID : effectiveEngine,
-          promptHash
-        );
-        if (cache.get(cacheKey)) {
+        if (cache.findFrame(clipKey, frameIndex, [resolutionKey], candidateEngines, promptHash)) {
           completed++;
           continue;
         }
@@ -320,7 +316,7 @@ export class ClipMatteAnalyzer {
             clipKey,
             frameIndex,
             resolutionKey,
-            effectiveEngine === "auto" ? MATTING_MODEL_ID : effectiveEngine,
+            result.engineId,
             promptHash
           );
           cache.set(clipKey, entryKey, {

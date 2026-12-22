@@ -14,6 +14,11 @@ export type SelectionPrompt =
 
 export interface SegmentationFrameInput {
   clipId: string;
+  /**
+   * Media identity (file path / URL) used for persistent mask caches, so split,
+   * duplicated or moved clips of the same source share masks. Defaults to clipId.
+   */
+  mediaKey?: string;
   frameIndex: number;
   sourcePtsSec: number;
   width: number;

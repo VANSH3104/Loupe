@@ -14,20 +14,40 @@ interface CachedMaskResponse {
   millis: number;
 }
 
-interface VisionModelStatus {
+export interface VisionModelStatus {
   native_onnx_compiled: boolean;
   models_dir: string;
   rvm_installed: boolean;
   isnet_installed: boolean;
   slimsam_encoder_installed: boolean;
   slimsam_decoder_installed: boolean;
+  /** Models `vision_segment_frame` can actually run in this build (e.g. ["rvm-mobilenetv3"]). */
+  runnable_models?: string[];
+}
+
+/**
+ * True only when the native backend can really segment a frame: the ONNX
+ * feature is compiled in and a model it executes is installed. Installed but
+ * unused models (IS-Net, SlimSAM) do not count.
+ */
+export function canRunNativeSegmentation(status: VisionModelStatus): boolean {
+  if (!status.native_onnx_compiled) return false;
+  if (Array.isArray(status.runnable_models)) return status.runnable_models.length > 0;
+  return status.rvm_installed;
+}
+
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function resolveActiveProjectDir(): string | null {
+  const w = globalThis as { __LOUPE_PROJECT_DIR__?: string; localStorage?: Storage };
+  if (w.__LOUPE_PROJECT_DIR__) return w.__LOUPE_PROJECT_DIR__;
   try {
-    const w = globalThis as any;
-    return w.__LOUPE_PROJECT_DIR__ || w.localStorage?.getItem("loupe_active_project_dir") || null;
-  } catch {
+    return w.localStorage?.getItem("loupe_active_project_dir") || null;
+  } catch (err) {
+    // localStorage can throw (e.g. disabled storage); disk mask cache is then unavailable.
+    console.warn("[tauri-vision] project dir lookup failed:", describeError(err));
     return null;
   }
 }
@@ -56,8 +76,9 @@ export async function persistMaskToLoupeDiskCache(params: {
       height: params.height,
       mask: Array.from(params.mask),
     });
-  } catch {
-    // non-fatal disk cache write
+  } catch (err) {
+    // Disk cache write is best-effort; inference already succeeded.
+    console.warn("[tauri-vision] mask cache write failed:", describeError(err));
   }
 }
 
@@ -77,13 +98,14 @@ export async function getMaskFromLoupeDiskCache(params: {
       timeMs,
       subject: params.subject,
     });
-  } catch {
+  } catch (err) {
+    console.warn("[tauri-vision] mask cache read failed:", describeError(err));
     return null;
   }
 }
 
 /**
- * Tauri Native ONNX Vision Provider (RVM / IS-Net + .loupe/cache/masks/ PNG store).
+ * Tauri Native ONNX Vision Provider (RVM + .loupe/cache/masks/ PNG store).
  * Checks disk cache first (10 FPS grid, 250ms reach) and runs native CoreML/DirectML
  * inference when compiled with `vision-onnx` + models installed.
  */
@@ -105,10 +127,11 @@ export class TauriNativeVisionProvider implements ISegmentationProvider {
     try {
       const status = await invoke<VisionModelStatus>("vision_model_status");
       this.nativeCompiled = status.native_onnx_compiled;
-      this.hasModels = status.rvm_installed || status.isnet_installed;
+      this.hasModels = canRunNativeSegmentation(status);
       this.ready = true;
       return true;
-    } catch {
+    } catch (err) {
+      console.warn("[tauri-vision] model status unavailable:", describeError(err));
       this.ready = false;
       return false;
     }
@@ -122,8 +145,9 @@ export class TauriNativeVisionProvider implements ISegmentationProvider {
     const timeMs = Math.max(0, Math.round(input.sourcePtsSec * 1000));
 
     // 1. Always check `.loupe/cache/masks/` 10 FPS PNG store first
+    const mediaKey = input.mediaKey ?? input.clipId;
     const cached = await getMaskFromLoupeDiskCache({
-      mediaKey: input.clipId,
+      mediaKey,
       sourcePtsSec: input.sourcePtsSec,
       subject: "auto",
     });
@@ -143,38 +167,35 @@ export class TauriNativeVisionProvider implements ISegmentationProvider {
       };
     }
 
-    // 2. Run native RVM / IS-Net inference if compiled & models present
+    // 2. Run native RVM inference if compiled & the model is present
     if (!this.nativeCompiled || !this.hasModels) {
       return null;
     }
 
-    try {
-      const res = await invoke<CachedMaskResponse>("vision_segment_frame", {
-        projectDir,
-        mediaKey: input.clipId,
-        timeMs,
-        subject: "auto",
-        rgba: Array.from(input.rgbaData),
-        width: input.width,
-        height: input.height,
-        resetState: input.frameIndex === 0,
-      });
-      const mask = new Uint8Array(res.mask);
-      let sum = 0;
-      for (let i = 0; i < mask.length; i++) sum += mask[i] / 255;
-      return {
-        frameIndex: input.frameIndex,
-        sourcePtsSec: input.sourcePtsSec,
-        width: res.width,
-        height: res.height,
-        mask,
-        confidence: mask.length > 0 ? sum / mask.length : 0,
-        engineId: "tauri-onnx",
-        inferenceMs: performance.now() - t0,
-      };
-    } catch {
-      return null;
-    }
+    // Errors propagate to the registry, which records them and falls back.
+    const res = await invoke<CachedMaskResponse>("vision_segment_frame", {
+      projectDir,
+      mediaKey,
+      timeMs,
+      subject: "auto",
+      rgba: Array.from(input.rgbaData),
+      width: input.width,
+      height: input.height,
+      resetState: input.frameIndex === 0,
+    });
+    const mask = new Uint8Array(res.mask);
+    let sum = 0;
+    for (let i = 0; i < mask.length; i++) sum += mask[i] / 255;
+    return {
+      frameIndex: input.frameIndex,
+      sourcePtsSec: input.sourcePtsSec,
+      width: res.width,
+      height: res.height,
+      mask,
+      confidence: mask.length > 0 ? sum / mask.length : 0,
+      engineId: "tauri-onnx",
+      inferenceMs: performance.now() - t0,
+    };
   }
 
   async dispose(): Promise<void> {
