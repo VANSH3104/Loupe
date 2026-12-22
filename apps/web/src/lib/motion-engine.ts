@@ -543,6 +543,7 @@ export interface CutClipMotionInput {
   type?: string;
   motionTransition?: {
     presetId: string;
+    glsl?: string;
     duration: number;
     easing?: string;
     bezier?: CubicBezierPoints;
@@ -580,6 +581,17 @@ export function isDualClipTransition(presetId: string): boolean {
     presetId === "motion-fly" ||
     presetId === "motion-iris"
   );
+}
+
+/** True when the cut needs both clips on screen at once. GLSL blends always sit across the seam. */
+export function isDualTransition(mt: {
+  presetId: string;
+  glsl?: string;
+  position?: string;
+}): boolean {
+  if (mt.glsl) return true;
+  const between = !mt.position || mt.position === "between" || mt.position === "full";
+  return between && isDualClipTransition(mt.presetId);
 }
 
 /**
@@ -1086,11 +1098,12 @@ export function getCutMotionForClip(
   effectiveTime: number
 ): MotionEvaluation | null {
   const clipEnd = clip.start + clip.duration;
-  const mt = clip.motionTransition;
+  // Shader transitions move no layers; the compositor blends the two pictures.
+  const mt = clip.motionTransition?.glsl ? undefined : clip.motionTransition;
   const hasIncomingTransition = Boolean(mt && mt.position !== "out");
 
   const nextAdjacent = clips.find(
-    (n) => Boolean(n.motionTransition) && isAdjacentCut(clip, n)
+    (n) => Boolean(n.motionTransition) && !n.motionTransition?.glsl && isAdjacentCut(clip, n)
   );
   const nextMt = nextAdjacent?.motionTransition;
   const hasOutgoingTransition = Boolean(nextMt && nextMt.position !== "in");
