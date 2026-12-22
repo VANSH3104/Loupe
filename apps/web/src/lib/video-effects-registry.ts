@@ -7,7 +7,8 @@
  * CSS/Canvas filter evaluation for VideoPlayer.
  */
 
-import type { ClipColorGrade } from "@/types/models";
+import type { ClipColorGrade } from "@/types/editor";
+import { isGlslShaderCode } from "@/lib/webgl-shader-pass";
 
 export type VideoEffectCategory =
   | "light-film"
@@ -55,6 +56,75 @@ export interface VideoEffectPreset {
 }
 
 export const CUSTOM_VIDEO_EFFECTS_KEY = "ai_editor_custom_video_effects";
+
+/**
+ * GLSL ES 3.00 equivalents of the CSS filter functions (Filter Effects spec
+ * matrices, applied in sRGB like the browser's shorthand filters), so effects
+ * render identically in preview (CodeShaderOverlay) and export (compositor)
+ * without depending on CanvasRenderingContext2D.filter.
+ */
+const GLSL_COLOR_HELPERS = `float fxLuma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 fxSaturate(vec3 c, float s) {
+  return vec3(
+    dot(c, vec3(0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s)),
+    dot(c, vec3(0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s)),
+    dot(c, vec3(0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s))
+  );
+}
+vec3 fxSepia(vec3 c, float a) {
+  float k = 1.0 - clamp(a, 0.0, 1.0);
+  return vec3(
+    dot(c, vec3(0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k)),
+    dot(c, vec3(0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k)),
+    dot(c, vec3(0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k))
+  );
+}
+vec3 fxHueRotate(vec3 c, float deg) {
+  float r = radians(deg);
+  float cs = cos(r);
+  float sn = sin(r);
+  return vec3(
+    dot(c, vec3(0.213 + cs * 0.787 - sn * 0.213, 0.715 - cs * 0.715 - sn * 0.715, 0.072 - cs * 0.072 + sn * 0.928)),
+    dot(c, vec3(0.213 - cs * 0.213 + sn * 0.143, 0.715 + cs * 0.285 + sn * 0.140, 0.072 - cs * 0.072 - sn * 0.283)),
+    dot(c, vec3(0.213 - cs * 0.213 - sn * 0.787, 0.715 - cs * 0.715 + sn * 0.715, 0.072 + cs * 0.928 + sn * 0.072))
+  );
+}
+vec3 fxContrast(vec3 c, float k) { return (c - 0.5) * k + 0.5; }
+vec3 fxHueColor(float deg) {
+  float h = fract(deg / 360.0) * 6.0;
+  return clamp(vec3(abs(h - 3.0) - 1.0, 2.0 - abs(h - 2.0), 2.0 - abs(h - 4.0)), 0.0, 1.0);
+}
+`;
+
+/** Golden-angle disc blur of u_input with a radius in pixels (24 taps). */
+const GLSL_BLUR_HELPER = `vec4 fxDiscBlur(vec2 uv, float radiusPx) {
+  vec2 texel = 1.0 / max(u_resolution, vec2(1.0));
+  vec4 acc = texture(u_input, uv);
+  float wsum = 1.0;
+  if (radiusPx < 0.01) return acc;
+  for (int i = 0; i < 24; i++) {
+    float fi = float(i) + 0.5;
+    float r = sqrt(fi / 24.0) * radiusPx;
+    float a = fi * 2.39996323;
+    vec2 off = vec2(cos(a), sin(a)) * r * texel;
+    float w = 1.0 - 0.5 * (r / radiusPx);
+    acc += texture(u_input, clamp(uv + off, 0.0, 1.0)) * w;
+    wsum += w;
+  }
+  return acc / wsum;
+}
+`;
+
+/** Default GLSL for user/AI effects registered without code: contrast + saturation scaled by u_intensity (0-100). */
+export const DEFAULT_CUSTOM_EFFECT_GLSL = `uniform float u_intensity;
+${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float k = clamp(u_intensity / 100.0, 0.0, 1.0);
+  vec3 c = fxContrast(base.rgb, 1.0 + 0.12 * k);
+  c = fxSaturate(c, 1.0 + 0.2 * k);
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`;
 
 export const BUILTIN_VIDEO_EFFECTS: readonly VideoEffectPreset[] = [
   // Light & Film
@@ -105,7 +175,7 @@ void main() {
       { key: "tiles", label: "Tiles", min: 1, max: 12, step: 1, unit: "", defaultValue: 4 },
       { key: "shift", label: "Tile Shift", min: 0, max: 50, unit: "%", defaultValue: 7 },
     ],
-    grade: { contrast: 118, saturation: 112, sharpen: 20 },
+    grade: { contrast: 118, saturation: 112 },
     code: `vec2 tileDistort(vec2 uv, float aspect) {
   vec2 tiles = aspect > 1.0 ? vec2(u_tiles, u_tiles / aspect) : vec2(u_tiles * aspect, u_tiles);
   vec2 fromCenter = fract(uv * tiles) - 0.5;
@@ -132,7 +202,18 @@ void main() {
     previewFilter: "contrast(1.35) saturate(0.55) brightness(1.02)",
     params: [],
     grade: { contrast: 135, saturation: 55 },
-    code: `// Bleach Bypass: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    code: `${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  vec3 c = base.rgb;
+  vec3 l = vec3(fxLuma(c));
+  vec3 overlay = mix(2.0 * c * l, 1.0 - 2.0 * (1.0 - c) * (1.0 - l), step(0.5, l));
+  c = mix(c, overlay, 0.8);
+  c = fxContrast(c, 1.35);
+  c = fxSaturate(c, 0.55);
+  c *= 1.02;
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -145,7 +226,18 @@ void main() {
     previewFilter: "sepia(0.35) saturate(1.3) brightness(1.06) contrast(1.05) hue-rotate(-8deg)",
     params: [],
     grade: { saturation: 130, brightness: 106 },
-    code: `// Golden Hour: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    code: `${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  vec3 c = fxSepia(base.rgb, 0.35);
+  c = fxSaturate(c, 1.3);
+  c *= 1.06;
+  c = fxContrast(c, 1.05);
+  c = fxHueRotate(c, -8.0);
+  float hi = smoothstep(0.55, 1.0, fxLuma(c));
+  c += vec3(0.10, 0.06, 0.0) * hi;
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -158,7 +250,19 @@ void main() {
     previewFilter: "blur(0.6px) brightness(1.08) saturate(1.2) contrast(0.95)",
     params: [],
     grade: { brightness: 108, saturation: 120 },
-    code: `// Dreamy Glow: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    code: `${GLSL_COLOR_HELPERS}
+${GLSL_BLUR_HELPER}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  vec4 soft = fxDiscBlur(v_uv, 0.6);
+  vec4 wide = fxDiscBlur(v_uv, 10.0);
+  float bloom = smoothstep(0.5, 1.0, fxLuma(wide.rgb));
+  vec3 c = soft.rgb * 1.08;
+  c = fxSaturate(c, 1.2);
+  c = fxContrast(c, 0.95);
+  c = 1.0 - (1.0 - c) * (1.0 - wide.rgb * bloom * 0.45);
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
 
@@ -176,7 +280,18 @@ void main() {
       { key: "contrast", label: "Contrast", min: 50, max: 200, unit: "%", defaultValue: 125 },
     ],
     grade: { contrast: 125, saturation: 145 },
-    code: `// Duotone tonal remap\nuniform float u_hue;\nuniform float u_contrast;`,
+    code: `uniform float u_hue;
+uniform float u_contrast;
+${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float k = max(0.0, u_contrast) / 100.0;
+  float l = clamp((fxLuma(base.rgb) - 0.5) * k + 0.5, 0.0, 1.0);
+  vec3 shadow = fxHueColor(u_hue) * 0.32;
+  vec3 highlight = mix(fxHueColor(u_hue + 75.0), vec3(1.0), 0.35);
+  vec3 c = mix(shadow, highlight, smoothstep(0.0, 1.0, l));
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -192,7 +307,19 @@ void main() {
       { key: "saturation", label: "Saturation", min: 50, max: 250, unit: "%", defaultValue: 180 },
     ],
     grade: { contrast: 120, saturation: 160 },
-    code: `// Tritone color split\nuniform float u_hue;\nuniform float u_saturation;`,
+    code: `uniform float u_hue;
+uniform float u_saturation;
+${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float l = clamp(fxLuma(base.rgb), 0.0, 1.0);
+  vec3 shadow = fxHueColor(u_hue) * 0.22;
+  vec3 mid = fxHueColor(u_hue + 45.0) * 0.75;
+  vec3 highlight = mix(fxHueColor(u_hue + 90.0), vec3(1.0), 0.55);
+  vec3 c = l < 0.5 ? mix(shadow, mid, l * 2.0) : mix(mid, highlight, (l - 0.5) * 2.0);
+  c = fxSaturate(c, max(0.0, u_saturation) / 100.0);
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -208,7 +335,26 @@ void main() {
       { key: "intensity", label: "Map Strength", min: 0, max: 100, unit: "%", defaultValue: 85 },
     ],
     grade: { contrast: 122, saturation: 150 },
-    code: `// Gradient map LUT\nuniform float u_hue;\nuniform float u_intensity;`,
+    code: `uniform float u_hue;
+uniform float u_intensity;
+${GLSL_COLOR_HELPERS}
+vec3 sunsetRamp(float t) {
+  vec3 c0 = vec3(0.10, 0.02, 0.20);
+  vec3 c1 = vec3(0.62, 0.10, 0.42);
+  vec3 c2 = vec3(0.98, 0.42, 0.22);
+  vec3 c3 = vec3(1.00, 0.90, 0.62);
+  if (t < 0.33) return mix(c0, c1, t / 0.33);
+  if (t < 0.66) return mix(c1, c2, (t - 0.33) / 0.33);
+  return mix(c2, c3, (t - 0.66) / 0.34);
+}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float l = clamp(fxLuma(base.rgb), 0.0, 1.0);
+  // The ramp is authored at hue 330; the Palette Hue param rotates it.
+  vec3 mapped = fxHueRotate(sunsetRamp(l), u_hue - 330.0);
+  vec3 c = mix(base.rgb, mapped, clamp(u_intensity / 100.0, 0.0, 1.0));
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -224,7 +370,17 @@ void main() {
       { key: "contrast", label: "Contrast", min: 80, max: 220, unit: "%", defaultValue: 165 },
     ],
     grade: { contrast: 165, saturation: 155 },
-    code: `// Posterize quantization\nuniform float u_levels;`,
+    code: `uniform float u_levels;
+uniform float u_contrast;
+${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float steps = max(2.0, floor(u_levels + 0.5)) - 1.0;
+  vec3 c = clamp(fxContrast(base.rgb, max(0.0, u_contrast) / 100.0), 0.0, 1.0);
+  c = floor(c * steps + 0.5) / steps;
+  c = fxSaturate(c, 1.25);
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -240,7 +396,19 @@ void main() {
       { key: "invert", label: "Invert Mix", min: 0, max: 100, unit: "%", defaultValue: 25 },
     ],
     grade: { contrast: 140, saturation: 160 },
-    code: `// Solarize curve\nuniform float u_threshold;`,
+    code: `uniform float u_threshold;
+uniform float u_invert;
+${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float t = clamp(u_threshold / 100.0, 0.0, 1.0);
+  vec3 c = base.rgb;
+  vec3 solar = mix(c, 1.0 - c, step(t, c));
+  vec3 outc = mix(solar, 1.0 - c, clamp(u_invert / 100.0, 0.0, 1.0));
+  outc = fxContrast(outc, 1.4);
+  outc = fxSaturate(outc, 1.6);
+  fragColor = vec4(clamp(outc, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -256,7 +424,30 @@ void main() {
       { key: "contrast", label: "Contrast", min: 80, max: 200, unit: "%", defaultValue: 145 },
     ],
     grade: { contrast: 145, saturation: 70 },
-    code: `// Halftone dot screen\nuniform float u_dotSize;`,
+    code: `uniform float u_dotSize;
+uniform float u_contrast;
+${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float cell = max(2.0, u_dotSize);
+  vec2 px = v_uv * u_resolution;
+  // 45-degree screen angle like print halftone.
+  mat2 rot = mat2(0.70710678, -0.70710678, 0.70710678, 0.70710678);
+  vec2 rp = rot * px;
+  vec2 cellCenter = (floor(rp / cell) + 0.5) * cell;
+  vec2 centerPx = transpose(rot) * cellCenter;
+  vec2 centerUv = clamp(centerPx / max(u_resolution, vec2(1.0)), 0.0, 1.0);
+  vec3 ink = texture(u_input, centerUv).rgb;
+  ink = clamp(fxContrast(ink, max(0.0, u_contrast) / 100.0), 0.0, 1.0);
+  ink = fxSaturate(ink, 0.65);
+  float darkness = 1.0 - fxLuma(ink);
+  float radius = sqrt(darkness) * cell * 0.62;
+  float d = length(rp - cellCenter);
+  float dotMask = 1.0 - smoothstep(radius - 0.75, radius + 0.75, d);
+  vec3 paper = vec3(0.96, 0.95, 0.92);
+  vec3 c = mix(paper, ink * 0.55, dotMask);
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -269,7 +460,14 @@ void main() {
     previewFilter: "grayscale(1) contrast(1.4) brightness(0.95)",
     params: [],
     grade: { saturation: 0, contrast: 140 },
-    code: `// Noir: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    code: `${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  vec3 c = fxSaturate(base.rgb, 0.0);
+  c = fxContrast(c, 1.4);
+  c *= 0.95;
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -282,7 +480,16 @@ void main() {
     previewFilter: "sepia(0.35) contrast(0.9) saturate(0.8) brightness(1.06)",
     params: [],
     grade: { contrast: 90, saturation: 80 },
-    code: `// Vintage Fade: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    code: `${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  vec3 c = fxSepia(base.rgb, 0.35);
+  c = fxContrast(c, 0.9);
+  c = fxSaturate(c, 0.8);
+  c *= 1.06;
+  c = mix(vec3(0.07, 0.06, 0.05), vec3(1.0, 0.98, 0.94), clamp(c, 0.0, 1.0));
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
   {
@@ -295,7 +502,15 @@ void main() {
     previewFilter: "saturate(2.1) contrast(1.2) hue-rotate(-20deg) brightness(1.05)",
     params: [],
     grade: { saturation: 210, contrast: 120 },
-    code: `// Cyber Neon: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    code: `${GLSL_COLOR_HELPERS}
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  vec3 c = fxSaturate(base.rgb, 2.1);
+  c = fxContrast(c, 1.2);
+  c = fxHueRotate(c, -20.0);
+  c *= 1.05;
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
+}`,
     source: "builtin",
   },
 
@@ -365,7 +580,24 @@ void main() {
       { key: "rotation", label: "Rotation", min: 0, max: 360, unit: "°", defaultValue: 30 },
     ],
     grade: { contrast: 115, saturation: 130 },
-    code: `// Kaleidoscope polar symmetry\nuniform float u_segments;`,
+    code: `uniform float u_segments;
+uniform float u_rotation;
+void main() {
+  float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+  vec2 p = v_uv - 0.5;
+  p.x *= aspect;
+  float r = length(p);
+  float seg = 6.28318530718 / max(3.0, floor(u_segments + 0.5));
+  float a = atan(p.y, p.x) - radians(u_rotation);
+  a = mod(a, seg);
+  a = min(a, seg - a);
+  vec2 q = vec2(cos(a), sin(a)) * r;
+  q.x /= aspect;
+  q += 0.5;
+  // Mirror-repeat so samples past the edge reflect back into the frame.
+  q = 1.0 - abs(1.0 - mod(q, 2.0));
+  fragColor = texture(u_input, q);
+}`,
     source: "builtin",
   },
   {
@@ -380,8 +612,24 @@ void main() {
       { key: "ribs", label: "Rib Count", min: 4, max: 48, step: 1, unit: "", defaultValue: 18 },
       { key: "blur", label: "Frost Blur", min: 0, max: 12, unit: "px", defaultValue: 2 },
     ],
-    grade: { blur: 2, contrast: 108, brightness: 104 },
-    code: `// Fluted glass ribs\nuniform float u_ribs;\nuniform float u_blur;`,
+    grade: { contrast: 108, brightness: 104 },
+    code: `uniform float u_ribs;
+uniform float u_blur;
+${GLSL_COLOR_HELPERS}
+${GLSL_BLUR_HELPER}
+void main() {
+  float ribs = max(1.0, floor(u_ribs + 0.5));
+  float local = fract(v_uv.x * ribs) - 0.5;
+  // Each rib acts as a cylindrical lens: offset grows toward the rib edges.
+  float bend = local * abs(local) * 1.6 / ribs;
+  vec2 uv = vec2(clamp(v_uv.x - bend, 0.0, 1.0), v_uv.y);
+  vec4 col = fxDiscBlur(uv, max(0.0, u_blur));
+  float edge = smoothstep(0.32, 0.5, abs(local));
+  float sheen = (1.0 - abs(local) * 2.0) * 0.06;
+  vec3 c = col.rgb * (1.0 - edge * 0.18) + sheen;
+  c = fxContrast(c, 1.08) * 1.04;
+  fragColor = vec4(clamp(c, 0.0, 1.0), col.a);
+}`,
     source: "builtin",
   },
 
@@ -397,7 +645,12 @@ void main() {
       { key: "blur", label: "Blur", min: 0, max: 12, step: 0.5, unit: "px", defaultValue: 2 },
     ],
     grade: { brightness: 104 },
-    code: `// Soft Focus: scaled CSS filter chain, see computeEffectClipCssFilter`,
+    code: `uniform float u_blur;
+${GLSL_BLUR_HELPER}
+void main() {
+  vec4 col = fxDiscBlur(v_uv, max(0.0, u_blur));
+  fragColor = vec4(clamp(col.rgb * 1.04, 0.0, 1.0), col.a);
+}`,
     source: "builtin",
   },
 
@@ -509,9 +762,13 @@ export function computeEffectClipCssFilter(
   effectConfig: NonNullable<import("@/types/editor").TimelineClip["effectConfig"]>,
   progressRatio = 1
 ): string {
-  const preset = listVideoEffects().find((e) => e.id === effectConfig.effectId);
   const amount = Math.max(0, Math.min(1, (effectConfig.amount / 100) * progressRatio));
   if (amount <= 0.01) return "";
+  // A GLSL body owns the look (CodeShaderOverlay in preview, the compositor in
+  // export). Returning a CSS chain too would apply the effect twice in preview
+  // while export applies it once.
+  if (isGlslShaderCode(effectConfig.code)) return "";
+  const preset = listVideoEffects().find((e) => e.id === effectConfig.effectId);
   if (!preset) {
     const fallbackCss =
       typeof effectConfig.params?.filterCss === "string"
@@ -608,7 +865,7 @@ export function registerCustomVideoEffect(input: {
       { key: "intensity", label: "Intensity", min: 0, max: 100, unit: "%", defaultValue: 80 },
     ],
     grade: input.grade ?? {},
-    code: input.code ?? `// Custom Effect: ${input.name}\nuniform float u_amount;`,
+    code: input.code ?? DEFAULT_CUSTOM_EFFECT_GLSL,
     isCustom: true,
     source: input.source ?? "user",
   };

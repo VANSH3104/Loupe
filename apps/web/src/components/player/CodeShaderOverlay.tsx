@@ -3,6 +3,7 @@ import type { TimelineClip } from "@/types/editor";
 import {
   compileCodeClip,
   DEFAULT_FRAGMENT_SHADER,
+  disposeShaderCanvas,
   isGlslShaderCode,
   isTexImageReady,
   renderShaderToCanvas,
@@ -169,6 +170,15 @@ function ClipCanvas({
   const shadowVideoRef = useRef<HTMLVideoElement | null>(null);
   const shadowSrcRef = useRef<string | null>(null);
 
+  // Free the offscreen WebGL context with the clip; browsers cap live contexts.
+  useEffect(
+    () => () => {
+      if (offscreenGlRef.current) disposeShaderCanvas(offscreenGlRef.current, { loseContext: true });
+      offscreenGlRef.current = null;
+    },
+    []
+  );
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -318,6 +328,7 @@ function ClipCanvas({
             height,
             uniforms,
             sourceElement: src,
+            maskElement: maskEl,
           });
           if (!res.ok && res.error) {
             console.warn("[CodeShaderOverlay] GLSL render error:", res.error);

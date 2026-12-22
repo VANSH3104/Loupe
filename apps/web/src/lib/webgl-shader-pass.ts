@@ -41,16 +41,94 @@ export interface ShaderRenderParams {
   height: number;
   uniforms?: Record<string, number | number[]>;
   sourceElement?: TexImageSource | null;
+  /** Subject matte in output space, bound to `u_mask` (alpha = subject). */
+  maskElement?: TexImageSource | null;
 }
 
 interface CachedProgram {
   program: WebGLProgram;
   vao: WebGLVertexArrayObject;
+  buffer: WebGLBuffer;
   texture: WebGLTexture | null;
+  maskTexture: WebGLTexture | null;
   source: string;
+  /** Uniform locations resolved once per program; `null` records "not present". */
+  locations: Map<string, WebGLUniformLocation | null>;
 }
 
-const programCache = new WeakMap<WebGL2RenderingContext, CachedProgram>();
+/** Max compiled programs kept per WebGL2 context before least-recently-used eviction. */
+export const SHADER_PROGRAM_CACHE_LIMIT = 16;
+/** Max compiled code clips kept before least-recently-used eviction. */
+export const CODE_CLIP_CACHE_LIMIT = 64;
+
+/**
+ * Per-context LRU of programs keyed by normalized fragment source. A Map keeps
+ * insertion order, so re-inserting on hit moves an entry to the young end.
+ */
+const programCache = new WeakMap<WebGL2RenderingContext, Map<string, CachedProgram>>();
+
+function releaseProgram(gl: WebGL2RenderingContext, entry: CachedProgram): void {
+  gl.deleteProgram(entry.program);
+  gl.deleteVertexArray(entry.vao);
+  gl.deleteBuffer(entry.buffer);
+  if (entry.texture) gl.deleteTexture(entry.texture);
+  if (entry.maskTexture) gl.deleteTexture(entry.maskTexture);
+  entry.locations.clear();
+}
+
+function getProgramLru(gl: WebGL2RenderingContext): Map<string, CachedProgram> {
+  let lru = programCache.get(gl);
+  if (!lru) {
+    lru = new Map();
+    programCache.set(gl, lru);
+  }
+  return lru;
+}
+
+function uniformLocation(
+  gl: WebGL2RenderingContext,
+  cached: CachedProgram,
+  name: string
+): WebGLUniformLocation | null {
+  if (cached.locations.has(name)) return cached.locations.get(name) ?? null;
+  const loc = gl.getUniformLocation(cached.program, name);
+  cached.locations.set(name, loc);
+  return loc;
+}
+
+/** Number of programs currently cached for `gl` (for diagnostics and tests). */
+export function getCachedProgramCount(gl: WebGL2RenderingContext): number {
+  return programCache.get(gl)?.size ?? 0;
+}
+
+/** Deletes every cached program, VAO, buffer and texture created for `gl`. */
+export function disposeShaderPassContext(gl: WebGL2RenderingContext): void {
+  const lru = programCache.get(gl);
+  if (!lru) return;
+  if (!gl.isContextLost?.()) {
+    for (const entry of lru.values()) releaseProgram(gl, entry);
+  }
+  lru.clear();
+  programCache.delete(gl);
+}
+
+/**
+ * Releases the GL resources `renderShaderToCanvas` allocated on `canvas`.
+ * Does not create a context if the canvas never had one.
+ */
+export function disposeShaderCanvas(
+  canvas: HTMLCanvasElement,
+  options: { loseContext?: boolean } = {}
+): void {
+  const gl = contextByCanvas.get(canvas);
+  if (!gl) return;
+  disposeShaderPassContext(gl);
+  // Only for canvases being thrown away: browsers cap live WebGL contexts.
+  if (options.loseContext) gl.getExtension?.("WEBGL_lose_context")?.loseContext();
+  contextByCanvas.delete(canvas);
+}
+
+const contextByCanvas = new WeakMap<HTMLCanvasElement, WebGL2RenderingContext>();
 
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): { shader: WebGLShader | null; error: string | null } {
   const shader = gl.createShader(type);
@@ -112,7 +190,7 @@ export function normalizeFragmentShader(src: string, extraUniformNames: string[]
       headerLines.push(`uniform float ${scalar};`);
     }
   }
-  for (const sampler of ["u_input", "u_texture", "u_tex", "iChannel0"]) {
+  for (const sampler of ["u_input", "u_texture", "u_tex", "iChannel0", "u_mask"]) {
     if (usesIdent(sampler) && !hasDecl(sampler)) {
       headerLines.push(`uniform sampler2D ${sampler};`);
     }
@@ -143,8 +221,11 @@ function getOrBuildProgram(
   extraUniformNames: string[] = []
 ): { cached: CachedProgram | null; error: string | null } {
   const normalized = normalizeFragmentShader(fragmentSource, extraUniformNames);
-  const existing = programCache.get(gl);
-  if (existing && existing.source === normalized) {
+  const lru = getProgramLru(gl);
+  const existing = lru.get(normalized);
+  if (existing) {
+    lru.delete(normalized);
+    lru.set(normalized, existing);
     return { cached: existing, error: null };
   }
 
@@ -178,6 +259,8 @@ function getOrBuildProgram(
   const buf = gl.createBuffer();
   if (!vao || !buf) {
     gl.deleteProgram(program);
+    if (vao) gl.deleteVertexArray(vao);
+    if (buf) gl.deleteBuffer(buf);
     return { cached: null, error: "Failed to allocate WebGL2 quad" };
   }
 
@@ -195,15 +278,25 @@ function getOrBuildProgram(
   }
   gl.bindVertexArray(null);
 
-  if (existing) {
-    gl.deleteProgram(existing.program);
-    gl.deleteVertexArray(existing.vao);
-    if (existing.texture) gl.deleteTexture(existing.texture);
+  while (lru.size >= SHADER_PROGRAM_CACHE_LIMIT) {
+    const oldestKey = lru.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = lru.get(oldestKey);
+    lru.delete(oldestKey);
+    if (oldest) releaseProgram(gl, oldest);
   }
 
   const texture = gl.createTexture();
-  const cached: CachedProgram = { program, vao, texture, source: normalized };
-  programCache.set(gl, cached);
+  const cached: CachedProgram = {
+    program,
+    vao,
+    buffer: buf,
+    texture,
+    maskTexture: gl.createTexture(),
+    source: normalized,
+    locations: new Map(),
+  };
+  lru.set(normalized, cached);
   return { cached, error: null };
 }
 
@@ -225,13 +318,18 @@ export function renderShaderToCanvas(
   canvas: HTMLCanvasElement,
   fragmentSource: string,
   params: ShaderRenderParams
-): { ok: boolean; error?: string } {
+): { ok: boolean; error?: string; inputError?: string } {
   const gl = canvas.getContext("webgl2", {
     alpha: true,
     premultipliedAlpha: false,
     preserveDrawingBuffer: true,
   });
   if (!gl) return { ok: false, error: "WebGL2 not supported" };
+  if (gl.isContextLost?.()) {
+    programCache.delete(gl);
+    return { ok: false, error: "WebGL2 context lost" };
+  }
+  contextByCanvas.set(canvas, gl);
 
   const extraUniforms = params.uniforms ? Object.keys(params.uniforms) : [];
   const { cached, error } = getOrBuildProgram(
@@ -257,16 +355,17 @@ export function renderShaderToCanvas(
   const progress = Math.min(1, Math.max(0, params.time / dur));
 
   const set1f = (name: string, val: number) => {
-    const loc = gl.getUniformLocation(cached.program, name);
+    const loc = uniformLocation(gl, cached, name);
     if (loc) gl.uniform1f(loc, val);
   };
   set1f("u_time", params.time);
   set1f("u_duration", dur);
   set1f("u_progress", progress);
 
-  const resLoc = gl.getUniformLocation(cached.program, "u_resolution");
+  const resLoc = uniformLocation(gl, cached, "u_resolution");
   if (resLoc) gl.uniform2f(resLoc, canvas.width, canvas.height);
 
+  let inputError: string | undefined;
   if (isTexImageReady(params.sourceElement) && cached.texture) {
     try {
       gl.activeTexture(gl.TEXTURE0);
@@ -278,15 +377,39 @@ export function renderShaderToCanvas(
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.sourceElement);
       for (const samplerName of ["u_input", "u_texture", "u_tex", "iChannel0", "u_textures[0]"]) {
-        const texLoc = gl.getUniformLocation(cached.program, samplerName);
+        const texLoc = uniformLocation(gl, cached, samplerName);
         if (texLoc) gl.uniform1i(texLoc, 0);
       }
       set1f("u_hasInput", 1.0);
-    } catch {
+    } catch (err) {
+      // Tainted (cross-origin) sources throw SecurityError on upload. Render the
+      // shader without input and report why, so callers can surface it.
+      inputError = err instanceof Error ? err.message : String(err);
       set1f("u_hasInput", 0.0);
     }
   } else {
     set1f("u_hasInput", 0.0);
+  }
+
+  const maskLoc = /\bu_mask\b/.test(cached.source) ? uniformLocation(gl, cached, "u_mask") : null;
+  const hasMask = Boolean(maskLoc && isTexImageReady(params.maskElement) && cached.maskTexture);
+  set1f("u_hasMask", hasMask ? 1 : 0);
+  if (maskLoc) {
+    // Always point u_mask at unit 1 so it never aliases the input on unit 0.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, cached.maskTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (hasMask && params.maskElement) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.maskElement);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    }
+    gl.uniform1i(maskLoc, 1);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   if (params.uniforms) {
@@ -294,7 +417,7 @@ export function renderShaderToCanvas(
       const snake = key.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
       const candidates = key.startsWith("u_") ? [key] : [key, `u_${key}`, `u_${snake}`];
       for (const name of candidates) {
-        const loc = gl.getUniformLocation(cached.program, name);
+        const loc = uniformLocation(gl, cached, name);
         if (!loc) continue;
         if (typeof val === "number") gl.uniform1f(loc, val);
         else if (val.length === 2) gl.uniform2f(loc, val[0], val[1]);
@@ -306,7 +429,7 @@ export function renderShaderToCanvas(
 
   gl.drawArrays(gl.TRIANGLES, 0, 6);
   gl.bindVertexArray(null);
-  return { ok: true };
+  return inputError ? { ok: true, inputError } : { ok: true };
 }
 
 export interface CodeDrawContext {
@@ -320,11 +443,27 @@ export interface CodeDrawContext {
 }
 
 export type CompiledCodeDrawFn = (state: CodeDrawContext) => void;
-const codeCache = new Map<string, { fn: CompiledCodeDrawFn | null; error: string | null }>();
+type CompiledCodeClip = { fn: CompiledCodeDrawFn | null; error: string | null };
+const codeCache = new Map<string, CompiledCodeClip>();
 
-export function compileCodeClip(source: string): { fn: CompiledCodeDrawFn | null; error: string | null } {
+function rememberCodeClip(source: string, res: CompiledCodeClip): CompiledCodeClip {
+  codeCache.delete(source);
+  codeCache.set(source, res);
+  while (codeCache.size > CODE_CLIP_CACHE_LIMIT) {
+    const oldestKey = codeCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    codeCache.delete(oldestKey);
+  }
+  return res;
+}
+
+export function getCodeClipCacheSize(): number {
+  return codeCache.size;
+}
+
+export function compileCodeClip(source: string): CompiledCodeClip {
   const existing = codeCache.get(source);
-  if (existing) return existing;
+  if (existing) return rememberCodeClip(source, existing);
   try {
     const transformed = transform(source, { transforms: ["typescript", "jsx"] }).code;
     const factory = new Function(
@@ -336,15 +475,12 @@ export function compileCodeClip(source: string): { fn: CompiledCodeDrawFn | null
     const fn = factory() as CompiledCodeDrawFn | null;
     if (typeof fn !== "function") {
       const res = { fn: null, error: "Code clip must define a `draw(state)` or `render(state)` function." };
-      codeCache.set(source, res);
-      return res;
+      return rememberCodeClip(source, res);
     }
     const res = { fn, error: null };
-    codeCache.set(source, res);
-    return res;
+    return rememberCodeClip(source, res);
   } catch (err) {
     const res = { fn: null, error: err instanceof Error ? err.message : String(err) };
-    codeCache.set(source, res);
-    return res;
+    return rememberCodeClip(source, res);
   }
 }
