@@ -97,7 +97,6 @@ interface SidebarContainerProps {
   onSetTranscriptData?: (words: TranscriptWord[], cues: CaptionCue[]) => void;
   onAddTextClip?: (preset: TitleCardPreset) => void;
   onAddEffectClip?: (preset: VideoEffectPreset) => void;
-  onAddSceneTemplate?: (templateId: string) => void;
   onSaveTimelineTemplate?: (name?: string) => void;
   onApplyWireframeTemplate?: (template: TimelineWireframeTemplate) => void;
   onUpdateTextOverlay?: (
@@ -181,7 +180,6 @@ export function SidebarContainer({
   onSetTranscriptData,
   onAddTextClip,
   onAddEffectClip,
-  onAddSceneTemplate,
   onSaveTimelineTemplate,
   onApplyWireframeTemplate,
   onUpdateTextOverlay,
@@ -377,7 +375,6 @@ export function SidebarContainer({
             hasTimelineClips={(timelineClips?.length ?? 0) > 0}
             onSaveTimelineTemplate={onSaveTimelineTemplate}
             onApplyWireframeTemplate={onApplyWireframeTemplate}
-            onAddSceneTemplate={onAddSceneTemplate}
           />
         )}
         {activeTab === "effects" && (() => {

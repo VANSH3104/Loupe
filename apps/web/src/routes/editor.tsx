@@ -5694,7 +5694,6 @@ function StudioEditorPage() {
             }}
             onAddTextClip={handleAddTextClip}
             onAddEffectClip={handleAddEffectClip}
-            onAddSceneTemplate={handleAddSceneTemplate}
             onSaveTimelineTemplate={handleSaveTimelineTemplate}
             onApplyWireframeTemplate={handleApplyWireframeTemplate}
             onUpdateTextOverlay={handleUpdateTextOverlay}
