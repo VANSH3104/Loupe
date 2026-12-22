@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyTimelineClipUpdater } from "../elements/element-state-store";
-import { executeEngineCommands } from "../engine-bus";
+import { executeEngineCommand } from "../engine-bus";
 import { elementToTimelineClip, timelineClipToElement, timelineClipsToElements } from "../elements/timeline-adapter";
 import { flattenComposition } from "../elements/composition-flatten";
 import { createAgentToolRegistry } from "../intelligence/agent/tools";
@@ -140,6 +140,7 @@ describe("Phase 1: Scene schema, migration, beat resolver, and serialization", (
       sceneConfig: makeSampleSceneConfig(),
     };
     const tsx = serializeTimelineToTsx({
+      aspectRatio: "16:9",
       tracks: [{ id: "v1", name: "Video 1", type: "video" }],
       clips: [clip],
     });
@@ -262,7 +263,7 @@ describe("Phase 4: Export flattening and AI Scene tools", () => {
   });
 
   it("registers all 5 scene tools and syncs skill packs into agent skillRegistry", async () => {
-    const tools = createAgentToolRegistry(true);
+    const tools = createAgentToolRegistry({ includeControlTools: true });
     const names = tools.map((t) => t.name);
     expect(names).toContain("list_skill_packs");
     expect(names).toContain("add_scene_node");
@@ -305,7 +306,7 @@ describe("Phase 4: Export flattening and AI Scene tools", () => {
   });
 
   it("executes add_scene_node, update_scene_node, and upgrade_scene_node through command validator and engine bus", async () => {
-    const tools = createAgentToolRegistry(true);
+    const tools = createAgentToolRegistry({ includeControlTools: true });
     const addTool = tools.find((t) => t.name === "add_scene_node")!;
     const updateTool = tools.find((t) => t.name === "update_scene_node")!;
     const upgradeTool = tools.find((t) => t.name === "upgrade_scene_node")!;
@@ -322,18 +323,26 @@ describe("Phase 4: Export flattening and AI Scene tools", () => {
       idToShort: new Map<string, string>(),
       shortToId: new Map<string, string>(),
       applyCommands: (cmds: any[]) => {
-        const res = executeEngineCommands(clips, cmds);
-        if (res.success) {
-          clips = res.updatedClips;
+        let next = clips;
+        let success = true;
+        let message = "";
+        const executedCommands: string[] = [];
+        for (const cmd of cmds) {
+          const res = executeEngineCommand(cmd, next, 0);
+          message = res.message;
+          if (!res.success) {
+            success = false;
+            break;
+          }
+          next = res.updatedClips;
+          executedCommands.push(...res.executedCommands);
+        }
+        if (success) {
+          clips = next;
           state.clips = clips;
           state.timelineVersion += 1;
         }
-        return {
-          ok: res.success,
-          message: res.message,
-          updatedClips: clips,
-          executedCommands: res.executedCommands,
-        };
+        return { ok: success, message, updatedClips: clips, executedCommands };
       },
     };
 

@@ -42,18 +42,21 @@ export class SceneBeatResolver {
       ? cues.filter((c) => c.id === cueIdFilter)
       : cues;
 
+    // Prefer the first occurrence spoken while the clip is on screen.
+    let earlier: number | null = null;
     for (const cue of candidateCues) {
       const words = cue.words ?? [];
       for (const w of words) {
         const normalized = w.text.replace(/[^\w'-]/g, "").toLowerCase();
         if (normalized === wordNeedle || w.text.toLowerCase() === wordNeedle) {
           const absTime = useEnd ? w.end : w.start;
-          return Math.max(0, absTime - clipStartSec);
+          if (absTime >= clipStartSec) return absTime - clipStartSec;
+          earlier ??= 0;
         }
       }
     }
 
-    return Math.max(0, trigger.at);
+    return earlier ?? Math.max(0, trigger.at);
   }
 
   resolveBeat(

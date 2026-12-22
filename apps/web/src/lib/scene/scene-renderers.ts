@@ -1,16 +1,25 @@
-import { evaluateEasing, type EasingType } from "@/lib/motion-engine";
+import { evaluateEasing } from "@/lib/motion-engine";
 import {
   compileCodeClip,
   DEFAULT_FRAGMENT_SHADER,
   renderShaderToCanvas,
+  type CodeDrawContext,
+  type CompiledCodeDrawFn,
 } from "@/lib/webgl-shader-pass";
 import type { ResolvedSceneBeat } from "@/lib/scene/scene-beat-resolver";
+import { drawPerspectivePlane, type PlaneCamera } from "@/lib/scene/pseudo-3d";
+import { drawSvg, interpolateSvgTemplate, isSvgMarkup, parseSvgCached } from "@/lib/scene/svg-canvas";
 import type { SceneBlock, SceneNodeConfig, SceneRendererKind } from "@/types/editor";
 
 export interface SceneRenderContext {
   canvas: HTMLCanvasElement;
   width: number;
   height: number;
+  /**
+   * Canvas pixels per layout unit. `width`/`height` are layout units and the
+   * canvas context arrives already scaled by this factor.
+   */
+  pixelScale?: number;
   localTime: number;
   duration: number;
   config: SceneNodeConfig;
@@ -41,45 +50,7 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function resolveEnvelope(config: SceneNodeConfig, localTime: number, duration: number): {
-  opacity: number;
-  offsetY: number;
-  scale: number;
-} {
-  let opacity = 1;
-  let offsetY = 0;
-  let scale = 1;
-
-  const animIn = config.animationIn;
-  if (animIn && animIn.kind !== "none" && animIn.duration > 0 && localTime < animIn.duration) {
-    const p = evaluateEasing(
-      clamp01(localTime / animIn.duration),
-      (animIn.easing as EasingType) || "ease-out"
-    );
-    opacity *= p;
-    if (animIn.kind === "slide-up") offsetY += (1 - p) * 28;
-    if (animIn.kind === "pop") scale *= 0.88 + 0.12 * p;
-  }
-
-  const animOut = config.animationOut;
-  if (
-    animOut &&
-    animOut.kind !== "none" &&
-    animOut.duration > 0 &&
-    duration - localTime < animOut.duration
-  ) {
-    const p = evaluateEasing(
-      clamp01((duration - localTime) / animOut.duration),
-      (animOut.easing as EasingType) || "ease-in"
-    );
-    opacity *= p;
-    if (animOut.kind === "slide-down") offsetY += (1 - p) * 24;
-  }
-
-  return { opacity, offsetY, scale };
-}
-
-function drawRoundedRect(
+export function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -963,31 +934,8 @@ export const scenePrimitiveRegistry = new ScenePrimitiveRegistry()
   .register(new DocPillHeadlinePrimitive())
   .register(new DocCutoutFigurePrimitive());
 
-function renderBlocksWithEnvelope(renderCtx: SceneRenderContext): void {
-  const { canvas, width, height, localTime, duration, config, beats } = renderCtx;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  ctx.clearRect(0, 0, width, height);
-  const env = resolveEnvelope(config, localTime, duration);
-  if (env.opacity <= 0.01) return;
-
-  ctx.save();
-  ctx.globalAlpha = env.opacity;
-  ctx.translate(width / 2, height / 2 + env.offsetY);
-  ctx.scale(env.scale, env.scale);
-  ctx.translate(-width / 2, -height / 2);
-
-  if (config.mode === "slide" || config.mode === "panel") {
-    ctx.fillStyle = config.theme.bg ?? "#09090b";
-    if (config.mode === "panel") {
-      drawRoundedRect(ctx, width * 0.05, height * 0.08, width * 0.9, height * 0.84, 18);
-      ctx.fill();
-    } else {
-      ctx.fillRect(0, 0, width, height);
-    }
-  }
-
+function drawSceneBlocks(ctx: CanvasRenderingContext2D, renderCtx: SceneRenderContext): void {
+  const { width, config, beats } = renderCtx;
   for (const block of config.blocks) {
     const renderer = scenePrimitiveRegistry.resolve(block.primitiveId);
     const blockBeats = beats.byBlockId.get(block.id) ?? [];
@@ -1003,13 +951,115 @@ function renderBlocksWithEnvelope(renderCtx: SceneRenderContext): void {
       ctx.fillText(title, 46, 72);
     }
   }
-
-  ctx.restore();
 }
 
-const sceneCodeCache = new Map<string, ReturnType<typeof compileCodeClip>>();
+function renderBlocks(renderCtx: SceneRenderContext): void {
+  const ctx = renderCtx.canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, renderCtx.width, renderCtx.height);
+  drawSceneBlocks(ctx, renderCtx);
+}
 
-export function compileSceneCode(source: string): ReturnType<typeof compileCodeClip> {
+function sceneTemplateParams(config: SceneNodeConfig): Record<string, unknown> {
+  return {
+    ...config.props,
+    themeBg: config.theme.bg,
+    themeSurface: config.theme.surface,
+    themeAccent: config.theme.accent,
+    themeText: config.theme.text,
+    themeFont: config.theme.fontFamily,
+  };
+}
+
+/**
+ * Draws SVG markup into the rect (x, y, w, h). Parse errors are drawn as a
+ * small badge so a broken SVG never fails silently in preview or export.
+ */
+function drawSvgMarkup(
+  ctx: CanvasRenderingContext2D,
+  markup: string,
+  params: Record<string, unknown>,
+  rect: { x: number; y: number; w: number; h: number },
+  createPath?: (d: string) => Path2D
+): string | null {
+  const parsed = parseSvgCached(interpolateSvgTemplate(markup, params));
+  if (!parsed.ok) {
+    ctx.save();
+    ctx.fillStyle = "rgba(24,24,27,0.9)";
+    ctx.fillRect(rect.x + 12, rect.y + 12, Math.min(rect.w - 24, 420), 32);
+    ctx.fillStyle = "#f87171";
+    ctx.font = "600 13px monospace";
+    ctx.fillText(`SVG Error: ${parsed.error}`, rect.x + 22, rect.y + 33);
+    ctx.restore();
+    return parsed.error;
+  }
+  ctx.save();
+  ctx.translate(rect.x, rect.y);
+  drawSvg(ctx, parsed.svg, { width: rect.w, height: rect.h, createPath });
+  ctx.restore();
+  return null;
+}
+
+/**
+ * `svg_markup` block: props.svg holds SVG markup (with optional {{param}}
+ * placeholders); props.x/y/w/h are optional frame fractions (default full frame).
+ */
+class SvgMarkupPrimitive implements IScenePrimitiveRenderer {
+  readonly primitiveId = "svg_markup";
+
+  render(ctx: CanvasRenderingContext2D, block: SceneBlock, renderCtx: SceneRenderContext): void {
+    const { width, height, config } = renderCtx;
+    const props = mergedBlockProps(block, config);
+    const markup = typeof block.props.svg === "string" ? block.props.svg : String(props.svg ?? "");
+    if (!isSvgMarkup(markup)) return;
+    const frac = (v: unknown, fallback: number) =>
+      typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback;
+    const x = frac(block.props.x, 0) * width;
+    const y = frac(block.props.y, 0) * height;
+    const w = frac(block.props.w, 1) * width;
+    const h = frac(block.props.h, 1) * height;
+    drawSvgMarkup(ctx, markup, { ...sceneTemplateParams(config), ...block.props }, { x, y, w, h });
+  }
+}
+
+scenePrimitiveRegistry.register(new SvgMarkupPrimitive());
+
+/**
+ * State handed to scene `codeOverride` programs. It is a superset of the
+ * code-clip `CodeDrawContext` ({ ctx, width, height, time, duration, progress,
+ * params }) plus the scene aliases `t` and `source` documented in the
+ * scene-animation skill.
+ */
+export interface SceneCodeState extends CodeDrawContext {
+  t: number;
+  source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null;
+}
+
+export type SceneCodeFn = (state: SceneCodeState) => void;
+
+export interface CompiledSceneCode {
+  fn: SceneCodeFn | null;
+  error: string | null;
+}
+
+const sceneCodeCache = new Map<string, CompiledSceneCode>();
+
+/**
+ * Scene code may be written as a single-argument `draw(state)` / `render(state)`
+ * (the code-clip contract) or as the documented two-argument
+ * `render(ctx, { t, duration, width, height, params, source })`. Both are
+ * normalized to a single-argument `SceneCodeFn`.
+ */
+function normalizeSceneFn(raw: CompiledCodeDrawFn): SceneCodeFn {
+  if (raw.length >= 2) {
+    return (state) => {
+      Reflect.apply(raw, undefined, [state.ctx, state]);
+    };
+  }
+  return (state) => raw(state);
+}
+
+export function compileSceneCode(source: string): CompiledSceneCode {
   const trimmed = source.trim();
   if (!trimmed) return { fn: null, error: null };
   const cached = sceneCodeCache.get(trimmed);
@@ -1017,49 +1067,75 @@ export function compileSceneCode(source: string): ReturnType<typeof compileCodeC
 
   let compiled = compileCodeClip(trimmed);
   if (!compiled.fn && !/\b(?:function|const|let|var)\s+(?:draw|render)\b/.test(trimmed)) {
-    const wrapped = `function render(ctx, env) {\n  const { t, duration, width, height, params, source } = env;\n  ${trimmed}\n}`;
+    const wrapped = `function render(state) {\n  const { ctx, t, time, progress, duration, width, height, params, source } = state;\n  ${trimmed}\n}`;
     const wrappedRes = compileCodeClip(wrapped);
     if (wrappedRes.fn || wrappedRes.error) {
       compiled = wrappedRes;
     }
   }
 
+  const result: CompiledSceneCode = {
+    fn: compiled.fn ? normalizeSceneFn(compiled.fn) : null,
+    error: compiled.error,
+  };
   if (sceneCodeCache.size >= 64) {
     const firstKey = sceneCodeCache.keys().next().value;
     if (firstKey !== undefined) sceneCodeCache.delete(firstKey);
   }
-  sceneCodeCache.set(trimmed, compiled);
-  return compiled;
+  sceneCodeCache.set(trimmed, result);
+  return result;
+}
+
+export function buildSceneCodeState(
+  ctx: CanvasRenderingContext2D,
+  renderCtx: SceneRenderContext
+): SceneCodeState {
+  const { width, height, localTime, duration, config } = renderCtx;
+  const dur = Math.max(0.001, duration);
+  const params: Record<string, number | string | boolean> = {};
+  for (const [k, v] of Object.entries(config.props)) {
+    if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") params[k] = v;
+  }
+  if (config.theme.bg) params.themeBg = config.theme.bg;
+  if (config.theme.surface) params.themeSurface = config.theme.surface;
+  if (config.theme.accent) params.themeAccent = config.theme.accent;
+  if (config.theme.text) params.themeText = config.theme.text;
+  return {
+    ctx,
+    width,
+    height,
+    time: localTime,
+    t: localTime,
+    duration,
+    progress: clamp01(localTime / dur),
+    params,
+    source: renderCtx.sourceElement ?? null,
+  };
+}
+
+function drawSceneError(ctx: CanvasRenderingContext2D, width: number, height: number, message: string): void {
+  ctx.fillStyle = "#18181b";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#f87171";
+  ctx.font = "600 14px monospace";
+  ctx.fillText(message, 24, 40);
 }
 
 function tryRenderCodeOverride(renderCtx: SceneRenderContext): boolean {
-  const { canvas, width, height, localTime, duration, config } = renderCtx;
+  const { canvas, width, height, config } = renderCtx;
   if (!config.codeOverride?.trim()) return false;
   const compiled = compileSceneCode(config.codeOverride);
   const ctx = canvas.getContext("2d");
-  if (!ctx || !compiled.fn) return false;
+  if (!ctx) return false;
   ctx.clearRect(0, 0, width, height);
+  if (!compiled.fn) {
+    drawSceneError(ctx, width, height, `Scene Code Error: ${compiled.error ?? "no render function"}`);
+    return true;
+  }
   try {
-    compiled.fn(ctx, {
-      t: localTime,
-      duration,
-      width,
-      height,
-      params: {
-        ...(config.props as Record<string, number | string | boolean>),
-        ...(config.theme.bg ? { themeBg: config.theme.bg } : {}),
-        ...(config.theme.surface ? { themeSurface: config.theme.surface } : {}),
-        ...(config.theme.accent ? { themeAccent: config.theme.accent } : {}),
-        ...(config.theme.text ? { themeText: config.theme.text } : {}),
-      },
-      source: renderCtx.sourceElement ?? null,
-    });
+    compiled.fn(buildSceneCodeState(ctx, renderCtx));
   } catch (err) {
-    ctx.fillStyle = "#18181b";
-    ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = "#f87171";
-    ctx.font = "600 14px monospace";
-    ctx.fillText(`Scene Code Error: ${err instanceof Error ? err.message : String(err)}`, 24, 40);
+    drawSceneError(ctx, width, height, `Scene Code Error: ${err instanceof Error ? err.message : String(err)}`);
   }
   return true;
 }
@@ -1069,49 +1145,193 @@ export class Canvas2DSceneRenderer implements ISceneRenderer {
 
   render(renderCtx: SceneRenderContext): void {
     if (tryRenderCodeOverride(renderCtx)) return;
-    renderBlocksWithEnvelope(renderCtx);
+    renderBlocks(renderCtx);
   }
 }
 
+/**
+ * `svg-canvas` scenes: an SVG `codeOverride` (markup starting with `<svg`) is
+ * rasterized synchronously through the SVG-to-canvas interpreter with
+ * `{{param}}` interpolation from scene props and theme tokens; JS overrides run
+ * like canvas-2d; otherwise blocks render (including `svg_markup` blocks).
+ */
 export class SvgCanvasSceneRenderer implements ISceneRenderer {
   readonly kind: SceneRendererKind = "svg-canvas";
+  lastError: string | null = null;
+  private readonly createPath?: (d: string) => Path2D;
+
+  constructor(deps?: { createPath?: (d: string) => Path2D }) {
+    this.createPath = deps?.createPath;
+  }
 
   render(renderCtx: SceneRenderContext): void {
+    const { canvas, width, height, config } = renderCtx;
+    if (isSvgMarkup(config.codeOverride)) {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, width, height);
+      this.lastError = drawSvgMarkup(
+        ctx,
+        config.codeOverride ?? "",
+        sceneTemplateParams(config),
+        { x: 0, y: 0, w: width, h: height },
+        this.createPath
+      );
+      return;
+    }
     if (tryRenderCodeOverride(renderCtx)) return;
-    renderBlocksWithEnvelope(renderCtx);
+    renderBlocks(renderCtx);
   }
 }
 
+function numProp(props: Record<string, unknown>, key: string, fallback: number): number {
+  const v = props[key];
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Resolves the 3D camera for a frame. Scene props (all optional):
+ * fov (deg, default 40), cameraDistance (1 = plane fills frame, default 1.12),
+ * rotateX / rotateY / rotateZ (deg base pose), orbitAmplitude (deg, default 10),
+ * orbitSpeed (rad/s, default 0.6). Triggered `camera` beats dolly in by
+ * payload.zoom (default 0.12) eased over the beat window.
+ */
+export function resolveSceneCamera(renderCtx: SceneRenderContext): PlaneCamera {
+  const { width, height, localTime, config, beats } = renderCtx;
+  const props = config.props;
+  const amp = numProp(props, "orbitAmplitude", 10);
+  const speed = numProp(props, "orbitSpeed", 0.6);
+  let distance = numProp(props, "cameraDistance", 1.12);
+  for (const beat of beats.all) {
+    if (beat.action !== "camera" || !beat.triggered) continue;
+    const zoom = typeof beat.payload?.zoom === "number" ? beat.payload.zoom : 0.12;
+    distance *= 1 - zoom * evaluateEasing(clamp01(beat.progress), "ease-out");
+  }
+  return {
+    width,
+    height,
+    fovDeg: numProp(props, "fov", 40),
+    distance: Math.max(0.2, distance),
+    rotateXDeg: numProp(props, "rotateX", 0) + Math.cos(localTime * speed * 0.8) * amp * 0.45,
+    rotateYDeg: numProp(props, "rotateY", 0) + Math.sin(localTime * speed) * amp,
+    rotateZDeg: numProp(props, "rotateZ", 0),
+  };
+}
+
+/**
+ * `three-3d` scenes without a three.js dependency: blocks (or a JS
+ * codeOverride) render into an offscreen 2D layer, which is then drawn as a
+ * perspective-projected plane with an orbiting camera. The slide/background
+ * backdrop stays screen-aligned so the frame is always covered.
+ */
 export class Three3DSceneRenderer implements ISceneRenderer {
   readonly kind: SceneRendererKind = "three-3d";
+  private layer: HTMLCanvasElement | null = null;
+  private readonly createCanvas: () => HTMLCanvasElement;
+  private readonly segments: number;
+
+  constructor(deps?: { createCanvas?: () => HTMLCanvasElement; segments?: number }) {
+    this.createCanvas = deps?.createCanvas ?? (() => document.createElement("canvas"));
+    this.segments = deps?.segments ?? 10;
+  }
 
   render(renderCtx: SceneRenderContext): void {
-    if (tryRenderCodeOverride(renderCtx)) return;
-    renderBlocksWithEnvelope(renderCtx);
+    const { canvas, width, height, config } = renderCtx;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    if (!this.layer) this.layer = this.createCanvas();
+    const layer = this.layer;
+    const scale = renderCtx.pixelScale ?? 1;
+    // Assigning the size resets the layer's context state every frame.
+    layer.width = Math.max(1, Math.round(width * scale));
+    layer.height = Math.max(1, Math.round(height * scale));
+    const lctx = layer.getContext("2d");
+    if (!lctx) return;
+    lctx.save();
+    lctx.scale(scale, scale);
+
+    // Layer content: code override or blocks. The backdrop stays screen-aligned.
+    const layerCtx: SceneRenderContext = {
+      ...renderCtx,
+      canvas: layer,
+      config: { ...config, mode: "overlay" },
+    };
+    if (!tryRenderCodeOverride(layerCtx)) renderBlocks(layerCtx);
+    lctx.restore();
+
+    ctx.clearRect(0, 0, width, height);
+    drawPerspectivePlane(ctx, layer, resolveSceneCamera(renderCtx), this.segments);
+  }
+
+  dispose(): void {
+    this.layer = null;
   }
 }
 
+export interface GlslSceneRendererDeps {
+  createCanvas: () => HTMLCanvasElement;
+  renderShader: typeof renderShaderToCanvas;
+}
+
+/**
+ * GLSL scenes render into a private WebGL2 canvas and are then blitted onto the
+ * caller's canvas through 2D. The caller's canvas (e.g. the compositor's shared
+ * sceneCanvas) usually already owns a "2d" context, and a canvas can never hold
+ * both a 2d and a webgl2 context, so drawing GL directly into it would fail.
+ */
 export class GlslSceneRenderer implements ISceneRenderer {
   readonly kind: SceneRendererKind = "glsl";
+  private glCanvas: HTMLCanvasElement | null = null;
+  private readonly deps: GlslSceneRendererDeps;
+  lastError: string | null = null;
+
+  constructor(deps?: Partial<GlslSceneRendererDeps>) {
+    this.deps = {
+      createCanvas: deps?.createCanvas ?? (() => document.createElement("canvas")),
+      renderShader: deps?.renderShader ?? renderShaderToCanvas,
+    };
+  }
 
   render(renderCtx: SceneRenderContext): void {
     const { canvas, width, height, localTime, duration, config, sourceElement } = renderCtx;
+    const scale = renderCtx.pixelScale ?? 1;
     const shader = config.codeOverride?.trim() || DEFAULT_FRAGMENT_SHADER;
     const uniforms: Record<string, number | number[]> = {};
     for (const [k, v] of Object.entries(config.props)) {
-      if (typeof v === "number") uniforms[k] = v;
+      if (typeof v === "number" && Number.isFinite(v)) uniforms[k] = v;
     }
-    renderShaderToCanvas(
-      canvas,
-      shader,
-      {
-        u_time: localTime,
-        u_duration: duration,
-        u_resolution: [width, height],
-        ...uniforms,
-      },
-      sourceElement ?? null
-    );
+    if (!this.glCanvas) this.glCanvas = this.deps.createCanvas();
+    const result = this.deps.renderShader(this.glCanvas, shader, {
+      time: localTime,
+      duration,
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale)),
+      uniforms,
+      sourceElement: sourceElement ?? null,
+    });
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      this.lastError = "GLSL scene target canvas has no 2d context";
+      return;
+    }
+    ctx.clearRect(0, 0, width, height);
+    if (!result.ok) {
+      this.lastError = result.error ?? "Shader render failed";
+      drawSceneError(ctx, width, height, `Scene Shader Error: ${this.lastError}`);
+      return;
+    }
+    this.lastError = null;
+    ctx.drawImage(this.glCanvas, 0, 0, width, height);
+  }
+
+  dispose(): void {
+    if (this.glCanvas) {
+      const gl = this.glCanvas.getContext("webgl2");
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      this.glCanvas = null;
+    }
   }
 }
 

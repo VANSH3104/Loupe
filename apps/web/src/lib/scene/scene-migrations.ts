@@ -65,7 +65,10 @@ export function normalizeSceneConfig(raw: Record<string, unknown>): SceneNodeCon
         ? raw.renderer
         : "canvas-2d",
     mode:
-      raw.mode === "overlay" || raw.mode === "slide" || raw.mode === "panel"
+      raw.mode === "overlay" ||
+      raw.mode === "slide" ||
+      raw.mode === "panel" ||
+      raw.mode === "background"
         ? raw.mode
         : "overlay",
     theme: {
