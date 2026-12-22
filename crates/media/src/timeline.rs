@@ -245,6 +245,9 @@ pub struct TimelineClip {
     /// When true, inverts the matte mask (erase subject instead of keeping subject)
     #[serde(default, alias = "matteInvert", alias = "matte_invert")]
     pub matte_invert: bool,
+    /// Play the source window (`timeline duration * speed`) backwards.
+    #[serde(default)]
+    pub reverse: bool,
 }
 
 impl TimelineClip {
@@ -409,6 +412,7 @@ impl NleTimeline {
             stage_slots: clip.stage_slots.clone(),
             matte_mask_path: clip.matte_mask_path.clone(),
             matte_invert: clip.matte_invert,
+            reverse: clip.reverse,
         };
 
         let part1_id = part1.id.clone();
@@ -534,6 +538,7 @@ impl NleTimeline {
             stage_slots: original.stage_slots,
             matte_mask_path: original.matte_mask_path,
             matte_invert: original.matte_invert,
+            reverse: original.reverse,
         };
 
         self.clips.insert(new_id.clone(), copy);

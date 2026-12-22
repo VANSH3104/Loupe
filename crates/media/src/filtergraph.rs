@@ -1,5 +1,6 @@
 use crate::composition::{FlattenedOverlayKind, PreparedOverlay};
 use crate::export::ExportSettings;
+use crate::stream_export::build_atempo_filters;
 use crate::timeline::TimelineClip;
 
 #[derive(Debug, Clone)]
@@ -12,21 +13,187 @@ pub struct BuiltFiltergraph {
     pub total_duration: f64,
 }
 
-/// Escapes text safely for FFmpeg drawtext filter arguments.
-pub fn escape_ffmpeg_text(input: &str) -> String {
+fn backslash_escape(input: &str, special: &[char]) -> String {
     let mut out = String::with_capacity(input.len() + 8);
     for ch in input.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
-            ':' => out.push_str("\\:"),
-            '%' => out.push_str("\\%"),
-            '\n' => out.push(' '),
-            '\r' => {}
-            _ => out.push(ch),
+        if special.contains(&ch) {
+            out.push('\\');
         }
+        out.push(ch);
     }
     out
+}
+
+/// Escapes an arbitrary option value for an unquoted position inside a `-filter_complex` graph.
+///
+/// FFmpeg unescapes filter_complex values twice: once when the graph is split into filters
+/// (`av_get_token` with `[],;` terminators) and once when the filter's `key=value` options are
+/// parsed (`av_get_token` with `:` terminators). Each level treats `\` and `'` as escapes, so
+/// the value is escaped for the option level first and then for the graph level.
+pub fn escape_filter_value(input: &str) -> String {
+    let option_level = backslash_escape(input, &['\\', '\'', ':']);
+    backslash_escape(&option_level, &['\\', '\'', '[', ']', ',', ';'])
+}
+
+/// Escapes text for a drawtext `text=` option inside a filter_complex graph: drawtext's own
+/// expansion (`\` and `%`) plus both filter_complex unescape levels. Newlines become spaces.
+pub fn escape_ffmpeg_text(input: &str) -> String {
+    let flattened: String = input
+        .chars()
+        .filter(|c| *c != '\r')
+        .map(|c| if c == '\n' { ' ' } else { c })
+        .collect();
+    let expansion_level = backslash_escape(flattened.trim(), &['\\', '%']);
+    escape_filter_value(&expansion_level)
+}
+
+/// Escapes a filesystem path for a drawtext `fontfile=` value inside a filter_complex graph.
+/// Backslashes become forward slashes (FFmpeg accepts them on Windows) so `C:\...` survives.
+pub fn escape_ffmpeg_filter_path(path: &str) -> String {
+    escape_filter_value(&path.replace('\\', "/"))
+}
+
+/// Platform font directories searched when resolving a family name to a font file.
+fn system_font_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if cfg!(target_os = "windows") {
+        let windir = std::env::var_os("WINDIR")
+            .or_else(|| std::env::var_os("SystemRoot"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("C:/Windows"));
+        dirs.push(windir.join("Fonts"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(std::path::PathBuf::from(local).join("Microsoft/Windows/Fonts"));
+        }
+    } else if cfg!(target_os = "macos") {
+        dirs.push("/System/Library/Fonts/Supplemental".into());
+        dirs.push("/System/Library/Fonts".into());
+        dirs.push("/Library/Fonts".into());
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(std::path::PathBuf::from(home).join("Library/Fonts"));
+        }
+    } else {
+        dirs.push("/usr/share/fonts/truetype/dejavu".into());
+        dirs.push("/usr/share/fonts/TTF".into());
+        dirs.push("/usr/share/fonts/dejavu".into());
+        dirs.push("/usr/share/fonts/truetype".into());
+        dirs.push("/usr/share/fonts".into());
+        dirs.push("/usr/local/share/fonts".into());
+        if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+            dirs.push(home.join(".local/share/fonts"));
+            dirs.push(home.join(".fonts"));
+        }
+    }
+    dirs
+}
+
+/// Default font files tried in order when no explicit font is requested or found.
+fn platform_default_font_candidates() -> Vec<std::path::PathBuf> {
+    if cfg!(target_os = "windows") {
+        system_font_dirs()
+            .into_iter()
+            .take(1)
+            .flat_map(|d| ["arial.ttf", "segoeui.ttf", "calibri.ttf", "tahoma.ttf"].map(|f| d.join(f)))
+            .collect()
+    } else if cfg!(target_os = "macos") {
+        vec![
+            "/System/Library/Fonts/Supplemental/Arial.ttf".into(),
+            "/System/Library/Fonts/Helvetica.ttc".into(),
+            "/Library/Fonts/Arial.ttf".into(),
+            "/System/Library/Fonts/SFNS.ttf".into(),
+        ]
+    } else {
+        vec![
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into(),
+            "/usr/share/fonts/TTF/DejaVuSans.ttf".into(),
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf".into(),
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf".into(),
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf".into(),
+            "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf".into(),
+        ]
+    }
+}
+
+/// Looks for `<family>.ttf|.otf|.ttc` or `<family>-Regular.*` (case-insensitive, spaces
+/// ignored) in the platform font directories.
+fn find_font_by_family(family: &str) -> Option<std::path::PathBuf> {
+    let key: String = family
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    let wanted: Vec<String> = ["", "-regular", "regular"]
+        .iter()
+        .flat_map(|suffix| {
+            let key = &key;
+            ["ttf", "otf", "ttc"]
+                .iter()
+                .map(move |ext| format!("{}{}.{}", key, suffix, ext))
+        })
+        .collect();
+    for dir in system_font_dirs() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase().replace(' ', "");
+            if wanted.iter().any(|w| *w == name) {
+                let path = entry.path();
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolves the font file that drawtext should load.
+///
+/// Order: an explicit font that is an existing file path, an explicit family found in the
+/// system font directories, `LOUPE_DEFAULT_FONT`, then the platform default (Arial on Windows,
+/// Arial/Helvetica on macOS, DejaVu Sans on Linux). drawtext is never emitted without a
+/// fontfile because FFmpeg's Fontconfig fallback crashes (0xc0000005) on Windows builds.
+pub fn resolve_drawtext_font(explicit: Option<&str>) -> Result<std::path::PathBuf, String> {
+    if let Some(raw) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        let as_path = std::path::Path::new(raw);
+        if as_path.is_file() {
+            return Ok(as_path.to_path_buf());
+        }
+        if let Some(found) = find_font_by_family(raw) {
+            return Ok(found);
+        }
+    }
+    if let Some(env_font) = std::env::var_os("LOUPE_DEFAULT_FONT") {
+        let p = std::path::PathBuf::from(env_font);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    let candidates = platform_default_font_candidates();
+    candidates.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
+        format!(
+            "No font file found for text rendering (requested {:?}). Tried: {}. Set LOUPE_DEFAULT_FONT to a .ttf file.",
+            explicit.unwrap_or("default"),
+            candidates
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+/// Returns the `:fontfile=...` drawtext option for the requested font.
+fn drawtext_font_option(explicit: Option<&str>) -> Result<String, String> {
+    let font = resolve_drawtext_font(explicit)?;
+    Ok(format!(
+        ":fontfile={}",
+        escape_ffmpeg_filter_path(&font.to_string_lossy())
+    ))
 }
 
 fn validate_finite_positive(val: f64, label: &str) -> Result<f64, String> {
@@ -34,6 +201,22 @@ fn validate_finite_positive(val: f64, label: &str) -> Result<f64, String> {
         return Err(format!("Invalid {}: must be finite and > 0 (got {})", label, val));
     }
     Ok(val)
+}
+
+/// `(speed, source seconds consumed, timeline seconds occupied)` for a clip.
+fn clip_retime(clip: &TimelineClip, source_window: f64) -> Result<(f64, f64, f64), String> {
+    let speed = if clip.speed.is_finite() && clip.speed > 0.0 {
+        clip.speed.clamp(0.1, 10.0)
+    } else {
+        1.0
+    };
+    let retimed = (speed - 1.0).abs() > 0.0001 || clip.reverse;
+    let timeline = if retimed {
+        validate_finite_positive(clip.timeline_range.duration, "clip timeline duration")?
+    } else {
+        source_window
+    };
+    Ok((speed, timeline * speed, timeline))
 }
 
 /// Builds a validated, modular FFmpeg filter_complex graph from video/audio clips.
@@ -113,10 +296,28 @@ pub fn build_composition_filtergraph(
                 return Err(format!("Invalid timeline_in for clip '{}': {}", clip.id, tl_in));
             }
 
+            // `duration` above validates the source window; on the timeline the clip occupies
+            // `timeline_range.duration` and consumes `timeline duration * speed` of source.
+            let (speed, src_span, duration) = clip_retime(clip, duration)?;
+
             let mut chain: Vec<String> = Vec::new();
-            chain.push(format!("trim=start={:.3}:duration={:.3}", src_in, duration));
+            // Half a millisecond of slack so a rounded start never skips the frame on the cut.
+            chain.push(format!(
+                "trim=start={:.6}:duration={:.6}",
+                (src_in - 0.0005).max(0.0),
+                src_span
+            ));
             chain.push("setpts=PTS-STARTPTS".to_string());
             supported_ops.push("trim".to_string());
+            if clip.reverse {
+                chain.push("reverse".to_string());
+                chain.push("setpts=PTS-STARTPTS".to_string());
+                supported_ops.push("reverse".to_string());
+            }
+            if (speed - 1.0).abs() > 0.0001 {
+                chain.push(format!("setpts=PTS/{:.6}", speed));
+                supported_ops.push("speed".to_string());
+            }
 
             // Transform: slot placement (Grid layouts) OR normal clip transform
             let mut overlay_x = "(W-w)/2".to_string();
@@ -221,12 +422,15 @@ pub fn build_composition_filtergraph(
                     ));
                 }
 
+                // Same unit as the canvas compositor (`positionUnitPx`): 1/720 of the
+                // frame's short side.
+                let unit = f64::from(settings.width.min(settings.height)) / 720.0;
                 if tr.position.x.is_finite() && tr.position.x.abs() > 0.01 {
-                    overlay_x = format!("(W-w)/2+W*{:.4}", tr.position.x / 100.0);
+                    overlay_x = format!("(W-w)/2+({:.4})", tr.position.x * unit);
                     supported_ops.push("position_transform".to_string());
                 }
                 if tr.position.y.is_finite() && tr.position.y.abs() > 0.01 {
-                    overlay_y = format!("(H-h)/2+H*{:.4}", tr.position.y / 100.0);
+                    overlay_y = format!("(H-h)/2+({:.4})", tr.position.y * unit);
                     supported_ops.push("position_transform".to_string());
                 }
 
@@ -303,9 +507,10 @@ pub fn build_composition_filtergraph(
                         Some("center") => "(h-text_h)/2",
                         _ => "h*0.82",
                     };
+                    let font_opt = drawtext_font_option(None)?;
                     chain.push(format!(
-                        "drawtext=text='{}':fontsize={}:fontcolor={}:x=(w-text_w)/2:y={}",
-                        escaped, fsize, fcolor, y_expr
+                        "drawtext=text={}{}:fontsize={}:fontcolor={}:x=(w-text_w)/2:y={}",
+                        escaped, font_opt, fsize, fcolor, y_expr
                     ));
                     supported_ops.push("text_overlay".to_string());
                 }
@@ -320,6 +525,8 @@ pub fn build_composition_filtergraph(
                 .as_deref()
                 .map(|p| std::path::Path::new(p).exists())
                 .unwrap_or(false);
+            // Shift onto the timeline last, so the filters above still count from the clip start.
+            chain.push(format!("setpts=PTS+{:.6}/TB", tl_in));
             if has_matte {
                 let matte_in_idx = next_matte_input_idx;
                 next_matte_input_idx += 1;
@@ -333,7 +540,7 @@ pub fn build_composition_filtergraph(
                 if clip.matte_invert {
                     m_chain.push("negate".to_string());
                 }
-                m_chain.push(format!("setpts=PTS-STARTPTS+{:.3}/TB", tl_in));
+                m_chain.push(format!("setpts=PTS-STARTPTS+{:.6}/TB", tl_in));
                 m_chain.push(format!("fps={}", settings.fps));
                 parts.push(format!("[{}:v]{}[{}]", matte_in_idx, m_chain.join(","), m_raw_label));
                 parts.push(format!(
@@ -352,13 +559,14 @@ pub fn build_composition_filtergraph(
                 parts.push(format!("[{}:v]{}[{}]", idx, chain.join(","), v_label));
             }
             parts.push(format!(
-                "[{}][{}]overlay=x={}:y={}:enable='between(t,{:.3},{:.3})'[{}]",
+                // Half open [in, out): a frame on the out point belongs to what follows.
+                "[{}][{}]overlay=x={}:y={}:enable='gte(t,{:.6})*lt(t,{:.6})'[{}]",
                 current_bg,
                 v_label,
                 overlay_x,
                 overlay_y,
-                tl_in,
-                tl_in + duration,
+                tl_in - 0.0005,
+                tl_in + duration - 0.0005,
                 next_bg
             ));
             current_bg = next_bg;
@@ -445,12 +653,7 @@ pub fn build_composition_filtergraph(
                     let escaped = escape_ffmpeg_text(text_val);
                     let fsize = (ov.font_size.unwrap_or(48.0) * ov.scale_y.max(0.1)).clamp(8.0, 240.0) as u32;
                     let font_color = format_ffmpeg_hex_color(ov.color.as_deref(), ov.opacity);
-                    let font_opt = ov
-                        .font_family
-                        .as_deref()
-                        .filter(|f| !f.trim().is_empty())
-                        .map(|f| format!(":font='{}'", escape_ffmpeg_text(f.trim())))
-                        .unwrap_or_default();
+                    let font_opt = drawtext_font_option(ov.font_family.as_deref())?;
 
                     if ov.rotation.is_finite() && ov.rotation.abs() > 0.05 {
                         let rad = ov.rotation.to_radians();
@@ -463,7 +666,7 @@ pub fn build_composition_filtergraph(
                             _ => "(w-text_w)/2",
                         };
                         parts.push(format!(
-                            "color=c=black@0.0:s={}x{}:r={}:d={:.3},format=rgba,drawtext=text='{}'{}:fontsize={}:fontcolor={}:x={}:y=(h-text_h)/2,rotate={:.6}:ow=rotw({:.6}):oh=roth({:.6}):c=none[{}]",
+                            "color=c=black@0.0:s={}x{}:r={}:d={:.3},format=rgba,drawtext=text={}{}:fontsize={}:fontcolor={}:x={}:y=(h-text_h)/2,rotate={:.6}:ow=rotw({:.6}):oh=roth({:.6}):c=none[{}]",
                             box_w, box_h, settings.fps, safe_duration,
                             escaped, font_opt, fsize, font_color, inner_x,
                             rad, rad, rad, txt_label
@@ -481,7 +684,7 @@ pub fn build_composition_filtergraph(
                         };
                         let y_expr = format!("(h-text_h)/2+({:.2})", ov.y);
                         parts.push(format!(
-                            "[{}]drawtext=text='{}'{}:fontsize={}:fontcolor={}:x={}:y={}:enable='between(t,{:.3},{:.3})'[{}]",
+                            "[{}]drawtext=text={}{}:fontsize={}:fontcolor={}:x={}:y={}:enable='between(t,{:.3},{:.3})'[{}]",
                             current_bg, escaped, font_opt, fsize, font_color, x_expr, y_expr, ov.start, ov_end, next_bg
                         ));
                     }
@@ -509,6 +712,7 @@ pub fn build_composition_filtergraph(
             let in_idx = base_idx + idx;
             let src_in = clip.source_range.start;
             let duration = validate_finite_positive(clip.source_range.duration, "audio duration")?;
+            let (speed, src_span, duration) = clip_retime(clip, duration)?;
             let delay_ms = (clip.timeline_range.start.max(0.0) * 1000.0).round() as u64;
             let vol = if clip.volume.is_finite() && clip.volume >= 0.0 {
                 clip.volume.min(4.0)
@@ -517,12 +721,18 @@ pub fn build_composition_filtergraph(
             };
 
             let mut a_chain = vec![
-                format!("atrim=start={:.3}:duration={:.3}", src_in, duration),
+                format!("atrim=start={:.6}:duration={:.6}", src_in, src_span),
                 "asetpts=PTS-STARTPTS".to_string(),
+            ];
+            if clip.reverse {
+                a_chain.push("areverse".to_string());
+            }
+            a_chain.extend(build_atempo_filters(speed));
+            a_chain.extend([
                 "aresample=48000".to_string(),
                 "aformat=sample_fmts=fltp:channel_layouts=stereo".to_string(),
                 format!("volume={:.3}", vol),
-            ];
+            ]);
 
             if let Some(fi) = clip.fade_in {
                 if fi.is_finite() && fi > 0.02 {
@@ -539,6 +749,8 @@ pub fn build_composition_filtergraph(
             }
 
             a_chain.push(format!("adelay={}|{}", delay_ms, delay_ms));
+            // See `build_audio_clip_chain`: `adelay` output needs fresh timestamps.
+            a_chain.push("asetpts=N/SR/TB".to_string());
 
             let a_label = format!("a{}", idx);
             parts.push(format!("[{}:a]{}[{}]", in_idx, a_chain.join(","), a_label));
@@ -547,9 +759,10 @@ pub fn build_composition_filtergraph(
         }
 
         parts.push(format!(
-            "{}amix=inputs={}:dropout_transition=0:normalize=0[aout]",
+            "{}amix=inputs={}:dropout_transition=0:normalize=0,asetpts=N/SR/TB,alimiter=limit=0.95:level=disabled,apad=whole_dur={end:.6},atrim=duration={end:.6}[aout]",
             mixed_labels.join(""),
-            audio_clips.len()
+            audio_clips.len(),
+            end = total_duration.max(0.1)
         ));
         audio_map = Some("[aout]".to_string());
     }
@@ -601,6 +814,89 @@ mod tests {
             stage_slots: None,
             matte_mask_path: None,
             matte_invert: false,
+            reverse: false,
+        }
+    }
+
+    #[test]
+    fn test_escape_filter_path_windows_drive() {
+        // Option level turns ':' into "\\:", graph level then escapes that backslash.
+        assert_eq!(
+            escape_ffmpeg_filter_path("C:\\Windows\\Fonts\\arial.ttf"),
+            "C\\\\:/Windows/Fonts/arial.ttf"
+        );
+        assert_eq!(escape_ffmpeg_text("100%"), "100\\\\\\\\%");
+    }
+
+    /// Runs real FFmpeg on a drawtext filter_complex with every metacharacter level in play.
+    /// Before the fix this failed with "Stray %" or crashed (0xc0000005) without a fontfile.
+    #[test]
+    fn test_drawtext_escaping_survives_real_ffmpeg() {
+        let Some(ffmpeg) = crate::decode::find_ffmpeg_path() else {
+            eprintln!("SKIP test_drawtext_escaping_survives_real_ffmpeg: ffmpeg not found");
+            return;
+        };
+        let text = "Loupe: 100% 'ready', [a;b] \\ done";
+        let graph = format!(
+            "color=c=black:s=160x90:d=0.1[bg];[bg]drawtext=text={}{}:fontsize=12:fontcolor=white[out]",
+            escape_ffmpeg_text(text),
+            drawtext_font_option(None).unwrap()
+        );
+        let out = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-filter_complex", &graph, "-map", "[out]", "-frames:v", "1", "-f", "null", "-"])
+            .output()
+            .expect("run ffmpeg");
+        assert!(
+            out.status.success(),
+            "ffmpeg rejected escaped drawtext: {}\n{}",
+            graph,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn test_resolve_drawtext_font_default_and_explicit_path() {
+        let default_font = resolve_drawtext_font(None).expect("platform default font must exist on CI hosts");
+        assert!(default_font.is_file());
+        // An explicit existing file path wins over the default.
+        let explicit = std::env::temp_dir().join("loupe_test_explicit_font.ttf");
+        std::fs::write(&explicit, b"font").unwrap();
+        let resolved = resolve_drawtext_font(Some(&explicit.to_string_lossy())).unwrap();
+        let _ = std::fs::remove_file(&explicit);
+        assert_eq!(resolved, explicit);
+        // An unknown family falls back to the default instead of failing.
+        let fallback = resolve_drawtext_font(Some("NoSuchFamilyXyz")).unwrap();
+        assert_eq!(fallback, default_font);
+    }
+
+    #[test]
+    fn test_every_drawtext_has_fontfile() {
+        let mut vc = dummy_video_clip("v1");
+        vc.text_overlay = Some(ExportTextOverlay {
+            text: "Hi".to_string(),
+            font_size: Some(24.0),
+            color: None,
+            position: None,
+        });
+        let fg = build_filtergraph(&[vc], &[], &test_settings(), 5.0).unwrap();
+        let drawtexts = fg.filter_complex.matches("drawtext=").count();
+        let fontfiles = fg.filter_complex.matches(":fontfile=").count();
+        assert_eq!(drawtexts, 1);
+        assert_eq!(drawtexts, fontfiles, "every drawtext must carry a fontfile: {}", fg.filter_complex);
+    }
+
+    fn test_settings() -> ExportSettings {
+        ExportSettings {
+            output_path: "/tmp/out.mp4".to_string(),
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            video_bitrate_kbps: None,
+            format: "mp4".to_string(),
+            codec: "h264".to_string(),
+            ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         }
     }
 
@@ -620,6 +916,8 @@ mod tests {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         };
         let fg = build_filtergraph(&[clip], &[], &settings, 5.0)
             .expect("filtergraph should build");
@@ -661,6 +959,8 @@ mod tests {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         }, 5.0).expect("filtergraph should build for slot");
 
         assert!(fg.filter_complex.contains("scale=1920:1080"));
@@ -714,12 +1014,16 @@ mod tests {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         }, 5.0).expect("filtergraph should build");
 
         assert!(fg.filter_complex.contains("hflip"));
         assert!(fg.filter_complex.contains("eq=brightness="));
         assert!(fg.filter_complex.contains("colorbalance=rm="));
-        assert!(fg.filter_complex.contains("drawtext=text='Hello\\: 100\\% \\'Loupe\\''"));
+        assert!(fg
+            .filter_complex
+            .contains(&format!("drawtext=text={}:", escape_ffmpeg_text("Hello: 100% 'Loupe'"))));
         assert!(fg.filter_complex.contains("aresample=48000"));
         assert!(fg.filter_complex.contains("afade=t=out"));
         assert!(fg.supported_operations.contains(&"color_grade_eq".to_string()));
@@ -739,6 +1043,8 @@ mod tests {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         }, 5.0).unwrap_err();
         assert!(err.contains("duration"));
     }
@@ -829,6 +1135,8 @@ mod tests {
                 format: "mp4".to_string(),
                 codec: "h264".to_string(),
                 ten_bit: false,
+                audio_bitrate_kbps: None,
+                hardware_accel: None,
             },
             5.0,
         )
@@ -836,7 +1144,9 @@ mod tests {
 
         assert!(fg.filter_complex.contains("color=c=black:s=1080x1920:r=60:d=5.000"));
         assert!(fg.filter_complex.contains("between(t,0.500,4.500)"));
-        assert!(fg.filter_complex.contains("drawtext=text='Loupe Studio 100\\%'"));
+        assert!(fg
+            .filter_complex
+            .contains(&format!("drawtext=text={}:", escape_ffmpeg_text("Loupe Studio 100%"))));
         assert!(fg.supported_operations.contains(&"shape_overlay".to_string()));
         assert!(fg.supported_operations.contains(&"text_element_overlay".to_string()));
     }

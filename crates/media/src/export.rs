@@ -8,7 +8,8 @@ use crate::decode::find_ffmpeg_path;
 use crate::composition::{prepare_composition_overlays, FlattenedOverlayKind};
 use crate::filtergraph::build_composition_filtergraph;
 use crate::probe::{find_ffprobe_path, probe_file};
-use crate::timeline::{NleTimeline, TrackType};
+use crate::progress::{self, ProgressFn, ProgressTarget, RunError};
+use crate::timeline::{NleTimeline, TimelineClip, TrackType};
 
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -82,7 +83,7 @@ pub fn register_export_job(job_id: &str) -> Arc<AtomicBool> {
     try_register_export_job(job_id).unwrap_or_else(|_| Arc::new(AtomicBool::new(false)))
 }
 
-fn update_export_job(job_id: &str, state: ExportJobState, progress: f64, output_path: Option<String>, error: Option<String>) {
+pub(crate) fn update_export_job(job_id: &str, state: ExportJobState, progress: f64, output_path: Option<String>, error: Option<String>) {
     let mut map = lock_registry();
     if let Some(entry) = map.get_mut(job_id) {
         // Terminal states cannot be overwritten
@@ -298,6 +299,24 @@ pub struct ExportSettings {
     pub codec: String,
     #[serde(default)]
     pub ten_bit: bool,
+    #[serde(default)]
+    pub audio_bitrate_kbps: Option<u32>,
+    /// `Some(false)` forces libx264 where a hardware encoder would be tried (macOS).
+    #[serde(default)]
+    pub hardware_accel: Option<bool>,
+}
+
+/// VideoToolbox arguments for 8-bit H.264 (macOS). It has no CRF mode, so a bitrate is always set.
+pub(crate) fn videotoolbox_h264_args(video_bitrate_kbps: u32) -> Vec<String> {
+    let kbps = if video_bitrate_kbps > 0 { video_bitrate_kbps } else { 8000 };
+    [
+        "-c:v", "h264_videotoolbox", "-allow_sw", "1", "-realtime", "false", "-profile:v",
+        "high", "-level:v", "5.2", "-pix_fmt", "yuv420p", "-b:v",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain(std::iter::once(format!("{}k", kbps)))
+    .collect()
 }
 
 fn default_width() -> u32 { 1920 }
@@ -318,6 +337,16 @@ pub fn render_timeline_job(
     job_id: &str,
     timeline: &NleTimeline,
     settings: &ExportSettings,
+) -> Result<String, String> {
+    render_timeline_job_with_progress(job_id, timeline, settings, None)
+}
+
+/// `render_timeline_job` that reports FFmpeg's progress while encoding and muxing.
+pub fn render_timeline_job_with_progress(
+    job_id: &str,
+    timeline: &NleTimeline,
+    settings: &ExportSettings,
+    on_progress: Option<ProgressFn>,
 ) -> Result<String, String> {
     let cancel_flag = try_register_export_job(job_id)?;
     let ffmpeg = match find_ffmpeg_path() {
@@ -340,15 +369,63 @@ pub fn render_timeline_job(
         .map(|t| t.id.clone())
         .collect();
 
-    for clip in timeline.clips.values() {
-        if clip.disabled || clip.muted || muted_tracks.contains(&clip.track_id) {
+    let hidden_tracks: std::collections::HashSet<_> = timeline
+        .tracks
+        .iter()
+        .filter(|t| !t.visible)
+        .map(|t| t.id.as_str())
+        .collect();
+    let soloed_tracks: std::collections::HashSet<_> = timeline
+        .tracks
+        .iter()
+        .filter(|t| t.solo)
+        .map(|t| t.id.as_str())
+        .collect();
+    let with_track_gain = |clip: &TimelineClip| {
+        let mut owned = clip.clone();
+        owned.volume *= timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == clip.track_id)
+            .map_or(1.0, |t| t.volume);
+        owned
+    };
+    let is_audible = |clip: &TimelineClip| {
+        !clip.muted
+            && !hidden_tracks.contains(clip.track_id.as_str())
+            && !muted_tracks.contains(&clip.track_id)
+            && (soloed_tracks.is_empty() || soloed_tracks.contains(clip.track_id.as_str()))
+    };
+
+    // Sorted so that FFmpeg input order, and therefore overlay order, is deterministic.
+    let mut clips: Vec<&TimelineClip> = timeline.clips.values().filter(|c| !c.disabled).collect();
+    clips.sort_by(|a, b| a.id.cmp(&b.id));
+
+    for clip in &clips {
+        let Some(path) = clip.file_path.as_deref().filter(|p| Path::new(p).exists()) else {
             continue;
-        }
-        if let Some(ref path) = clip.file_path {
-            if Path::new(path).exists() {
-                match clip.clip_type {
-                    TrackType::Video => video_clips.push(clip.clone()),
-                    TrackType::Audio => audio_clips.push(clip.clone()),
+        };
+        match clip.clip_type {
+            TrackType::Video => {
+                if !hidden_tracks.contains(clip.track_id.as_str()) {
+                    video_clips.push((*clip).clone());
+                }
+                // A linked audio clip owns this clip's sound, even when the user muted it.
+                let has_linked_audio = clips.iter().any(|other| {
+                    other.clip_type == TrackType::Audio
+                        && (other.linked_clip_id.as_deref() == Some(clip.id.as_str())
+                            || clip.linked_clip_id.as_deref() == Some(other.id.as_str()))
+                });
+                if !has_linked_audio
+                    && is_audible(clip)
+                    && probe_file(path).is_ok_and(|meta| meta.has_audio)
+                {
+                    audio_clips.push(with_track_gain(clip));
+                }
+            }
+            TrackType::Audio => {
+                if is_audible(clip) {
+                    audio_clips.push(with_track_gain(clip));
                 }
             }
         }
@@ -373,9 +450,13 @@ pub fn render_timeline_job(
     video_clips.sort_by(|a, b| a.timeline_range.start.partial_cmp(&b.timeline_range.start).unwrap());
     audio_clips.sort_by(|a, b| a.timeline_range.start.partial_cmp(&b.timeline_range.start).unwrap());
 
-    let total_duration = timeline.total_duration().max(0.1);
+    // Whole frames only: audio and video are both pinned to `total_frames / fps`.
+    let fps = if settings.fps.is_finite() && settings.fps > 0.0 { settings.fps } else { 30.0 };
+    let total_frames = (timeline.total_duration().max(0.1) * fps).round().max(1.0) as u64;
+    let total_duration = total_frames as f64 / fps;
 
     let mut cmd = Command::new(&ffmpeg);
+    cmd.args(progress::PROGRESS_ARGS);
     cmd.arg("-y");
 
     // Feed inputs: video clips, audio clips, then file-backed flattened overlays (shape PNGs, images)
@@ -512,21 +593,10 @@ pub fn render_timeline_job(
                 // 10-bit H.264 requires libx264 (yuv420p10le); keep 8-bit hardware as fallback
                 codec_attempts.push(x264);
             } else {
-                #[cfg(target_os = "macos")]
-                {
-                    let mut vt = vec![
-                        "-c:v".into(),
-                        "h264_videotoolbox".into(),
-                        "-allow_sw".into(),
-                        "1".into(),
-                        "-pix_fmt".into(),
-                        "yuv420p".into(),
-                    ];
-                    if let Some(bitrate) = settings.video_bitrate_kbps {
-                        vt.push("-b:v".into());
-                        vt.push(format!("{}k", bitrate));
-                    }
-                    codec_attempts.push(vt);
+                if cfg!(target_os = "macos") && settings.hardware_accel != Some(false) {
+                    codec_attempts.push(videotoolbox_h264_args(
+                        settings.video_bitrate_kbps.unwrap_or(0),
+                    ));
                 }
                 codec_attempts.push(x264);
             }
@@ -535,6 +605,24 @@ pub fn render_timeline_job(
 
     let mut last_err = String::from("FFmpeg export failed");
     let mut succeeded = false;
+    let target = ProgressTarget {
+        job_id: job_id.to_string(),
+        total_frames,
+        total_duration_sec: total_duration,
+    };
+    // Mirror the percentage into the job registry for `get_export_job_status` pollers.
+    let on_progress: Option<ProgressFn> = {
+        let id = job_id.to_string();
+        let inner = on_progress;
+        Some(Arc::new(move |ev: progress::ExportProgress| {
+            if ev.phase != "done" {
+                update_export_job(&id, ExportJobState::Running, ev.percent / 100.0, None, None);
+            }
+            if let Some(cb) = inner.as_ref() {
+                cb(ev);
+            }
+        }))
+    };
     for codec_args in &codec_attempts {
         if cancel_flag.load(Ordering::SeqCst) {
             let msg = format!("Export job '{}' cancelled by user", job_id);
@@ -547,60 +635,39 @@ pub fn render_timeline_job(
         attempt.args(&base_args);
         attempt.args(codec_args);
         if has_audio_stream {
-            if settings.format == "webm" || settings.codec == "vp9" {
-                attempt.arg("-c:a").arg("libopus").arg("-b:a").arg("192k");
+            let audio_kbps = settings.audio_bitrate_kbps.unwrap_or(192).clamp(64, 512);
+            let audio_codec = if settings.format == "webm" || settings.codec == "vp9" {
+                "libopus"
             } else {
-                attempt.arg("-c:a").arg("aac").arg("-b:a").arg("192k");
-            }
+                "aac"
+            };
+            attempt.arg("-c:a").arg(audio_codec).arg("-b:a").arg(format!("{}k", audio_kbps));
         }
-        attempt.arg("-t").arg(format!("{:.3}", total_duration));
+        attempt
+            .arg("-fps_mode")
+            .arg("cfr")
+            .arg("-r")
+            .arg(format!("{:.6}", fps))
+            .arg("-frames:v")
+            .arg(total_frames.to_string());
+        attempt.arg("-t").arg(format!("{:.6}", total_duration));
         attempt.arg(&temp_path);
 
-        let mut child = match attempt.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                last_err = format!("Failed to spawn FFmpeg timeline export: {}", e);
-                continue;
+        match progress::run_with_progress(attempt, target.clone(), &cancel_flag, on_progress.clone()) {
+            Ok(()) if !cancel_flag.load(Ordering::SeqCst) => {
+                succeeded = true;
+                break;
             }
-        };
-
-        let mut attempt_ok = false;
-        loop {
-            if cancel_flag.load(Ordering::SeqCst) {
-                let _ = child.kill();
-                let _ = child.wait();
+            Ok(()) | Err(RunError::Cancelled) => {
                 let _ = std::fs::remove_file(&temp_path);
                 let msg = format!("Export job '{}' cancelled by user", job_id);
                 update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
                 return Err(msg);
             }
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    if cancel_flag.load(Ordering::SeqCst) {
-                        let _ = std::fs::remove_file(&temp_path);
-                        let msg = format!("Export job '{}' cancelled before finalization", job_id);
-                        update_export_job(job_id, ExportJobState::Cancelled, 0.0, None, Some(msg.clone()));
-                        return Err(msg);
-                    }
-                    if status.success() {
-                        attempt_ok = true;
-                    } else {
-                        let _ = std::fs::remove_file(&temp_path);
-                        last_err = format!("FFmpeg export render failed with exit status: {}", status);
-                    }
-                    break;
-                }
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-                Err(e) => {
-                    let _ = std::fs::remove_file(&temp_path);
-                    last_err = format!("Error waiting for FFmpeg export: {}", e);
-                    break;
-                }
+            Err(RunError::Failed(err)) => {
+                let _ = std::fs::remove_file(&temp_path);
+                last_err = format!("FFmpeg export render failed: {}", err);
             }
-        }
-        if attempt_ok {
-            succeeded = true;
-            break;
         }
     }
 
@@ -623,5 +690,26 @@ pub fn render_timeline_job(
         Some(final_output_path.clone()),
         None,
     );
+    if let Some(cb) = on_progress.as_ref() {
+        cb(progress::event(&target, "done", 100.0));
+    }
     Ok(final_output_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// VideoToolbox only exists on macOS, so its arguments are checked here on every platform.
+    #[test]
+    fn videotoolbox_args_always_set_a_bitrate_and_no_crf() {
+        let args = videotoolbox_h264_args(12_000);
+        let value = |flag: &str| args.iter().position(|a| a == flag).map(|i| args[i + 1].clone());
+        assert_eq!(value("-c:v").as_deref(), Some("h264_videotoolbox"));
+        assert_eq!(value("-pix_fmt").as_deref(), Some("yuv420p"));
+        assert_eq!(value("-b:v").as_deref(), Some("12000k"));
+        assert_eq!(value("-allow_sw").as_deref(), Some("1"));
+        assert!(!args.iter().any(|a| a == "-crf"));
+        assert_eq!(videotoolbox_h264_args(0).last().map(String::as_str), Some("8000k"));
+    }
 }
