@@ -15,6 +15,7 @@ function makeClip(overrides: Partial<TimelineClip>): TimelineClip {
     trackId: overrides.trackId ?? "a1",
     start: overrides.start ?? 0,
     duration: overrides.duration ?? 5,
+    color: "#0d9488",
     ...overrides,
   };
 }
