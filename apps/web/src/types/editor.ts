@@ -102,6 +102,16 @@ export interface UploadedMedia {
   extractedAudioPath?: string;
 }
 
+/** A library preset being dragged onto the timeline or canvas. */
+export interface PresetDragItem {
+  kind: "effect-preset" | "text-preset";
+  type: "effect" | "text";
+  id: string;
+  name: string;
+  duration: number;
+  preset: unknown;
+}
+
 export interface TimelineTrack {
   id: string;
   name: string;
@@ -125,8 +135,13 @@ export interface ClipMotionKeyframe {
   bezier?: [number, number, number, number];
 }
 
+/** Ids of the GLSL transitions in `lib/gl-transitions.ts`. */
+export type GlTransitionId = "dissolve" | "wipe" | "crosswarp" | "zoom" | "slide" | "circle";
+
 export interface ClipMotionTransition {
   presetId: string;
+  /** When set, the cut is a shader blend of both clips and the camera preset is ignored. */
+  glsl?: GlTransitionId;
   name: string;
   shortLabel: string;
   duration: number;
@@ -203,6 +218,8 @@ export interface SceneNodeConfig {
   props: Record<string, unknown>;
   paramsSchema: SceneParamField[];
   codeOverride?: string;
+  /** Draw between the background and the person, using the clip matte. */
+  behindSubject?: boolean;
   animationIn?: {
     easing: string;
     duration: number;
@@ -244,6 +261,8 @@ export interface TimelineClip {
     fadeIn: number; // sec
     fadeOut: number; // sec
     applyTo: "all" | "subject" | "background";
+    /** Library category of the source preset; "backgrounds" composites behind media. */
+    category?: string;
     params: Record<string, number | boolean>;
     paramsSchema?: Array<{
       key: string;
@@ -310,6 +329,8 @@ export interface TimelineClip {
     customEffectName?: string;
     customEffectPrompt?: string;
     customEffectCode?: string;
+    /** Color / intensity / spread the custom effect code was built from. */
+    customEffectParams?: { color?: string; intensity?: number; spread?: number };
     behindSubject?: boolean;
   };
   stagePresetId?: string;
@@ -400,7 +421,10 @@ export interface ClipColorGrade {
   presetName?: string;
   // Color Wheels
   lift?: ColorWheelValue;  // Shadows
-  gamma?: ColorWheelValue; // Midtones
+  /** Midtones. A number is the gamma slider (1 = neutral); older grades store the midtone wheel here. */
+  gamma?: ColorWheelValue | number;
+  /** Midtone color wheel. */
+  gammaWheel?: ColorWheelValue;
   gain?: ColorWheelValue;  // Highlights
   offset?: ColorWheelValue; // Master / Global Offset
   liftColor?: string;      // Backwards-compat hex
@@ -411,6 +435,7 @@ export interface ClipColorGrade {
   gainLuma?: number;
   offsetLuma?: number;
   // Tone / Basics
+  brightness?: number;     // -100 to +100
   exposure?: number;       // -5.00 to +5.00
   contrast?: number;       // -100 to +100
   highlights?: number;     // -100 to +100
@@ -488,6 +513,7 @@ export interface ClipTransform {
     bottom: number;
     left: number;
     right: number;
+    aspectRatioPreset?: "none" | "16:9" | "4:3" | "1:1" | "custom";
   };
   keyframes?: {
     position?: Keyframe<{ x: number; y: number }>[];
@@ -593,7 +619,7 @@ export type AgentExecutionMode = "auto" | "manual" | "mixed";
 
 export interface AgentStep {
   id: string;
-  kind: "read_timeline" | "inspect_frames" | "analyze_audio" | "skill" | "plan" | "validate" | "apply" | "mcp";
+  kind: "read_timeline" | "inspect_frames" | "analyze_audio" | "skill" | "plan" | "validate" | "apply" | "verify" | "mcp";
   label: string;
   status: "running" | "done" | "skipped" | "error";
   detail?: string;
