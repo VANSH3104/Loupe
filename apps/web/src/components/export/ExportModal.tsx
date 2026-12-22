@@ -7,28 +7,21 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Download,
-  FileCode2,
   Film,
-  FolderOpen,
-  FolderOutput,
   Loader2,
   ShieldCheck,
   X,
 } from "lucide-react";
-import { exportTimelineNative, type ExportSettings } from "@/lib/media-engine";
+import type { ExportSettings } from "@/lib/media-engine";
 import { buildFramePlan, UnifiedWebGLCompositor } from "@/lib/unified-webgl-compositor";
-import { isGlslShaderCode } from "@/lib/webgl-shader-pass";
-import {
-  getEffectAlphaMaskCanvas,
-  getFastPlayableUrl,
-  getSubjectAlphaMaskCanvas,
-  getTextAlphaMaskCanvas,
-  renderForegroundPersonMask,
-} from "@/lib/subject-segmentation";
-import { resolveStageComposition } from "@/lib/stage-presets";
+import { ensureSceneFonts } from "@/lib/scene/scene-draw";
+import { getFastPlayableUrl } from "@/lib/subject-segmentation";
+import { renderExportMasks } from "@/lib/export-masks";
+import { resolveStageComposition, type ResolvedCompositionObject } from "@/lib/stage-presets";
 import { getCutMotionForClip } from "@/lib/motion-engine";
 import { isDesktopApp } from "@/lib/platform";
 import { flattenComposition, type CreativeElement } from "@/lib/elements";
+import { selectOverlayElements } from "@/lib/export-element-layers";
 import {
   exportTimelineToChapters,
   exportTimelineToEdl,
@@ -38,9 +31,9 @@ import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import type { CaptionCue, CaptionStyleId } from "@/lib/captions-engine";
 import { getActiveProject } from "@/lib/project-store";
 import { getStoredUserSettings } from "@/lib/ai-service";
-import { runOfflineStreamExport, type StreamAudioClipPayload } from "@/lib/offline-stream-export";
-
-const USE_LEGACY_MEDIA_RECORDER_FALLBACK = false;
+import { buildStreamAudioClips, runOfflineStreamExport } from "@/lib/offline-stream-export";
+import { renderBrowserWebmExport } from "./browser-export";
+import { requiresCanvasCompositorExport, selectVisibleClips } from "./export-routing";
 
 const LAST_EXPORT_DIR_KEY = "loupe_last_export_dir";
 
@@ -65,48 +58,6 @@ function saveExportDirFromPath(fullPath: string): void {
   } catch {
     // ignore storage quota errors
   }
-}
-
-function requiresCanvasCompositorExport(
-  clips: ReadonlyArray<TimelineClip>
-): { needed: boolean; reason: string | null } {
-  for (const c of clips) {
-    if (c.disabled) continue;
-    if (c.type === "scene" || c.type === "code" || c.type === "shader" || c.type === "stage") {
-      return { needed: true, reason: `Uses ${c.type} layers rendered by the canvas compositor` };
-    }
-    if (c.matte?.enabled) {
-      return { needed: true, reason: `Uses subject matte on "${c.name}"` };
-    }
-    if (c.type === "effect" || c.type === "adjustment") {
-      return { needed: true, reason: `Uses ${c.type} layer "${c.effectConfig?.name || c.name}"` };
-    }
-    if (c.type === "text" || c.type === "caption" || c.textOverlay?.text) {
-      return { needed: true, reason: "Text/caption requires the canvas compositor" };
-    }
-    if (c.textOverlay?.behindSubject) {
-      return { needed: true, reason: "Uses text-behind-subject occlusion" };
-    }
-    if (
-      c.motionTransition ||
-      (c.transform?.keyframes && Object.keys(c.transform.keyframes).length > 0) ||
-      (typeof c.transform?.rotation === "number" && Math.abs(c.transform.rotation) > 0.01) ||
-      (typeof c.cornerRadius === "number" && c.cornerRadius > 0) ||
-      (typeof c.speed === "number" && Math.abs(c.speed - 1) > 0.001) ||
-      c.reverse ||
-      (c.speedRamps && c.speedRamps.length > 0)
-    ) {
-      return { needed: true, reason: `Uses motion, speed, or transform on "${c.name}"` };
-    }
-    if (
-      (c.type === "video" || c.type === "image") &&
-      c.url &&
-      !resolveAbsoluteClipFilePath(c.filePath)
-    ) {
-      return { needed: true, reason: `Clip "${c.name}" is only in browser memory (no local file path)` };
-    }
-  }
-  return { needed: false, reason: null };
 }
 
 function resolveAbsoluteClipFilePath(rawPath?: string | null): string | null {
@@ -210,298 +161,6 @@ function computeDimensionsForPreset(
   return { width: 1920, height: 1080 };
 }
 
-async function renderBrowserWebmExport(params: {
-  clips: TimelineClip[];
-  width: number;
-  height: number;
-  fps: number;
-  durationSec: number;
-  videoBitrateBps: number;
-  codec: CodecKey;
-  onProgress: (pct: number) => void;
-  onFrame?: (renderedCanvas: HTMLCanvasElement, timeSec: number) => void;
-}): Promise<Blob> {
-  const { clips, width, height, fps, durationSec, videoBitrateBps, codec, onProgress, onFrame } = params;
-  if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
-    throw new Error("Browser MediaRecorder is unavailable in this environment.");
-  }
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Failed to acquire 2D canvas context for browser export.");
-
-  // Preload image/video elements for clips with URLs.
-  // Avoid setting crossOrigin on blob:/data:/tauri/asset.localhost URLs (WKWebView rejects them).
-  const needsCorsAttr = (url: string) => {
-    if (!/^https?:\/\//i.test(url)) return false;
-    try {
-      const parsed = new URL(url, window.location.href);
-      if (parsed.origin === window.location.origin) return false;
-      if (parsed.hostname === "asset.localhost" || parsed.hostname === "tauri.localhost") return false;
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const mediaMap = new Map<string, HTMLVideoElement | HTMLImageElement>();
-  await Promise.all(
-    clips.map(async (clip) => {
-      const rawUrl = clip.url;
-      const resolvedUrl = getFastPlayableUrl(rawUrl) || rawUrl;
-      if (!resolvedUrl) return;
-      if (clip.type === "image") {
-        await new Promise<void>((resolve) => {
-          let retried = false;
-          const tryLoad = (url: string, withCors: boolean) => {
-            const img = new Image();
-            if (withCors) img.crossOrigin = "anonymous";
-            img.onload = () => {
-              mediaMap.set(clip.id, img);
-              resolve();
-            };
-            img.onerror = () => {
-              if (withCors && !retried) {
-                retried = true;
-                tryLoad(url, false);
-              } else if (rawUrl && url !== rawUrl && !retried) {
-                retried = true;
-                tryLoad(rawUrl, needsCorsAttr(rawUrl));
-              } else {
-                resolve();
-              }
-            };
-            img.src = url;
-          };
-          tryLoad(resolvedUrl, needsCorsAttr(resolvedUrl));
-        });
-      } else if (clip.type === "video" || !clip.type) {
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          let retried = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            resolve();
-          };
-          const timer = setTimeout(finish, 6000);
-          const tryLoad = (url: string, withCors: boolean) => {
-            const vid = document.createElement("video");
-            if (withCors) vid.crossOrigin = "anonymous";
-            vid.muted = true;
-            vid.playsInline = true;
-            vid.preload = "auto";
-            const onReady = () => {
-              clearTimeout(timer);
-              mediaMap.set(clip.id, vid);
-              finish();
-            };
-            vid.onloadeddata = onReady;
-            vid.oncanplay = onReady;
-            vid.onerror = () => {
-              if (withCors && !retried) {
-                retried = true;
-                tryLoad(url, false);
-              } else if (rawUrl && url !== rawUrl && !retried) {
-                retried = true;
-                tryLoad(rawUrl, needsCorsAttr(rawUrl));
-              } else {
-                clearTimeout(timer);
-                finish();
-              }
-            };
-            vid.src = url;
-            try {
-              vid.load();
-            } catch {
-              // ignore
-            }
-          };
-          tryLoad(resolvedUrl, needsCorsAttr(resolvedUrl));
-        });
-      }
-    })
-  );
-
-  const preferredMime =
-    codec === "h264" && MediaRecorder.isTypeSupported("video/webm;codecs=h264")
-      ? "video/webm;codecs=h264"
-      : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : "video/webm";
-  const mimeType = preferredMime;
-  const canvasStream = canvas.captureStream(fps);
-  let audioCtx: AudioContext | null = null;
-  const combinedStream = new MediaStream([...canvasStream.getVideoTracks()]);
-
-  try {
-    if (typeof AudioContext !== "undefined") {
-      audioCtx = new AudioContext();
-      const dest = audioCtx.createMediaStreamDestination();
-      let hasAudioSource = false;
-      for (const [, media] of mediaMap.entries()) {
-        if (media instanceof HTMLVideoElement) {
-          try {
-            media.muted = false;
-            const src = audioCtx.createMediaElementSource(media);
-            src.connect(dest);
-            hasAudioSource = true;
-          } catch {
-            // cross-origin or unattached media
-          }
-        }
-      }
-      if (hasAudioSource) {
-        dest.stream.getAudioTracks().forEach((tr) => combinedStream.addTrack(tr));
-      } else {
-        void audioCtx.close();
-        audioCtx = null;
-      }
-    }
-  } catch {
-    audioCtx = null;
-  }
-
-  const recorder = new MediaRecorder(combinedStream, {
-    mimeType,
-    videoBitsPerSecond: Math.max(500_000, videoBitrateBps),
-  });
-  const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-  };
-
-  const totalSec = Math.max(0.5, durationSec);
-  const frameIntervalMs = 1000 / Math.max(15, Math.min(60, fps));
-
-  const finished = new Promise<Blob>((resolve, reject) => {
-    recorder.onstop = () => {
-      if (audioCtx) void audioCtx.close();
-      resolve(new Blob(chunks, { type: mimeType }));
-    };
-    recorder.onerror = (ev) => {
-      if (audioCtx) void audioCtx.close();
-      reject(new Error((ev as any)?.error?.message || "MediaRecorder export failed"));
-    };
-  });
-
-  const compositor = new UnifiedWebGLCompositor(width, height);
-  const maskTargetCanvas = document.createElement("canvas");
-  maskTargetCanvas.width = Math.min(640, width);
-  maskTargetCanvas.height = Math.min(360, height);
-
-  recorder.start(250);
-  const startWall = performance.now();
-
-  await new Promise<void>((resolve) => {
-    const drawTick = async () => {
-      const elapsedSec = (performance.now() - startWall) / 1000;
-      const t = Math.min(totalSec, elapsedSec);
-      onProgress(Math.min(99, Math.round((t / totalSec) * 100)));
-
-      const plan = buildFramePlan(clips, t);
-      for (const layer of plan.visualLayers) {
-        const media = mediaMap.get(layer.clip.id);
-        if (media instanceof HTMLVideoElement) {
-          const speed = layer.clip.speed || 1;
-          const targetTime = Math.max(
-            0,
-            (layer.clip.sourceIn || 0) + (t - layer.clip.start) * speed
-          );
-          if (Math.abs(media.playbackRate - speed) > 0.01) {
-            media.playbackRate = speed;
-          }
-          if (media.paused && t >= layer.clip.start && t < layer.clip.start + layer.clip.duration) {
-            void media.play().catch(() => {});
-          }
-          if (Math.abs(media.currentTime - targetTime) > 0.35 && Number.isFinite(targetTime)) {
-            try {
-              media.currentTime = targetTime;
-            } catch {
-              // ignore seek errors on unready streams
-            }
-          }
-        }
-      }
-
-      const primaryVisual = plan.visualLayers[0]?.clip;
-      const primaryMedia = primaryVisual ? mediaMap.get(primaryVisual.id) : null;
-      const hasScopedFx = plan.effectLayers.some(
-        (fx) => fx.clip.effectConfig?.applyTo === "subject" || fx.clip.effectConfig?.applyTo === "background"
-      );
-      const hasBehindText = plan.textLayers.some((tx) => Boolean(tx.textOverlay?.behindSubject));
-      const needsMask = Boolean(
-        primaryVisual &&
-          primaryMedia &&
-          (primaryVisual.matte?.enabled || hasScopedFx || hasBehindText)
-      );
-
-      let maskReady = false;
-      if (needsMask && primaryVisual && primaryMedia) {
-        const allStrokes = primaryVisual.matte?.strokes ?? [];
-        const matteStrokes = allStrokes.filter((s) => (s.scope ?? "matte") === "matte");
-        const effectStrokes = allStrokes.filter((s) => s.scope === "effect");
-        const textStrokes = allStrokes.filter((s) => s.scope === "text");
-        const speed = primaryVisual.speed || 1;
-        const sourceTime = Math.max(0, (primaryVisual.sourceIn || 0) + (t - primaryVisual.start) * speed);
-        maskReady = await renderForegroundPersonMask(primaryMedia, maskTargetCanvas, {
-          filePath: primaryVisual.filePath || "",
-          timeSec: sourceTime,
-          fps,
-          mediaKey: primaryVisual.id,
-          clipId: primaryVisual.id,
-          clipName: primaryVisual.name,
-          isPlaying: false,
-          previewMode: "scrub",
-          quality: "export",
-          matteState: primaryVisual.matte
-            ? { ...primaryVisual.matte, strokes: matteStrokes }
-            : undefined,
-          effectStrokes,
-          textStrokes,
-          computeTextMask: hasBehindText,
-        });
-      }
-
-      compositor.renderFrame(
-        canvas,
-        plan,
-        (clipId) => mediaMap.get(clipId) ?? null,
-        (clipId) => {
-          const vc = plan.visualLayers.find((l) => l.clip.id === clipId)?.clip;
-          return vc?.matte?.enabled && maskReady ? getSubjectAlphaMaskCanvas() : null;
-        },
-        maskReady
-          ? {
-              effectMask: hasScopedFx ? getEffectAlphaMaskCanvas() : null,
-              textInvertedMask: hasBehindText ? getTextAlphaMaskCanvas() : null,
-            }
-          : undefined
-      );
-      onFrame?.(canvas, t);
-
-      if (elapsedSec >= totalSec) {
-        onProgress(100);
-        for (const [, media] of mediaMap.entries()) {
-          if (media instanceof HTMLVideoElement && !media.paused) {
-            media.pause();
-          }
-        }
-        resolve();
-        return;
-      }
-      setTimeout(drawTick, frameIntervalMs);
-    };
-    void drawTick();
-  });
-
-  recorder.stop();
-  combinedStream.getTracks().forEach((tr) => tr.stop());
-  return finished;
-}
-
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
@@ -577,6 +236,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [qcError, setQcError] = useState<string | null>(null);
   const lastBlobUrlRef = useRef<string | null>(null);
   const cancelRequestedRef = useRef<boolean>(false);
+  /** Native job that the Cancel button must stop in Rust. */
+  const nativeJobRef = useRef<string | null>(null);
+  const [isFinalizing, setIsFinalizing] = useState<boolean>(false);
+
+  /** Runs a native FFmpeg command as a cancellable job with its progress events. */
+  const runNativeJob = async (command: string, args: Record<string, unknown>): Promise<string> => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const { listen } = await import("@tauri-apps/api/event");
+    const jobId = `ui_export_${Date.now()}`;
+    const unlisten = await listen<{ job_id: string; phase: string; percent: number }>(
+      "export-progress",
+      ({ payload }) => {
+        if (payload.job_id !== jobId) return;
+        setExportProgress(Math.floor(payload.percent));
+        setIsFinalizing(payload.phase === "finalizing");
+      }
+    );
+    nativeJobRef.current = jobId;
+    try {
+      return await invoke<string>(command, { ...args, jobId });
+    } finally {
+      nativeJobRef.current = null;
+      unlisten();
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -754,6 +438,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     setIsExporting(true);
     setExportProgress(0);
+    setIsFinalizing(false);
+    cancelRequestedRef.current = false;
     setExportResult(null);
     setQcReport(null);
     setQcError(null);
@@ -769,17 +455,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       format: codec === "prores" ? "mov" : codec === "vp9" ? "webm" : "mp4",
       codec,
       ten_bit: isDesktopApp() ? tenBitColor : false,
+      audio_bitrate_kbps: audioBitrateKbps,
+      hardware_accel: hardwareAccel,
     };
 
-    const slotPlacementByClipId: Record<string, { draw_rect: any; clip_rect: any }> = {};
+    const slotPlacementByClipId: Record<string, { draw_rect: ResolvedCompositionObject["drawRect"]; clip_rect: ResolvedCompositionObject["clipRect"] }> = {};
     for (const c of clips) {
       if (c.stageSlots && c.stageSlots.length > 0) {
         const resolved = resolveStageComposition(c.stageSlots, clips, width, height, c.start);
         for (const r of resolved) {
           if (r.sourceClipId) {
             slotPlacementByClipId[r.sourceClipId] = {
-              draw_rect: r.draw_rect,
-              clip_rect: r.clip_rect,
+              draw_rect: r.drawRect,
+              clip_rect: r.clipRect,
             };
           }
         }
@@ -797,6 +485,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         timeline_range: { start: c.start, duration: c.duration },
         source_range: { start: c.sourceIn || c.offset || 0, duration: c.duration },
         speed: c.speed || 1.0,
+        reverse: c.reverse || false,
         volume: c.volume ?? 1.0,
         linked_clip_id: c.linkedClipId || null,
         color: c.color || "#3b82f6",
@@ -828,24 +517,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       };
     }
 
+    const hiddenTrackIds = new Set(tracks.filter((t) => t.hidden).map((t) => t.id));
+    const overlayElements = selectOverlayElements(elements, hiddenTrackIds);
     let flattenedOverlays: Array<Record<string, unknown>> = [];
-    if (elements && elements.length > 0) {
-      const clipById = new Map(clips.map((c) => [c.id, c]));
-      const sanitizedElements = elements.filter((el) => {
-        const matchingClip = clipById.get(el.id);
-        if (
-          matchingClip &&
-          (matchingClip.type === "effect" ||
-            matchingClip.type === "shader" ||
-            matchingClip.type === "code" ||
-            matchingClip.type === "adjustment" ||
-            matchingClip.type === "transition")
-        ) {
-          return false;
-        }
-        return true;
-      });
-      const flat = flattenComposition(sanitizedElements, { width, height, fps });
+    if (overlayElements.length > 0) {
+      const flat = flattenComposition(overlayElements, { width, height, fps });
       if (flat.errors.length > 0 || flat.unsupportedElements.length > 0 || flat.missingAssets.length > 0) {
         const reasons = [
           ...flat.errors,
@@ -910,35 +586,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       overlays: flattenedOverlays,
     };
 
-    const streamAudioClips: StreamAudioClipPayload[] = [];
-    const trackMap = new Map(tracks.map((t) => [t.id, t]));
-    for (const clip of clips) {
-      if (clip.disabled || clip.muted) continue;
-      if (clip.type !== "audio" && clip.type !== "video") continue;
-      const track = trackMap.get(clip.trackId);
-      if (track?.muted) continue;
-      const absPath = resolveAbsoluteClipFilePath(clip.filePath);
-      if (!absPath) continue;
-      const vol = (clip.volume ?? 1.0) * (track?.volume ?? 1.0);
-      if (!Number.isFinite(vol) || vol <= 0.0001) continue;
-      streamAudioClips.push({
-        file_path: absPath,
-        start: Math.max(0, clip.start),
-        duration: Math.max(0.05, clip.duration),
-        source_in: Math.max(0, clip.offset ?? clip.sourceIn ?? 0),
-        volume: vol,
-        speed: clip.speed || 1.0,
-        fade_in: clip.audioFadeIn ?? clip.fadeIn ?? null,
-        fade_out: clip.audioFadeOut ?? clip.fadeOut ?? null,
-      });
-    }
+    const streamAudioClips = buildStreamAudioClips(clips, tracks, resolveAbsoluteClipFilePath);
+    const visibleClips = selectVisibleClips(clips, tracks);
 
-    const compositorRoute = requiresCanvasCompositorExport(clips);
+    const compositorRoute = requiresCanvasCompositorExport(visibleClips, resolveAbsoluteClipFilePath);
     if (!compositorRoute.needed && captionCues?.length) {
       compositorRoute.needed = true;
       compositorRoute.reason = "Captions require the canvas compositor";
     }
-    cancelRequestedRef.current = false;
     try {
       if (isDesktopApp() && isAudioOnly) {
         const chosenDirIdx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
@@ -950,9 +605,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         ).replace(/\.(mp4|mov|webm|mp3|wav)$/i, "");
         const targetPath = `${chosenDir}${chosenSep}${chosenBase || "loupe_export"}.${codec}`;
 
-        setExportProgress(25);
-        const { invoke } = await import("@tauri-apps/api/core");
-        const rendered = await invoke<string>("export_audio_only", {
+        const rendered = await runNativeJob("export_audio_only", {
           outputPath: targetPath,
           format: codec,
           durationSec: telemetry.durationSec,
@@ -963,7 +616,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setExportResult({ success: true, path: rendered });
         toast.success(`Exported audio to ${rendered}`);
       } else if (isDesktopApp() && !compositorRoute.needed) {
-        const rendered = await exportTimelineNative(timelineData, settings);
+        const rendered = await runNativeJob("render_and_export_timeline", { timelineData, settings });
         setExportResult({ success: true, path: rendered });
         toast.success(`Exported to ${rendered}`);
 
@@ -980,7 +633,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         } finally {
           setIsRunningQc(false);
         }
-      } else if (isDesktopApp() && !USE_LEGACY_MEDIA_RECORDER_FALLBACK) {
+      } else if (isDesktopApp()) {
         const chosenExt = CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4";
         const chosenDirIdx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
         const chosenDir = chosenDirIdx > 0 ? outputPath.slice(0, chosenDirIdx) : readSavedExportDir();
@@ -992,7 +645,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const targetPath = `${chosenDir}${chosenSep}${chosenBase || "loupe_export"}.${chosenExt}`;
 
         const rendered = await runOfflineStreamExport({
-          clips,
+          clips: visibleClips,
+          elements: overlayElements,
+          onFinalizing: () => setIsFinalizing(true),
           audioClips: streamAudioClips,
           trackOrderIds: tracks.map((t) => t.id),
           captionCues,
@@ -1022,15 +677,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setExportResult({ success: true, path: rendered });
         toast.success(`Exported to ${rendered}`);
       } else {
-        const blob = await renderBrowserWebmExport({
-          clips,
+        const { blob, warnings } = await renderBrowserWebmExport({
+          clips: visibleClips,
+          audioSourceClips: clips,
+          tracks,
+          elements: overlayElements,
+          captionCues,
+          captionStyleId,
           width,
           height,
           fps,
           durationSec: telemetry.durationSec,
           videoBitrateBps: bitrate * 1000,
-          codec,
+          audioBitrateBps: audioBitrateKbps * 1000,
           onProgress: setExportProgress,
+          isCancelled: () => cancelRequestedRef.current,
           onFrame: (renderedCanvas, t) => {
             setPreviewTimeSec(t);
             const target = previewCanvasRef.current;
@@ -1041,50 +702,30 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             pctx.drawImage(renderedCanvas, 0, 0, target.width, target.height);
           },
         });
+        for (const warning of warnings) toast.warning(warning);
         if (lastBlobUrlRef.current) {
           URL.revokeObjectURL(lastBlobUrlRef.current);
         }
         const blobUrl = URL.createObjectURL(blob);
         lastBlobUrlRef.current = blobUrl;
-        const chosenDirIdx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
-        const chosenDir = chosenDirIdx > 0 ? outputPath.slice(0, chosenDirIdx) : readSavedExportDir();
-        const chosenSep = chosenDir.includes("\\") ? "\\" : "/";
         const chosenBase = (
           outputPath.split(/[/\\]/).pop() ||
           `${projectName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") || "loupe_export"}.webm`
         ).replace(/\.(mp4|mov|webm)$/i, "");
         const safeName = `${chosenBase || "loupe_export"}.webm`;
-
-        if (isDesktopApp()) {
-          const targetPath = `${chosenDir}${chosenSep}${safeName}`;
-          const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-          const { invoke } = await import("@tauri-apps/api/core");
-          const savedPath = await invoke<string>("save_exported_bytes", {
-            outputPath: targetPath,
-            bytes,
-          });
-          setExportResult({
-            success: true,
-            path: savedPath,
-            downloadUrl: blobUrl,
-            downloadName: safeName,
-          });
-          toast.success(`Exported to ${savedPath}`);
-        } else {
-          const link = document.createElement("a");
-          link.href = blobUrl;
-          link.download = safeName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          setExportResult({
-            success: true,
-            path: safeName,
-            downloadUrl: blobUrl,
-            downloadName: safeName,
-          });
-          toast.success(`Downloaded ${safeName}`);
-        }
+        const link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = safeName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setExportResult({
+          success: true,
+          path: safeName,
+          downloadUrl: blobUrl,
+          downloadName: safeName,
+        });
+        toast.success(`Downloaded ${safeName}`);
       }
     } catch (err: any) {
       const msg = err?.message || String(err);
@@ -1101,7 +742,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const { width, height } = resolveDimensions();
-  const isVerticalFrame = height > width;
   const isDesktop = isDesktopApp();
 
   useEffect(() => {
@@ -1113,7 +753,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     canvas.width = pw;
     canvas.height = ph;
 
-    const plan = buildFramePlan(clips, previewTimeSec);
+    const visible = selectVisibleClips(clips, tracks);
+    const plan = buildFramePlan(visible, previewTimeSec, tracks.map((t) => t.id));
     const needed = plan.visualLayers
       .map((l) => l.clip)
       .filter((c) => c.url && (c.type === "video" || c.type === "image" || !c.type));
@@ -1123,61 +764,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     const renderNow = async () => {
       if (cancelled || !previewCanvasRef.current) return;
-      const primaryVisual = plan.visualLayers[0]?.clip;
-      const primaryMedia = primaryVisual ? mediaMap.get(primaryVisual.id) : null;
-      const hasScopedFx = plan.effectLayers.some(
-        (fx) => fx.clip.effectConfig?.applyTo === "subject" || fx.clip.effectConfig?.applyTo === "background"
-      );
-      const hasBehindText = plan.textLayers.some((tx) => Boolean(tx.textOverlay?.behindSubject));
-      let maskReady = false;
-      if (primaryVisual && primaryMedia && (primaryVisual.matte?.enabled || hasScopedFx || hasBehindText)) {
-        const maskTarget = document.createElement("canvas");
-        maskTarget.width = pw;
-        maskTarget.height = ph;
-        const allStrokes = primaryVisual.matte?.strokes ?? [];
-        const matteStrokes = allStrokes.filter((s) => (s.scope ?? "matte") === "matte");
-        const effectStrokes = allStrokes.filter((s) => s.scope === "effect");
-        const textStrokes = allStrokes.filter((s) => s.scope === "text");
-        const speed = primaryVisual.speed || 1;
-        const sourceTime = Math.max(0, (primaryVisual.sourceIn || 0) + (previewTimeSec - primaryVisual.start) * speed);
-        maskReady = await renderForegroundPersonMask(
-          primaryMedia,
-          maskTarget,
-          primaryVisual.id,
-          {
-            filePath: primaryVisual.filePath || "",
-            timeSec: sourceTime,
-            fps,
-            mediaKey: primaryVisual.id,
-            clipId: primaryVisual.id,
-            clipName: primaryVisual.name,
-            isPlaying: false,
-            previewMode: "scrub",
-            quality: "preview",
-            matteState: primaryVisual.matte
-              ? { ...primaryVisual.matte, strokes: matteStrokes }
-              : undefined,
-            effectStrokes,
-            textStrokes,
-            computeTextMask: hasBehindText,
-          }
-        );
-      }
+      await ensureSceneFonts(visible);
+      const { computeGrading } = await import("@/lib/color-grading");
+      const { resolveClipGrades } = await import("@/components/player/CompositorStage");
+      const frameMasks = await renderExportMasks({
+        plan,
+        timeSec: previewTimeSec,
+        fps,
+        quality: "preview",
+        resolveMedia: (id) => mediaMap.get(id) ?? null,
+      });
       if (cancelled || !previewCanvasRef.current) return;
+      const grade = resolveClipGrades(visible, plan, computeGrading);
       compositor.renderFrame(
         previewCanvasRef.current,
         plan,
         (id) => mediaMap.get(id) ?? null,
-        (clipId) => {
-          const vc = plan.visualLayers.find((l) => l.clip.id === clipId)?.clip;
-          return vc?.matte?.enabled && maskReady ? getSubjectAlphaMaskCanvas() : null;
-        },
-        maskReady
-          ? {
-              effectMask: hasScopedFx ? getEffectAlphaMaskCanvas() : null,
-              textInvertedMask: hasBehindText ? getTextAlphaMaskCanvas() : null,
-            }
-          : undefined
+        frameMasks.resolveMask,
+        frameMasks.masks,
+        captionCues?.length ? { cues: captionCues, styleId: captionStyleId } : undefined,
+        (id) => grade(id).filterCss,
+        { resolveCurveTables: (id) => grade(id).curveTables }
       );
     };
 
@@ -1239,7 +846,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, isExporting, clips, previewTimeSec, width, height]);
+  }, [isOpen, isExporting, clips, tracks, captionCues, captionStyleId, previewTimeSec, width, height]);
 
   return (
     <AnimatePresence>
@@ -1797,6 +1404,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 onClick={() => {
                   if (isExporting) {
                     cancelRequestedRef.current = true;
+                    const jobId = nativeJobRef.current;
+                    if (jobId) {
+                      void import("@tauri-apps/api/core").then(({ invoke }) =>
+                        invoke("cancel_export_job", { jobId })
+                      );
+                    }
                   } else {
                     onClose();
                   }
@@ -1816,7 +1429,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span className="tabular-nums">
-                      {exportProgress > 0 ? `Rendering ${exportProgress}%` : "Rendering..."}
+                      {isFinalizing
+                        ? "Finalizing..."
+                        : exportProgress > 0
+                          ? `Rendering ${exportProgress}%`
+                          : "Rendering..."}
                     </span>
                   </>
                 ) : (
