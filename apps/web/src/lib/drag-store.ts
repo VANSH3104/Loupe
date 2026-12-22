@@ -1,4 +1,4 @@
-import type { UploadedMedia } from "@/types/editor";
+import type { PresetDragItem, UploadedMedia } from "@/types/editor";
 
 export interface DragGhostState {
   media: UploadedMedia;
@@ -13,7 +13,7 @@ export interface DragGhostState {
 
 type DragListener = (state: DragGhostState | null) => void;
 
-let activeDraggedMedia: UploadedMedia | null = null;
+let activeDraggedMedia: UploadedMedia | PresetDragItem | null = null;
 let activeDraggedMotion: any | null = null;
 let clearTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<DragListener>();
@@ -32,7 +32,7 @@ export function subscribeDragGhost(listener: DragListener) {
 /**
  * HTML5 In-Memory Store
  */
-export function setGlobalDraggedMedia(media: UploadedMedia | null) {
+export function setGlobalDraggedMedia(media: UploadedMedia | PresetDragItem | null) {
   if (clearTimer) {
     clearTimeout(clearTimer);
     clearTimer = null;
@@ -43,7 +43,7 @@ export function setGlobalDraggedMedia(media: UploadedMedia | null) {
   }
 }
 
-export function getGlobalDraggedMedia(): UploadedMedia | null {
+export function getGlobalDraggedMedia(): UploadedMedia | PresetDragItem | null {
   if (activeDraggedMedia) return activeDraggedMedia;
   if (typeof window !== "undefined" && (window as any).__ACTIVE_DRAG_MEDIA__) {
     return (window as any).__ACTIVE_DRAG_MEDIA__;

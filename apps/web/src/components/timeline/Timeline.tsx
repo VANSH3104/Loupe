@@ -1,3 +1,4 @@
+import type { TimelineTrack as EditorTrack } from "@/types/editor";
 import { useState, useRef, useCallback, useEffect, useMemo, memo, Fragment } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -21,9 +22,7 @@ import {
   Magnet,
   SkipBack,
   SkipForward,
-  Grid2x2,
   Palette,
-  Sparkles,
   SlidersHorizontal,
   FastForward,
   MessageSquare,
@@ -75,7 +74,7 @@ import { toast } from "sonner";
 export interface TimelineTrack {
   id: string;
   name: string;
-  type: "video" | "audio" | "text";
+  type: EditorTrack["type"];
   muted?: boolean;
   locked?: boolean;
   hidden?: boolean;
@@ -1643,9 +1642,6 @@ export const Timeline = memo(function Timeline({
     };
 
     const onPointerUp = () => {
-      try {
-        targetEl.releasePointerCapture(e.pointerId);
-      } catch {}
       if (trimRafId) cancelAnimationFrame(trimRafId);
       if (pendingTrim) {
         onUpdateClip?.(clip.id, pendingTrim);
@@ -3092,7 +3088,7 @@ export const Timeline = memo(function Timeline({
                           (clip.textOverlay?.animationIn && clip.textOverlay.animationIn !== "none") ||
                           (clip.textOverlay?.animationOut && clip.textOverlay.animationOut !== "none") ||
                           clip.textOverlay?.customEffectName ||
-                          (clip.keyframes && clip.keyframes.length > 0)
+                          Object.values(clip.transform?.keyframes ?? {}).some((frames) => frames.length > 0)
                       );
                       const clipLeft = clip.start * pixelsPerSecond;
                       const clipWidth = Math.max(32, clip.duration * pixelsPerSecond);
