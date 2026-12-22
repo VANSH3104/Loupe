@@ -43,7 +43,7 @@ export function SaveLutDialog({
         gammaColor: currentGrade.gammaColor || "#808080",
         gainColor: currentGrade.gainColor || "#ffffff",
         liftLuma: (currentGrade.lift?.luma ?? 0) * 50,
-        gammaLuma: (currentGrade.gamma?.luma ?? 0) * 50,
+        gammaLuma: ((currentGrade.gammaWheel?.luma ?? (typeof currentGrade.gamma === "object" ? currentGrade.gamma.luma : 0)) || 0) * 50,
         gainLuma: (currentGrade.gain?.luma ?? 0) * 50,
       },
       gridSize
@@ -60,7 +60,7 @@ export function SaveLutDialog({
       name: name.trim(),
       category: mappedCategory,
       description: description.trim() || `Saved from timeline grade (${gridSize}³)`,
-      previewGradient: "linear-gradient(135deg, #8b5cf6 0%, #ec4899 50%, #f59e0b 100%)",
+      swatch: "from-[#8b5cf6] via-[#ec4899] to-[#f59e0b]",
       cubeData,
       grade: JSON.parse(JSON.stringify(currentGrade)),
     };
@@ -75,7 +75,7 @@ export function SaveLutDialog({
 
   const handleDownload = () => {
     const cubeData = buildCube();
-    downloadCubeFile(cubeData, `${name.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}.cube`);
+    downloadCubeFile(`${name.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}.cube`, cubeData);
   };
 
   return (

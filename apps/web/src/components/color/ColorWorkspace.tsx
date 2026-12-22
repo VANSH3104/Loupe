@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { GradePanel } from "./GradePanel";
 import { SaveLutDialog } from "./SaveLutDialog";
 import { DEFAULT_CLEAN_GRADE } from "#/lib/openrv-color";
@@ -14,7 +14,7 @@ export function ColorWorkspace({
   selectedClip,
   onUpdateColorGrade,
 }: ColorWorkspaceProps) {
-  const [targetScope, setTargetScope] = useState<"clip" | "timeline">("clip");
+  const targetScope = "clip" as const;
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
 
   // Extract active color grade or fallback defaults

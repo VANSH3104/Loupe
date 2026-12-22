@@ -1,5 +1,5 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { RotateCcw, Plus, Trash2 } from "lucide-react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
+import { RotateCcw, Trash2 } from "lucide-react";
 import type { CurvePoint } from "@/types/editor";
 import {
   monotoneCubicInterpolation,

@@ -1,7 +1,8 @@
+import type { ClipColorGrade } from "@/types/editor";
 import { describe, it, expect } from "vitest";
 import { BUILTIN_LUTS } from "../lut-generator";
 import { DEFAULT_CLEAN_GRADE, evaluateColorCurves } from "../openrv-color";
-import { monotoneCubicInterpolation, clamp } from "../rgb-curve";
+import { monotoneCubicInterpolation } from "../rgb-curve";
 
 describe("Color Grading & LUT Engine", () => {
   it("contains standard cinematic and film stock LUTs", () => {
@@ -186,7 +187,7 @@ describe("Color Grading & LUT Engine", () => {
   });
 
   it("synchronizes all Look/LUT parameters across Adjust, Wheels, and Curves", async () => {
-    const { LOOK_PRESETS } = await import("../../components/color/GradePanel");
+    const { LOOK_PRESETS } = await import("@/lib/look-presets");
     const tealOrange = LOOK_PRESETS.find((l) => l.name === "Teal & Orange");
     expect(tealOrange).toBeDefined();
     expect(tealOrange?.grade).toBeDefined();
@@ -332,7 +333,7 @@ describe("Color Grading & LUT Engine", () => {
       },
     };
 
-    let clips = [clip1, clip2, clip3];
+    let clips: Array<{ id: string; name: string; colorGrade: ClipColorGrade }> = [clip1, clip2, clip3];
 
     // 1. Modify Clip 1 independently
     clips = clips.map((c) =>
@@ -485,14 +486,14 @@ describe("Color Grading & LUT Engine", () => {
   });
 
   it("verifies computeGrading matches thumbnail filter and active video output", async () => {
-    const { computeGrading } = await import("../../components/player/VideoPlayer");
-    const { LOOK_PRESETS } = await import("../../components/color/GradePanel");
+    const { computeGrading } = await import("@/lib/color-grading");
+    const { LOOK_PRESETS } = await import("@/lib/look-presets");
 
     for (const look of LOOK_PRESETS.slice(0, 10)) {
       const grading = computeGrading(look.grade, look.id);
       expect(grading.filterCss).toBeDefined();
       expect(typeof grading.filterCss).toBe("string");
-      expect(grading.filterCss.length).toBeGreaterThan(0);
+      expect(grading.filterCss?.length).toBeGreaterThan(0);
       // Verify contrast or brightness or saturate or matrix is computed
       expect(grading.filterCss).toMatch(/(contrast|saturate|brightness|sepia|grayscale|matrix)/);
     }
