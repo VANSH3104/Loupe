@@ -2,7 +2,6 @@ import {
   defaultClipTransform,
   type ClipColorGrade,
   type ClipTransform,
-  type SceneNodeConfig,
   type TimelineClip,
 } from "../../types/editor";
 import { migrateSceneConfig } from "../scene/scene-migrations";
@@ -200,7 +199,6 @@ export function timelineClipToElement(
     case "effect":
     case "shader":
     case "code":
-    case "transition":
       return registry.create<EffectElement>("effect", {
         ...common,
         effectKind: clipType === "adjustment" ? "adjustment" : clipType,

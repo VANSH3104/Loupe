@@ -149,7 +149,7 @@ export interface ImageElement extends BaseCreativeElement<"image"> {
 }
 
 export interface EffectElement extends BaseCreativeElement<"effect"> {
-  effectKind: "color-grade" | "blur" | "vignette" | "lut" | "adjustment";
+  effectKind: "color-grade" | "blur" | "vignette" | "lut" | "adjustment" | "effect" | "shader" | "code";
   intensity: number;
   parameters: Record<string, number | string | boolean>;
   targetScope: "below" | "parent";

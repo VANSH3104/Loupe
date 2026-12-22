@@ -138,6 +138,9 @@ export function deserializeProject(
     rawClips.length > 0 ? rawClips : elementsToTimelineClips(elements);
 
   const project: SerializedProjectV2 = {
+    // Keep fields this function does not normalise (captions, transcript, comments, revision):
+    // the editor reloads from this result, so anything dropped here is lost on the next save.
+    ...(record as Partial<SerializedProjectV2>),
     schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
     id: typeof record.id === "string" ? record.id : `project-${Date.now()}`,
     name: typeof record.name === "string" ? record.name : "Untitled Project",

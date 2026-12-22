@@ -23,7 +23,7 @@ export interface FlattenOptions {
 
 export interface FlattenedVisualLayer {
   id: string;
-  elementType: "video" | "image" | "shape" | "text";
+  elementType: "video" | "image" | "shape" | "text" | "custom";
   name: string;
   start: number;
   duration: number;
