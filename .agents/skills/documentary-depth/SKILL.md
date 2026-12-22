@@ -36,3 +36,14 @@ Default length: **30 to 90 seconds, 6 to 20 narration lines.** Everything factua
 - **Pills & cards stay clear of the subject center**; keep the hero unobstructed.
 - **One hero per line, every moment on a word.**
 - **Never hardcode external files outside the active `.loupe/` project.** Use MCP tools (`list_skill_packs`, `add_scene_node`, `update_scene_node`).
+
+## Scene Node Contract (preview and export draw identically)
+
+- **One draw path:** `drawSceneFrame` + `compositeSceneLayer` (`apps/web/src/lib/scene/scene-draw.ts`) serve both `SceneOverlay` and the export compositor.
+- **Units:** layout is on a stage whose short side is 720 units (1280x720 landscape, 720x1280 portrait), then scaled to the output. In `codeOverride`, `width`/`height` are those units and `ctx` is already scaled: size and position from them, do not call `ctx.setTransform`/`resetTransform`.
+- **Determinism:** draw only from `time`/`progress`, `params`, `source` and beats. No `Date.now`, `performance.now`, `Math.random`, `requestAnimationFrame` or CSS animation.
+- **Entrance/exit:** `animationIn` (`fade`, `pop`, `slide-up`, `slide-left`, `draw`) and `animationOut` (`fade`, `pop`, `slide-down`) apply to every renderer, including `codeOverride`, SVG and GLSL. Do not repeat them inside custom code.
+- **Modes:** `slide` and `background` fill the frame with `theme.bg`; `panel` fills an inset card; `overlay` is transparent. `background` also sorts behind media.
+- **Fonts:** `ensureSceneFonts(clips)` must be awaited before export draws; name fonts in `theme.fontFamily` or a literal `ctx.font` string.
+- **Beats:** a word `anchor` resolves to the first matching word spoken after the clip starts, else falls back to `at`.
+- **Subject matte:** scene clips have no `behindSubject` option. Masks are per clip (`export-masks.ts`), and matte brush strokes are scoped `matte`, `effect` or `text`; text strokes affect behind-person text and captions only.

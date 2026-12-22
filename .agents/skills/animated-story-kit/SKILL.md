@@ -45,3 +45,14 @@ Call `list_skill_packs` to pick matching palettes and `scene` templates:
 2. **Libraries & Unslop Craft:** Use Loupe's `ScenePrimitiveRegistry` (`story_beat_slide`, `whiteboard_diagram`, `stat_counter_card`, `ppt_bullet_slide`, `ppt_comparison_split`, `three_orbit_card`, `social_quote_card`) and installed libraries (`motion`, `lucide-react`, `@base-ui/react`, `Canvas 2D`, `GLSL`). Avoid AI-slop visuals (no generic purple gradients, glowing blobs, or emoji labels); keep spacing, contrast, and typography editorial and intentional.
 3. Refine props, colors, or custom `codeOverride` with `update_scene_node`.
 4. Inspect key frames with `inspect_frame` and save reusable custom scenes with `save_scene_template`.
+
+## Scene Node Contract (preview and export draw identically)
+
+- **One draw path:** `drawSceneFrame` + `compositeSceneLayer` (`apps/web/src/lib/scene/scene-draw.ts`) serve both `SceneOverlay` and the export compositor.
+- **Units:** layout is on a stage whose short side is 720 units (1280x720 landscape, 720x1280 portrait), then scaled to the output. In `codeOverride`, `width`/`height` are those units and `ctx` is already scaled: size and position from them, do not call `ctx.setTransform`/`resetTransform`.
+- **Determinism:** draw only from `time`/`progress`, `params`, `source` and beats. No `Date.now`, `performance.now`, `Math.random`, `requestAnimationFrame` or CSS animation.
+- **Entrance/exit:** `animationIn` (`fade`, `pop`, `slide-up`, `slide-left`, `draw`) and `animationOut` (`fade`, `pop`, `slide-down`) apply to every renderer, including `codeOverride`, SVG and GLSL. Do not repeat them inside custom code.
+- **Modes:** `slide` and `background` fill the frame with `theme.bg`; `panel` fills an inset card; `overlay` is transparent. `background` also sorts behind media.
+- **Fonts:** `ensureSceneFonts(clips)` must be awaited before export draws; name fonts in `theme.fontFamily` or a literal `ctx.font` string.
+- **Beats:** a word `anchor` resolves to the first matching word spoken after the clip starts, else falls back to `at`.
+- **Subject matte:** scene clips have no `behindSubject` option. Masks are per clip (`export-masks.ts`), and matte brush strokes are scoped `matte`, `effect` or `text`; text strokes affect behind-person text and captions only.
