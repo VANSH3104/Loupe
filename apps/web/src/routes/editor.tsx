@@ -20,20 +20,22 @@ import { registerCustomTextEffect } from "@/lib/text-effect-runner";
 import { registerCustomMotionPreset } from "@/lib/motion-engine";
 import { registerCustomCaptionPreset } from "@/lib/caption-presets-registry";
 import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
-import { getStoredUserSettings } from "@/lib/ai-service";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
 import { DragGhostOverlay } from "@/components/common/DragGhostOverlay";
 import {
+  appendMatteBrushStroke,
   resolveClipSourceTime,
   resolveClipSpeedAtTime,
   resolveTimelineTimeFromSourceTime,
 } from "@/lib/matting";
+import type { MatteBrushStroke } from "@/types/editor";
 import { timelineSync, findPrimaryVideoClip } from "@/lib/timeline-sync";
 import {
   resolveCompatibleTrackId,
   resolveNonOverlappingTrackAndStart,
 } from "@/lib/timeline-placement";
+import { sceneTrackIds } from "@/lib/layer-order";
 import { coalescedSeekVideo, videoFrameCache } from "@/lib/video-frame-cache";
 import { resolveMediaIdentity } from "@/lib/matting";
 import { clearSubjectMaskCache, invalidateMatteTemporalState } from "@/lib/subject-segmentation";
@@ -61,7 +63,6 @@ import type {
   UploadedMedia,
   TimelineClip,
   ChatContextAttachment,
-  ChatMessage,
   ChatSession,
   TimelineComment,
   TimelineRangeSelection,
@@ -72,7 +73,6 @@ import type {
 import {
   createChatSession,
   DEFAULT_GREETING_MESSAGE,
-  deriveChatTitle,
   getActiveChatSessionId,
   loadChatSessions,
   loadProjectChatSessionsFromLoupe,
@@ -100,21 +100,20 @@ import {
   resolveTimelineFrameReference,
   persistMediaToLoupeBundle,
   listLoupeMediaFiles,
-  deleteLoupeCacheFile,
   deleteLoupeMediaFile,
   deleteMediaBundleArtifacts,
   generateLoupeProxy,
+  isBrowserLoupeFsAvailable,
   isTauriRuntime,
+  reconcileLoupeManifest,
+  resolveActiveBundleDir,
   resolveBrowserLoupeFileUrl,
-  copyFileToLoupe,
   listLoupeMatteDirs,
-  writeLoupeText,
   sanitizeBundleFilename,
 } from "@/lib/loupe-bundle-fs";
 import { computeTimelineSourceTimeMs } from "@/lib/loupe-cache-manifest";
 import {
   TemplateLibrarySyncController,
-  findUnknownTemplateReferences,
 } from "@/lib/library/template-library";
 import { parseTimelineTsx, serializeTimelineToTsx } from "@/lib/timeline-jsx";
 import {
@@ -133,14 +132,13 @@ import {
   type CoreCreativeElementType,
   type CreativeElement,
 } from "@/lib/elements";
-import { executeEngineCommand } from "@/lib/engine-bus";
-import { executeAiEditorPrompt, requiresConfirmationForPlan } from "@/lib/ai-service";
 import { defaultResourceRegistry } from "@/lib/intelligence/resource-registry";
 import { executeValidatedBatch } from "@/lib/intelligence/timeline-transaction";
 import { defaultClipTransform } from "@/types/editor";
+import type { PresetDragItem } from "@/types/editor";
 import { mcpBridge } from "@/lib/mcp-bridge";
 import { DEFAULT_STAGE_PRESETS, CAMERA_MOTION_PRESETS, suggestStagePreset, autoAssignSlots, createNewStageSlot, normalizeStageSlot, type CameraMotionPreset } from "@/lib/stage-presets";
-import { buildMotionKeyframesForPreset, isAdjacentCut, type EasingType } from "@/lib/motion-engine";
+import { isAdjacentCut, type EasingType } from "@/lib/motion-engine";
 import { screenToCanvasCoordinates, computeDroppedObjectRect } from "@/lib/canvas-coords";
 import { getPlaybackTime, setPlaybackTime } from "@/lib/playback-store";
 import {
@@ -150,6 +148,7 @@ import {
   type TimeRange,
   type TitleCardPreset,
   type TranscriptWord,
+  groupWordsIntoCues,
 } from "@/lib/captions-engine";
 import type { TextAnimationId } from "@/lib/text-animations";
 import { getCaptionPresetById } from "@/lib/caption-presets-registry";
@@ -188,7 +187,7 @@ function StudioEditorPage() {
   }, []);
 
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [isAiThinking, setIsAiThinking] = useState(false);
+  const [] = useState(false);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -839,45 +838,12 @@ function StudioEditorPage() {
     };
   }, []);
   const handleAddMatteBrushStroke = useCallback(
-    (
-      clipId: string,
-      stroke: {
-        id: string;
-        mode: "add" | "remove" | "restore";
-        points: Array<{ x: number; y: number }>;
-        radius: number;
-        softness: number;
-      }
-    ) => {
+    (clipId: string, stroke: MatteBrushStroke) => {
       recordHistory("Refine Matte Brush");
       setClips((prev) =>
-        prev.map((c) => {
-          if (c.id !== clipId) return c;
-          const base = c.matte ?? {
-            enabled: false,
-            outputMode: "foreground-behind" as const,
-            modelId: "mediapipe-selfie-segmenter-v1",
-            params: {
-              edgeRefinement: 0.65,
-              edgeFeather: 0.25,
-              edgeShift: 0,
-              hairDetail: 0.75,
-              spillRemoval: 0.75,
-              temporalSmoothing: 0.65,
-              matteStrength: 1.0,
-              maskOpacity: 1.0,
-            },
-            strokes: [],
-            version: 3,
-          };
-          return {
-            ...c,
-            matte: {
-              ...base,
-              strokes: [...(base.strokes ?? []), stroke],
-            },
-          };
-        })
+        prev.map((c) =>
+          c.id === clipId ? { ...c, matte: appendMatteBrushStroke(c.matte, stroke) } : c
+        )
       );
       // Invalidate temporal smoothing so brush edits take effect immediately
       invalidateMatteTemporalState(clipId);
@@ -911,6 +877,7 @@ function StudioEditorPage() {
         type: "audio",
         url: asset.url,
         duration: asset.seconds,
+        size: "",
       };
       setUploadedMedia((prev) =>
         prev.some((m) => m.url === media.url && m.type === "audio") ? prev : [media, ...prev]
@@ -959,6 +926,7 @@ function StudioEditorPage() {
         type: "audio",
         url,
         duration: durationSec,
+        size: "",
       };
       setUploadedMedia((prev) => [media, ...prev]);
       recordHistory("Add Voiceover Recording");
@@ -992,8 +960,8 @@ function StudioEditorPage() {
     const targetClip = clips.find((c) => c.id === selectedClipId) || null;
     if (!targetClip || (targetClip.type !== "audio" && targetClip.type !== "video")) return;
     const peaks =
-      targetClip.waveformPeaks && targetClip.waveformPeaks.length > 0
-        ? targetClip.waveformPeaks
+      targetClip.waveform && targetClip.waveform.length > 0
+        ? targetClip.waveform
         : [0.55];
     const normalized = computeNormalizedVolume(peaks);
     recordHistory(`Normalize "${targetClip.name}"`);
@@ -1046,8 +1014,6 @@ function StudioEditorPage() {
     },
     []
   );
-  const [copilotFocusSignal, setCopilotFocusSignal] = useState(0);
-  const [copilotPrefill, setCopilotPrefill] = useState<{ id: number; text: string } | null>(null);
   const handleCommitPlayground = useCallback(
     async (draft: PlaygroundDraft, saveToLibrary: boolean): Promise<{ ok: boolean; error?: string }> => {
       try {
@@ -1078,13 +1044,13 @@ function StudioEditorPage() {
             registerCustomMotionPreset({
               id: draft.assetId,
               name: draft.name,
-              prompt: draft.description,
+              shortLabel: draft.name,
               description: draft.description,
               keyframes: [],
             });
           } else if (draft.assetType === "caption-style") {
             registerCustomCaptionPreset({
-              id: draft.assetId,
+              id: draft.assetId as CaptionStyleId,
               name: draft.name,
               description: draft.description,
             });
@@ -1162,14 +1128,10 @@ function StudioEditorPage() {
 
   const requestAiTemplate = useCallback((text: string) => {
     setIsRightCollapsed(false);
-    if ((getStoredUserSettings().executionBackend ?? "cli") === "cli") {
-      dispatchSendToAgent({ note: text });
-      return;
-    }
-    setCopilotPrefill((prev) => ({ id: Math.max(Date.now(), (prev?.id ?? 0) + 1), text }));
+    dispatchSendToAgent({ note: text });
   }, []);
-  const [liveAgentSteps, setLiveAgentSteps] = useState<AgentStep[]>([]);
-  const [executionMode, setExecutionMode] = useState<AgentExecutionMode>(() => {
+  const [] = useState<AgentStep[]>([]);
+  const [executionMode] = useState<AgentExecutionMode>(() => {
     try {
       const saved = localStorage.getItem("loupe_copilot_mode_v1");
       if (saved === "auto" || saved === "manual" || saved === "mixed") return saved;
@@ -1202,26 +1164,9 @@ function StudioEditorPage() {
     [chatSessions, activeChatId]
   );
 
-  const chatMessages = activeChatSession?.messages ?? [DEFAULT_GREETING_MESSAGE];
   const draftAttachments = activeChatSession?.draftAttachments ?? [];
   const [isCircleFrameActive, setIsCircleFrameActive] = useState(false);
 
-  const setChatMessages = useCallback(
-    (updater: SetStateAction<ChatMessage[]>) => {
-      setChatSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== activeChatSession?.id) return s;
-          const nextMsgs = typeof updater === "function" ? updater(s.messages) : updater;
-          return {
-            ...s,
-            messages: nextMsgs,
-            updatedAt: Date.now(),
-          };
-        })
-      );
-    },
-    [activeChatSession?.id]
-  );
 
   const setDraftAttachments = useCallback(
     (updater: SetStateAction<ChatContextAttachment[]>) => {
@@ -1281,39 +1226,9 @@ function StudioEditorPage() {
     }
   }, [activeChatId, currentProject?.id]);
 
-  const handleNewChat = useCallback(() => {
-    const next = createChatSession(currentProject?.id, [DEFAULT_GREETING_MESSAGE]);
-    setChatSessions((prev) => [next, ...prev]);
-    setActiveChatId(next.id);
-  }, [currentProject?.id]);
 
-  const handleSelectChatSession = useCallback((sessionId: string) => {
-    setActiveChatId(sessionId);
-  }, []);
 
-  const handleRenameChatSession = useCallback((sessionId: string, newTitle: string) => {
-    setChatSessions((prev) =>
-      prev.map((s) => (s.id === sessionId ? { ...s, title: newTitle, updatedAt: Date.now() } : s))
-    );
-  }, []);
 
-  const handleDeleteChatSession = useCallback(
-    (sessionId: string) => {
-      setChatSessions((prev) => {
-        const filtered = prev.filter((s) => s.id !== sessionId);
-        if (filtered.length === 0) {
-          const fresh = createChatSession(currentProject?.id, [DEFAULT_GREETING_MESSAGE]);
-          setActiveChatId(fresh.id);
-          return [fresh];
-        }
-        if (sessionId === activeChatId) {
-          setActiveChatId(filtered[0].id);
-        }
-        return filtered;
-      });
-    },
-    [activeChatId, currentProject?.id]
-  );
 
   // Load initial state from active project
   useEffect(() => {
@@ -1520,9 +1435,38 @@ function StudioEditorPage() {
     }
   }, [currentProject?.id]);
 
-  // Live two-way sync: reload external edits to .loupe/timeline.tsx (on focus + 800ms poll)
+  // Absolute path of the open .loupe bundle (Tauri project folder or the Vite
+  // dev server's bundle). MCP tools read it from the bridge state.
+  const [activeBundleDir, setActiveBundleDir] = useState<string | null>(null);
   useEffect(() => {
-    if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) return;
+    const pid = currentProject?.id;
+    if (!pid || !(isTauriRuntime() || isBrowserLoupeFsAvailable())) {
+      setActiveBundleDir(null);
+      return;
+    }
+    let cancelled = false;
+    resolveActiveBundleDir({ projectId: pid })
+      .then((dir) => {
+        if (!cancelled) setActiveBundleDir(dir);
+      })
+      .catch((err) => console.error("[Editor] could not resolve the .loupe bundle path:", err));
+    // Drop manifest entries left behind by crashes or files deleted outside Loupe.
+    reconcileLoupeManifest({ projectId: pid })
+      .then((res) => {
+        if (res && (res.prunedAssets.length > 0 || res.prunedArtifacts.length > 0)) {
+          console.info("[Editor] Pruned stale cache/manifest.json entries:", res);
+        }
+      })
+      .catch((err) => console.error("[Editor] cache/manifest.json reconcile failed:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProject?.id]);
+
+  // Live two-way sync: reload external edits to .loupe/timeline.tsx (on focus + 2.5s poll),
+  // in Tauri and in browser dev mode (served by the Vite .loupe plugin).
+  useEffect(() => {
+    if (typeof window === "undefined" || !(isTauriRuntime() || isBrowserLoupeFsAvailable())) return;
     const pid = currentProject?.id;
     if (!pid) return;
     let inFlight = false;
@@ -1575,6 +1519,7 @@ function StudioEditorPage() {
             revision: parsed.revision,
           });
         })
+        .catch((err) => console.error("[Editor] timeline.tsx sync read failed:", err))
         .finally(() => {
           inFlight = false;
         });
@@ -1595,6 +1540,7 @@ function StudioEditorPage() {
             type: f.type,
             url: isTauriRuntime() ? f.relPath : resolveBrowserLoupeFileUrl(f.relPath),
             filePath: f.relPath,
+            size: "",
             duration: f.type === "image" ? 5 : 10,
           }));
           return [...kept, ...added];
@@ -2201,14 +2147,6 @@ function StudioEditorPage() {
     setActiveMediaItem(m);
   };
 
-  const formatTimeSeconds = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    const ms = Math.floor((seconds % 1) * 100);
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}.${ms
-      .toString()
-      .padStart(2, "0")}`;
-  };
 
   const handleAddToTimeline = (m: UploadedMedia) => {
     recordHistory("Add Clip to Timeline");
@@ -2435,7 +2373,6 @@ function StudioEditorPage() {
       resolvedTrackId = `captions${(capNums.length > 0 ? Math.max(...capNums) : 0) + 1}`;
     }
 
-    const createdClips: TimelineClip[] = [];
 
     if (isVideo) {
       const preferredVTrack = resolveCompatibleTrackId({
@@ -2636,7 +2573,9 @@ function StudioEditorPage() {
       deletedMediaNamesRef.current.add(fileName);
       void deleteLoupeMediaFile(`media/${fileName}`, { projectId: currentProject?.id });
     }
-    void deleteMediaBundleArtifacts(target.id, target.name, { projectId: currentProject?.id });
+    deleteMediaBundleArtifacts(target.id, target.name, { projectId: currentProject?.id }).catch((err) =>
+      console.error(`[Editor] cleanup of ${target.name} bundle artifacts failed:`, err)
+    );
     // Also remove any disk file in .loupe/media/ matching target.id prefix
     void listLoupeMediaFiles({ projectId: currentProject?.id }).then((entries) => {
       for (const entry of entries) {
@@ -2787,7 +2726,7 @@ function StudioEditorPage() {
       setCaptionCues((prev) => prev.filter((cue) => !deletedCueIds.has(cue.id)));
     }
     setClips((prev) => prev.filter((c) => !idsToDelete.has(c.id)));
-    setSelectedClipId((prev) => (prev && idsToDelete.has(prev) ? null : prev));
+    if (selectedClipId && idsToDelete.has(selectedClipId)) setSelectedClipId(null);
     setSelectedClipIds((prev) => prev.filter((id) => !idsToDelete.has(id)));
   };
 
@@ -2927,10 +2866,11 @@ function StudioEditorPage() {
     }
   }, [selectedClipId, clips, currentTime, recordHistory]);
 
-  const handleDuplicateClip = () => {
-    if (!selectedClipId) return;
+  const handleDuplicateClip = (clipId?: string) => {
+    const sourceId = clipId ?? selectedClipId;
+    if (!sourceId) return;
     recordHistory("Duplicate Clip");
-    const target = clips.find((c) => c.id === selectedClipId);
+    const target = clips.find((c) => c.id === sourceId);
     if (!target) return;
 
     const newId = `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -3531,7 +3471,20 @@ function StudioEditorPage() {
         type: "effect" as const,
       }));
 
-    const defaultVisual = [...captionTracks, ...textTracks, ...effectTracks, ...gridTracks, ...vTracks];
+    const sceneTracks: TimelineTrack[] = sceneTrackIds(clips).map((id) => ({
+      id,
+      name: "Scene",
+      type: "video" as const,
+    }));
+
+    const defaultVisual = [
+      ...captionTracks,
+      ...textTracks,
+      ...effectTracks,
+      ...sceneTracks,
+      ...gridTracks,
+      ...vTracks,
+    ];
     if (visualTrackOrder.length > 0) {
       const orderIndex = (track: TimelineTrack): number => {
         const direct = visualTrackOrder.indexOf(track.id);
@@ -3591,7 +3544,7 @@ function StudioEditorPage() {
 
   // Apply Stage / Layout Preset Node (pure orientation controller on top of timeline tracks)
   const handleApplyStageNode = useCallback(
-    (preset: StagePreset, slots: StageSlot[], customDuration?: number) => {
+    (preset: StagePreset, _slots: StageSlot[], customDuration?: number) => {
       recordHistory(`Apply Grid: ${preset.name}`);
 
       const targetSelected = clips.find((c) => c.id === selectedClipId && c.type !== "stage");
@@ -3907,20 +3860,9 @@ function StudioEditorPage() {
 
   // Precision Drag-and-Drop placement directly onto the Stage Composition Canvas
   const handleDropMediaOnCanvas = useCallback(
-    (media: UploadedMedia, screenX: number, screenY: number) => {
-      const anyMedia = media as any;
-      if (
-        anyMedia?.kind === "effect-preset" ||
-        anyMedia?.kind === "text-preset" ||
-        anyMedia?.kind === "scene-template"
-      ) {
-        const targetTrack =
-          anyMedia.kind === "effect-preset"
-            ? "fx1"
-            : anyMedia.kind === "scene-template"
-              ? "scene"
-              : "text";
-        handleAddMediaClipAt(anyMedia, targetTrack, currentTime);
+    (media: UploadedMedia | PresetDragItem, screenX: number, screenY: number) => {
+      if ("kind" in media) {
+        handleAddMediaClipAt(media, media.kind === "effect-preset" ? "fx1" : "text", currentTime);
         return;
       }
 
@@ -4297,23 +4239,6 @@ function StudioEditorPage() {
     };
   }, [uploadedMedia, clips, timelineTracks, activeStageClip, handleApplyStageNode, handleApplyCameraMotion, handleUpdateStageSlots, handleAddAdjustmentLayer]);
 
-  const handleUpdateClipMirror = (horizontal: boolean, vertical: boolean) => {
-    if (!selectedClipId) return;
-    recordHistory("Mirror Clip");
-    setClips((prev) =>
-      prev.map((c) => {
-        if (c.id !== selectedClipId) return c;
-        const currentTransform = c.transform || defaultClipTransform();
-        return {
-          ...c,
-          transform: {
-            ...currentTransform,
-            mirror: { horizontal, vertical },
-          },
-        };
-      })
-    );
-  };
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
   const activeVisualClip =
@@ -4595,6 +4520,7 @@ function StudioEditorPage() {
             amount: 100,
             fadeIn: 0,
             fadeOut: 0,
+            category: preset.category,
             applyTo: "all",
             params,
             animateInOut: false,
@@ -4824,7 +4750,7 @@ function StudioEditorPage() {
   // Listen for Voiceover quick trigger from Timeline toolbar
   useEffect(() => {
     const onOpenVoiceover = () => {
-      setActiveTab("audio");
+      setActiveSidebarTab("audio");
       setIsLeftCollapsed(false);
     };
     window.addEventListener("loupe-open-voiceover", onOpenVoiceover);
@@ -4930,6 +4856,7 @@ function StudioEditorPage() {
         timelineVersion: timelineVersionRef.current,
         activeColorGrade: selectedClip?.colorGrade || globalPreviewGrade,
         activeTransform,
+        bundleDir: activeBundleDir,
       }),
       onApplyColorGrade: (grade) => handleUpdateColorGrade(grade, true),
       onUpdateTransform: (t) => handleUpdateTransform(t),
@@ -4970,7 +4897,7 @@ function StudioEditorPage() {
       onTranscriptReady: (words) => {
         recordHistory("AI: Add Captions");
         setTranscriptWords(words);
-        const cues = buildCaptionCuesFromWords(words, { maxWordsPerCue: 6, maxDurationSec: 3.5 });
+        const cues = groupWordsIntoCues(words, 6);
         setCaptionCues(cues);
         setClips((prev) => {
           const nonCap = prev.filter((c) => c.type !== "caption" && !c.id.startsWith("cap_node_"));
@@ -5084,6 +5011,8 @@ function StudioEditorPage() {
               url: resolvedUrl,
               filePath,
               offline: false,
+              duration: 0,
+              size: "",
             },
           ];
         });
@@ -5108,12 +5037,13 @@ function StudioEditorPage() {
     handleCreateTrack,
     handleDeleteTrack,
     handleAddClipFromAi,
+    activeBundleDir,
   ]);
 
   // Sync state mutations to MCP clients (throttled to structural/selection changes, never 60fps playhead ticks)
   useEffect(() => {
     mcpBridge.notifyStateChange();
-  }, [clips, aspectRatio, isPlaying, selectedClipId]);
+  }, [clips, aspectRatio, isPlaying, selectedClipId, activeBundleDir]);
 
   const formatAttachmentTime = (sec: number) => {
     const safe = Math.max(0, sec);
@@ -5169,7 +5099,7 @@ function StudioEditorPage() {
 
       const primaryClip = targetClips[0];
       if (attachment.frameImageDataUrl && primaryClip) {
-        const assetId = primaryClip.mediaId || primaryClip.id;
+        const assetId = primaryClip.id;
         const sourceTimeMs = computeTimelineSourceTimeMs(primaryClip, startTime);
         void resolveTimelineFrameReference(assetId, sourceTimeMs, attachment.frameImageDataUrl).then(
           (frameRef) => {
@@ -5181,33 +5111,12 @@ function StudioEditorPage() {
       }
       setDraftAttachments((prev) => [...prev, attachment]);
       setIsRightCollapsed(false);
-      setCopilotFocusSignal((n) => n + 1);
-      if ((getStoredUserSettings().executionBackend ?? "cli") === "cli") {
-        dispatchSendToAgent({ range, clips: targetClips });
-      }
+      dispatchSendToAgent({ range: range ?? undefined, clips: targetClips });
     },
     [currentTime, setDraftAttachments, timelineTracks]
   );
 
-  const handleFocusAttachment = useCallback(
-    (att: ChatContextAttachment) => {
-      handleSeek(att.startTime);
-      setSelectedRange({ start: att.startTime, end: att.endTime });
-      if (att.clips.length > 0) {
-        setSelectedClipIds(att.clips.map((c) => c.id));
-      }
-    },
-    [handleSeek]
-  );
 
-  const handleAttachCurrentSelection = useCallback(() => {
-    const selClips = clips.filter((c) => selectedClipIds.includes(c.id));
-    if (!selectedRange && selClips.length === 0) {
-      toast.info("Select a timeline range (Shift+Drag ruler) or clips first");
-      return;
-    }
-    handleAddToChatFromTimeline({ range: selectedRange, clips: selClips });
-  }, [clips, handleAddToChatFromTimeline, selectedClipIds, selectedRange]);
 
   const handleToggleCircleFrame = useCallback(() => {
     setIsCircleFrameActive((prev) => {
@@ -5273,7 +5182,7 @@ function StudioEditorPage() {
 
       const primaryClip = activeAtTime[0];
       if (attachment.frameImageDataUrl && primaryClip) {
-        const assetId = primaryClip.mediaId || primaryClip.id;
+        const assetId = primaryClip.id;
         const sourceTimeMs = computeTimelineSourceTimeMs(primaryClip, region.timeSec);
         void resolveTimelineFrameReference(assetId, sourceTimeMs, attachment.frameImageDataUrl).then(
           (frameRef) => {
@@ -5286,14 +5195,11 @@ function StudioEditorPage() {
       setDraftAttachments((prev) => [...prev, attachment]);
       setIsCircleFrameActive(false);
       setIsRightCollapsed(false);
-      setCopilotFocusSignal((n) => n + 1);
-      if ((getStoredUserSettings().executionBackend ?? "cli") === "cli") {
-        dispatchSendToAgent({
-          clips: activeAtTime,
-          screenshotDataUrl: region.frameImageDataUrl,
-          note: `Highlighted region at ${region.timeSec.toFixed(2)}s (${Math.round(region.xPct)}%,${Math.round(region.yPct)}% ${Math.round(region.wPct)}x${Math.round(region.hPct)}%)`,
-        });
-      }
+      dispatchSendToAgent({
+        clips: activeAtTime,
+        screenshotDataUrl: region.frameImageDataUrl,
+        note: `Highlighted region at ${region.timeSec.toFixed(2)}s (${Math.round(region.xPct)}%,${Math.round(region.yPct)}% ${Math.round(region.wPct)}x${Math.round(region.hPct)}%)`,
+      });
     },
     [clips, setDraftAttachments, timelineTracks]
   );
@@ -5487,443 +5393,7 @@ function StudioEditorPage() {
     return applied;
   };
 
-  const handleSendPrompt = async (text: string, attachedChips?: ChatContextAttachment[]) => {
-    const activeAttachments = attachedChips && attachedChips.length > 0 ? attachedChips : draftAttachments;
-    if ((!text.trim() && activeAttachments.length === 0) || isAiThinking) return;
 
-    // If a Region is selected, automatically scope the prompt to its exact time range!
-    const isRegion = selectedClip && (selectedClip.name.toLowerCase().includes("region") || (selectedClip.trackId === "v2" && !selectedClip.url));
-    const queryPrompt = isRegion && !text.toLowerCase().includes("range")
-      ? `range ${selectedClip.start.toFixed(2)}s to ${(selectedClip.start + selectedClip.duration).toFixed(2)}s: ${text}`
-      : text;
-
-    // Immediately post user prompt & auto-title session if still "New chat"
-    const userMsgId = `u_${Date.now()}`;
-    const userMsg: ChatMessage = {
-      id: userMsgId,
-      role: "user",
-      text,
-      attachments: activeAttachments.length > 0 ? activeAttachments : undefined,
-      timestamp: "Now",
-    };
-
-    setChatSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== activeChatSession?.id) return s;
-        const shouldAutoTitle = s.title === "New chat" || s.messages.filter((m) => m.role === "user").length === 0;
-        return {
-          ...s,
-          title: shouldAutoTitle ? deriveChatTitle(text) : s.title,
-          messages: [...s.messages, userMsg],
-          draftAttachments: [],
-          updatedAt: Date.now(),
-        };
-      })
-    );
-
-    setIsAiThinking(true);
-    setLiveAgentSteps([]);
-
-    try {
-      const isTextSelected = Boolean(
-        selectedClip && (selectedClip.type === "text" || selectedClip.textOverlay?.text)
-      );
-      const wantsBehindSubject =
-        /(behind\s+(?:the\s+)?(?:person|subject|people|speaker|me|man|woman|body)|subject\s+mask|occlude)/i.test(
-          text
-        );
-      const wantsMotionEffect =
-        (isTextSelected &&
-          /(effect|anim|letter|alphabet|bounce|wave|spin|glow|fade|slide|pop|kinetic|go in|go out|reveal|blur)/i.test(
-            text
-          )) ||
-        /(text effect|alphabet|letter.*effect|kinetic text)/i.test(text);
-
-      if (wantsBehindSubject || wantsMotionEffect) {
-        const { generateTextEffectFromPrompt } = await import("@/lib/text-effect-runner");
-        const generated = wantsMotionEffect
-          ? await generateTextEffectFromPrompt(text)
-          : null;
-        let targetClip = isTextSelected ? selectedClip! : null;
-
-        if (!targetClip) {
-          const textTrack =
-            timelineTracks.find((t) => t.type === "text" || t.id.startsWith("text"))?.id ||
-            "text1";
-          const newId = `text_${Date.now()}`;
-          targetClip = {
-            id: newId,
-            name: generated?.name || (wantsBehindSubject ? "Behind Subject" : "AI Text"),
-            type: "text",
-            trackId: textTrack,
-            start: Number(currentTime.toFixed(2)),
-            duration: 3.5,
-            color: "bg-orange-950/60 border-orange-500/50",
-            textOverlay: {
-              text: "Your Story Starts Here",
-              fontSize: 64,
-              color: "#FFFFFF",
-              position: "center",
-              fontFamily: "'Inter', 'SF Pro Display', system-ui, sans-serif",
-              fontWeight: 700,
-              textAlign: "center",
-              animationIn: "none",
-              animationOut: "none",
-              animationDuration: 0.65,
-              outDuration: 0.55,
-              behindSubject: wantsBehindSubject || undefined,
-              ...(generated
-                ? {
-                    customEffectName: generated.name,
-                    customEffectPrompt: text,
-                    customEffectCode: generated.code,
-                  }
-                : {}),
-            },
-          };
-          setClips((prev) => [...prev, targetClip!]);
-          setSelectedClipId(newId);
-        } else {
-          handleUpdateTextOverlay(targetClip.id, {
-            ...(wantsBehindSubject ? { behindSubject: true } : {}),
-            ...(generated
-              ? {
-                  customEffectName: generated.name,
-                  customEffectPrompt: text,
-                  customEffectCode: generated.code,
-                }
-              : {}),
-          });
-        }
-
-        setCurrentTime(targetClip.start);
-
-        const summaryParts: string[] = [];
-        if (generated) summaryParts.push(`custom effect **${generated.name}**`);
-        if (wantsBehindSubject) summaryParts.push("**Behind Person (AI Mask)**");
-
-        const replyMsg: ChatMessage = {
-          id: `a_${Date.now()}`,
-          role: "assistant",
-          text: generated
-            ? `Applied ${summaryParts.join(" + ")} to "${targetClip.textOverlay?.text || targetClip.name}". You can pair it with any built-in motion or edit its Sucrase TypeScript code in **Text → Motion**.\n\n\`\`\`ts\n${generated.code}\n\`\`\``
-            : `Enabled **Behind Person (AI Mask)** on "${targetClip.textOverlay?.text || targetClip.name}" using MediaPipe subject segmentation. You can pair it with any built-in or AI text effect in **Text → Motion**.`,
-          timestamp: "Now",
-        };
-        setChatSessions((prev) =>
-          prev.map((s) =>
-            s.id === activeChatSession?.id
-              ? { ...s, messages: [...s.messages, replyMsg], updatedAt: Date.now() }
-              : s
-          )
-        );
-        return;
-      }
-
-      const capturedVersion = timelineVersionRef.current;
-      const capturedCaptionCues = captionCuesRef.current;
-      const capturedCaptionStyleId = captionStyleIdRef.current;
-      const chatHistory = (activeChatSession?.messages ?? [])
-        .filter((m) => m.text && m.text.trim().length > 0)
-        .slice(-16)
-        .map((m) => ({ role: m.role, text: m.text }));
-      const response = await executeAiEditorPrompt({
-        prompt: queryPrompt,
-        chatHistory,
-        clips,
-        elements,
-        currentTime,
-        selectedClipId,
-        selectedClipIds,
-        attachments: activeAttachments,
-        timelineVersion: capturedVersion,
-        aspectRatio,
-        totalDuration,
-        tracks: timelineTracks,
-        projectId: currentProject?.id,
-        projectName,
-        captionCues: capturedCaptionCues,
-        captionStyleId: capturedCaptionStyleId,
-        onStep: (step) => {
-          setLiveAgentSteps((prev) => {
-            const idx = prev.findIndex((s) => s.id === step.id);
-            if (idx >= 0) {
-              const next = [...prev];
-              next[idx] = step;
-              return next;
-            }
-            return [...prev, step];
-          });
-        },
-      });
-
-      const planVersion = capturedVersion;
-      const responseHasClipOrAspectChanges =
-        (response.commands?.length ?? 0) > 0 ||
-        (response.updatedClips?.length ?? 0) > 0 ||
-        Boolean(response.aspectRatio);
-      const responseHasCaptionChanges =
-        response.captionCues !== undefined || response.captionStyleId !== undefined;
-      const clipsChangedDuringRun = timelineVersionRef.current !== capturedVersion;
-      const captionsChangedDuringRun =
-        captionCuesRef.current !== capturedCaptionCues ||
-        captionStyleIdRef.current !== capturedCaptionStyleId;
-
-      console.info("[Editor] AI response received:", {
-        capturedVersion,
-        currentVersion: timelineVersionRef.current,
-        commandsCount: response.commands?.length ?? 0,
-        updatedClipsCount: response.updatedClips?.length ?? 0,
-        captionCuesCount: response.captionCues?.length,
-        captionStyleId: response.captionStyleId,
-        clipsChangedDuringRun,
-        captionsChangedDuringRun,
-        executionMode,
-      });
-
-      if (
-        (responseHasClipOrAspectChanges && clipsChangedDuringRun) ||
-        (responseHasCaptionChanges && captionsChangedDuringRun)
-      ) {
-        console.warn("[Editor] Stale edit guard blocked AI edits:", {
-          responseHasClipOrAspectChanges,
-          clipsChangedDuringRun,
-          responseHasCaptionChanges,
-          captionsChangedDuringRun,
-        });
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `a_${Date.now()}`,
-            role: "assistant",
-            text:
-              "The timeline changed while I was working, so I did not apply my edits and kept your changes. Send the request again to apply it to the current timeline.",
-            steps: response.steps,
-            timestamp: "Now",
-            isFallback: response.isFallback,
-          },
-        ]);
-        return;
-      }
-
-      if (response.requiresClarification || response.clarification) {
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `a_${Date.now()}`,
-            role: "assistant",
-            text: response.explanation,
-            steps: response.steps,
-            clarification: response.clarification,
-            timestamp: "Now",
-            isFallback: response.isFallback,
-          },
-        ]);
-        return;
-      }
-
-      const needsConfirmation = requiresConfirmationForPlan(
-        executionMode,
-        response.commands || [],
-        response.aspectRatio,
-        responseHasCaptionChanges
-      );
-
-      if (needsConfirmation) {
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `a_${Date.now()}`,
-            role: "assistant",
-            text: responseHasCaptionChanges
-              ? `${response.explanation}
-
-Caption changes will be applied when you approve this plan.`
-              : response.explanation,
-            steps: response.steps,
-            proposedPlan: {
-              commands: response.commands || [],
-              aspectRatio: response.aspectRatio,
-              summary: response.explanation,
-              status: "pending",
-              timelineVersion: planVersion,
-              ...(response.captionCues !== undefined ? { captionCues: response.captionCues } : {}),
-              ...(response.captionStyleId !== undefined ? { captionStyleId: response.captionStyleId } : {}),
-            },
-            timestamp: "Now",
-            isFallback: response.isFallback,
-          },
-        ]);
-        return;
-      }
-
-      const executedCmdStrings: string[] = [];
-      let assistantText = response.explanation;
-      const finalSteps: AgentStep[] = [...(response.steps ?? [])];
-      // One undo step per AI run, covering clip, aspect-ratio and caption changes.
-      let historyRecorded = false;
-      const recordRunHistory = () => {
-        if (historyRecorded) return;
-        historyRecorded = true;
-        recordHistory("Copilot: " + text);
-      };
-
-      // updatedClips is the agent's final timeline, which already contains the
-      // effect of its timeline commands, so those commands must not be replayed.
-      const appliedAgentTimeline = Boolean(response.updatedClips && response.updatedClips.length > 0);
-      if (response.updatedClips && appliedAgentTimeline) {
-        recordRunHistory();
-        if (response.aspectRatio) {
-          setAspectRatio(response.aspectRatio as AspectRatio);
-        }
-        setClips(response.updatedClips);
-        executedCmdStrings.push("Updated timeline.tsx");
-        finalSteps.push({
-          id: `apply_tsx_${Date.now()}`,
-          kind: "apply",
-          label: `Synced ${response.updatedClips.length} clip(s) to timeline.tsx`,
-          status: "done",
-        });
-      }
-
-      if (response.commands && response.commands.length > 0) {
-        const timelineCommands = appliedAgentTimeline
-          ? []
-          : response.commands.filter(
-              (c) =>
-                c.type !== "APPLY_STAGE_GRID" &&
-                c.type !== "ADD_TEXT" &&
-                c.type !== "UPDATE_TEXT" &&
-                c.type !== "APPLY_CAMERA_MOTION"
-            );
-
-        if (timelineCommands.length > 0) {
-          const batchResult = executeValidatedBatch(
-            {
-              batchId: `batch_${Date.now()}`,
-              timelineVersion: planVersion,
-              commands: timelineCommands,
-              explanation: response.explanation,
-              reversibility: "reversible_timeline",
-            },
-            clips,
-            currentTime,
-            selectedClipId,
-            timelineVersionRef.current,
-            defaultResourceRegistry
-          );
-
-          if (!batchResult.committed) {
-            setChatMessages((prev) => [
-              ...prev,
-              {
-                id: `a_${Date.now()}`,
-                role: "assistant",
-                text: `Rejected invalid operation batch: ${batchResult.error || "Validation failed"}`,
-                steps: finalSteps,
-                timestamp: "Now",
-              },
-            ]);
-            return;
-          }
-
-          recordRunHistory();
-          if (response.aspectRatio) {
-            setAspectRatio(response.aspectRatio as AspectRatio);
-          }
-          setClips(batchResult.updatedClips);
-          executedCmdStrings.push(...batchResult.executedCommands);
-
-          // Sync activeTransform if visual clip was modified by AI command
-          const activeTarget =
-            batchResult.updatedClips.find((c) => c.id === selectedClipId) ||
-            batchResult.updatedClips.find((c) => c.type !== "audio");
-          if (activeTarget?.transform) {
-            const t = activeTarget.transform;
-            setActiveTransform({
-              scale: t.scale?.x ?? 1.0,
-              scaleX: t.scale?.x ?? 1.0,
-              scaleY: t.scale?.y ?? 1.0,
-              positionX: t.position?.x ?? 0,
-              positionY: t.position?.y ?? 0,
-              rotation: t.rotation ?? 0,
-              opacity: t.opacity ?? 1.0,
-            });
-          }
-        } else if (response.aspectRatio && !appliedAgentTimeline) {
-          recordRunHistory();
-          setAspectRatio(response.aspectRatio as AspectRatio);
-        }
-
-        const uiCmdStrings = applyStageAndTextCommands(response.commands);
-        executedCmdStrings.push(...uiCmdStrings);
-        finalSteps.push({
-          id: "step_apply",
-          kind: "apply",
-          label: `Updated timeline.tsx (${executedCmdStrings.length} edit${executedCmdStrings.length === 1 ? "" : "s"} in .loupe)`,
-          status: "done",
-        });
-      } else if (response.aspectRatio && !appliedAgentTimeline) {
-        recordRunHistory();
-        setAspectRatio(response.aspectRatio as AspectRatio);
-        finalSteps.push({
-          id: "step_apply",
-          kind: "apply",
-          label: `Updated aspect ratio to ${response.aspectRatio}`,
-          status: "done",
-        });
-      }
-
-      if (responseHasCaptionChanges) {
-        recordRunHistory();
-        executedCmdStrings.push(...applyCaptionChanges(response));
-        finalSteps.push({
-          id: `step_apply_captions_${Date.now()}`,
-          kind: "apply",
-          label: "Updated captions",
-          status: "done",
-        });
-      }
-
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: "assistant",
-          text: assistantText,
-          commands: executedCmdStrings.length > 0 ? executedCmdStrings : undefined,
-          steps: finalSteps.length > 0 ? finalSteps : undefined,
-          runRecovery: response.runRecovery,
-          timestamp: "Now",
-          isFallback: response.isFallback,
-        },
-      ]);
-    } catch (err: any) {
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: "assistant",
-          text: `Error processing request: ${err.message || "Unknown error"}`,
-          timestamp: "Now",
-        },
-      ]);
-    } finally {
-      setIsAiThinking(false);
-      setLiveAgentSteps([]);
-    }
-  };
-
-  const handleAnswerClarification = (messageId: string, answer: string) => {
-    setChatMessages((prev) =>
-      prev.map((m) =>
-        m.id === messageId && m.clarification
-          ? { ...m, clarification: { ...m.clarification, answeredValue: answer } }
-          : m
-      )
-    );
-    void handleSendPrompt(answer);
-  };
 
   // Applies agent edits (Copilot plan or MCP agent tool) as one undo step, including
   // caption changes. Returns an error message when the batch is rejected (e.g. stale).
@@ -5993,47 +5463,7 @@ Caption changes will be applied when you approve this plan.`
   const applyAgentPlanEditsRef = useRef(applyAgentPlanEdits);
   applyAgentPlanEditsRef.current = applyAgentPlanEdits;
 
-  const handleApplyProposedPlan = (messageId: string) => {
-    const targetMsg = chatMessages.find((m) => m.id === messageId);
-    const plan = targetMsg?.proposedPlan;
-    if (!plan || plan.status !== "pending") return;
-    const applyError = applyAgentPlanEdits(plan);
-    if (applyError) {
-      toast.error(applyError);
-      return;
-    }
 
-    setChatMessages((prev) =>
-      prev.map((m) =>
-        m.id === messageId && m.proposedPlan
-          ? {
-              ...m,
-              proposedPlan: { ...m.proposedPlan, status: "applied" },
-              steps: [
-                ...(m.steps ?? []),
-                {
-                  id: `step_apply_${Date.now()}`,
-                  kind: "apply",
-                  label: `Applied ${plan.commands.length} edit${plan.commands.length === 1 ? "" : "s"} to timeline`,
-                  status: "done",
-                },
-              ],
-            }
-          : m
-      )
-    );
-    toast.success("Applied proposed edits");
-  };
-
-  const handleDiscardProposedPlan = (messageId: string) => {
-    setChatMessages((prev) =>
-      prev.map((m) =>
-        m.id === messageId && m.proposedPlan
-          ? { ...m, proposedPlan: { ...m.proposedPlan, status: "discarded" } }
-          : m
-      )
-    );
-  };
 
   const handleApplyTextStyleToAll = useCallback(
     (sourceClipId: string) => {
@@ -6276,12 +5706,6 @@ Caption changes will be applied when you approve this plan.`
             onConvertCaptionsToTextClips={handleConvertCaptionsToTextClips}
             onApplyTextStyleToAll={handleApplyTextStyleToAll}
             onRequestAi={requestAiTemplate}
-            onDeleteTextClip={(clipId: string) => {
-              recordHistory("Delete Text Clip");
-              setClips((prev) => prev.filter((c) => c.id !== clipId));
-              setSelectedClipIds((prev) => prev.filter((id) => id !== clipId));
-              if (selectedClipId === clipId) setSelectedClipId(null);
-            }}
             activeMatteBrush={activeMatteBrush}
             onChangeMatteBrush={setActiveMatteBrush}
           />
