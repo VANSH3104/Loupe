@@ -6,6 +6,7 @@ pub mod decode;
 pub mod export;
 pub mod filtergraph;
 pub mod probe;
+pub mod progress;
 pub mod qc;
 pub mod stream_export;
 pub mod timeline;
@@ -26,7 +27,8 @@ pub use decode::{
 pub use export::{
     build_temp_export_path, cancel_export_job, generate_export_job_id, get_export_job_status,
     get_ffmpeg_runtime_status, prune_finished_export_jobs, register_export_job, remove_export_job,
-    render_timeline, render_timeline_job, request_export_cancel, try_register_export_job,
+    render_timeline, render_timeline_job, render_timeline_job_with_progress,
+    request_export_cancel, try_register_export_job,
     validate_exported_output, ExportJobState, ExportJobStatus, ExportOutputValidation,
     ExportSettings, FfmpegRuntimeStatus,
 };
@@ -38,11 +40,14 @@ pub use composition::{
 pub use filtergraph::{
     build_composition_filtergraph, build_filtergraph, escape_ffmpeg_text, BuiltFiltergraph,
 };
+pub use progress::{ExportProgress, ProgressFn};
 pub use probe::{probe_file, AudioStreamInfo, MediaMetadata, SubtitleStreamInfo, VideoStreamInfo};
 pub use qc::*;
 pub use stream_export::{
-    cancel_stream_export, export_audio_only, finish_stream_export, push_stream_frame,
-    push_stream_frame_owned, start_stream_export, StreamAudioClip, StreamExportConfig,
+    cancel_stream_export, export_audio_only, export_audio_only_job, finish_stream_export,
+    push_stream_frame, push_stream_frame_owned, start_stream_export,
+    start_stream_export_with_progress, take_stream_frame_buffer, StreamAudioClip,
+    StreamExportConfig,
 };
 pub use timeline::{NleTimeline, TimeRange, TimelineClip, Track, TrackType};
 pub use transcode::{generate_proxy_media, ProxyOptions};
@@ -135,6 +140,7 @@ mod tests {
             stage_slots: None,
             matte_mask_path: None,
             matte_invert: false,
+            reverse: false,
         };
 
         // Add linked 10s audio clip on A1
@@ -163,6 +169,7 @@ mod tests {
             stage_slots: None,
             matte_mask_path: None,
             matte_invert: false,
+            reverse: false,
         };
 
         tl.add_clip(vid_clip);
