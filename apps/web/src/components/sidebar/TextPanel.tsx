@@ -1,46 +1,27 @@
 import { createWithAi } from "@/lib/ai/create-with-ai";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, BookmarkPlus, Code2, Layers, Play, RotateCcw, Sparkles, Trash2, Type, Undo2, Redo2, Wand2, X } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import {
   TITLE_CARD_PRESETS,
   type TitleCardPreset,
 } from "@/lib/captions-engine";
 import {
-  compileTextEffectCode,
-  deleteCustomTextEffect,
   exportTextEffectsJson,
   importTextEffectsJson,
   listCustomTextEffects,
-  registerCustomTextEffect,
 } from "@/lib/text-effect-runner";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
 import { listTextMotions, type TextMotionPresetEntry } from "@/lib/text-motion-registry";
 import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
-import {
-  buildEditWithAiPrompt,
-  listLibrary,
-  subscribeLibrary,
-} from "@/lib/library/library-registry";
-import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
-import {
-  createDefaultClipMatteState,
-  normalizeMatteParams,
-} from "@/lib/matting";
-import { aiMatteAssistant, matteEditor } from "@/lib/subject-segmentation";
-import type { MatteParams, TimelineClip } from "@/types/editor";
+import type { LibraryKind } from "@/lib/library/library-types";
+import type { PresetDragItem, TimelineClip } from "@/types/editor";
 import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SliderRow } from "@/components/ui/slider-row";
 
-type TextPanelSubTab = "titles" | "animations";
 
 export interface TextPanelProps {
-  currentTime?: number;
   selectedTextClip?: TimelineClip | null;
-  activeVisualClip?: TimelineClip | null;
-  onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
   onAddTextClip?: (preset: TitleCardPreset) => void;
   onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
   onUpdateTextOverlay?: (
@@ -48,47 +29,26 @@ export interface TextPanelProps {
     patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
   ) => void;
   onPreviewTextClip?: (startTime: number) => void;
-  onApplyTextStyleToAll?: (sourceClipId: string) => void;
-  onDeleteTextClip?: (clipId: string) => void;
   initialSubTab?: "titles" | "effects" | "animations";
   onBackToInspector?: () => void;
   /** Prefills the chat composer with a template request (never auto-sent). */
   onRequestAi?: (text: string) => void;
 }
 
-const listSavedTextEffects = (): LibraryEntry[] =>
-  listLibrary("text-effect").filter((e) => e.source !== "builtin");
-
 export function TextPanel({
-  currentTime = 0,
   selectedTextClip = null,
-  activeVisualClip = null,
-  onUpdateClip,
   onAddTextClip,
   onAddMediaClipAtClientX,
   onUpdateTextOverlay,
   onPreviewTextClip,
-  onApplyTextStyleToAll,
-  onDeleteTextClip,
   initialSubTab,
   onBackToInspector,
   onRequestAi,
 }: TextPanelProps) {
-  const [mattePrompt, setMattePrompt] = useState("");
-  const [matteStatus, setMatteStatus] = useState<string | null>(null);
-  const [showMatteControls, setShowMatteControls] = useState(false);
   const [titleCategory, setTitleCategory] = useState<
     "all" | "title" | "lower-third" | "callout"
   >("all");
   const [titleSearch, setTitleSearch] = useState("");
-  const [showCodeEditor, setShowCodeEditor] = useState(false);
-  const [savedCustomEffects, setSavedCustomEffects] = useState<LibraryEntry[]>(listSavedTextEffects);
-
-  useEffect(
-    () => subscribeLibrary("text-effect", () => setSavedCustomEffects(listSavedTextEffects())),
-    []
-  );
-
   const [savedStylePresets, setSavedStylePresets] = useState<
     Array<TitleCardPreset & { folder?: string }>
   >(() => {
@@ -128,25 +88,7 @@ export function TextPanel({
     return () => window.removeEventListener("saved-text-presets-updated", sync);
   }, []);
 
-  const customEffectCode = selectedTextClip?.textOverlay?.customEffectCode;
-  const customEffectError = useMemo(() => {
-    if (!customEffectCode) return null;
-    return compileTextEffectCode(customEffectCode).error;
-  }, [customEffectCode]);
 
-  const handleSaveCustomEffectPreset = () => {
-    if (!selectedTextClip?.textOverlay?.customEffectCode) return;
-    try {
-      registerCustomTextEffect({
-        name: selectedTextClip.textOverlay.customEffectName || "AI Effect",
-        prompt: selectedTextClip.textOverlay.customEffectPrompt,
-        code: selectedTextClip.textOverlay.customEffectCode,
-      });
-      setSavedCustomEffects(listSavedTextEffects());
-    } catch {
-      // invalid effect code is not saved
-    }
-  };
 
   const filteredTitlePresets = useMemo(() => {
     const q = titleSearch.trim().toLowerCase();
@@ -232,7 +174,7 @@ export function TextPanel({
                         type="button"
                         draggable={false}
                         onPointerDown={(e) => {
-                          const dragItem = {
+                          const dragItem: PresetDragItem = {
                             kind: "text-preset",
                             type: "text",
                             id: preset.id,
@@ -249,7 +191,7 @@ export function TextPanel({
                           );
                         }}
                         onDragStart={(e) => {
-                          const dragItem = {
+                          const dragItem: PresetDragItem = {
                             kind: "text-preset",
                             type: "text",
                             id: preset.id,
@@ -332,7 +274,7 @@ export function TextPanel({
                   type="button"
                   draggable={false}
                   onPointerDown={(e) => {
-                    const dragItem = {
+                    const dragItem: PresetDragItem = {
                       kind: "text-preset",
                       type: "text",
                       id: preset.id,
@@ -349,7 +291,7 @@ export function TextPanel({
                     );
                   }}
                   onDragStart={(e) => {
-                    const dragItem = {
+                    const dragItem: PresetDragItem = {
                       kind: "text-preset",
                       type: "text",
                       id: preset.id,
@@ -462,8 +404,7 @@ export function TextPanel({
               }
             }}
             disabledReason={() => (selectedTextClip ? undefined : "Select a text clip first")}
-            onCreateWithAi={(kind: LibraryKind) => createWithAi({ kind, onRequestAi })}
-            onEditWithAi={(entry) => onRequestAi?.(buildEditWithAiPrompt(entry))}
+            onCreateWithAi={onRequestAi ? (kind: LibraryKind) => void createWithAi(kind, onRequestAi) : undefined}
             headerSlot={
               <LibraryJsonButtons
                 onImport={(raw) => importTextEffectsJson(raw)}
@@ -538,8 +479,7 @@ export function TextPanel({
                 onPreviewTextClip?.(selectedTextClip.start);
                 onBackToInspector?.();
               }}
-              onCreateWithAi={(kind: LibraryKind) => createWithAi({ kind, onRequestAi })}
-              onEditWithAi={(entry) => onRequestAi?.(buildEditWithAiPrompt(entry))}
+              onCreateWithAi={onRequestAi ? (kind: LibraryKind) => void createWithAi(kind, onRequestAi) : undefined}
             />
           </div>
         )}

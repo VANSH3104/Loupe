@@ -1,5 +1,6 @@
+import type { CaptionStyleId } from "@/lib/captions-engine";
 import { computeNormalizedVolume } from "@/lib/audio-ducking";
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   SlidersHorizontal,
   Palette,
@@ -13,23 +14,12 @@ import {
   X,
   Layers,
   Sparkles,
-  Eye,
-  EyeOff,
   Crop,
-  FlipHorizontal,
-  FlipVertical,
-  Columns,
-  ClipboardCopy,
-  ClipboardPaste,
   ChevronDown,
-  ChevronUp,
-  ChevronRight,
   Move,
   Link2,
   Link2Off,
   MoreVertical,
-  Settings,
-  Clock,
   Maximize2,
   Minimize2,
   FastForward,
@@ -39,6 +29,7 @@ import {
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { createDefaultClipMatteState } from "@/lib/matting/types";
+import { MatteBrushControls, type MatteBrushState } from "./MatteBrushControls";
 import { prewarmSubjectSegmenter } from "@/lib/subject-segmentation";
 import { ColorWorkspace } from "@/components/color/ColorWorkspace";
 import { TextInspectorTabs } from "./TextInspectorTabs";
@@ -72,23 +63,16 @@ export interface ClipInspectorPanelProps {
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
   onPreviewTextClip?: (startTime: number) => void;
   onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
-  captionStyleId?: string;
+  captionStyleId?: CaptionStyleId;
   onOpenCaptionThemes?: () => void;
-  activeMatteBrush?: {
-    clipId: string;
-    mode: "add" | "remove" | "restore";
-    radius: number;
-  } | null;
-  onChangeMatteBrush?: (
-    brush: { clipId: string; mode: "add" | "remove" | "restore"; radius: number } | null
-  ) => void;
+  activeMatteBrush?: MatteBrushState | null;
+  onChangeMatteBrush?: (brush: MatteBrushState | null) => void;
   onRequestAi?: (prompt: string) => void;
 }
 
 export function ClipInspectorPanel({
   selectedClip,
   clips = [],
-  onSelectClip,
   transform,
   onUpdateTransform,
   onUpdateClip,
@@ -228,8 +212,6 @@ export function ClipInspectorPanel({
   const isAspectLocked = transform?.lockAspect ?? (selectedClip?.transform as any)?.lockAspect ?? true;
 
   const rotationDeg = getNum(transform?.rotation ?? selectedClip?.transform?.rotation, 0);
-  const isFlippedH = Boolean(transform?.mirror?.horizontal ?? selectedClip?.transform?.mirror?.horizontal);
-  const isFlippedV = Boolean(transform?.mirror?.vertical ?? selectedClip?.transform?.mirror?.vertical);
 
   // Crop parameters
   const activeCropPreset = transform?.crop?.aspectRatioPreset || "none";
@@ -688,12 +670,35 @@ export function ClipInspectorPanel({
                           <Layers className="w-3 h-3 text-zinc-500" />
                         </button>
                       )}
+                      {selectedClip.sceneConfig && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateClip?.(selectedClip.id, {
+                              sceneConfig: {
+                                ...selectedClip.sceneConfig!,
+                                behindSubject: !selectedClip.sceneConfig?.behindSubject,
+                              },
+                            });
+                            setIsMenuOpen(false);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white flex items-center justify-between"
+                        >
+                          <span>
+                            {selectedClip.sceneConfig.behindSubject ? "Bring in front of person" : "Place behind person"}
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
                           onUpdateTransform?.({
                             position: { x: 0, y: 0 },
-                            scale: { x: 1, y: 1 },
+                            positionX: 0,
+                            positionY: 0,
+                            scale: 1,
+                            scaleX: 1,
+                            scaleY: 1,
                             rotation: 0,
                             opacity: 1,
                           });
@@ -770,7 +775,11 @@ export function ClipInspectorPanel({
                           onClick={() => {
                             onUpdateTransform({
                               position: { x: 0, y: 0 },
-                              scale: { x: 1, y: 1 },
+                              positionX: 0,
+                              positionY: 0,
+                              scale: 1,
+                              scaleX: 1,
+                              scaleY: 1,
                               rotation: 0,
                               opacity: 1,
                             });
@@ -1664,75 +1673,21 @@ export function ClipInspectorPanel({
 
                 {openSections.matteBrush && (
                   <div className="px-3.5 pb-3.5 pt-2 space-y-2.5 border-t border-[#1e1f27]">
-                    <div className="grid grid-cols-2 gap-1">
-                      {(["add", "remove"] as const).map((mode) => {
-                        const isBrushActive =
-                          activeMatteBrush?.clipId === selectedClip.id &&
-                          activeMatteBrush.mode === mode;
-                        return (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => {
-                              if (!isBrushActive && !selectedClip.matte?.enabled) {
-                                const base = selectedClip.matte ?? createDefaultClipMatteState(true, "manual");
-                                onUpdateClip?.(selectedClip.id, {
-                                  matte: {
-                                    ...base,
-                                    enabled: true,
-                                    outputMode: "manual",
-                                  },
-                                });
-                              }
-                              onChangeMatteBrush(
-                                isBrushActive
-                                  ? null
-                                  : {
-                                      clipId: selectedClip.id,
-                                      mode,
-                                      radius: activeMatteBrush?.radius ?? 0.035,
-                                    }
-                              );
-                            }}
-                            className={`h-7 rounded-md border text-[10.5px] font-medium capitalize transition cursor-pointer ${
-                              isBrushActive
-                                ? "bg-zinc-100 border-zinc-100 text-[#0e0f13]"
-                                : "bg-[#1a1c22] hover:bg-[#24252d] border-[#24252d] text-zinc-300"
-                            }`}
-                          >
-                            {mode}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <SliderRow
-                      label="Brush Size"
-                      value={Math.round(((activeMatteBrush?.radius ?? 0.035) * 1000) / 10)}
-                      unit="%"
-                      min={1}
-                      max={15}
-                      step={1}
-                      defaultValue={4}
-                      onChange={(val) => {
-                        if (activeMatteBrush?.clipId === selectedClip.id) {
-                          onChangeMatteBrush({
-                            ...activeMatteBrush,
-                            radius: val / 100,
+                    <MatteBrushControls
+                      targetClip={selectedClip}
+                      activeMatteBrush={activeMatteBrush ?? null}
+                      onUpdateClip={onUpdateClip}
+                      onChangeMatteBrush={(brush) => {
+                        // Starting a brush on a clip with no active matte turns on a manual matte.
+                        if (brush && !selectedClip.matte?.enabled) {
+                          const base = selectedClip.matte ?? createDefaultClipMatteState(true, "manual");
+                          onUpdateClip?.(selectedClip.id, {
+                            matte: { ...base, enabled: true, outputMode: "manual" },
                           });
                         }
+                        onChangeMatteBrush(brush);
                       }}
                     />
-
-                    {activeMatteBrush?.clipId === selectedClip.id && (
-                      <button
-                        type="button"
-                        onClick={() => onChangeMatteBrush(null)}
-                        className="w-full h-7 rounded-md bg-[#24252d] hover:bg-[#2d303a] border border-[#3a3d4d] text-[11px] font-medium text-zinc-100 transition cursor-pointer"
-                      >
-                        Done Brushing
-                      </button>
-                    )}
                   </div>
                 )}
               </div>
@@ -1971,8 +1926,8 @@ export function ClipInspectorPanel({
                       type="button"
                       onClick={() => {
                         const peaks =
-                          selectedClip.waveformPeaks && selectedClip.waveformPeaks.length > 0
-                            ? selectedClip.waveformPeaks
+                          selectedClip.waveform && selectedClip.waveform.length > 0
+                            ? selectedClip.waveform
                             : [0.55];
                         const normalized = computeNormalizedVolume(peaks);
                         onUpdateClip?.(selectedClip.id, {

@@ -6,26 +6,18 @@ import {
   ChevronRight,
   Code2,
   Copy,
-  Film,
   Layers,
   Play,
   Plus,
-  RotateCcw,
   Sparkles,
-  Type,
-  Wand2,
   X,
 } from "lucide-react";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SliderRow } from "@/components/ui/slider-row";
 import { Switch } from "@/components/ui/switch";
 import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
 import { MatteBrushControls, type MatteBrushState } from "@/components/sidebar/MatteBrushControls";
 import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
-import {
-  buildEditWithAiPrompt,
-} from "@/lib/library/library-registry";
 import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
 import {
   BUILTIN_TEXT_EFFECT_TEMPLATES,
@@ -55,10 +47,9 @@ import {
   type TextMotionPhase,
   type TextMotionPresetEntry,
 } from "@/lib/text-motion-registry";
-import { createWithAi, editEntryWithAi } from "@/lib/ai/create-with-ai";
+import { createWithAi } from "@/lib/ai/create-with-ai";
 import type { TextAnimationId } from "@/lib/text-animations";
-import type { TimelineClip } from "@/types/editor";
-import type { ClipColorGrade } from "@/types/editor";
+import type { PresetDragItem, TimelineClip } from "@/types/editor";
 
 type EffectsTargetTab = "video" | "text" | "motion";
 
@@ -157,9 +148,6 @@ export function EffectsPanel({
   const handleCreateWithAi = onRequestAi
     ? (kind: LibraryKind) => void createWithAi(kind, onRequestAi)
     : undefined;
-  const handleEditWithAi = (entry: LibraryEntry) => {
-    void editEntryWithAi(entry);
-  };
 
   const motionById = useMemo(
     () => new Map(allMotions.map((m) => [m.id, m] as const)),
@@ -347,15 +335,6 @@ export function EffectsPanel({
     }
   };
 
-  const updateVisualGrade = (patch: Partial<ClipColorGrade>) => {
-    if (!selectedVisualClip || !onUpdateClip) return;
-    onUpdateClip(selectedVisualClip.id, {
-      colorGrade: {
-        ...(selectedVisualClip.colorGrade ?? {}),
-        ...patch,
-      },
-    });
-  };
   return (
     <div className="flex-1 flex flex-col overflow-hidden select-none text-xs bg-[#0e0f13]">
       {/* Scrollable Body */}
@@ -387,7 +366,7 @@ export function EffectsPanel({
                 className={`px-2.5 py-1 rounded-md text-[10px] font-semibold border transition shrink-0 ${
                   !selectedTextClip
                     ? "opacity-50 cursor-not-allowed border-[#24252d] text-zinc-500"
-                    : selectedTextClip.textOverlay?.behindSubject
+                    : selectedTextClip?.textOverlay?.behindSubject
                     ? "bg-sky-500/20 border-sky-400/70 text-sky-200 cursor-pointer"
                     : "bg-[#1b1c22] border-[#292a34] text-zinc-300 hover:border-zinc-500 cursor-pointer"
                 }`}
@@ -604,7 +583,6 @@ export function EffectsPanel({
               onSelect={(entry) => setTextLibraryKey(entry.key)}
               onApply={applyTextEffectEntry}
               onCreateWithAi={handleCreateWithAi}
-              onEditWithAi={handleEditWithAi}
               headerSlot={
                 <LibraryJsonButtons
                   onImport={(raw) => {
@@ -675,7 +653,7 @@ export function EffectsPanel({
                         <button
                           type="button"
                           onClick={() =>
-                            onUpdateTextOverlay?.(selectedTextClip.id, {
+                            onUpdateTextOverlay?.(selectedTextClip!.id, {
                               customEffectCode: undefined,
                               customEffectName: undefined,
                               customEffectPrompt: undefined,
@@ -723,9 +701,8 @@ export function EffectsPanel({
                 const presetSchema = videoEffects.find((v) => v.id === ec.effectId);
                 const isNewOrCustomEffect =
                   !presetSchema ||
-                  Boolean(ec.customCode?.trim()) ||
                   (Boolean(ec.code?.trim()) &&
-                    ec.code.trim() !== (presetSchema.code ?? "").trim());
+                    (ec.code ?? "").trim() !== (presetSchema.code ?? "").trim());
                 const rawSchema = Array.isArray(ec.paramsSchema)
                   ? ec.paramsSchema
                   : Array.isArray(presetSchema?.params)
@@ -767,7 +744,7 @@ export function EffectsPanel({
                                 description: `Saved from "${ec.name}"`,
                                 defaultDuration: selectedEffectClip.duration || 2.0,
                                 params: paramDefs,
-                                code: ec.code ?? ec.customCode ?? presetSchema?.code,
+                                code: ec.code ?? presetSchema?.code ?? "",
                                 source: "user",
                               });
                               setVideoEffects(listVideoEffects());
@@ -1007,7 +984,7 @@ export function EffectsPanel({
                 onCardPointerDown={(entry, e) => {
                   const vfx = videoEffects.find((v) => v.id === entry.id);
                   if (!vfx) return;
-                  const dragItem = {
+                  const dragItem: PresetDragItem = {
                     kind: "effect-preset",
                     type: "effect",
                     id: vfx.id,
@@ -1026,7 +1003,7 @@ export function EffectsPanel({
                 onCardDragStart={(entry, e) => {
                   const vfx = videoEffects.find((v) => v.id === entry.id);
                   if (!vfx) return;
-                  const dragItem = {
+                  const dragItem: PresetDragItem = {
                     kind: "effect-preset",
                     type: "effect",
                     id: vfx.id,
@@ -1044,7 +1021,6 @@ export function EffectsPanel({
                   } catch {}
                 }}
                 onCreateWithAi={handleCreateWithAi}
-                onEditWithAi={handleEditWithAi}
                 headerSlot={
                   <LibraryJsonButtons
                     onImport={(raw) => {
@@ -1107,7 +1083,6 @@ export function EffectsPanel({
               }}
               onApply={applyMotionEntry}
               onCreateWithAi={handleCreateWithAi}
-              onEditWithAi={handleEditWithAi}
               headerSlot={
                 <LibraryJsonButtons
                   onImport={(raw) => {

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import {
   Search,
   Plus,
@@ -10,7 +10,6 @@ import {
   ChevronDown,
   ChevronRight,
   X,
-  Video,
   RotateCw,
   ArrowLeftRight,
   Crop,
@@ -37,18 +36,14 @@ import {
 } from "lucide-react";
 import { StepperPill } from "@/components/ui/stepper-pill";
 import { SliderRow } from "@/components/ui/slider-row";
-import { toast } from "sonner";
 import {
   DEFAULT_STAGE_PRESETS,
   getCustomStagePresets,
-  saveCustomStagePreset,
-  deleteCustomStagePreset,
   autoAssignSlots,
   alignStageSlots,
   reorderStageSlot,
   duplicateStageSlot,
   createNewStageSlot,
-  fitStageSlotsToMedia,
   normalizeStageSlot,
   type StageAlignmentType,
 } from "@/lib/stage-presets";
@@ -85,7 +80,6 @@ export function StagePanel({
   mediaList,
   clips,
   tracks,
-  currentTime,
   onApplyStageNode,
   onUploadMedia,
   activeStageClip,
@@ -96,7 +90,7 @@ export function StagePanel({
   onSelectSlotIds,
 }: StagePanelProps) {
   // Custom presets stored in localStorage
-  const [customPresets, setCustomPresets] = useState<StagePreset[]>(() =>
+  const [customPresets] = useState<StagePreset[]>(() =>
     getCustomStagePresets()
   );
 
@@ -306,7 +300,7 @@ export function StagePanel({
   };
 
   const handleAssignMediaToSlot = (slotId: string, media: UploadedMedia) => {
-    if (!activeStageClip) return;
+    if (!activeStageClip || media.type === "audio") return;
     if (onAssignMediaToSlotTrack) {
       onAssignMediaToSlotTrack(activeStageClip.id, slotId, {
         id: media.id,
@@ -1107,15 +1101,18 @@ export function StagePanel({
                       open={isPopoverOpen}
                       onOpenChange={(open) => setActivePopoverSlotId(open ? slot.slotId : null)}
                     >
-                      <PopoverTrigger asChild>
-                        <button
-                          type="button"
-                          className={`w-full h-24 p-2 rounded-xl border transition flex flex-col justify-between text-left cursor-pointer relative overflow-hidden group ${
-                            isAssigned
-                              ? "bg-[#16171d] hover:bg-[#1c1d25] border-[#24252d] hover:border-zinc-500 shadow-sm"
-                              : "bg-[#121318] hover:bg-[#16171d] border-dashed border-[#24252d] hover:border-zinc-500"
-                          } ${isPopoverOpen ? "ring-1 ring-zinc-400 border-zinc-400 z-20" : "z-10"}`}
-                        >
+                      <PopoverTrigger
+                        render={
+                          <button
+                            type="button"
+                            className={`w-full h-24 p-2 rounded-xl border transition flex flex-col justify-between text-left cursor-pointer relative overflow-hidden group ${
+                              isAssigned
+                                ? "bg-[#16171d] hover:bg-[#1c1d25] border-[#24252d] hover:border-zinc-500 shadow-sm"
+                                : "bg-[#121318] hover:bg-[#16171d] border-dashed border-[#24252d] hover:border-zinc-500"
+                            } ${isPopoverOpen ? "ring-1 ring-zinc-400 border-zinc-400 z-20" : "z-10"}`}
+                          />
+                        }
+                      >
                           {mediaThumb && (
                             <div
                               className="absolute inset-0 bg-cover bg-center opacity-25 group-hover:opacity-35 pointer-events-none transition"
@@ -1151,7 +1148,6 @@ export function StagePanel({
                               </div>
                             )}
                           </div>
-                        </button>
                       </PopoverTrigger>
 
                       {/* Rich Assignment Popover */}

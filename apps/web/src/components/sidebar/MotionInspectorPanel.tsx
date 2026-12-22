@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, LayoutGrid, Pause, Play, SlidersHorizontal, Trash2, X } from "lucide-react";
 import type { ClipMotionTransition, TimelineClip } from "@/types/editor";
 import { evaluateCutTransition, isDirectionalPreset, isDualClipTransition, type EasingType } from "@/lib/motion-engine";
+import { GL_TRANSITIONS } from "@/lib/gl-transitions";
 import { CAMERA_MOTION_CATEGORIES, CAMERA_MOTION_PRESETS, getMotionPresetCategory } from "@/lib/stage-presets";
 import { renderMotionIcon } from "@/components/sidebar/MotionPanel";
-import { computeGrading } from "@/components/player/VideoPlayer";
+import { computeGrading } from "@/lib/color-grading";
 import { StepperPill } from "@/components/ui/stepper-pill";
 import { SliderRow } from "@/components/ui/slider-row";
 
@@ -233,6 +234,33 @@ export function MotionInspectorPanel({
 
         {inspectorTab === "templates" ? (
           <div className="space-y-3">
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 px-0.5">
+                Shader Blend (both clips)
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {GL_TRANSITIONS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={mt.glsl === t.id}
+                    onClick={() =>
+                      onUpdateMotion(clip.id, {
+                        glsl: mt.glsl === t.id ? undefined : t.id,
+                        position: "between",
+                      })
+                    }
+                    className={`px-1.5 py-2 rounded-xl border text-[9px] font-medium transition cursor-pointer ${
+                      mt.glsl === t.id
+                        ? "bg-[#16171d] border-zinc-400 text-white ring-1 ring-zinc-400/50"
+                        : "bg-[#101116] border-[#24252d] text-zinc-300 hover:border-zinc-500"
+                    }`}
+                  >
+                    {t.name}
+                  </button>
+                ))}
+              </div>
+            </div>
             {CAMERA_MOTION_CATEGORIES.map((section) => {
               const items = CAMERA_MOTION_PRESETS.filter(
                 (p) => getMotionPresetCategory(p) === section.id
@@ -245,7 +273,7 @@ export function MotionInspectorPanel({
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {items.map((preset) => {
-                      const isSelected = mt.presetId === preset.id;
+                      const isSelected = !mt.glsl && mt.presetId === preset.id;
                       return (
                         <button
                           key={preset.id}
@@ -263,6 +291,7 @@ export function MotionInspectorPanel({
                                     ? "down"
                                     : "left";
                             onUpdateMotion(clip.id, {
+                              glsl: undefined,
                               presetId: preset.id,
                               name: preset.name,
                               shortLabel: preset.shortLabel,

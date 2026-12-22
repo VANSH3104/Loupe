@@ -6,11 +6,9 @@ import {
   Code2,
   Copy,
   Layers,
-  Play,
   RotateCcw,
   Sparkles,
   Wand2,
-  X,
 } from "lucide-react";
 import {
   Dialog,
@@ -72,7 +70,6 @@ export function TextInspectorTabs({
   clip,
   onUpdateTextOverlay,
   onApplyTextStyleToAll,
-  onPreviewTextClip,
   onBrowseTextLibrary,
   captionStyleId,
   onOpenCaptionThemes,
