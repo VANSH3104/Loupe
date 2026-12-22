@@ -15,6 +15,7 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
     duration: 10,
     type: "video",
     url: "blob:intro",
+    color: "#3b82f6",
     ...overrides,
   };
 }

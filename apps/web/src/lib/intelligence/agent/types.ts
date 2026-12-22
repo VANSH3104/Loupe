@@ -76,7 +76,7 @@ export interface AgentContextState {
 export interface AgentToolDefinition<TArgs = Record<string, unknown>> {
   name: string;
   description: string;
-  category: "read" | "see" | "hear" | "detect" | "edit" | "macro" | "knowledge" | "check" | "control";
+  category: "read" | "see" | "hear" | "detect" | "edit" | "macro" | "knowledge" | "check" | "control" | "media";
   /** JSON Schema for native tool calling */
   jsonSchema: {
     type: "object";

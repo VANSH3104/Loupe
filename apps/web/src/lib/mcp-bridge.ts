@@ -1,3 +1,4 @@
+import type { TranscriptWord } from "@/lib/captions-engine";
 /**
  * Loupe Web Client MCP Bridge
  * Connects the live browser editor to the local MCP Server WebSocket on port 9876.
@@ -45,6 +46,8 @@ export interface McpBridgeState {
   timelineVersion?: number;
   activeColorGrade?: ClipColorGrade | null;
   activeTransform?: ClipTransform | null;
+  /** Absolute path of the open .loupe bundle; MCP tools write media and cache there. */
+  bundleDir?: string | null;
 }
 
 /**
@@ -83,7 +86,7 @@ export interface McpBridgeHandlers {
     name?: string;
     type?: "video" | "audio" | "image";
   }) => Promise<{ id: string; url: string; filePath: string; name: string } | null>;
-  onTranscriptReady?: (words: Array<{ word: string; start: number; end: number; confidence?: number }>, clipId: string) => void;
+  onTranscriptReady?: (words: TranscriptWord[], clipId: string) => void;
   onApplyVideoEffect?: (params: {
     name: string;
     effectId?: string;
@@ -116,6 +119,54 @@ const CHOICE_KIND_BY_LIBRARY_KIND: Record<LibraryKind, ChoiceOption["kind"]> = {
   "camera-motion": "motion",
   "scene-template": "template",
 };
+
+export const MCP_ASPECT_RATIOS: readonly AspectRatio[] = ["16:9", "9:16", "1:1", "21:9"];
+
+function isMcpAspectRatio(value: unknown): value is AspectRatio {
+  return typeof value === "string" && (MCP_ASPECT_RATIOS as readonly string[]).includes(value);
+}
+
+const CAMERA_MOTION_EASINGS = new Set(["linear", "ease-in", "ease-out", "ease-in-out", "cubic-bezier"]);
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+/**
+ * Builds the APPLY_CAMERA_MOTION engine command from an MCP payload, rejecting
+ * values the editor would otherwise silently drop or replace with a default.
+ */
+export function buildCameraMotionCommand(
+  payload: unknown,
+  state: McpBridgeState
+): { ok: true; command: EngineCommand } | { ok: false; error: string } {
+  const p = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+  const presetId = typeof p.presetId === "string" ? p.presetId.trim() : "";
+  if (!presetId) return { ok: false, error: "APPLY_CAMERA_MOTION requires a non-empty presetId" };
+  if (p.clipId !== undefined && !state.clips.some((c) => c.id === p.clipId)) {
+    return { ok: false, error: `APPLY_CAMERA_MOTION clip "${String(p.clipId)}" does not exist on timeline` };
+  }
+  if (p.startTime !== undefined && !(isFiniteNumber(p.startTime) && p.startTime >= 0)) {
+    return { ok: false, error: `startTime must be a finite number >= 0 (got ${String(p.startTime)})` };
+  }
+  if (p.duration !== undefined && !(isFiniteNumber(p.duration) && p.duration > 0)) {
+    return { ok: false, error: `duration must be a finite number > 0 (got ${String(p.duration)})` };
+  }
+  if (p.intensity !== undefined && !(isFiniteNumber(p.intensity) && p.intensity >= 0 && p.intensity <= 100)) {
+    return { ok: false, error: `intensity must be between 0 and 100 (got ${String(p.intensity)})` };
+  }
+  if (p.easing !== undefined && !(typeof p.easing === "string" && CAMERA_MOTION_EASINGS.has(p.easing))) {
+    return { ok: false, error: `Invalid easing: ${String(p.easing)}` };
+  }
+  if (p.trackId !== undefined && !(typeof p.trackId === "string" && p.trackId.trim())) {
+    return { ok: false, error: "trackId must be a non-empty string" };
+  }
+  const command: EngineCommand = { type: "APPLY_CAMERA_MOTION", presetId };
+  for (const key of ["clipId", "startTime", "duration", "intensity", "easing", "trackId"] as const) {
+    if (p[key] !== undefined) command[key] = p[key];
+  }
+  return { ok: true, command };
+}
 
 export function validateMcpAction(
   action: string,
@@ -179,10 +230,26 @@ export function validateMcpAction(
       };
       break;
     case "SET_ASPECT_RATIO":
-      if (!["16:9", "9:16", "1:1", "4:5"].includes(payload?.aspectRatio)) {
-        return { valid: false, error: `Invalid aspectRatio: ${String(payload?.aspectRatio)}` };
+      if (!isMcpAspectRatio(payload?.aspectRatio)) {
+        return {
+          valid: false,
+          error: `Invalid aspectRatio: ${String(payload?.aspectRatio)} (expected one of ${MCP_ASPECT_RATIOS.join(", ")})`,
+        };
       }
       return { valid: true };
+    case "APPLY_CAMERA_MOTION": {
+      const built = buildCameraMotionCommand(payload, state);
+      if (!built.ok) return { valid: false, error: built.error };
+      cmd = built.command;
+      break;
+    }
+    case "REORDER_CLIPS":
+      cmd = {
+        type: "REORDER_CLIPS",
+        order: payload?.order,
+        ...(payload?.startOffset !== undefined ? { startOffset: payload.startOffset } : {}),
+      };
+      break;
     case "DELETE_TRACK":
       if (typeof payload?.trackId !== "string" || payload.trackId.trim().length === 0) {
         return { valid: false, error: "DELETE_TRACK requires a non-empty trackId" };
@@ -318,12 +385,16 @@ class McpBridgeClient {
     }
   }
 
+  private hasLiveSocket(): boolean {
+    return !!this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN);
+  }
+
   private async connect() {
-    if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
-      return;
-    }
+    if (this.hasLiveSocket()) return;
 
     await this.refreshTauriAuthToken();
+    // A concurrent connect() may have opened a socket while this one awaited the token.
+    if (this.hasLiveSocket()) return;
 
     try {
       this.ws = new WebSocket("ws://127.0.0.1:9876");
@@ -527,6 +598,49 @@ class McpBridgeClient {
           break;
         }
 
+        case "APPLY_CAMERA_MOTION":
+        case "REORDER_CLIPS": {
+          const built =
+            action === "APPLY_CAMERA_MOTION"
+              ? buildCameraMotionCommand(payload, currentState)
+              : {
+                  ok: true as const,
+                  command: {
+                    type: "REORDER_CLIPS",
+                    order: payload.order,
+                    ...(payload.startOffset !== undefined ? { startOffset: payload.startOffset } : {}),
+                  } satisfies EngineCommand as EngineCommand,
+                };
+          if (!built.ok) {
+            response.success = false;
+            response.error = built.error;
+            break;
+          }
+          if (!this.handlers.onApplyAgentEdits) {
+            response.success = false;
+            response.error = "Editor apply handler not available";
+            break;
+          }
+          const applyError = this.handlers.onApplyAgentEdits({
+            commands: [built.command],
+            timelineVersion: currentState.timelineVersion ?? 1,
+            summary:
+              action === "APPLY_CAMERA_MOTION"
+                ? `MCP: camera motion ${String(built.command.presetId)}`
+                : `MCP: reorder ${payload.order.length} clip(s)`,
+          });
+          if (applyError) {
+            response.success = false;
+            response.error = applyError;
+            break;
+          }
+          response.message =
+            action === "APPLY_CAMERA_MOTION"
+              ? `Applied camera motion ${String(built.command.presetId)}`
+              : `Reordered ${payload.order.length} clip(s)`;
+          break;
+        }
+
         case "PLAYBACK_CONTROL": {
           this.handlers.onPlaybackControl(payload.action, payload.seekTime);
           response.message = `Playback ${payload.action} executed`;
@@ -663,6 +777,7 @@ class McpBridgeClient {
           });
           response.data = {
             format: "loupe-project",
+            bundleDir: state.bundleDir ?? null,
             aspectRatio: state.aspectRatio,
             revision: state.timelineVersion,
             directories: getBundleDirectories(),
@@ -1113,12 +1228,12 @@ class McpBridgeClient {
             response.error = "IMPORT_MEDIA_FILE requires filePath";
             break;
           }
-          if (!this.state.onImportMediaFile) {
+          if (!this.handlers.onImportMediaFile) {
             response.success = false;
             response.error = "Media import handler not wired";
             break;
           }
-          const imported = await this.state.onImportMediaFile({
+          const imported = await this.handlers.onImportMediaFile({
             filePath: fp,
             name: typeof payload?.name === "string" ? payload.name : undefined,
             type:

@@ -161,7 +161,7 @@ describe("M2: MCP Validation Boundary", () => {
     expect(badClip.valid).toBe(false);
     expect(badClip.error).toContain("missing_id");
 
-    const badRatio = validateMcpAction("SET_ASPECT_RATIO", { aspectRatio: "21:9" }, baseState, reg);
+    const badRatio = validateMcpAction("SET_ASPECT_RATIO", { aspectRatio: "7:3" }, baseState, reg);
     expect(badRatio.valid).toBe(false);
 
     const badTrack = validateMcpAction("DELETE_TRACK", { trackId: "" }, baseState, reg);

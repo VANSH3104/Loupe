@@ -8,7 +8,6 @@ export interface QualityIssue {
     | "INVALID_TRIM_OFFSET"
     | "TRACK_OVERLAP"
     | "TIMELINE_GAP"
-    | "OFFSCREEN_OVERLAY"
     | "EMPTY_OVERLAY_TEXT"
     | "SHORT_OVERLAY_DURATION"
     | "AV_SYNC_DRIFT"
@@ -191,18 +190,6 @@ export function verifyTimelineQuality(args: {
         playbackIssues.push({
           code: "SHORT_OVERLAY_DURATION",
           message: `${clip.type === "caption" ? "Caption" : "Text"} clip "${clip.name}" (${clip.id}) is very short (${clip.duration.toFixed(2)}s < 0.20s).`,
-          clipId: clip.id,
-        });
-      }
-      const xp = clip.textOverlay?.xPercent;
-      const yp = clip.textOverlay?.yPercent;
-      if (
-        (typeof xp === "number" && (xp < 2 || xp > 98)) ||
-        (typeof yp === "number" && (yp < 2 || yp > 98))
-      ) {
-        playbackIssues.push({
-          code: "OFFSCREEN_OVERLAY",
-          message: `${clip.type === "caption" ? "Caption" : "Text"} clip "${clip.name}" (${clip.id}) is positioned near/outside frame bounds (x=${xp ?? "auto"}%, y=${yp ?? "auto"}%).`,
           clipId: clip.id,
         });
       }

@@ -1,3 +1,4 @@
+import type { MatteBrushStroke, SceneLayoutMode } from "@/types/editor";
 import { z } from "zod";
 import type { AspectRatio, EngineCommand, SceneNodeConfig, TimelineClip } from "@/types/editor";
 import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
@@ -27,7 +28,6 @@ import {
   CAPTION_STYLE_PRESETS,
   TITLE_CARD_PRESETS,
   groupWordsIntoCues,
-  type CaptionStyleId,
   type TranscriptWord,
 } from "@/lib/captions-engine";
 import { analyzeAudioForClip, analyzeBeatsFromWaveform } from "../media/audio-analyzer";
@@ -1386,6 +1386,8 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     edgeShift?: number;
     hairDetail?: number;
     spillRemoval?: number;
+    clearScope?: "matte" | "text" | "effect" | "all";
+    strokes?: Array<Omit<MatteBrushStroke, "id" | "radius" | "softness"> & { radius?: number; softness?: number }>;
     dryRun?: boolean;
   }> = {
     name: "set_clip_matte",
@@ -2044,6 +2046,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
           amount: args.amount ?? 100,
           fadeIn: args.fadeIn ?? 0,
           fadeOut: args.fadeOut ?? 0,
+          category: preset.category,
           applyTo: args.applyTo ?? "all",
           params: { ...defaultParams, ...(args.params ?? {}) },
           animateInOut: false,
@@ -2872,7 +2875,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     trackId?: string;
     start?: number;
     duration?: number;
-    mode?: "overlay" | "slide" | "panel";
+    mode?: SceneLayoutMode;
     renderer?: "svg-canvas" | "canvas-2d" | "three-3d" | "glsl";
     props?: Record<string, unknown>;
     theme?: Record<string, string>;
@@ -2965,7 +2968,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
 
   const updateSceneNodeTool: AgentToolDefinition<{
     clipId: string;
-    mode?: "overlay" | "slide" | "panel";
+    mode?: SceneLayoutMode;
     props?: Record<string, unknown>;
     theme?: Record<string, string>;
     codeOverride?: string;

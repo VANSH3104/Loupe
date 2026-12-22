@@ -29,7 +29,7 @@ export interface ClipSummary {
 export interface TrackSummary {
   id: string;
   name: string;
-  type: "video" | "audio";
+  type: TimelineTrack["type"];
   muted: boolean;
   locked: boolean;
   hidden: boolean;

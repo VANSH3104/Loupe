@@ -10,7 +10,7 @@ export interface AdapterRegistry {
   register(adapter: EditorCapabilityAdapter): void;
   getAdapters(): EditorCapabilityAdapter[];
   getAllOperationDocs(): Record<string, string>;
-  getCreativeGuidance(): string;
+  getCreativeGuidance(allowedOps?: string[]): string;
   supportsOperation(type: string): boolean;
   validateOperation(
     cmd: any,
