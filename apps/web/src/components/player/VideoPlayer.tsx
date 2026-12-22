@@ -1636,7 +1636,9 @@ export function VideoPlayer({
     return () => obs.disconnect();
   }, []);
   const stageUnit = positionUnitPx(stageBox.width, stageBox.height);
-  const wantsCompositor = clips.length > 0 && !activeMatteBrush && !isCropping && !isColorSplitCompare;
+  const isMatteCutoutBrush =
+    Boolean(activeMatteBrush) && (activeMatteBrush?.scope ?? "matte") === "matte";
+  const wantsCompositor = clips.length > 0 && !isMatteCutoutBrush && !isCropping && !isColorSplitCompare;
   const composited = wantsCompositor && compositorReady;
   const getPreviewMedia = useCallback(
     (key: string) =>
