@@ -282,6 +282,7 @@ export function AudioPanel({
                           id: asset.id,
                           name: asset.title,
                           group: "music",
+                          popular: false,
                           seconds: asset.duration || 5,
                           url: asset.previewUrl || "",
                           tags: [],

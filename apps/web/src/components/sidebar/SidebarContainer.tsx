@@ -1,4 +1,5 @@
 import { MediaPanel } from "./MediaPanel";
+import type { MatteBrushState } from "./MatteBrushControls";
 import { StockPanel } from "./StockPanel";
 import { StagePanel } from "./StagePanel";
 import { MotionPanel } from "./MotionPanel";
@@ -23,7 +24,6 @@ import type {
 import type { VideoEffectPreset } from "@/lib/video-effects-registry";
 import type { ClipTransform } from "@/types/models";
 import { X, Maximize2, Minimize2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import type {
   SidebarTab,
   UploadedMedia,
@@ -110,19 +110,12 @@ interface SidebarContainerProps {
   onAddCaptionsToTimeline?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onConvertCaptionsToTextClips?: (cues: CaptionCue[], styleId: CaptionStyleId) => void;
   onApplyTextStyleToAll?: (sourceClipId: string) => void;
-  onDeleteTextClip?: (clipId: string) => void;
   textLibrarySubTab?: "titles" | "effects" | "animations";
   onBrowseTextLibrary?: (subTab?: "titles" | "effects" | "animations") => void;
   onBackToInspector?: () => void;
   onRequestAi?: (text: string) => void;
-  activeMatteBrush?: {
-    clipId: string;
-    mode: "add" | "remove" | "restore";
-    radius: number;
-  } | null;
-  onChangeMatteBrush?: (
-    brush: { clipId: string; mode: "add" | "remove" | "restore"; radius: number } | null
-  ) => void;
+  activeMatteBrush?: MatteBrushState | null;
+  onChangeMatteBrush?: (brush: MatteBrushState | null) => void;
   onAddSoundAsset?: (asset: SoundAsset, addToTimeline?: boolean) => void;
   onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
   onRecordedAudio?: (blob: Blob, durationSec: number) => void;
@@ -146,8 +139,6 @@ export function SidebarContainer({
   onToggleFullHeight,
   onRelinkMedia,
   onRelinkFolder,
-  aspectRatio,
-  setAspectRatio,
   selectedClip,
   onUpdateColorGrade,
   timelineClips,
@@ -200,7 +191,6 @@ export function SidebarContainer({
   onAddCaptionsToTimeline,
   onConvertCaptionsToTextClips,
   onApplyTextStyleToAll,
-  onDeleteTextClip,
   textLibrarySubTab,
   onBrowseTextLibrary,
   onBackToInspector,
@@ -209,6 +199,7 @@ export function SidebarContainer({
   onChangeMatteBrush,
   onAddSoundAsset,
   onImportStockAsset,
+  setActiveTab,
   onRecordedAudio,
   duckDb,
   onChangeDuckDb,
@@ -222,7 +213,6 @@ export function SidebarContainer({
     inspector: "Clip Inspector",
     templates: "Templates & Skills",
     effects: "Effects",
-    color: "Color Grading & Wheels",
     audio: "Fairlight Audio",
     subtitles: "Subtitles & Captions",
     text: "Titles & Text",
@@ -293,7 +283,6 @@ export function SidebarContainer({
             onDropMediaOnCanvas={onDropMediaOnCanvas}
             onRelinkMedia={onRelinkMedia}
             onRelinkFolder={onRelinkFolder}
-            onImportStockAsset={onImportStockAsset}
             timelineClips={timelineClips}
           />
         )}
@@ -376,7 +365,7 @@ export function SidebarContainer({
               onPreviewTextClip={onPreviewTextClip}
               onBrowseTextLibrary={onBrowseTextLibrary}
               captionStyleId={captionStyleId}
-              onOpenCaptionThemes={() => setActiveTab("subtitles")}
+              onOpenCaptionThemes={() => setActiveTab?.("subtitles")}
               activeMatteBrush={activeMatteBrush}
               onChangeMatteBrush={onChangeMatteBrush}
               onRequestAi={onRequestAi}
@@ -388,6 +377,7 @@ export function SidebarContainer({
             hasTimelineClips={(timelineClips?.length ?? 0) > 0}
             onSaveTimelineTemplate={onSaveTimelineTemplate}
             onApplyWireframeTemplate={onApplyWireframeTemplate}
+            onAddSceneTemplate={onAddSceneTemplate}
           />
         )}
         {activeTab === "effects" && (() => {
@@ -468,16 +458,11 @@ export function SidebarContainer({
         )}
         {activeTab === "text" && (
           <TextPanel
-            currentTime={currentTime}
             selectedTextClip={selectedTextClip}
-            activeVisualClip={activeVisualClip}
-            onUpdateClip={onUpdateClip}
             onAddTextClip={onAddTextClip}
             onAddMediaClipAtClientX={onAddMediaClipAtClientX}
             onUpdateTextOverlay={onUpdateTextOverlay}
             onPreviewTextClip={onPreviewTextClip}
-            onApplyTextStyleToAll={onApplyTextStyleToAll}
-            onDeleteTextClip={onDeleteTextClip}
             initialSubTab={textLibrarySubTab}
             onBackToInspector={onBackToInspector}
             onRequestAi={onRequestAi}

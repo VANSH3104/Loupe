@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -139,7 +139,7 @@ export function SubtitlesPanel({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcribeStatus, setTranscribeStatus] = useState<string | null>(null);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
-  const [bundleTranscripts, setBundleTranscripts] = useState<BundleTranscriptRecord[]>([]);
+  const [, setBundleTranscripts] = useState<BundleTranscriptRecord[]>([]);
 
   useEffect(() => {
     let cancelled = false;

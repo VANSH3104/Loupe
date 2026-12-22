@@ -6,17 +6,20 @@ import {
   subscribeWireframeTemplates,
   type TimelineWireframeTemplate,
 } from "@/lib/timeline-wireframe";
+import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 
 interface TemplatesPanelProps {
   hasTimelineClips?: boolean;
   onSaveTimelineTemplate?: (name?: string) => void;
   onApplyWireframeTemplate?: (template: TimelineWireframeTemplate) => void;
+  onAddSceneTemplate?: (templateId: string) => void;
 }
 
 export function TemplatesPanel({
   hasTimelineClips = false,
   onSaveTimelineTemplate,
   onApplyWireframeTemplate,
+  onAddSceneTemplate,
 }: TemplatesPanelProps) {
   const [templates, setTemplates] = useState<TimelineWireframeTemplate[]>(() =>
     listWireframeTemplates()
@@ -126,6 +129,16 @@ export function TemplatesPanel({
               </button>
             </div>
           ))}
+        </div>
+      )}
+
+      {onAddSceneTemplate && (
+        <div className="pt-3">
+          <LibraryBrowser
+            kind="scene-template"
+            onSelect={() => {}}
+            onApply={(entry) => onAddSceneTemplate(entry.id)}
+          />
         </div>
       )}
     </div>

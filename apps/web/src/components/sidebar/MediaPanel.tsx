@@ -16,7 +16,7 @@ import {
   Film,
 } from "lucide-react";
 import type { UploadedMedia, TimelineClip } from "@/types/editor";
-import { setGlobalDraggedMedia, scheduleClearDraggedMedia, initiatePointerDrag } from "@/lib/drag-store";
+import { initiatePointerDrag } from "@/lib/drag-store";
 import { useVideoThumbnail } from "@/lib/video-thumbnails";
 import { listDownloadedStockRecords } from "@/lib/stock-media";
 

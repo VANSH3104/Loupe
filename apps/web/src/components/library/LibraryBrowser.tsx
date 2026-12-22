@@ -43,7 +43,6 @@ export interface LibraryBrowserProps {
   onCardDragStart?: (entry: LibraryEntry, e: React.DragEvent) => void;
   renderCardPreview?: (entry: LibraryEntry, isHovered: boolean) => ReactNode;
   onCreateWithAi?: (kind: LibraryKind) => void;
-  onEditWithAi?: (entry: LibraryEntry) => void;
   headerSlot?: ReactNode;
   emptyHint?: ReactNode;
 }
@@ -60,7 +59,6 @@ export function LibraryBrowser({
   onCardDragStart,
   renderCardPreview,
   onCreateWithAi,
-  onEditWithAi,
   headerSlot,
   emptyHint,
 }: LibraryBrowserProps) {
@@ -97,7 +95,6 @@ export function LibraryBrowser({
   const visibleCategories = categories.filter((c) =>
     drilldown ? c.id === drilldown : activeCategory === "all" || activeCategory === c.id
   );
-  const selectedEntry = selectedKey ? entries.find((e) => e.key === selectedKey) : undefined;
 
   const handleCardClick = (entry: LibraryEntry, e: React.MouseEvent) => {
     onSelect(entry);

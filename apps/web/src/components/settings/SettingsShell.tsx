@@ -97,14 +97,6 @@ const STOCK_API_PROVIDERS = [
 
 const APPEARANCE_STORAGE_KEY = "loupe_appearance_v1";
 
-const ACCENT_SWATCHES = [
-  { id: "sky", label: "Sky", hex: "#38bdf8" },
-  { id: "amber", label: "Amber", hex: "#f59e0b" },
-  { id: "violet", label: "Violet", hex: "#8b5cf6" },
-  { id: "emerald", label: "Emerald", hex: "#10b981" },
-  { id: "rose", label: "Rose", hex: "#f43f5e" },
-  { id: "zinc", label: "Silver", hex: "#e4e4e7" },
-] as const;
 
 interface AppearancePrefs {
   theme: "dark" | "light";
@@ -464,9 +456,10 @@ export function SettingsShell() {
                   </div>
                   <select
                     value={settings.defaultFps ?? 24}
-                    onChange={(e) =>
-                      setSettings((s) => ({ ...s, defaultFps: Number(e.target.value) }))
-                    }
+                    onChange={(e) => {
+                      const fps = Number(e.target.value);
+                      setSettings((s) => ({ ...s, defaultFps: fps === 30 || fps === 60 ? fps : 24 }));
+                    }}
                     className="h-8 px-2.5 rounded-lg bg-[#14151a] border border-[#24252d] text-xs text-zinc-100 focus:outline-none"
                   >
                     <option value={24}>24 fps</option>
