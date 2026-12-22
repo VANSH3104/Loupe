@@ -19,6 +19,7 @@ import {
   computeFit,
   compute_slot_draw_rect,
 } from "../stage-presets";
+import type { StageSlot } from "@/types/editor";
 import type { UploadedMedia, TimelineClip, TimelineTrack, StagePreset } from "@/types/editor";
 
 describe("Stage Presets & Compositor System", () => {
@@ -349,8 +350,8 @@ describe("Stage Presets & Compositor System", () => {
           trackId: "v1",
           rect: { x: 0, y: 0, width: 50, height: 100 },
           cropMode: "cover",
-          contentOffsetX: 0,
-          contentOffsetY: 0,
+          content_offset_x: 0,
+          content_offset_y: 0,
         },
         {
           slotId: "top_right",

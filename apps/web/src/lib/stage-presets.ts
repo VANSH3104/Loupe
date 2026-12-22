@@ -956,15 +956,41 @@ export interface SlotTransformResult {
   offset_y?: number;
 }
 
+export interface SlotContent {
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+  fit: "cover" | "contain" | "stretch";
+}
+
+/**
+ * Content transform of a slot. Canonical fields win; older projects stored the same
+ * values as `offset_x`, `contentOffsetX` (percent), `user_scale` and `fit_mode`.
+ */
+export function readSlotContent(slot: Partial<StageSlot>): SlotContent {
+  const legacyNumber = (key: string): number | undefined => {
+    const v: unknown = Reflect.get(slot, key);
+    return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  };
+  const legacyFit: unknown = Reflect.get(slot, "fit_mode");
+  const percentX = legacyNumber("contentOffsetX");
+  const percentY = legacyNumber("contentOffsetY");
+  return {
+    offsetX: slot.content_offset_x ?? legacyNumber("offset_x") ?? (percentX ? percentX / 100 : 0),
+    offsetY: slot.content_offset_y ?? legacyNumber("offset_y") ?? (percentY ? percentY / 100 : 0),
+    scale: slot.content_scale ?? legacyNumber("user_scale") ?? 1,
+    fit:
+      slot.cropMode ??
+      (legacyFit === "contain" || legacyFit === "stretch" || legacyFit === "cover" ? legacyFit : "cover"),
+  };
+}
+
 /**
  * Normalizes a StageSlot ensuring new content transform fields exist with defaults
  * so that old projects without these fields load seamlessly.
  */
 export function normalizeStageSlot(slot: Partial<StageSlot>): StageSlot {
-  const content_offset_x = slot.content_offset_x ?? (slot.offset_x ?? (slot.contentOffsetX ? slot.contentOffsetX / 100 : 0.0));
-  const content_offset_y = slot.content_offset_y ?? (slot.offset_y ?? (slot.contentOffsetY ? slot.contentOffsetY / 100 : 0.0));
-  const content_scale = slot.content_scale ?? (slot.user_scale ?? 1.0);
-  const fit_mode = slot.fit_mode ?? (slot.cropMode ?? "cover");
+  const content = readSlotContent(slot);
 
   return {
     slotId: slot.slotId || `slot_${Date.now()}`,
@@ -974,16 +1000,10 @@ export function normalizeStageSlot(slot: Partial<StageSlot>): StageSlot {
     rotation: slot.rotation ?? 0,
     scaleX: slot.scaleX ?? 1,
     scaleY: slot.scaleY ?? 1,
-    contentOffsetX: slot.contentOffsetX ?? Number((content_offset_x * 100).toFixed(1)),
-    contentOffsetY: slot.contentOffsetY ?? Number((content_offset_y * 100).toFixed(1)),
-    content_offset_x,
-    content_offset_y,
-    content_scale,
-    fit_mode,
-    offset_x: content_offset_x,
-    offset_y: content_offset_y,
-    user_scale: content_scale,
-    cropMode: fit_mode,
+    content_offset_x: content.offsetX,
+    content_offset_y: content.offsetY,
+    content_scale: content.scale,
+    cropMode: content.fit,
     anchorX: slot.anchorX ?? 50,
     anchorY: slot.anchorY ?? 50,
     opacity: slot.opacity ?? 1,
@@ -1303,10 +1323,11 @@ export function resolveStageComposition(
       px < 0 || py < 0 || px + pw > outputWidth || py + ph > outputHeight;
     const isCompletelyOutside = clipW <= 0 || clipH <= 0;
 
-    const content_scale = slot.content_scale ?? (slot.user_scale ?? 1.0);
-    const content_offset_x = slot.content_offset_x ?? (slot.offset_x ?? (slot.contentOffsetX ? slot.contentOffsetX / 100 : 0));
-    const content_offset_y = slot.content_offset_y ?? (slot.offset_y ?? (slot.contentOffsetY ? slot.contentOffsetY / 100 : 0));
-    const fit_mode = (slot.fit_mode || slot.cropMode || "cover") as "cover" | "contain" | "stretch";
+    const content = readSlotContent(slot);
+    const content_scale = content.scale;
+    const content_offset_x = content.offsetX;
+    const content_offset_y = content.offsetY;
+    const fit_mode = content.fit;
     const srcSize =
       (trackClip?.id && mediaSizes?.[trackClip.id]) ||
       (slot.mediaId && mediaSizes?.[slot.mediaId]) ||
