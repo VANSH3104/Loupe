@@ -176,7 +176,7 @@ export function evaluateCustomTextEffect(
         ? raw.particles
             .slice(0, 16)
             .filter((pt): pt is CharParticle => Boolean(pt && typeof pt === "object"))
-            .map((pt) => ({
+            .map((pt): CharParticle => ({
               dx: Number.isFinite(pt.dx) ? Math.max(-240, Math.min(240, pt.dx)) : 0,
               dy: Number.isFinite(pt.dy) ? Math.max(-240, Math.min(240, pt.dy)) : 0,
               size: Number.isFinite(pt.size) ? Math.max(1, Math.min(16, pt.size)) : 3,

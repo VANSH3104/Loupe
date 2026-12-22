@@ -9,7 +9,7 @@
  * - Custom (user-edited & AI-generated)
  */
 
-import type { CaptionStyleId, CaptionStylePreset } from "./captions-engine";
+import { CAPTION_STYLE_PRESETS, type CaptionStyleId, type CaptionStylePreset } from "./captions-engine";
 
 export type CaptionPresetCategory =
   | "behind-subject"
@@ -35,7 +35,8 @@ export const CAPTION_PRESET_CATEGORIES: ReadonlyArray<{
   { id: "custom", label: "Custom" },
 ];
 
-export interface ExtendedCaptionPreset extends CaptionStylePreset {
+export interface ExtendedCaptionPreset extends Omit<CaptionStylePreset, "description"> {
+  description?: string;
   category: CaptionPresetCategory;
   behindSubject?: boolean;
   previewText?: string;
@@ -1022,11 +1023,35 @@ export function listCaptionPresets(): ExtendedCaptionPreset[] {
   return Array.from(map.values());
 }
 
+/** Legacy CaptionStyleId values (captions-engine) that were renamed in this registry. */
+const LEGACY_CAPTION_ID_ALIASES: Readonly<Record<string, string>> = {
+  "lower-third": "lower-third-cap",
+};
+
+/**
+ * Resolves a caption preset by id. Ids from the legacy captions-engine list
+ * ("bold-pop", "lower-third", ...) resolve to their registry equivalent or are
+ * adapted from CAPTION_STYLE_PRESETS; unknown ids fall back to the neutral
+ * "clean" preset, never to a behind-subject preset.
+ */
 export function getCaptionPresetById(id: string): ExtendedCaptionPreset {
-  return (
-    listCaptionPresets().find((p) => p.id === id) ??
-    BUILTIN_EXTENDED_CAPTION_PRESETS[0]
-  );
+  const presets = listCaptionPresets();
+  const direct = presets.find((p) => p.id === id);
+  if (direct) return direct;
+  const alias = LEGACY_CAPTION_ID_ALIASES[id];
+  const aliased = alias ? presets.find((p) => p.id === alias) : undefined;
+  if (aliased) return aliased;
+  const legacy = CAPTION_STYLE_PRESETS.find((p) => p.id === id);
+  if (legacy) {
+    return {
+      ...legacy,
+      category: "editorial",
+      highlightMode: legacy.id === "karaoke" || legacy.id === "bold-pop" ? "current-word" : "none",
+      backgroundMode: legacy.id === "boxed" ? "box" : "none",
+      source: "builtin",
+    };
+  }
+  return presets.find((p) => p.id === "clean") ?? BUILTIN_EXTENDED_CAPTION_PRESETS[0];
 }
 
 export function registerCustomCaptionPreset(
