@@ -118,11 +118,12 @@ export function MatteBrushControls({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-1">
+      <div className="grid grid-cols-3 gap-1">
         {(
           [
             { id: "add", label: "Add" },
             { id: "remove", label: "Remove" },
+            { id: "restore", label: "Restore" },
           ] as const
         ).map((m) => {
           const active = isBrushingThisClip && activeMatteBrush?.mode === m.id;
