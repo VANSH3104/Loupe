@@ -411,7 +411,7 @@ interface SceneNodeConfig {
   schemaVersion: number;
   templateRef: { skillId: string; templateId: SceneTemplateId; templateVersion: number };
   renderer: "svg-canvas" | "canvas-2d" | "three-3d" | "glsl";
-  mode: "overlay" | "slide" | "panel";
+  mode: "overlay" | "slide" | "panel" | "background";
   theme: { paletteId?: string; bg?: string; surface?: string; accent?: string; text?: string; fontFamily?: string };
   blocks: Array<{ id: string; primitiveId: string; props: Record<string, unknown>; beats?: Array<Record<string, unknown>> }>;
   props: Record<string, unknown>;

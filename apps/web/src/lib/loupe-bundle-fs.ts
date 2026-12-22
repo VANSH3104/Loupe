@@ -12,11 +12,13 @@ import {
   createArtifactEnvelope,
   deriveWaveformFromPeaks,
   getDeterministicThumbnailPath,
-  mergeManifestOnDisk,
+  isSafeDeletableArtifactPath,
+  MANIFEST_REL_PATH,
   parseArtifactEnvelope,
+  parseManifestText,
   serializeStableJson,
-  withManifestLock,
   type ArtifactStatus,
+  type ManifestPatch,
   type AssetCacheManifestEntry as ManifestAssetEntry,
   type LoupeCacheManifest as SharedLoupeCacheManifest,
   type ManifestArtifactEntry,
@@ -92,9 +94,13 @@ export async function writeLoupeFile(
         method: "PUT",
         body: bodyBytes.buffer,
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        console.error(`[loupe-bundle-fs] writeLoupeFile(${relPath}) failed: HTTP ${res.status} ${await res.text()}`);
+        return null;
+      }
       return relPath;
-    } catch {
+    } catch (err) {
+      console.error(`[loupe-bundle-fs] writeLoupeFile(${relPath}) failed:`, err);
       return null;
     }
   }
@@ -176,83 +182,106 @@ export async function computeFastFileFingerprint(filePath: string): Promise<stri
   }
 }
 
-export async function deleteLoupeCacheFile(
+async function deleteLoupePath(
+  command: "delete_loupe_cache_file" | "delete_loupe_media_file",
   relPath: string,
   targetOverride?: Partial<LoupeTarget>
 ): Promise<boolean> {
   if (isBrowserLoupeFsAvailable()) {
-    try {
-      const res = await fetch(resolveBrowserLoupeFileUrl(relPath), { method: "DELETE" });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { deleted?: boolean };
-      return Boolean(data?.deleted);
-    } catch {
-      return false;
-    }
+    const res = await fetch(resolveBrowserLoupeFileUrl(relPath), { method: "DELETE" });
+    if (!res.ok) throw new Error(`delete ${relPath} failed: HTTP ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { deleted?: boolean };
+    return Boolean(data?.deleted);
   }
   if (!isTauriRuntime()) return false;
   const target = getActiveLoupeTarget(targetOverride);
   if (!target) return false;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<boolean>("delete_loupe_cache_file", {
-      projectId: target.projectId,
-      customDir: target.customDir,
-      relPath,
-    });
-  } catch (err) {
-    console.warn(`[loupe-bundle-fs] deleteLoupeCacheFile(${relPath}) failed:`, err);
-    return false;
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<boolean>(command, {
+    projectId: target.projectId,
+    customDir: target.customDir,
+    relPath,
+  });
 }
 
-export async function deleteLoupeMediaFile(
-  relPath: string,
-  targetOverride?: Partial<LoupeTarget>
-): Promise<boolean> {
-  if (isBrowserLoupeFsAvailable()) {
-    try {
-      const res = await fetch(resolveBrowserLoupeFileUrl(relPath), { method: "DELETE" });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { deleted?: boolean };
-      return Boolean(data?.deleted);
-    } catch {
-      return false;
-    }
-  }
-  if (!isTauriRuntime()) return false;
-  const target = getActiveLoupeTarget(targetOverride);
-  if (!target) return false;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<boolean>("delete_loupe_media_file", {
-      projectId: target.projectId,
-      customDir: target.customDir,
-      relPath,
-    });
-  } catch (err) {
-    console.warn(`[loupe-bundle-fs] deleteLoupeMediaFile(${relPath}) failed:`, err);
-    return false;
-  }
+/** Deletes a file or directory under cache/ or proxies/. Resolves false when it did not exist. */
+export function deleteLoupeCacheFile(relPath: string, targetOverride?: Partial<LoupeTarget>): Promise<boolean> {
+  return deleteLoupePath("delete_loupe_cache_file", relPath, targetOverride);
 }
 
+/** Deletes a file under media/. Resolves false when it did not exist. */
+export function deleteLoupeMediaFile(relPath: string, targetOverride?: Partial<LoupeTarget>): Promise<boolean> {
+  return deleteLoupePath("delete_loupe_media_file", relPath, targetOverride);
+}
+
+/**
+ * Reads a text file from the active bundle. Resolves null when the file does
+ * not exist or no bundle backend is available; rejects on any other failure.
+ */
 export async function readLoupeText(
   relPath: string,
   targetOverride?: Partial<LoupeTarget>
 ): Promise<string | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    const res = await fetch(resolveBrowserLoupeFileUrl(relPath), { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`readLoupeText(${relPath}) failed: HTTP ${res.status}`);
+    return res.text();
+  }
   if (!isTauriRuntime()) return null;
   const target = getActiveLoupeTarget(targetOverride);
   if (!target) return null;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<string | null>("read_loupe_text", {
-      projectId: target.projectId,
-      customDir: target.customDir,
-      relPath,
-    });
-  } catch {
-    return null;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("read_loupe_text", {
+    projectId: target.projectId,
+    customDir: target.customDir,
+    relPath,
+  });
+}
+
+/**
+ * Lists entry names in a bundle directory (empty when it does not exist).
+ * Resolves null when no bundle backend is available.
+ */
+export async function listLoupeDir(
+  relDir: string,
+  targetOverride?: Partial<LoupeTarget>
+): Promise<string[] | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    const res = await fetch(`/__loupe_fs/list?dir=${encodeURIComponent(relDir)}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`listLoupeDir(${relDir}) failed: HTTP ${res.status}`);
+    return (await res.json()) as string[];
   }
+  if (!isTauriRuntime()) return null;
+  const target = getActiveLoupeTarget(targetOverride);
+  if (!target) return null;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string[]>("list_loupe_dir", {
+    projectId: target.projectId,
+    customDir: target.customDir,
+    relDir,
+  });
+}
+
+/**
+ * Absolute path of the active .loupe bundle: <customDir>/<projectId>.loupe in
+ * Tauri, the Vite plugin's root in browser dev mode. Null when there is none.
+ */
+export async function resolveActiveBundleDir(targetOverride?: Partial<LoupeTarget>): Promise<string | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    const res = await fetch("/__loupe_fs/info", { cache: "no-store" });
+    if (!res.ok) throw new Error(`resolveActiveBundleDir failed: HTTP ${res.status}`);
+    const info = (await res.json()) as { bundleDir?: string };
+    return typeof info.bundleDir === "string" ? info.bundleDir : null;
+  }
+  if (!isTauriRuntime()) return null;
+  const target = getActiveLoupeTarget(targetOverride);
+  if (!target) return null;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("resolve_loupe_bundle_path", {
+    projectId: target.projectId,
+    customDir: target.customDir,
+  });
 }
 
 export interface LoupeBundleDiskSnapshot {
@@ -276,90 +305,120 @@ export interface LoupeBundleDiskSnapshot {
   revisions: string[];
 }
 
+const SNAPSHOT_DIRS = {
+  mediaFiles: "media",
+  proxyFiles: "proxies",
+  lookFiles: "look",
+  cacheMeta: "cache/meta",
+  cacheAudio: "cache/audio",
+  cacheMattes: "cache/mattes",
+  cacheWaveforms: "cache/waveforms",
+  cacheThumbnails: "cache/thumbnails",
+  cacheTranscripts: "cache/transcripts",
+  agentChats: "agent/chats",
+  contextFiles: ".context",
+  scratchFiles: ".scratch",
+  revisions: ".revs",
+} as const;
+
+/** Resolves null when no bundle backend is available; rejects on read failures. */
 export async function readLoupeBundleFromDisk(
   targetOverride?: Partial<LoupeTarget>
 ): Promise<LoupeBundleDiskSnapshot | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    const bundlePath = await resolveActiveBundleDir(targetOverride);
+    if (!bundlePath) return null;
+    const [projectJson, timelineTsx, timelineDts, agentsMd] = await Promise.all(
+      ["project.json", "timeline.tsx", "timeline.d.ts", "AGENTS.md"].map((rel) => readLoupeText(rel, targetOverride))
+    );
+    const lists = await Promise.all(
+      Object.values(SNAPSHOT_DIRS).map(async (dir) => (await listLoupeDir(dir, targetOverride)) ?? [])
+    );
+    const dirs = Object.fromEntries(Object.keys(SNAPSHOT_DIRS).map((k, i) => [k, lists[i]])) as Record<
+      keyof typeof SNAPSHOT_DIRS,
+      string[]
+    >;
+    return { bundlePath, projectJson, timelineTsx, timelineDts, agentsMd, ...dirs };
+  }
   if (!isTauriRuntime()) return null;
   const target = getActiveLoupeTarget(targetOverride);
   if (!target) return null;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<LoupeBundleDiskSnapshot>("read_loupe_bundle", {
-      projectId: target.projectId,
-      customDir: target.customDir,
-    });
-  } catch {
-    return null;
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<LoupeBundleDiskSnapshot>("read_loupe_bundle", {
+    projectId: target.projectId,
+    customDir: target.customDir,
+  });
 }
 
-export type CacheJobStatus = "pending" | "running" | "done" | "failed" | "n/a";
+export type { ManifestAssetEntry as AssetCacheManifestEntry, SharedLoupeCacheManifest as LoupeCacheManifest };
 
-export interface AssetCacheManifestEntry {
-  id: string;
-  name?: string;
-  type?: string;
-  status: "preparing" | "ready" | "partial";
-  jobs: {
-    meta?: CacheJobStatus;
-    thumbnail?: CacheJobStatus;
-    proxy?: CacheJobStatus;
-    audio?: CacheJobStatus;
-    waveform?: CacheJobStatus;
-    transcript?: CacheJobStatus;
-    matte?: CacheJobStatus;
-  };
-  paths: {
-    media?: string;
-    meta?: string;
-    thumbnails?: string[];
-    proxy?: string;
-    audio?: string;
-    waveform?: string;
-    transcript?: string;
-    matte?: string;
-  };
-  updatedAt: string;
-}
-
-export interface LoupeCacheManifest {
-  version: 1;
-  assets: Record<string, AssetCacheManifestEntry>;
-}
-
+/**
+ * The one manifest write path. The backend (Tauri `merge_loupe_manifest`, or
+ * the Vite plugin's POST /__loupe_fs/merge-manifest) re-reads, merges, derives
+ * asset status and writes atomically under its own lock, so concurrent writers
+ * in any process never clobber each other. Resolves null when no bundle
+ * backend is available; rejects when the merge fails.
+ */
 export async function mergeLoupeManifest(
-  patch: {
-    assets?: Record<string, Partial<ManifestAssetEntry>>;
-    artifacts?: Record<string, Partial<ManifestArtifactEntry>>;
-    [extra: string]: unknown;
-  },
+  patch: ManifestPatch,
   targetOverride?: Partial<LoupeTarget>
 ): Promise<SharedLoupeCacheManifest | null> {
+  if (isBrowserLoupeFsAvailable()) {
+    const res = await fetch("/__loupe_fs/merge-manifest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      throw new Error(`mergeLoupeManifest failed: HTTP ${res.status} ${await res.text()}`);
+    }
+    const recovered = res.headers.get("X-Loupe-Recovered-Corrupt");
+    if (recovered) console.error(`[loupe-bundle-fs] corrupt cache/manifest.json was moved to ${recovered}`);
+    return (await res.json()) as SharedLoupeCacheManifest;
+  }
   if (!isTauriRuntime()) return null;
   const target = getActiveLoupeTarget(targetOverride);
   if (!target) return null;
-  const lockKey = `${target.customDir || ""}/${target.projectId}`;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await withManifestLock(lockKey, async () => {
-      const mergedText = await invoke<string>("merge_loupe_manifest", {
-        projectId: target.projectId,
-        customDir: target.customDir,
-        patchJson: JSON.stringify(patch),
-      });
-      return JSON.parse(mergedText) as SharedLoupeCacheManifest;
-    });
-  } catch (err) {
-    console.warn("[loupe-bundle-fs] mergeLoupeManifest failed:", err);
-    return mergeManifestOnDisk(
-      {
-        readText: (rel) => readLoupeText(rel, targetOverride),
-        writeTextAtomic: (rel, content) => writeLoupeText(rel, content, targetOverride),
+  const { invoke } = await import("@tauri-apps/api/core");
+  const mergedText = await invoke<string>("merge_loupe_manifest", {
+    projectId: target.projectId,
+    customDir: target.customDir,
+    patchJson: JSON.stringify(patch),
+  });
+  return JSON.parse(mergedText) as SharedLoupeCacheManifest;
+}
+
+/** Logs a failed background manifest update with enough context to act on it. */
+export function reportManifestError(context: string, err: unknown): void {
+  console.error(`[loupe-bundle-fs] manifest update failed (${context}):`, err);
+}
+
+export function buildAssetManifestPatch(
+  assetId: string,
+  patch: {
+    name?: string;
+    type?: string;
+    jobs?: Partial<ManifestAssetEntry["jobs"]>;
+    paths?: Partial<ManifestAssetEntry["paths"]>;
+    artifacts?: Record<string, Partial<ManifestArtifactEntry>>;
+  },
+  now: Date = new Date()
+): ManifestPatch {
+  const key = sanitizeBundleFilename(assetId, "asset");
+  return {
+    assets: {
+      [key]: {
+        id: assetId,
+        ...(patch.name ? { name: patch.name } : {}),
+        ...(patch.type ? { type: patch.type } : {}),
+        // The backend deep-merges jobs/paths into the stored entry and derives status.
+        jobs: (patch.jobs ?? {}) as ManifestAssetEntry["jobs"],
+        paths: (patch.paths ?? {}) as ManifestAssetEntry["paths"],
+        updatedAt: now.toISOString(),
       },
-      patch,
-      lockKey
-    );
-  }
+    },
+    ...(patch.artifacts ? { artifacts: patch.artifacts } : {}),
+  };
 }
 
 export async function updateCacheManifestEntry(
@@ -367,80 +426,14 @@ export async function updateCacheManifestEntry(
   patch: {
     name?: string;
     type?: string;
-    jobs?: Partial<AssetCacheManifestEntry["jobs"]>;
-    paths?: Partial<AssetCacheManifestEntry["paths"]>;
+    jobs?: Partial<ManifestAssetEntry["jobs"]>;
+    paths?: Partial<ManifestAssetEntry["paths"]>;
     artifacts?: Record<string, Partial<ManifestArtifactEntry>>;
-  }
+  },
+  targetOverride?: Partial<LoupeTarget>
 ): Promise<void> {
   if (!assetId) return;
-  const key = sanitizeBundleFilename(assetId, "asset");
-  const target = getActiveLoupeTarget();
-  const lockKey = target ? `${target.customDir || ""}/${target.projectId}` : "default";
-
-  await withManifestLock(lockKey, async () => {
-    const existingRaw = await readLoupeText("cache/manifest.json");
-    let existingEntry: Partial<ManifestAssetEntry> = {};
-    if (existingRaw) {
-      try {
-        const parsed = JSON.parse(existingRaw);
-        if (parsed?.assets?.[key]) {
-          existingEntry = parsed.assets[key];
-        }
-      } catch {
-        // Ignore parse error on fresh/corrupt manifest
-      }
-    }
-
-    const nextJobs = { ...(existingEntry.jobs ?? {}), ...(patch.jobs ?? {}) };
-    const nextPaths = { ...(existingEntry.paths ?? {}), ...(patch.paths ?? {}) };
-    const jobValues = Object.values(nextJobs);
-    const hasRunning = jobValues.some((j) => j === "running" || j === "pending");
-
-    const nextAssetPatch: Record<string, Partial<ManifestAssetEntry>> = {
-      [key]: {
-        id: assetId,
-        ...(patch.name ? { name: patch.name } : {}),
-        ...(patch.type ? { type: patch.type } : {}),
-        status: hasRunning ? "preparing" : "ready",
-        jobs: nextJobs as ManifestAssetEntry["jobs"],
-        paths: nextPaths as ManifestAssetEntry["paths"],
-        updatedAt: new Date().toISOString(),
-      },
-    };
-
-    const manifestPatch: {
-      assets: Record<string, Partial<ManifestAssetEntry>>;
-      artifacts?: Record<string, Partial<ManifestArtifactEntry>>;
-    } = {
-      assets: nextAssetPatch,
-    };
-    if (patch.artifacts) {
-      manifestPatch.artifacts = patch.artifacts;
-    }
-
-    if (isTauriRuntime() && target) {
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke<string>("merge_loupe_manifest", {
-          projectId: target.projectId,
-          customDir: target.customDir,
-          patchJson: JSON.stringify(manifestPatch),
-        });
-        return;
-      } catch {
-        // Fallback to JS read-merge-write
-      }
-    }
-
-    await mergeManifestOnDisk(
-      {
-        readText: (rel) => readLoupeText(rel),
-        writeTextAtomic: (rel, content) => writeLoupeText(rel, content),
-      },
-      manifestPatch,
-      `${lockKey}:fallback`
-    );
-  });
+  await mergeLoupeManifest(buildAssetManifestPatch(assetId, patch), targetOverride);
 }
 
 export interface LoupeMediaFileEntry {
@@ -522,10 +515,10 @@ export async function persistMediaToLoupeBundle(
     ? await writeLoupeFile(relPath, source.blob)
     : null;
   if (written) {
-    void updateCacheManifestEntry(mediaId, {
+    updateCacheManifestEntry(mediaId, {
       name: fileName,
       paths: { media: relPath },
-    });
+    }).catch((err) => reportManifestError(mediaId, err));
   }
   return written;
 }
@@ -537,10 +530,10 @@ export async function persistProbeMetaToLoupe(
   const relPath = `cache/meta/${sanitizeBundleFilename(mediaId, "media")}/probe.json`;
   const written = await writeLoupeText(relPath, JSON.stringify(metadata, null, 2));
   if (written) {
-    void updateCacheManifestEntry(mediaId, {
+    updateCacheManifestEntry(mediaId, {
       jobs: { meta: "done" },
       paths: { meta: relPath },
-    });
+    }).catch((err) => reportManifestError(mediaId, err));
   }
   return written;
 }
@@ -576,7 +569,7 @@ export async function persistPeaksToLoupe(
   const written = await writeLoupeText(relPath, serializeStableJson(envelope));
   if (written) {
     const now = Date.now();
-    void updateCacheManifestEntry(mediaKey, {
+    updateCacheManifestEntry(mediaKey, {
       jobs: { peaks: "done" },
       paths: { peaks: relPath },
       artifacts: {
@@ -594,7 +587,7 @@ export async function persistPeaksToLoupe(
           createdBy: options?.origin || "app",
         },
       },
-    });
+    }).catch((err) => reportManifestError(mediaKey, err));
   }
   return written;
 }
@@ -631,7 +624,7 @@ export async function persistWaveformToLoupe(
   const written = await writeLoupeText(relPath, serializeStableJson(envelope));
   if (written) {
     const now = Date.now();
-    void updateCacheManifestEntry(mediaKey, {
+    updateCacheManifestEntry(mediaKey, {
       jobs: { waveform: "done" },
       paths: { waveform: relPath },
       artifacts: {
@@ -649,7 +642,7 @@ export async function persistWaveformToLoupe(
           createdBy: options?.origin || "app",
         },
       },
-    });
+    }).catch((err) => reportManifestError(mediaKey, err));
   }
   return written;
 }
@@ -681,7 +674,7 @@ export async function persistTranscriptToLoupe(
   const written = await writeLoupeText(relPath, serializeStableJson(envelope));
   if (written) {
     const now = Date.now();
-    void updateCacheManifestEntry(mediaKey, {
+    updateCacheManifestEntry(mediaKey, {
       jobs: { transcript: status },
       paths: { transcript: relPath },
       artifacts: {
@@ -698,7 +691,7 @@ export async function persistTranscriptToLoupe(
           createdBy: origin,
         },
       },
-    });
+    }).catch((err) => reportManifestError(mediaKey, err));
   }
   return written;
 }
@@ -735,16 +728,8 @@ export interface BundleTranscriptRecord {
  * authored by external CLI agents) so the UI reflects disk state.
  */
 export async function listTranscriptsInLoupe(): Promise<BundleTranscriptRecord[]> {
-  if (!isTauriRuntime()) return [];
-  const target = getActiveLoupeTarget();
-  if (!target) return [];
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const entries = await invoke<string[]>("list_loupe_dir", {
-      projectId: target.projectId,
-      customDir: target.customDir,
-      relDir: "cache/transcripts",
-    });
+    const entries = (await listLoupeDir("cache/transcripts")) ?? [];
     const results: BundleTranscriptRecord[] = [];
     for (const name of entries) {
       if (!name.endsWith(".json") || name.includes(".tmp")) continue;
@@ -947,10 +932,10 @@ export async function persistSubjectMaskToLoupe(
       : `cache/mattes/${safeKey}/mask-${bucketMs}ms.png`;
   const written = await writeLoupeFile(relPath, blob);
   if (written) {
-    void updateCacheManifestEntry(clipKey, {
+    updateCacheManifestEntry(clipKey, {
       jobs: { matte: "done" },
       paths: { matte: relPath },
-    });
+    }).catch((err) => reportManifestError(clipKey, err));
   }
   return written;
 }
@@ -992,32 +977,129 @@ export async function generateLoupeProxy(
   return null;
 }
 
+export interface BundleCleanupResult {
+  deleted: string[];
+  failed: Array<{ path: string; error: string }>;
+  prunedAssets: string[];
+  prunedArtifacts: string[];
+}
+
+/**
+ * Deletes a media item's derived files (fixed layout plus every path its
+ * manifest entry and artifacts registered) and prunes it from the manifest so
+ * no orphan entry points at files that are gone. Source media is never deleted.
+ */
 export async function deleteMediaBundleArtifacts(
   mediaId: string,
   fileName?: string,
   targetOverride?: Partial<LoupeTarget>
-): Promise<void> {
+): Promise<BundleCleanupResult> {
   const safeId = sanitizeBundleFilename(mediaId, "media");
-  const cleanPaths = [
+  const paths = new Set<string>([
     `proxies/${safeId}.mp4`,
     `cache/mattes/${safeId}`,
     `cache/meta/${safeId}`,
     `cache/thumbnails/${safeId}`,
     `cache/waveforms/${safeId}.json`,
-  ];
+    `cache/peaks/${safeId}.json`,
+    `cache/transcripts/${safeId}.json`,
+  ]);
   if (fileName) {
     const safeName = sanitizeBundleFilename(fileName, safeId);
-    cleanPaths.push(`cache/mattes/${safeName}`);
-    cleanPaths.push(`media/${fileName}.license.json`);
-    cleanPaths.push(`media/${safeId}-${safeName}.license.json`);
+    paths.add(`cache/mattes/${safeName}`);
+    paths.add(`media/${fileName}.license.json`);
+    paths.add(`media/${safeId}-${safeName}.license.json`);
   }
+
+  const { manifest, corrupt } = parseManifestText(await readLoupeText(MANIFEST_REL_PATH, targetOverride));
+  const sourceIds = new Set([mediaId, safeId]);
+  const prunedArtifacts = corrupt
+    ? []
+    : Object.entries(manifest.artifacts ?? {})
+        .filter(([, a]) => sourceIds.has(a.sourceId))
+        .map(([id]) => id);
+  for (const id of prunedArtifacts) {
+    const artifactPath = manifest.artifacts?.[id]?.path;
+    if (artifactPath && isSafeDeletableArtifactPath(artifactPath)) paths.add(artifactPath);
+  }
+  const entry = corrupt ? undefined : manifest.assets[safeId];
+  for (const [kind, value] of Object.entries(entry?.paths ?? {})) {
+    if (kind === "media") continue;
+    for (const p of Array.isArray(value) ? value : [value]) {
+      if (typeof p === "string" && isSafeDeletableArtifactPath(p)) paths.add(p);
+    }
+  }
+
+  const result: BundleCleanupResult = { deleted: [], failed: [], prunedAssets: [], prunedArtifacts: [] };
   await Promise.all(
-    cleanPaths.map((p) =>
-      p.startsWith("media/")
-        ? deleteLoupeMediaFile(p, targetOverride)
-        : deleteLoupeCacheFile(p, targetOverride)
-    )
+    [...paths].map(async (p) => {
+      try {
+        const removed = p.startsWith("media/")
+          ? await deleteLoupeMediaFile(p, targetOverride)
+          : await deleteLoupeCacheFile(p, targetOverride);
+        if (removed) result.deleted.push(p);
+      } catch (err) {
+        result.failed.push({ path: p, error: err instanceof Error ? err.message : String(err) });
+      }
+    })
   );
+
+  const merged = await mergeLoupeManifest(
+    { remove: { assets: [safeId], artifacts: prunedArtifacts } },
+    targetOverride
+  );
+  if (merged) {
+    result.prunedAssets = entry ? [safeId] : [];
+    result.prunedArtifacts = prunedArtifacts;
+  }
+  if (result.failed.length > 0) {
+    console.error(`[loupe-bundle-fs] could not delete some artifacts of ${mediaId}:`, result.failed);
+  }
+  return result;
+}
+
+/**
+ * Drops manifest entries whose files are gone (asset whose media file is
+ * missing, artifact whose file is missing). Run when a bundle is opened so
+ * entries left by crashes or external deletes do not linger.
+ */
+export async function reconcileLoupeManifest(
+  targetOverride?: Partial<LoupeTarget>
+): Promise<{ prunedAssets: string[]; prunedArtifacts: string[] } | null> {
+  const raw = await readLoupeText(MANIFEST_REL_PATH, targetOverride);
+  if (raw === null) return null;
+  const { manifest, corrupt } = parseManifestText(raw);
+  if (corrupt) throw new Error("cache/manifest.json is not valid JSON; not reconciling");
+
+  const listings = new Map<string, Set<string> | null>();
+  const exists = async (relPath: string): Promise<boolean> => {
+    const norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const slash = norm.lastIndexOf("/");
+    const dir = slash >= 0 ? norm.slice(0, slash) : "";
+    const name = norm.slice(slash + 1);
+    if (!listings.has(dir)) {
+      const entries = await listLoupeDir(dir || ".", targetOverride);
+      listings.set(dir, entries ? new Set(entries) : null);
+    }
+    const set = listings.get(dir);
+    // Without a listing backend nothing can be proven missing.
+    return set === null || set === undefined ? true : set.has(name);
+  };
+
+  const prunedAssets: string[] = [];
+  for (const [key, entry] of Object.entries(manifest.assets)) {
+    const media = entry.paths?.media;
+    if (typeof media === "string" && media && !(await exists(media))) prunedAssets.push(key);
+  }
+  const prunedSet = new Set(prunedAssets);
+  const prunedArtifacts: string[] = [];
+  for (const [id, artifact] of Object.entries(manifest.artifacts ?? {})) {
+    if (prunedSet.has(artifact.sourceId)) continue; // removed with its asset
+    if (artifact.path && !(await exists(artifact.path))) prunedArtifacts.push(id);
+  }
+  if (prunedAssets.length === 0 && prunedArtifacts.length === 0) return { prunedAssets, prunedArtifacts };
+  await mergeLoupeManifest({ remove: { assets: prunedAssets, artifacts: prunedArtifacts } }, targetOverride);
+  return { prunedAssets, prunedArtifacts };
 }
 
 const savedFrameKeys = new Set<string>();
@@ -1071,10 +1153,10 @@ export async function persistVideoFrameToLoupe(
   const relPath = `cache/thumbnails/${safeKey}/frame-${bucketMs}ms.jpg`;
   const written = await writeLoupeFile(relPath, blob);
   if (written) {
-    void updateCacheManifestEntry(mediaKey, {
+    updateCacheManifestEntry(mediaKey, {
       jobs: { thumbnail: "done" },
       paths: { thumbnails: [relPath] },
-    });
+    }).catch((err) => reportManifestError(mediaKey, err));
   }
   return written;
 }

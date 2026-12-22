@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { executeEngineCommands } from "../engine-bus";
+import { executeEngineCommand } from "../engine-bus";
 import { createAgentToolRegistry } from "../intelligence/agent/tools";
+import { createDefaultClipMatteState } from "../matting";
 import { defaultResourceRegistry } from "../intelligence/resource-registry";
 import { buildLoupeBundle } from "../loupe-bundle";
 import { sanitizeProjectForStorage } from "../project-store";
@@ -21,18 +22,26 @@ function makeAgentState(initialClips: TimelineClip[]) {
     idToShort: new Map<string, string>(),
     shortToId: new Map<string, string>(),
     applyCommands: (cmds: EngineCommand[]) => {
-      const res = executeEngineCommands(clips, cmds);
-      if (res.success) {
-        clips = res.updatedClips;
+      let next = clips;
+      let success = true;
+      let message = "";
+      const executedCommands: string[] = [];
+      for (const cmd of cmds) {
+        const res = executeEngineCommand(cmd, next, 0);
+        message = res.message;
+        if (!res.success) {
+          success = false;
+          break;
+        }
+        next = res.updatedClips;
+        executedCommands.push(...res.executedCommands);
+      }
+      if (success) {
+        clips = next;
         state.clips = clips;
         state.timelineVersion += 1;
       }
-      return {
-        ok: res.success,
-        message: res.message,
-        updatedClips: clips,
-        executedCommands: res.executedCommands,
-      };
+      return { ok: success, message, updatedClips: clips, executedCommands };
     },
   };
   return state;
@@ -57,10 +66,20 @@ function makeReconstructedTimeline(): TimelineClip[] {
         position: { x: 0, y: -10 },
         rotation: 0,
         opacity: 1,
+        anchor: { x: 0.5, y: 0.5 },
+        blendMode: "normal",
+        mirror: { horizontal: false, vertical: false },
       },
       colorGrade: { presetName: "Portra 400", contrast: 12, saturation: 8 },
-      motionTransition: { presetId: "push-in", duration: 0.6, easing: "ease-out" },
-      matte: { enabled: true, mode: "cutout", feather: 2 },
+      motionTransition: {
+        presetId: "push-in",
+        name: "Push In",
+        shortLabel: "Push",
+        duration: 0.6,
+        easing: "ease-out",
+        position: "between",
+      },
+      matte: { ...createDefaultClipMatteState(), enabled: true, outputMode: "cutout" },
     },
     {
       id: "shot_2",
@@ -127,7 +146,7 @@ function makeReconstructedTimeline(): TimelineClip[] {
 }
 
 describe("REA Media Replacement (replace_clip_media)", () => {
-  const tools = createAgentToolRegistry(true);
+  const tools = createAgentToolRegistry({ includeControlTools: true });
   const replaceTool = tools.find((t) => t.name === "replace_clip_media")!;
 
   it("replaces a single clip while preserving timeline properties, grades, effects, and unrelated clips", async () => {
@@ -250,6 +269,7 @@ describe("REA Media Replacement (replace_clip_media)", () => {
       id: "proj_test",
       name: "REA Test",
       aspectRatio: "9:16",
+      location: "/proj.loupe",
       clips: state.clips,
       uploadedMedia: [],
       duration: 10,

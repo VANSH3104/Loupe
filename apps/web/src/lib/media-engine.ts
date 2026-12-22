@@ -21,6 +21,8 @@ export interface ExportSettings {
   format?: string;
   codec?: string;
   ten_bit?: boolean;
+  audio_bitrate_kbps?: number;
+  hardware_accel?: boolean;
 }
 
 /**
@@ -112,21 +114,4 @@ export async function generateProxyMedia(
     }
   }
   return null;
-}
-
-/**
- * Export timeline multitrack composition using native FFmpeg engine.
- */
-export async function exportTimelineNative(
-  timelineData: any,
-  settings: ExportSettings
-): Promise<string> {
-  if (isDesktopApp()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<string>("render_and_export_timeline", {
-      timelineData,
-      settings,
-    });
-  }
-  throw new Error("Timeline native rendering is only supported in desktop mode.");
 }

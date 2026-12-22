@@ -8,6 +8,7 @@ import {
   persistPeaksToLoupe,
   persistProbeMetaToLoupe,
   persistWaveformToLoupe,
+  reportManifestError,
   sanitizeBundleFilename,
   updateCacheManifestEntry,
   writeLoupeFile,
@@ -51,7 +52,7 @@ export async function extractAndPersistVideoAudioToLoupe(
     const sourceHash = (await computeFastFileFingerprint(finalPath)) || "";
     const now = Date.now();
     if (copied) {
-      void updateCacheManifestEntry(mediaId, {
+      updateCacheManifestEntry(mediaId, {
         jobs: { audio: "done" },
         paths: { audio: audioRelPath },
         artifacts: {
@@ -68,7 +69,7 @@ export async function extractAndPersistVideoAudioToLoupe(
             createdBy: "app",
           },
         },
-      });
+      }).catch((err) => reportManifestError(mediaId, err));
     }
 
     // Auto-generate raw peaks -> derived waveform right after audio extraction
@@ -103,10 +104,10 @@ async function persistDataUrlThumbnailToLoupe(mediaId: string, dataUrl?: string)
     const thumbRelPath = `cache/thumbnails/${sanitizeBundleFilename(mediaId, "media")}/poster.jpg`;
     const written = await writeLoupeFile(thumbRelPath, bytes);
     if (written) {
-      void updateCacheManifestEntry(mediaId, {
+      updateCacheManifestEntry(mediaId, {
         jobs: { thumbnail: "done" },
         paths: { thumbnail: thumbRelPath },
-      });
+      }).catch((err) => reportManifestError(mediaId, err));
     }
   } catch {
     // Non-fatal thumbnail persistence error

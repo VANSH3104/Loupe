@@ -8,6 +8,7 @@ import type { CaptionCue, TranscriptWord, CaptionStyleId } from "./captions-engi
 import { normalizeStageSlot } from "./stage-presets";
 import { buildLoupeBundle } from "./loupe-bundle";
 import { buildBundleMcpConfigFiles } from "./ai/cli-mcp-adapters";
+import { isBrowserLoupeFsAvailable, writeLoupeText } from "./loupe-bundle-fs";
 
 import type { CreativeElement } from "./elements/element-types";
 import { deserializeProject } from "./elements/project-serialization";
@@ -293,6 +294,23 @@ export function saveProject(project: StudioProject) {
 
   // Sync to Tauri native disk
   saveProjectToTauriDisk(updatedProject);
+  saveProjectToBrowserBundle(updatedProject);
+}
+
+/**
+ * Browser (Vite dev) mode: writes the same bundle files Tauri writes into the
+ * dev server's .loupe folder, so timeline.tsx two-way sync and MCP agents see
+ * the open project. Each file is an atomic write on the server.
+ */
+function saveProjectToBrowserBundle(project: StudioProject) {
+  if (!isBrowserLoupeFsAvailable()) return;
+  const bundle = buildLoupeBundle(project, { revision: project.revision });
+  void Promise.all(
+    Object.entries(bundle.files).map(async ([relPath, content]) => {
+      const written = await writeLoupeText(relPath, content);
+      if (written === null) throw new Error(`could not write ${relPath}`);
+    })
+  ).catch((err) => console.error("[project-store] browser .loupe bundle save failed:", err));
 }
 
 // Delete Project (UI + .loupe bundle on disk)

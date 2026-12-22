@@ -80,6 +80,16 @@ export interface AssetCacheManifestEntry {
   [extra: string]: unknown;
 }
 
+/** An asset is "error" if any job failed, "preparing" while any job is queued or running, else "ready". */
+export function deriveAssetStatus(
+  jobs: Record<string, ArtifactStatus | undefined>
+): AssetCacheManifestEntry["status"] {
+  const values = Object.values(jobs);
+  if (values.includes("failed")) return "error";
+  if (values.includes("pending") || values.includes("running")) return "preparing";
+  return "ready";
+}
+
 export interface LoupeCacheManifest {
   version: number;
   schema?: number;
@@ -91,6 +101,7 @@ export interface LoupeCacheManifest {
 export interface ManifestIoAdapter {
   readText: (relPath: string) => Promise<string | null>;
   writeTextAtomic: (relPath: string, content: string) => Promise<string | null>;
+  writeBytesAtomic?: (relPath: string, bytes: Uint8Array) => Promise<string | null>;
   fileExists?: (relPath: string) => Promise<boolean>;
   deleteCacheFile?: (relPath: string) => Promise<boolean>;
 }
@@ -251,60 +262,107 @@ export function deepMergePreservingUnknown(
   return out;
 }
 
+export const MANIFEST_REL_PATH = "cache/manifest.json";
+
+export interface ManifestPatch {
+  assets?: Record<string, Partial<AssetCacheManifestEntry>>;
+  artifacts?: Record<string, Partial<ManifestArtifactEntry>>;
+  /**
+   * Entries to delete. Removing an asset also removes every artifact whose
+   * sourceId is that asset. Applied after the merge.
+   */
+  remove?: { assets?: string[]; artifacts?: string[] };
+  [extra: string]: unknown;
+}
+
+export function emptyManifest(): LoupeCacheManifest {
+  return { version: 1, schema: MANIFEST_SCHEMA_VERSION, assets: {}, artifacts: {} };
+}
+
 /**
- * Re-reads `cache/manifest.json` from disk under an async mutex, merges the
- * incoming patch while preserving unknown fields, and writes atomically.
+ * Parses manifest text. A missing file is an empty manifest; unreadable JSON is
+ * reported as `corrupt` so the writer can back it up instead of silently
+ * replacing every entry with an empty manifest.
+ */
+export function parseManifestText(raw: string | null | undefined): {
+  manifest: LoupeCacheManifest;
+  corrupt: boolean;
+} {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    return { manifest: emptyManifest(), corrupt: false };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { manifest: emptyManifest(), corrupt: true };
+  }
+  if (!isPlainObject(parsed)) return { manifest: emptyManifest(), corrupt: true };
+  return {
+    manifest: {
+      ...parsed,
+      version: typeof parsed.version === "number" ? parsed.version : 1,
+      schema: typeof parsed.schema === "number" ? parsed.schema : MANIFEST_SCHEMA_VERSION,
+      assets: isPlainObject(parsed.assets) ? (parsed.assets as Record<string, AssetCacheManifestEntry>) : {},
+      artifacts: isPlainObject(parsed.artifacts)
+        ? (parsed.artifacts as Record<string, ManifestArtifactEntry>)
+        : {},
+    },
+    corrupt: false,
+  };
+}
+
+/**
+ * Pure merge used by every manifest writer (Vite dev server, tests; the Tauri
+ * `merge_loupe_manifest` command mirrors it): deep-merges the patch, derives
+ * `status` for every patched asset from its merged jobs, then applies removals.
+ */
+export function applyManifestPatch(current: LoupeCacheManifest, patch: ManifestPatch): LoupeCacheManifest {
+  const { remove, ...mergeable } = patch;
+  const merged = deepMergePreservingUnknown(
+    current as Record<string, unknown>,
+    mergeable as Record<string, unknown>
+  ) as LoupeCacheManifest;
+  const assets = { ...(merged.assets ?? {}) };
+  for (const key of Object.keys(mergeable.assets ?? {})) {
+    const entry = assets[key];
+    if (entry) assets[key] = { ...entry, status: deriveAssetStatus(entry.jobs ?? {}) };
+  }
+  const artifacts = { ...(merged.artifacts ?? {}) };
+  const removedAssets = new Set(remove?.assets ?? []);
+  for (const key of removedAssets) delete assets[key];
+  for (const id of remove?.artifacts ?? []) delete artifacts[id];
+  if (removedAssets.size > 0) {
+    for (const [id, entry] of Object.entries(artifacts)) {
+      if (removedAssets.has(entry.sourceId)) delete artifacts[id];
+    }
+  }
+  return { ...merged, assets, artifacts };
+}
+
+export function serializeManifest(manifest: LoupeCacheManifest): string {
+  return serializeStableJson(manifest, ["version", "schema", "assets", "artifacts"]);
+}
+
+/**
+ * Read-merge-write through an adapter under an in-process lock. Only correct
+ * when this process is the manifest's single writer (tests, CLI tools); the
+ * app merges through the backend (`merge_loupe_manifest` / POST
+ * /__loupe_fs/merge-manifest), which owns the lock and the atomic write.
  */
 export async function mergeManifestOnDisk(
   io: ManifestIoAdapter,
-  patch: {
-    assets?: Record<string, Partial<AssetCacheManifestEntry>>;
-    artifacts?: Record<string, Partial<ManifestArtifactEntry>>;
-    [extra: string]: unknown;
-  },
+  patch: ManifestPatch,
   lockKey = "default"
 ): Promise<LoupeCacheManifest> {
   return withManifestLock(lockKey, async () => {
-    const raw = await io.readText("cache/manifest.json");
-    let current: LoupeCacheManifest = {
-      version: 1,
-      schema: MANIFEST_SCHEMA_VERSION,
-      assets: {},
-      artifacts: {},
-    };
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (isPlainObject(parsed)) {
-          current = {
-            ...parsed,
-            version: typeof parsed.version === "number" ? parsed.version : 1,
-            schema:
-              typeof parsed.schema === "number"
-                ? parsed.schema
-                : MANIFEST_SCHEMA_VERSION,
-            assets: isPlainObject(parsed.assets)
-              ? (parsed.assets as Record<string, AssetCacheManifestEntry>)
-              : {},
-            artifacts: isPlainObject(parsed.artifacts)
-              ? (parsed.artifacts as Record<string, ManifestArtifactEntry>)
-              : {},
-          };
-        }
-      } catch {
-        // Fallback to fresh manifest if disk file was empty or corrupt
-      }
+    const { manifest, corrupt } = parseManifestText(await io.readText(MANIFEST_REL_PATH));
+    if (corrupt) {
+      throw new Error("cache/manifest.json is not valid JSON; refusing to overwrite it");
     }
-
-    const merged = deepMergePreservingUnknown(
-      current as Record<string, unknown>,
-      patch as Record<string, unknown>
-    ) as LoupeCacheManifest;
-
-    await io.writeTextAtomic(
-      "cache/manifest.json",
-      serializeStableJson(merged, ["version", "schema", "assets", "artifacts"])
-    );
+    const merged = applyManifestPatch(manifest, patch);
+    const written = await io.writeTextAtomic(MANIFEST_REL_PATH, serializeManifest(merged));
+    if (written === null) throw new Error("Failed to write cache/manifest.json");
     return merged;
   });
 }
@@ -545,9 +603,7 @@ export function getDeterministicThumbnailPath(
  * Never copies timeline frames into `cache/attachments/`.
  */
 export async function resolveOrCreateTimelineFrameReference(
-  io: ManifestIoAdapter & {
-    writeBytesAtomic?: (relPath: string, bytes: Uint8Array) => Promise<string | null>;
-  },
+  io: ManifestIoAdapter,
   input: {
     assetId: string;
     sourceTimeMs: number;

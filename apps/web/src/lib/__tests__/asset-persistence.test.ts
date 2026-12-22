@@ -5,7 +5,6 @@ import {
   createNewProject,
   getSavedProjects,
   setActiveProjectId,
-  type StudioProject,
 } from "../project-store";
 import {
   restoreProjectMediaAssets,
@@ -14,7 +13,6 @@ import {
   persistAssetBinary,
   retrieveAssetBinary,
   removeAssetBinary,
-  setCachedObjectUrl,
 } from "../media-storage";
 import {
   timelineClipsToElements,
