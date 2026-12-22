@@ -51,6 +51,8 @@ fn test_export_job_lifecycle_cleanup_and_duplicate_rejection() {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         },
     );
     let fail_status = get_export_job_status("job_lifecycle_fail_1").expect("fail status");
@@ -197,6 +199,7 @@ fn test_real_media_export_and_ffprobe_validation() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
 
     tl.add_clip(TimelineClip {
@@ -224,6 +227,7 @@ fn test_real_media_export_and_ffprobe_validation() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
 
     tl.add_clip(TimelineClip {
@@ -251,6 +255,7 @@ fn test_real_media_export_and_ffprobe_validation() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
 
     // 3. Execute real export job
@@ -263,6 +268,8 @@ fn test_real_media_export_and_ffprobe_validation() {
         format: "mp4".to_string(),
         codec: "h264".to_string(),
         ten_bit: false,
+        audio_bitrate_kbps: None,
+        hardware_accel: None,
     };
 
     let exported = render_timeline_job("real_job_1", &tl, &settings)
@@ -351,6 +358,7 @@ fn test_concurrent_exports_and_isolated_cancellation() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
 
     let out_cancel = work_dir.join("out_cancel.mp4");
@@ -377,6 +385,8 @@ fn test_concurrent_exports_and_isolated_cancellation() {
                 format: "mp4".to_string(),
                 codec: "h264".to_string(),
                 ten_bit: false,
+                audio_bitrate_kbps: None,
+                hardware_accel: None,
             },
         )
     });
@@ -394,6 +404,8 @@ fn test_concurrent_exports_and_isolated_cancellation() {
                 format: "mp4".to_string(),
                 codec: "h264".to_string(),
                 ten_bit: false,
+                audio_bitrate_kbps: None,
+                hardware_accel: None,
             },
         )
     });
@@ -453,6 +465,7 @@ fn test_concurrent_exports_and_isolated_cancellation() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
     let out_bad = work_dir.join("out_bad.mp4");
     let bad_res = render_timeline_job(
@@ -467,6 +480,8 @@ fn test_concurrent_exports_and_isolated_cancellation() {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         },
     );
     assert!(bad_res.is_err());
@@ -623,6 +638,8 @@ fn test_composition_flatten_overlays_real_ffmpeg_export() {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         },
     )
     .expect("m11 real export");
@@ -710,6 +727,7 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
     tl.add_clip(TimelineClip {
         id: "vc2".to_string(),
@@ -736,6 +754,7 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
     tl.add_clip(TimelineClip {
         id: "ac1".to_string(),
@@ -762,6 +781,7 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
     });
 
     // Rotated rectangle (+30 deg) & ellipse (-45 deg) + transparent PNG + standalone text
@@ -896,6 +916,8 @@ fn test_m11_1_representative_project_real_ffmpeg_export() {
             format: "mp4".to_string(),
             codec: "h264".to_string(),
             ten_bit: false,
+            audio_bitrate_kbps: None,
+            hardware_accel: None,
         },
     )
     .expect("representative real export");
@@ -1004,6 +1026,7 @@ fn test_export_matrix_all_codecs_and_fps() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
         resolved_composition: None,
     });
     tl.clips.insert("a1_c1".to_string(), TimelineClip {
@@ -1030,6 +1053,7 @@ fn test_export_matrix_all_codecs_and_fps() {
         stage_slots: None,
         matte_mask_path: None,
         matte_invert: false,
+        reverse: false,
         resolved_composition: None,
     });
 
@@ -1058,6 +1082,8 @@ fn test_export_matrix_all_codecs_and_fps() {
                 format: format.to_string(),
                 codec: codec.to_string(),
                 ten_bit: *ten_bit,
+                audio_bitrate_kbps: None,
+                hardware_accel: None,
             },
         )
         .unwrap_or_else(|e| panic!("Export case {} failed: {}", label, e));
