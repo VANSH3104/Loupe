@@ -1,5 +1,31 @@
 import type { MatteBrushStroke } from "@/types/editor";
 
+/** FNV-1a 32-bit hash, used to fingerprint stroke geometry cheaply. */
+function fnv1a(hash: number, value: number): number {
+  let h = hash ^ (value | 0);
+  h = Math.imul(h, 0x01000193);
+  return h >>> 0;
+}
+
+/**
+ * Stable signature of a set of strokes: id, mode, scope, radius, softness,
+ * timeRange and a hash of every point, so editing a point, moving a stroke in
+ * time, or changing its scope always invalidates cached rasters.
+ */
+export function computeStrokeSignature(strokes: MatteBrushStroke[]): string {
+  return strokes
+    .map((s) => {
+      let h = 0x811c9dc5;
+      for (const pt of s.points) {
+        h = fnv1a(h, Math.round(pt.x * 100000));
+        h = fnv1a(h, Math.round(pt.y * 100000));
+      }
+      const range = s.timeRange ? `${s.timeRange[0]}-${s.timeRange[1]}` : "all";
+      return `${s.id}:${s.mode}:${s.scope ?? "matte"}:${s.radius}:${s.softness}:${range}:${s.points.length}:${h.toString(16)}`;
+    })
+    .join("|");
+}
+
 export interface MatteEditHistoryEntry {
   strokes: MatteBrushStroke[];
 }
@@ -15,6 +41,18 @@ export class MatteEditor {
   private brushLayers = new Map<string, { canvas: HTMLCanvasElement; lastSignature: string }>();
   private undoStack = new Map<string, MatteBrushStroke[][]>();
   private redoStack = new Map<string, MatteBrushStroke[][]>();
+
+  /** Drops cached brush rasters of one clip (or all clips). */
+  releaseBrushLayers(clipId?: string): void {
+    if (clipId === undefined) {
+      this.brushLayers.clear();
+      return;
+    }
+    const prefix = `${clipId}:`;
+    for (const key of Array.from(this.brushLayers.keys())) {
+      if (key.startsWith(prefix)) this.brushLayers.delete(key);
+    }
+  }
 
   pushHistory(clipId: string, prevStrokes: MatteBrushStroke[]): void {
     const stack = this.undoStack.get(clipId) ?? [];
@@ -57,7 +95,8 @@ export class MatteEditor {
     width: number,
     height: number,
     timeSec: number,
-    layerKey = "default"
+    layerKey = "default",
+    clipId = "__global__"
   ): HTMLCanvasElement | null {
     const activeStrokes = strokes.filter(
       (s) =>
@@ -66,10 +105,12 @@ export class MatteEditor {
     );
     if (activeStrokes.length === 0) return null;
 
-    let layer = this.brushLayers.get(layerKey);
+    // Keyed per clip AND scope so two clips (or two scopes) never share a raster.
+    const key = `${clipId}:${layerKey}`;
+    let layer = this.brushLayers.get(key);
     if (!layer) {
       layer = { canvas: document.createElement("canvas"), lastSignature: "" };
-      this.brushLayers.set(layerKey, layer);
+      this.brushLayers.set(key, layer);
     }
     const canvas = layer.canvas;
     if (canvas.width !== width || canvas.height !== height) {
@@ -78,9 +119,7 @@ export class MatteEditor {
       layer.lastSignature = "";
     }
 
-    const sig = `${width}x${height}:${activeStrokes
-      .map((s) => `${s.id}:${s.mode}:${s.points.length}:${s.radius}:${s.softness}`)
-      .join("|")}`;
+    const sig = `${width}x${height}:${computeStrokeSignature(activeStrokes)}`;
     if (sig === layer.lastSignature) {
       return canvas;
     }

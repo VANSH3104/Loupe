@@ -9,13 +9,16 @@ export {
   timeSecToFrameIndex,
   type CachedMatteEntry,
   type MatteWindowRange,
+  inferenceEdgeForResolutionKey,
+  matteResolutionKey,
 } from "./matte-cache";
-export { MatteEditor } from "./matte-editor";
+export { MatteEditor, computeStrokeSignature } from "./matte-editor";
 export { MatteRenderer } from "./matte-renderer";
 export { AIMatteAssistant, type MatteAssistantResult } from "./ai-matte-assistant";
 export {
   MatteRequestTracker,
   clearCanvasTransparent,
+  resolveClipSourceIn,
   resolveClipSourceTime,
   resolveTimelineTimeFromSourceTime,
   resolveClipSpeedAtTime,

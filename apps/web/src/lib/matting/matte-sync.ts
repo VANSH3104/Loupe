@@ -4,8 +4,17 @@ export type PreviewSyncMode = "playback" | "scrub" | "hover";
 
 export type ClipTimeRemapInput = Pick<
   TimelineClip,
-  "start" | "duration" | "offset" | "speed" | "reverse" | "speedRamps"
+  "start" | "duration" | "offset" | "sourceIn" | "speed" | "reverse" | "speedRamps"
 >;
+
+/**
+ * Canonical source-in point (seconds) for a clip. `sourceIn` wins over the
+ * legacy `offset` field; both preview and export must use this.
+ */
+export function resolveClipSourceIn(clip: Pick<TimelineClip, "offset" | "sourceIn">): number {
+  const raw = clip.sourceIn ?? clip.offset ?? 0;
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
 
 function sanitizeSpeed(speed?: number): number {
   return typeof speed === "number" && Number.isFinite(speed) && speed > 0 ? speed : 1.0;
@@ -126,7 +135,8 @@ function invertSpeedRamps(
 
 /**
  * Computes the exact source-media timestamp (seconds) for a timeline clip at
- * `timelineTimeSec`, accounting for clip start, duration, offset (sourceIn),
+ * `timelineTimeSec`, accounting for clip start, duration, sourceIn (falling
+ * back to the legacy `offset`),
  * playback speed, speed ramps, and reverse playback.
  */
 export function resolveClipSourceTime(
@@ -137,7 +147,7 @@ export function resolveClipSourceTime(
   const rawElapsed = timelineTimeSec - clip.start;
   const elapsed = rawElapsed < 0 ? 0 : rawElapsed > duration ? duration : rawElapsed;
   const baseSpeed = sanitizeSpeed(clip.speed);
-  const sourceIn = clip.offset || 0;
+  const sourceIn = resolveClipSourceIn(clip);
   const ramps = normalizeRamps(clip.speedRamps, baseSpeed);
 
   if (ramps.length === 0) {
@@ -165,7 +175,7 @@ export function resolveTimelineTimeFromSourceTime(
 ): number {
   const duration = Math.max(0, clip.duration || 0);
   const baseSpeed = sanitizeSpeed(clip.speed);
-  const sourceIn = clip.offset || 0;
+  const sourceIn = resolveClipSourceIn(clip);
   const ramps = normalizeRamps(clip.speedRamps, baseSpeed);
 
   if (ramps.length === 0) {

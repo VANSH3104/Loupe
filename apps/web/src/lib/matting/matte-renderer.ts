@@ -1,5 +1,4 @@
 import type { MatteParams } from "@/types/editor";
-import { MatteEdgeRefiner } from "./edge-refiner";
 import { DEFAULT_MATTE_PARAMS } from "./types";
 
 const VERTEX_SHADER = `#version 300 es
@@ -200,7 +199,6 @@ interface WebGLMatteResources {
  */
 export class MatteRenderer {
   private readonly glCache = new WeakMap<HTMLCanvasElement, WebGLMatteResources | null>();
-  private readonly edgeRefiner = new MatteEdgeRefiner();
   private scratchAlpha: Uint8Array | null = null;
 
   clear(canvas: HTMLCanvasElement): void {
@@ -238,10 +236,6 @@ export class MatteRenderer {
       targetCanvas.width = srcW;
       targetCanvas.height = srcH;
     }
-    if (maskCanvas.width !== mw || maskCanvas.height !== mh) {
-      maskCanvas.width = mw;
-      maskCanvas.height = mh;
-    }
 
     const res = this.getWebGLResources(targetCanvas);
     if (res) {
@@ -259,19 +253,7 @@ export class MatteRenderer {
       );
     }
 
-    return this.render2DFallback(
-      source,
-      srcW,
-      srcH,
-      confidenceData,
-      mw,
-      mh,
-      maskCanvas,
-      targetCanvas,
-      params,
-      brushCanvas,
-      invertMask
-    );
+    return this.render2DFallback(source, srcW, srcH, maskCanvas, targetCanvas);
   }
 
   private renderWebGL(
@@ -353,65 +335,20 @@ export class MatteRenderer {
     return true;
   }
 
+  /**
+   * 2D fallback (no WebGL2): `maskCanvas` already holds the final 2D alpha
+   * written by the caller (transfer curve, output-mode inversion and brush
+   * applied), so it is only scaled over the source with `destination-in`.
+   */
   private render2DFallback(
     source: CanvasImageSource,
     srcW: number,
     srcH: number,
-    confidenceData: Float32Array | Uint8Array,
-    mw: number,
-    mh: number,
     maskCanvas: HTMLCanvasElement,
-    targetCanvas: HTMLCanvasElement,
-    params: MatteParams,
-    brushCanvas: HTMLCanvasElement | null,
-    invertMask: boolean
+    targetCanvas: HTMLCanvasElement
   ): boolean {
     const ctx = targetCanvas.getContext("2d");
-    const maskCtx = maskCanvas.getContext("2d");
-    if (!ctx || !maskCtx) return false;
-
-    const imgData = maskCtx.createImageData(mw, mh);
-    const px = imgData.data;
-    const len = Math.min(confidenceData.length, mw * mh);
-
-    for (let i = 0; i < len; i++) {
-      const conf =
-        confidenceData instanceof Uint8Array ? confidenceData[i] / 255 : confidenceData[i];
-      const rawAlpha = this.edgeRefiner.confidenceToAlpha(conf, params);
-      const alpha = invertMask ? 255 - rawAlpha : rawAlpha;
-      const o = i * 4;
-      px[o] = 255;
-      px[o + 1] = 255;
-      px[o + 2] = 255;
-      px[o + 3] = alpha;
-    }
-
-    maskCtx.putImageData(imgData, 0, 0);
-    if (brushCanvas && brushCanvas.width > 0 && brushCanvas.height > 0) {
-      const scaledBrush = document.createElement("canvas");
-      scaledBrush.width = mw;
-      scaledBrush.height = mh;
-      const sbCtx = scaledBrush.getContext("2d");
-      if (sbCtx) {
-        sbCtx.drawImage(brushCanvas, 0, 0, mw, mh);
-        const bData = sbCtx.getImageData(0, 0, mw, mh).data;
-        const mImg = maskCtx.getImageData(0, 0, mw, mh);
-        const mData = mImg.data;
-        const total = mw * mh;
-        for (let i = 0; i < total; i++) {
-          const p = i * 4;
-          const b = bData[p] / 255;
-          if (b > 0.505) {
-            const t = Math.min(1, (b - 0.5) * 2);
-            mData[p + 3] = Math.round(mData[p + 3] + (255 - mData[p + 3]) * t);
-          } else if (b < 0.495) {
-            const t = Math.min(1, (0.5 - b) * 2);
-            mData[p + 3] = Math.round(mData[p + 3] * (1 - t));
-          }
-        }
-        maskCtx.putImageData(mImg, 0, 0);
-      }
-    }
+    if (!ctx || maskCanvas.width <= 0 || maskCanvas.height <= 0) return false;
     ctx.clearRect(0, 0, srcW, srcH);
     ctx.globalCompositeOperation = "source-over";
     ctx.drawImage(source, 0, 0, srcW, srcH);

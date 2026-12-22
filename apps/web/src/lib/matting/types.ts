@@ -4,6 +4,10 @@ export const MATTING_MODEL_ID = "mediapipe-selfie-segmenter-v1";
 export const MATTING_PIPELINE_VERSION = 3;
 
 export const MAX_INFERENCE_EDGE = 512;
+/** Longest inference edge for quality "export". */
+export const EXPORT_INFERENCE_EDGE = 1024;
+/** Matte cache resolution key used by interactive preview renders. */
+export const PREVIEW_RESOLUTION_KEY = "720p";
 
 export const DEFAULT_MATTE_PARAMS: MatteParams = {
   edgeRefinement: 0.65,
@@ -40,6 +44,23 @@ export function createDefaultClipMatteState(
     params: { ...DEFAULT_MATTE_PARAMS },
     strokes: [],
     version: MATTING_PIPELINE_VERSION,
+  };
+}
+
+/**
+ * Appends a brush stroke to a clip's matte state, keeping its scope. A clip
+ * without a matte gets a fresh one that is enabled only for "matte"-scoped
+ * strokes: effect / text strokes must never switch on the clip cutout.
+ */
+export function appendMatteBrushStroke(
+  matte: ClipMatteState | undefined,
+  stroke: MatteBrushStroke
+): ClipMatteState {
+  const scope = stroke.scope ?? "matte";
+  const base = matte ?? createDefaultClipMatteState(scope === "matte");
+  return {
+    ...base,
+    strokes: [...(base.strokes ?? []), { ...stroke, scope }],
   };
 }
 
