@@ -42,11 +42,41 @@ function loadLoupeSkillsPack() {
 
 const execFileAsync = promisify(execFile);
 
+const REPO_LOUPE_DIR = path.resolve(__dirname, "..", ".loupe");
+
+/**
+ * The .loupe bundle the editor has open. The editor reports it in STATE_UPDATE
+ * (Tauri: <customDir>/<projectId>.loupe, browser dev: the Vite plugin's root).
+ * LOUPE_BUNDLE_DIR overrides it for headless use; the repo .loupe is the last resort.
+ */
+function getActiveBundleDir() {
+  const fromEditor = latestEditorState?.bundleDir;
+  if (typeof fromEditor === "string" && fromEditor.trim()) return path.resolve(fromEditor.trim());
+  const fromEnv = process.env.LOUPE_BUNDLE_DIR;
+  if (fromEnv && fromEnv.trim()) return path.resolve(fromEnv.trim());
+  return REPO_LOUPE_DIR;
+}
+
+/**
+ * A relay-mode process never receives STATE_UPDATE, so before touching the
+ * bundle it asks the primary bridge which bundle the editor has open.
+ */
+async function syncBundleDirFromEditor() {
+  if (!isRelayMode) return;
+  const res = await sendToEditor("GET_STATE", {}, 3000);
+  if (res?.success && res.data && typeof res.data === "object") {
+    latestEditorState = { ...latestEditorState, ...res.data };
+  }
+}
+
 let _mediaCacheDb = null;
+let _mediaCacheDbPath = null;
 function getMediaCacheDb() {
-  if (_mediaCacheDb) return _mediaCacheDb;
-  const dbPath = path.resolve(__dirname, "..", ".loupe", "cache", "media_aggregator.sqlite");
+  const dbPath = path.join(getActiveBundleDir(), "cache", "media_aggregator.sqlite");
+  if (_mediaCacheDb && _mediaCacheDbPath === dbPath) return _mediaCacheDb;
+  if (_mediaCacheDb) _mediaCacheDb.close();
   _mediaCacheDb = new MediaCacheDb(dbPath);
+  _mediaCacheDbPath = dbPath;
   return _mediaCacheDb;
 }
 let _runtimeStockKeys = {};
@@ -63,12 +93,12 @@ function getEffectiveStockKeys(override = {}) {
   };
 }
 function getLoupeMediaDir() {
-  const dir = path.resolve(__dirname, "..", ".loupe", "media");
+  const dir = path.join(getActiveBundleDir(), "media");
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-const BRIDGE_PORT = 9876;
+const BRIDGE_PORT = Number(process.env.LOUPE_MCP_BRIDGE_PORT) || 9876;
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_NAME = "loupe-studio";
 const SERVER_VERSION = "1.0.0";
@@ -1683,6 +1713,10 @@ rl.on("line", async (line) => {
     const args = params?.arguments || {};
 
     try {
+      if (["search_local_library", "search_stock_media", "import_stock_media", "import_video_url"].includes(toolName)) {
+        await syncBundleDirFromEditor();
+      }
+
       if (toolName === "get_timeline_state") {
         const stateRes = await sendToEditor("GET_STATE");
         const resData = stateRes?.success ? stateRes.data : latestEditorState;
@@ -1951,9 +1985,12 @@ rl.on("line", async (line) => {
             targetDir: getLoupeMediaDir(),
             cacheDb,
           });
-          if (args?.addToTimeline !== false && activeEditorSocket) {
+          // sendToEditor relays through the primary bridge when this process is in
+          // relay mode, so never gate on the local socket here.
+          let timeline = { requested: args?.addToTimeline !== false, added: false, error: null };
+          if (timeline.requested) {
             const isAudio = asset.category === "music" || asset.category === "sound_effects";
-            await sendToEditor("ADD_CLIP", {
+            const addRes = await sendToEditor("ADD_CLIP", {
               type: isAudio ? "audio" : asset.category === "images" ? "image" : "video",
               name: asset.title,
               filePath: dl.localPath,
@@ -1961,9 +1998,14 @@ rl.on("line", async (line) => {
               start: typeof args?.startTime === "number" ? args.startTime : undefined,
               duration: asset.duration || (isAudio ? 8 : 5),
             });
+            timeline = {
+              requested: true,
+              added: Boolean(addRes?.success),
+              error: addRes?.success ? null : addRes?.error || "Unknown error adding clip",
+            };
           }
           sendMcpResponse(id, {
-            content: [{ type: "text", text: JSON.stringify({ imported: true, asset, ...dl }, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify({ imported: true, asset, ...dl, timeline }, null, 2) }],
           });
         } catch (err) {
           sendMcpResponse(id, { isError: true, content: [{ type: "text", text: err?.message || String(err) }] });
@@ -1972,33 +2014,6 @@ rl.on("line", async (line) => {
       }
 
       if (toolName === "import_video_url") {
-        const execFileAsync = promisify(execFile);
-
-let _mediaCacheDb = null;
-function getMediaCacheDb() {
-  if (_mediaCacheDb) return _mediaCacheDb;
-  const dbPath = path.resolve(__dirname, "..", ".loupe", "cache", "media_aggregator.sqlite");
-  _mediaCacheDb = new MediaCacheDb(dbPath);
-  return _mediaCacheDb;
-}
-let _runtimeStockKeys = {};
-function getEffectiveStockKeys(override = {}) {
-  return {
-    pexelsApiKey: override.pexelsApiKey || _runtimeStockKeys.pexelsApiKey || process.env.PEXELS_API_KEY,
-    pixabayApiKey: override.pixabayApiKey || _runtimeStockKeys.pixabayApiKey || process.env.PIXABAY_API_KEY,
-    coverrApiKey: override.coverrApiKey || _runtimeStockKeys.coverrApiKey || process.env.COVERR_API_KEY,
-    unsplashAccessKey: override.unsplashAccessKey || _runtimeStockKeys.unsplashAccessKey || process.env.UNSPLASH_ACCESS_KEY,
-    freesoundApiKey: override.freesoundApiKey || _runtimeStockKeys.freesoundApiKey || process.env.FREESOUND_API_KEY,
-    jamendoClientId: override.jamendoClientId || _runtimeStockKeys.jamendoClientId || process.env.JAMENDO_CLIENT_ID,
-    lotsOfSoundsApiKey: override.lotsOfSoundsApiKey || _runtimeStockKeys.lotsOfSoundsApiKey || process.env.LOS_API_KEY,
-    nasaApiKey: override.nasaApiKey || _runtimeStockKeys.nasaApiKey || process.env.NASA_API_KEY,
-  };
-}
-function getLoupeMediaDir() {
-  const dir = path.resolve(__dirname, "..", ".loupe", "media");
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
         const url = String(args?.url ?? "").trim();
         if (!url) {
           sendMcpResponse(id, {
@@ -2070,17 +2085,11 @@ function getLoupeMediaDir() {
           return;
         }
         if (!resolvedOutDir) {
-          try {
-            const bundleInfo = await sendToEditor("INSPECT_BUNDLE", {}, 3000);
-            const loc =
-              bundleInfo?.data?.project?.location ??
-              bundleInfo?.data?.bundleDir ??
-              bundleInfo?.data?.location;
-            if (typeof loc === "string" && loc.trim()) {
-              resolvedOutDir = path.join(loc.trim(), "media");
-            }
-          } catch {
-            // fallback to cwd check below
+          // sendToEditor resolves (never throws); a missing editor just yields no bundleDir.
+          const bundleInfo = await sendToEditor("INSPECT_BUNDLE", {}, 3000);
+          const loc = bundleInfo?.data?.bundleDir ?? latestEditorState.bundleDir;
+          if (typeof loc === "string" && loc.trim()) {
+            resolvedOutDir = path.join(loc.trim(), "media");
           }
         }
         if (!resolvedOutDir) {
@@ -2125,27 +2134,24 @@ function getLoupeMediaDir() {
         try {
           const { stdout } = await execFileAsync(ytDlpBin, dlArgs, { timeout: 120000 });
           const downloadedPath = stdout.trim().split("\n").pop()?.trim() || path.join(destDir, `${stem}.mp4`);
-          let registered = null;
-          try {
-            const imp = await sendToEditor(
-              "IMPORT_MEDIA_FILE",
-              {
-                filePath: downloadedPath,
-                name: path.basename(downloadedPath),
-                type: "video",
-              },
-              5000
-            );
-            if (imp?.success) registered = imp.data;
-          } catch {
-            // non-fatal if editor bridge not connected
-          }
+          // The download is the primary result; editor registration is reported, not required.
+          const imp = await sendToEditor(
+            "IMPORT_MEDIA_FILE",
+            {
+              filePath: downloadedPath,
+              name: path.basename(downloadedPath),
+              type: "video",
+            },
+            5000
+          );
+          const registered = imp?.success ? imp.data : null;
+          const registrationError = imp?.success ? null : imp?.error || "Unknown error";
           sendMcpResponse(id, {
             content: [
               {
                 type: "text",
                 text: JSON.stringify(
-                  { ok: true, url, filePath: downloadedPath, ytDlpBin, registeredMedia: registered },
+                  { ok: true, url, filePath: downloadedPath, ytDlpBin, registeredMedia: registered, registrationError },
                   null,
                   2
                 ),
@@ -2190,9 +2196,11 @@ function getLoupeMediaDir() {
           "find_filler_and_flubs",
           "beat_sync_cuts",
         ]);
+        // MCP tool names that differ from the editor's agent tool catalog.
+        const agentToolName = { set_background_matte: "set_clip_matte" }[toolName] ?? toolName;
         const res = await sendToEditor(
           "CALL_AGENT_TOOL",
-          { name: toolName, arguments: args ?? {} },
+          { name: agentToolName, arguments: args ?? {} },
           longTimeoutTools.has(toolName) ? 60000 : 10000
         );
         sendMcpResponse(id, {
