@@ -147,7 +147,7 @@ export async function executeUnifiedAgentRun(
       ...(latestCaptionStyleId !== undefined ? { captionStyleId: latestCaptionStyleId } : {}),
     });
     const allCommands: EngineCommand[] = [];
-    let providerUsed = backendLabel;
+    let providerUsed: string = backendLabel;
     let modelUsed = input.settings.modelName || "gpt-4o";
     let currentClips = input.clips;
     let currentAspectRatio: AspectRatio = input.aspectRatio;
@@ -295,8 +295,6 @@ export async function executeUnifiedAgentRun(
       kind: "verify",
       label: `AI SDK error: ${errMsg}`,
       status: "error",
-      startedAt: Date.now(),
-      endedAt: Date.now(),
     });
     return {
       explanation: errMsg,

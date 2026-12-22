@@ -1,11 +1,9 @@
 import { requestChoice, hasChoiceListener } from "@/lib/ai/agent-choice";
-import { openPlayground, type PlaygroundAssetType } from "@/lib/ai/playground-store";
 import {
   LIBRARY_KIND_LABELS,
   buildCreateWithAiPrompt,
 } from "@/lib/library/library-registry";
-import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
-import { mcpBridge } from "@/lib/mcp-bridge";
+import type { LibraryKind } from "@/lib/library/library-types";
 
 export const START_IN_TERMINAL_ID = "__start_in_terminal__";
 
@@ -33,27 +31,4 @@ export async function createWithAi(kind: LibraryKind, send: (text: string) => vo
   } else if (answer.status === "chosen") {
     send(buildCreateWithAiPrompt(kind));
   }
-}
-
-/**
- * Opens an existing library entry directly inside the AI Playground for live
- * preview and editing instead of pasting a prompt into the chat terminal.
- */
-export async function editEntryWithAi(entry: LibraryEntry): Promise<void> {
-  const frameDataUrl = await mcpBridge.captureCurrentFrame();
-  openPlayground({
-    projectId: "default_project",
-    targetClipId: mcpBridge.getCurrentTargetClipId(),
-    assetType: entry.kind as PlaygroundAssetType,
-    assetId: entry.id,
-    name: entry.name,
-    description: entry.description ?? "",
-    code: entry.code,
-    parameters: {},
-    paramsSchema: [],
-    previewState: {
-      ...(entry.preview.kind === "filter" ? { filterCss: entry.preview.filter } : {}),
-      ...(frameDataUrl ? { frameDataUrl } : {}),
-    },
-  });
 }

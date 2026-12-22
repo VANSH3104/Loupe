@@ -23,7 +23,6 @@ import {
   discardPlaygroundDraft,
   redoPlaygroundDraft,
   subscribePlayground,
-  switchPlaygroundVersion,
   undoPlaygroundDraft,
   updatePlaygroundDraft,
   type PlaygroundDraft,
@@ -129,7 +128,7 @@ export function AiPlaygroundModal({
         timeSec: 0,
         fps: 30,
         isPlaying: false,
-        previewMode: "paused",
+        previewMode: "scrub",
         quality: "preview",
         matteState: {
           enabled: true,
