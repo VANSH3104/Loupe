@@ -124,12 +124,7 @@ export interface RGBCurveStyles {
   /** Grid appearance */
   grid?: GridStyle;
   /** Curve line styles per channel */
-  curve?: {
-    master?: CurveLineStyle;
-    red?: CurveLineStyle;
-    green?: CurveLineStyle;
-    blue?: CurveLineStyle;
-  };
+  curve?: Partial<Record<Channel, CurveLineStyle>>;
   /** Control point appearance */
   controlPoint?: ControlPointStyle;
   /** Channel tabs appearance */

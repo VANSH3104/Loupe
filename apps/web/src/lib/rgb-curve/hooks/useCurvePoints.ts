@@ -216,6 +216,9 @@ export function useCurvePoints(
         red: sortPoints(newPoints.red || defaults.red),
         green: sortPoints(newPoints.green || defaults.green),
         blue: sortPoints(newPoints.blue || defaults.blue),
+        hue: sortPoints(newPoints.hue || defaults.hue),
+        saturation: sortPoints(newPoints.saturation || defaults.saturation),
+        brightness: sortPoints(newPoints.brightness || defaults.brightness),
       };
 
       updatePoints(mergedPoints);

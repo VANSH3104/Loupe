@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, MouseEvent } from 'react';
+import { useState, useCallback, useRef, useEffect, type MouseEvent } from 'react';
 import type { CurvePoint, Channel } from '../types';
 import { sortPoints, isPointNear } from '../utils/curve';
 import { POINT_HIT_THRESHOLD } from '../utils/constants';

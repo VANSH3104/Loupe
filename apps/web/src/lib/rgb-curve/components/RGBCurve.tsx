@@ -117,6 +117,9 @@ export const RGBCurve = forwardRef<RGBCurveRef, RGBCurveProps>(
           red: { ...DEFAULT_STYLES.curve.red, ...styles.curve?.red },
           green: { ...DEFAULT_STYLES.curve.green, ...styles.curve?.green },
           blue: { ...DEFAULT_STYLES.curve.blue, ...styles.curve?.blue },
+          hue: { ...DEFAULT_STYLES.curve.hue, ...styles.curve?.hue },
+          saturation: { ...DEFAULT_STYLES.curve.saturation, ...styles.curve?.saturation },
+          brightness: { ...DEFAULT_STYLES.curve.brightness, ...styles.curve?.brightness },
         },
         controlPoint: {
           ...DEFAULT_STYLES.controlPoint,

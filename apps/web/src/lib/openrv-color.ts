@@ -13,7 +13,7 @@
  */
 
 import { monotoneCubicInterpolation } from "./rgb-curve";
-import type { CurvePoint, ClipColorGrade, ColorWheelValue } from "@/types/editor";
+import type { CurvePoint, ClipColorGrade } from "@/types/editor";
 
 export interface ASCCDL {
   slope: { r: number; g: number; b: number };

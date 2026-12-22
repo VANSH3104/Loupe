@@ -3,7 +3,7 @@
  * Compliant with published Cube LUT Specification 1.0 (Adobe, DaVinci Resolve, Filmcraft)
  */
 
-import type { ColorGradeState } from "@/types/editor";
+import type { ClipColorGrade, ColorGradeState } from "@/types/editor";
 
 export type LutCategory =
   | "All"
@@ -26,7 +26,7 @@ export interface LutItem {
   swatch?: string; // Tailwind gradient preview
   previewFilterCss?: string;
   fallbackThumbnail?: string;
-  grade?: Partial<ColorGradeState>;
+  grade?: Partial<ClipColorGrade>;
   cubeData?: string; // Raw .cube content if imported
   filename?: string;
   isCustom?: boolean;
