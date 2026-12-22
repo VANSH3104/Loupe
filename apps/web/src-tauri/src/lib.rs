@@ -3,7 +3,7 @@ use ai_editor_engine::prompt::PromptBuilder;
 use ai_editor_engine::timeline::Timeline;
 use ai_editor_media::{
     extract_audio_waveform, extract_video_frame_jpeg, generate_filmstrip_thumbnails as gen_filmstrip,
-    generate_proxy_media as gen_proxy, probe_file, render_timeline, AssetRegistry, ExportSettings,
+    generate_proxy_media as gen_proxy, probe_file, AssetRegistry, ExportSettings,
     MediaAsset, MediaMetadata, NleTimeline, ProxyOptions,
 };
 use serde_json::Value;
@@ -339,14 +339,43 @@ fn generate_proxy_media(file_path: String, target_height: Option<u32>) -> Result
     gen_proxy(&file_path, opts)
 }
 
+/// Forwards FFmpeg progress to the webview as `export-progress` events.
+fn export_progress_emitter(app: tauri::AppHandle) -> ai_editor_media::ProgressFn {
+    std::sync::Arc::new(move |progress: ai_editor_media::ExportProgress| {
+        if let Err(e) = app.emit("export-progress", progress) {
+            log::warn!("Failed to emit export progress: {}", e);
+        }
+    })
+}
+
+/// Runs a blocking FFmpeg job off the UI thread.
+async fn run_export_task<F>(task: F) -> Result<String, String>
+where
+    F: FnOnce() -> Result<String, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("Export task failed: {}", e))?
+}
+
+fn parse_timeline(timeline_data: Value) -> Result<NleTimeline, String> {
+    serde_json::from_value(timeline_data).map_err(|e| format!("Invalid timeline format: {}", e))
+}
+
 #[tauri::command]
-fn render_and_export_timeline(
+async fn render_and_export_timeline(
+    app: tauri::AppHandle,
     timeline_data: Value,
     settings: ExportSettings,
+    job_id: Option<String>,
 ) -> Result<String, String> {
-    let timeline: NleTimeline = serde_json::from_value(timeline_data)
-        .map_err(|e| format!("Invalid timeline format: {}", e))?;
-    render_timeline(&timeline, &settings)
+    let timeline = parse_timeline(timeline_data)?;
+    let id = job_id.unwrap_or_else(ai_editor_media::generate_export_job_id);
+    let emit = export_progress_emitter(app);
+    run_export_task(move || {
+        ai_editor_media::render_timeline_job_with_progress(&id, &timeline, &settings, Some(emit))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -362,15 +391,13 @@ fn cancel_timeline_export() -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn start_export_job(
+async fn start_export_job(
+    app: tauri::AppHandle,
     job_id: Option<String>,
     timeline_data: Value,
     settings: ExportSettings,
 ) -> Result<String, String> {
-    let timeline: NleTimeline = serde_json::from_value(timeline_data)
-        .map_err(|e| format!("Invalid timeline format: {}", e))?;
-    let id = job_id.unwrap_or_else(ai_editor_media::generate_export_job_id);
-    ai_editor_media::render_timeline_job(&id, &timeline, &settings)
+    render_and_export_timeline(app, timeline_data, settings, job_id).await
 }
 
 #[tauri::command]
@@ -466,8 +493,10 @@ fn save_project_to_disk(
         }
     }
 
+    // Every file is written to a unique temp file and renamed into place, so the
+    // editor's timeline.tsx poll and external agents never read a half-written file.
     let content = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    fs::write(bundle_dir.join("project.json"), &content).map_err(|e| e.to_string())?;
+    write_atomic_bytes(&bundle_dir.join("project.json"), content.as_bytes())?;
 
     if let Some(file_map) = files {
         for (rel_path, body) in file_map {
@@ -475,11 +504,7 @@ fn save_project_to_disk(
             if clean.is_empty() || clean.contains("..") || clean == "project.json" {
                 continue;
             }
-            let target = bundle_dir.join(clean);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::write(target, body).map_err(|e| e.to_string())?;
+            write_atomic_bytes(&bundle_dir.join(clean), body.as_bytes())?;
         }
     }
 
@@ -490,7 +515,7 @@ fn save_project_to_disk(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let _ = fs::write(revs_dir.join(format!("rev-{}.json", ts)), &content);
+    write_atomic_bytes(&revs_dir.join(format!("rev-{}.json", ts)), content.as_bytes())?;
     if let Ok(entries) = fs::read_dir(&revs_dir) {
         let mut rev_files: Vec<PathBuf> = entries
             .flatten()
@@ -651,9 +676,16 @@ fn list_saved_projects(custom_dir: Option<String>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn resolve_loupe_bundle_path(project_id: String, custom_dir: Option<String>) -> Result<String, String> {
+    Ok(resolve_loupe_bundle_dir(&project_id, custom_dir)
+        .to_string_lossy()
+        .to_string())
+}
+
+#[tauri::command]
 fn read_loupe_bundle(project_id: String, custom_dir: Option<String>) -> Result<Value, String> {
-    let dir = resolve_project_root_dir(custom_dir);
-    let bundle_dir = dir.join(format!("{}.loupe", project_id));
+    // Same resolution as every write command, so reads see what was written.
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
     if !bundle_dir.exists() {
         return Err(format!("Bundle '{}' does not exist", bundle_dir.display()));
     }
@@ -684,6 +716,7 @@ fn read_loupe_bundle(project_id: String, custom_dir: Option<String>) -> Result<V
         "cacheThumbnails": list_dir("cache/thumbnails"),
         "cacheTranscripts": list_dir("cache/transcripts"),
         "cacheAttachments": list_dir("cache/attachments"),
+        "agentChats": list_dir("agent/chats"),
         "contextFiles": list_dir(".context"),
         "scratchFiles": list_dir(".scratch"),
         "revisions": list_dir(".revs"),
@@ -691,10 +724,13 @@ fn read_loupe_bundle(project_id: String, custom_dir: Option<String>) -> Result<V
 }
 
 #[tauri::command]
-async fn export_start(config: ai_editor_media::StreamExportConfig) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || ai_editor_media::start_stream_export(&config))
+async fn export_start(
+    app: tauri::AppHandle,
+    config: ai_editor_media::StreamExportConfig,
+) -> Result<String, String> {
+    let emit = export_progress_emitter(app);
+    run_export_task(move || ai_editor_media::start_stream_export_with_progress(&config, Some(emit)))
         .await
-        .map_err(|e| format!("export_start task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -708,8 +744,12 @@ async fn export_push_frame(request: tauri::ipc::Request<'_>) -> Result<(), Strin
         .ok_or_else(|| "Missing x-session-id header".to_string())?
         .to_string();
 
+    // The IPC body is borrowed from the invoke message, so copy it once into a pooled frame
+    // buffer (recycled by the FFmpeg writer thread) instead of allocating a fresh clone.
     let bytes = match request.body() {
-        tauri::ipc::InvokeBody::Raw(data) => data.clone(),
+        tauri::ipc::InvokeBody::Raw(data) => {
+            ai_editor_media::take_stream_frame_buffer(&session_id, data)?
+        }
         tauri::ipc::InvokeBody::Json(_) => {
             return Err("export_push_frame requires a raw binary body".to_string());
         }
@@ -737,20 +777,29 @@ async fn export_cancel(session_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn export_audio_only(
+async fn export_audio_only(
+    app: tauri::AppHandle,
     output_path: String,
     format: String,
     duration_sec: f64,
     audio_bitrate_kbps: u32,
     audio_clips: Vec<ai_editor_media::StreamAudioClip>,
+    job_id: Option<String>,
 ) -> Result<String, String> {
-    ai_editor_media::export_audio_only(
-        &output_path,
-        &format,
-        duration_sec,
-        audio_bitrate_kbps,
-        &audio_clips,
-    )
+    let id = job_id.unwrap_or_else(ai_editor_media::generate_export_job_id);
+    let emit = export_progress_emitter(app);
+    run_export_task(move || {
+        ai_editor_media::export_audio_only_job(
+            &id,
+            &output_path,
+            &format,
+            duration_sec,
+            audio_bitrate_kbps,
+            &audio_clips,
+            Some(emit),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -819,20 +868,112 @@ fn merge_loupe_manifest(
     let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
     let target = resolve_loupe_subpath(&bundle_dir, "cache/manifest.json")?;
 
-    let mut base_obj = if target.is_file() {
-        let existing_raw = fs::read_to_string(&target).unwrap_or_default();
-        serde_json::from_str::<Value>(&existing_raw)
-            .ok()
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default()
+    let base_obj = if target.is_file() {
+        let existing_raw = fs::read_to_string(&target).map_err(|e| e.to_string())?;
+        match parse_manifest_object(&existing_raw) {
+            Some(obj) => obj,
+            None => {
+                // Keep the unreadable file for the user instead of overwriting every entry.
+                let backup = target.with_file_name(format!("manifest.corrupt-{}.json", now_millis()));
+                fs::rename(&target, &backup).map_err(|e| e.to_string())?;
+                eprintln!(
+                    "[loupe-fs] cache/manifest.json was not valid JSON; moved it to {}",
+                    backup.display()
+                );
+                serde_json::Map::new()
+            }
+        }
     } else {
         serde_json::Map::new()
     };
 
-    merge_json_objects(&mut base_obj, patch_obj);
-    let serialized = serde_json::to_string_pretty(&Value::Object(base_obj)).map_err(|e| e.to_string())?;
+    let merged = apply_manifest_patch(base_obj, patch_obj);
+    let serialized = serde_json::to_string_pretty(&Value::Object(merged)).map_err(|e| e.to_string())?;
     write_atomic_bytes(&target, format!("{serialized}\n").as_bytes())?;
     Ok(serialized)
+}
+
+fn now_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+/// Empty or whitespace text is an empty manifest; anything else must be a JSON object.
+fn parse_manifest_object(raw: &str) -> Option<serde_json::Map<String, Value>> {
+    if raw.trim().is_empty() {
+        return Some(serde_json::Map::new());
+    }
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+}
+
+/// Mirrors `applyManifestPatch` in loupe-cache-manifest.ts: deep-merge, derive
+/// `status` of every patched asset from its merged jobs, then apply `remove`
+/// (removing an asset also removes artifacts whose sourceId is that asset).
+fn apply_manifest_patch(
+    mut base: serde_json::Map<String, Value>,
+    patch: &serde_json::Map<String, Value>,
+) -> serde_json::Map<String, Value> {
+    let mut mergeable = patch.clone();
+    let remove = mergeable.remove("remove");
+    merge_json_objects(&mut base, &mergeable);
+
+    let patched_assets: Vec<String> = mergeable
+        .get("assets")
+        .and_then(|v| v.as_object())
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    if let Some(Value::Object(assets)) = base.get_mut("assets") {
+        for key in patched_assets {
+            if let Some(Value::Object(entry)) = assets.get_mut(&key) {
+                let status = derive_asset_status(entry.get("jobs"));
+                entry.insert("status".to_string(), Value::String(status.to_string()));
+            }
+        }
+    }
+
+    let ids = |field: &str| -> Vec<String> {
+        remove
+            .as_ref()
+            .and_then(|r| r.get(field))
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default()
+    };
+    let removed_assets = ids("assets");
+    let removed_artifacts = ids("artifacts");
+    if let Some(Value::Object(assets)) = base.get_mut("assets") {
+        for key in &removed_assets {
+            assets.remove(key);
+        }
+    }
+    if let Some(Value::Object(artifacts)) = base.get_mut("artifacts") {
+        for id in &removed_artifacts {
+            artifacts.remove(id);
+        }
+        artifacts.retain(|_, a| {
+            let source = a.get("sourceId").and_then(|s| s.as_str()).unwrap_or("");
+            !removed_assets.iter().any(|k| k == source)
+        });
+    }
+    base
+}
+
+fn derive_asset_status(jobs: Option<&Value>) -> &'static str {
+    let values: Vec<&str> = jobs
+        .and_then(|j| j.as_object())
+        .map(|o| o.values().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    if values.contains(&"failed") {
+        "error"
+    } else if values.iter().any(|v| *v == "pending" || *v == "running") {
+        "preparing"
+    } else {
+        "ready"
+    }
 }
 
 fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -896,11 +1037,7 @@ fn delete_loupe_cache_file(
 ) -> Result<bool, String> {
     let normalized = rel_path.trim().replace('\\', "/");
     let normalized = normalized.trim_start_matches('/');
-    let is_allowed_dir = normalized.starts_with("cache/") || normalized.starts_with("proxies/");
-    let is_protected = normalized.starts_with("media/")
-        || normalized.starts_with("cache/attachments/")
-        || normalized == "cache/manifest.json";
-    if !is_allowed_dir || is_protected {
+    if !is_deletable_cache_path(normalized) {
         return Err(format!(
             "Refusing to delete protected or non-cache path: {rel_path}"
         ));
@@ -909,11 +1046,31 @@ fn delete_loupe_cache_file(
     let _guard = loupe_fs_lock();
     let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
     let target = resolve_loupe_subpath(&bundle_dir, normalized)?;
+    // Per-asset cache folders (cache/mattes/<id>, cache/thumbnails/<id>, ...) are
+    // removed whole; leaving them behind is what orphaned matte folders.
+    if target.is_dir() {
+        fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     if target.is_file() {
         fs::remove_file(&target).map_err(|e| e.to_string())?;
         return Ok(true);
     }
     Ok(false)
+}
+
+/// A path strictly inside cache/ or proxies/, never the manifest or attachments.
+fn is_deletable_cache_path(normalized: &str) -> bool {
+    let trimmed = normalized.trim_end_matches('/');
+    let inside = |root: &str| {
+        trimmed
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+    };
+    let protected = trimmed == "cache/manifest.json"
+        || trimmed == "cache/attachments"
+        || trimmed.starts_with("cache/attachments/");
+    (inside("cache") || inside("proxies")) && !protected
 }
 
 #[tauri::command]
@@ -2040,6 +2197,7 @@ pub fn run() {
         pick_directory,
         list_saved_projects,
         read_loupe_bundle,
+        resolve_loupe_bundle_path,
         export_start,
         export_push_frame,
         export_finish,
@@ -2265,4 +2423,99 @@ pub fn run() {
             app_handle.state::<pty_manager::PtyManager>().kill_all();
         }
     });
+}
+
+#[cfg(test)]
+mod loupe_fs_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn obj(v: Value) -> serde_json::Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn manifest_patch_merges_jobs_and_derives_status() {
+        let base = obj(json!({
+            "version": 1,
+            "assets": { "a1": { "id": "a1", "jobs": { "meta": "done" }, "paths": { "meta": "cache/meta/a1/probe.json" }, "custom": 7 } }
+        }));
+        let merged = apply_manifest_patch(base, &obj(json!({ "assets": { "a1": { "jobs": { "proxy": "running" } } } })));
+        let a1 = &merged["assets"]["a1"];
+        assert_eq!(a1["jobs"], json!({ "meta": "done", "proxy": "running" }));
+        assert_eq!(a1["paths"]["meta"], "cache/meta/a1/probe.json");
+        assert_eq!(a1["custom"], 7);
+        assert_eq!(a1["status"], "preparing");
+
+        let failed = apply_manifest_patch(merged, &obj(json!({ "assets": { "a1": { "jobs": { "proxy": "failed" } } } })));
+        assert_eq!(failed["assets"]["a1"]["status"], "error");
+        let done = apply_manifest_patch(failed, &obj(json!({ "assets": { "a1": { "jobs": { "proxy": "done" } } } })));
+        assert_eq!(done["assets"]["a1"]["status"], "ready");
+    }
+
+    #[test]
+    fn manifest_patch_remove_drops_asset_and_its_artifacts() {
+        let base = obj(json!({
+            "assets": { "a1": { "id": "a1" }, "a2": { "id": "a2" } },
+            "artifacts": {
+                "peaks:a1": { "sourceId": "a1", "path": "cache/peaks/a1.json" },
+                "peaks:a2": { "sourceId": "a2", "path": "cache/peaks/a2.json" },
+                "waveform:a2": { "sourceId": "a2", "path": "cache/waveforms/a2.json" }
+            }
+        }));
+        let merged = apply_manifest_patch(
+            base,
+            &obj(json!({ "remove": { "assets": ["a1"], "artifacts": ["waveform:a2"] } })),
+        );
+        assert!(merged.get("remove").is_none());
+        assert_eq!(merged["assets"], json!({ "a2": { "id": "a2" } }));
+        assert_eq!(merged["artifacts"].as_object().unwrap().keys().collect::<Vec<_>>(), vec!["peaks:a2"]);
+    }
+
+    #[test]
+    fn corrupt_manifest_is_not_parsed_as_empty() {
+        assert!(parse_manifest_object("{ not json").is_none());
+        assert!(parse_manifest_object("[1,2]").is_none());
+        assert_eq!(parse_manifest_object("  ").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn cache_delete_guard() {
+        assert!(is_deletable_cache_path("cache/mattes/clip_1"));
+        assert!(is_deletable_cache_path("cache/thumbnails/a1/"));
+        assert!(is_deletable_cache_path("proxies/a1.mp4"));
+        assert!(!is_deletable_cache_path("cache"));
+        assert!(!is_deletable_cache_path("cache/"));
+        assert!(!is_deletable_cache_path("cache/manifest.json"));
+        assert!(!is_deletable_cache_path("cache/attachments"));
+        assert!(!is_deletable_cache_path("cache/attachments/x.png"));
+        assert!(!is_deletable_cache_path("media/a.mp4"));
+        assert!(!is_deletable_cache_path("cachex/a"));
+    }
+
+    #[test]
+    fn save_project_writes_atomically_and_reads_back_through_same_path() {
+        let root = std::env::temp_dir().join(format!("loupe-save-test-{}-{}", std::process::id(), now_millis()));
+        let custom = root.to_string_lossy().to_string();
+        let mut files = HashMap::new();
+        files.insert("timeline.tsx".to_string(), "<timeline></timeline>".to_string());
+        let bundle = save_project_to_disk(
+            "proj 1".to_string(),
+            json!({ "id": "proj 1" }),
+            Some(custom.clone()),
+            Some(vec!["cache".to_string()]),
+            Some(files),
+        )
+        .unwrap();
+        assert_eq!(bundle, resolve_loupe_bundle_path("proj 1".to_string(), Some(custom.clone())).unwrap());
+        let snapshot = read_loupe_bundle("proj 1".to_string(), Some(custom)).unwrap();
+        assert_eq!(snapshot["timelineTsx"], "<timeline></timeline>");
+        let leftovers: Vec<_> = fs::read_dir(&bundle)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

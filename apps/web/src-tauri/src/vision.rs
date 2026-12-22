@@ -32,6 +32,46 @@ pub struct VisionModelStatus {
     pub isnet_installed: bool,
     pub slimsam_encoder_installed: bool,
     pub slimsam_decoder_installed: bool,
+    /// Models `segment_frame_native` can actually execute in this build. IS-Net and
+    /// SlimSAM may be installed on disk but have no native runner, so they are never
+    /// listed here (no false positives for the frontend's engine routing).
+    pub runnable_models: Vec<String>,
+}
+
+pub const RVM_MODEL_FILE: &str = "rvm-mobilenetv3.onnx";
+pub const RVM_MODEL_ID: &str = "rvm-mobilenetv3";
+
+/// Largest forward jump (ms) still treated as continuous playback for RVM's
+/// recurrent state; anything else (seek, backwards step, other media) resets it.
+pub const RVM_CONTINUITY_MS: u64 = 1000;
+
+/// Native engine that handles `subject`, or an error naming why none does.
+pub fn native_engine_for_subject(subject: &str) -> Result<&'static str, String> {
+    match sanitize_subject(subject) {
+        "auto" | "person" => Ok(RVM_MODEL_ID),
+        other => Err(format!(
+            "No native engine for subject '{other}': RVM only mattes people; use the onnx-sam web engine for point/box object selection"
+        )),
+    }
+}
+
+/// Whether RVM's recurrent state must be cleared before running `media_key` at `time_ms`,
+/// given the previous frame that produced the current state.
+pub fn should_reset_rvm_state(
+    previous: Option<(&str, u64)>,
+    media_key: &str,
+    time_ms: u64,
+    explicit_reset: bool,
+) -> bool {
+    if explicit_reset {
+        return true;
+    }
+    match previous {
+        None => true,
+        Some((prev_key, prev_ms)) => {
+            prev_key != media_key || time_ms < prev_ms || time_ms - prev_ms > RVM_CONTINUITY_MS
+        }
+    }
 }
 
 fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -169,7 +209,9 @@ pub fn save_cached_mask(
     let model_file = dir.join("model");
     if let Ok(existing_model) = fs::read_to_string(&model_file) {
         if existing_model.trim() != model_id {
-            let _ = fs::remove_dir_all(&dir);
+            fs::remove_dir_all(&dir).map_err(|e| {
+                format!("failed to clear stale masks in {}: {e}", dir.display())
+            })?;
         }
     }
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -195,13 +237,20 @@ pub fn clear_mask_cache(project_dir: &Path, media_key: &str) -> Result<(), Strin
 }
 
 pub fn model_status(models_dir: &Path) -> VisionModelStatus {
+    let native_onnx_compiled = cfg!(feature = "vision-onnx");
+    let rvm_installed = models_dir.join(RVM_MODEL_FILE).is_file();
+    let mut runnable_models = Vec::new();
+    if native_onnx_compiled && rvm_installed {
+        runnable_models.push(RVM_MODEL_ID.to_string());
+    }
     VisionModelStatus {
-        native_onnx_compiled: cfg!(feature = "vision-onnx"),
+        native_onnx_compiled,
         models_dir: models_dir.to_string_lossy().to_string(),
-        rvm_installed: models_dir.join("rvm-mobilenetv3.onnx").is_file(),
+        rvm_installed,
         isnet_installed: models_dir.join("isnet-general-use.onnx").is_file(),
         slimsam_encoder_installed: models_dir.join("slimsam-77-encoder.onnx").is_file(),
         slimsam_decoder_installed: models_dir.join("slimsam-77-decoder.onnx").is_file(),
+        runnable_models,
     }
 }
 
@@ -220,6 +269,8 @@ mod native_onnx {
         r2: Option<(Vec<usize>, Vec<f32>)>,
         r3: Option<(Vec<usize>, Vec<f32>)>,
         r4: Option<(Vec<usize>, Vec<f32>)>,
+        /// (media_key, time_ms) of the frame that produced r1..r4.
+        last_frame: Option<(String, u64)>,
     }
 
     static RVM_STATE: OnceLock<Mutex<Option<RvmRunner>>> = OnceLock::new();
@@ -249,12 +300,20 @@ mod native_onnx {
 
     pub fn run_rvm_frame(
         models_dir: &Path,
+        media_key: &str,
+        time_ms: u64,
         rgba: &[u8],
         src_w: u32,
         src_h: u32,
         reset_state: bool,
     ) -> Result<(u32, u32, Vec<u8>), String> {
-        let model_path = models_dir.join("rvm-mobilenetv3.onnx");
+        if src_w == 0 || src_h == 0 || rgba.len() < (src_w as usize) * (src_h as usize) * 4 {
+            return Err(format!(
+                "RGBA buffer ({} bytes) does not match {src_w}x{src_h}",
+                rgba.len()
+            ));
+        }
+        let model_path = models_dir.join(RVM_MODEL_FILE);
         if !model_path.is_file() {
             return Err("rvm-mobilenetv3.onnx not installed".to_string());
         }
@@ -268,10 +327,15 @@ mod native_onnx {
                 r2: None,
                 r3: None,
                 r4: None,
+                last_frame: None,
             });
         }
-        let runner = guard.as_mut().unwrap();
-        if reset_state {
+        let runner = guard
+            .as_mut()
+            .ok_or_else(|| "RVM runner unavailable".to_string())?;
+        let previous = runner.last_frame.as_ref().map(|(k, t)| (k.as_str(), *t));
+        // Recurrent state is only valid for consecutive frames of the same media.
+        if should_reset_rvm_state(previous, media_key, time_ms, reset_state) {
             runner.r1 = None;
             runner.r2 = None;
             runner.r3 = None;
@@ -318,14 +382,22 @@ mod native_onnx {
             .map(|&p| (p.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
             .collect();
 
-        let extract_state = |key: &str| -> Option<(Vec<usize>, Vec<f32>)> {
-            let (shape, data) = outputs[key].try_extract_tensor::<f32>().ok()?;
-            Some((shape.iter().map(|&d| d as usize).collect(), data.to_vec()))
+        let extract_state = |key: &str| -> Result<(Vec<usize>, Vec<f32>), String> {
+            let (shape, data) = outputs[key]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| format!("RVM output {key}: {e}"))?;
+            Ok((shape.iter().map(|&d| d as usize).collect(), data.to_vec()))
         };
-        runner.r1 = extract_state("r1o");
-        runner.r2 = extract_state("r2o");
-        runner.r3 = extract_state("r3o");
-        runner.r4 = extract_state("r4o");
+        let r1 = extract_state("r1o")?;
+        let r2 = extract_state("r2o")?;
+        let r3 = extract_state("r3o")?;
+        let r4 = extract_state("r4o")?;
+        drop(outputs);
+        runner.r1 = Some(r1);
+        runner.r2 = Some(r2);
+        runner.r3 = Some(r3);
+        runner.r4 = Some(r4);
+        runner.last_frame = Some((media_key.to_string(), time_ms));
 
         Ok((tw, th, mask))
     }
@@ -345,12 +417,17 @@ pub fn segment_frame_native(
     if let Some(cached) = get_cached_mask(project_dir, media_key, time_ms, subject)? {
         return Ok(cached);
     }
+    // Route honestly: only subjects with a native runner are attempted.
+    let model_id = native_engine_for_subject(subject)?;
 
     #[cfg(feature = "vision-onnx")]
     {
-        let _ = models_dir;
-        let (mw, mh, mask) = native_onnx::run_rvm_frame(models_dir, rgba, width, height, reset_state)?;
-        let model_id = "rvm-mobilenetv3";
+        if !models_dir.join(RVM_MODEL_FILE).is_file() {
+            return Err(format!("{RVM_MODEL_FILE} is not installed in {}", models_dir.display()));
+        }
+        let (mw, mh, mask) = native_onnx::run_rvm_frame(
+            models_dir, media_key, time_ms, rgba, width, height, reset_state,
+        )?;
         save_cached_mask(project_dir, media_key, time_ms, subject, model_id, mw, mh, &mask)?;
         return Ok(CachedMaskResponse {
             width: mw,
@@ -363,7 +440,107 @@ pub fn segment_frame_native(
 
     #[cfg(not(feature = "vision-onnx"))]
     {
-        let _ = (models_dir, rgba, width, height, reset_state);
+        let _ = (models_dir, rgba, width, height, reset_state, model_id);
         Err("Native ONNX feature (vision-onnx) is not enabled in this build".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "loupe-vision-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn model_status_never_reports_unrunnable_models() {
+        let models = temp_dir("models");
+        for f in ["isnet-general-use.onnx", "slimsam-77-encoder.onnx", "slimsam-77-decoder.onnx"] {
+            fs::write(models.join(f), b"x").unwrap();
+        }
+        let status = model_status(&models);
+        assert!(status.isnet_installed);
+        assert!(!status.rvm_installed);
+        assert!(status.runnable_models.is_empty(), "{:?}", status.runnable_models);
+
+        fs::write(models.join(RVM_MODEL_FILE), b"x").unwrap();
+        let status = model_status(&models);
+        assert!(status.rvm_installed);
+        if cfg!(feature = "vision-onnx") {
+            assert_eq!(status.runnable_models, vec![RVM_MODEL_ID.to_string()]);
+        } else {
+            assert!(status.runnable_models.is_empty());
+        }
+        fs::remove_dir_all(&models).unwrap();
+    }
+
+    #[test]
+    fn object_subject_is_not_routed_to_rvm() {
+        assert_eq!(native_engine_for_subject("auto").unwrap(), RVM_MODEL_ID);
+        assert_eq!(native_engine_for_subject("person").unwrap(), RVM_MODEL_ID);
+        assert!(native_engine_for_subject("object").is_err());
+        assert!(native_engine_for_subject("onnx-sam").is_err());
+    }
+
+    #[test]
+    fn segment_frame_native_errors_cleanly_without_a_runner() {
+        let project = temp_dir("project");
+        let models = temp_dir("models-empty");
+        let rgba = vec![0u8; 4 * 4 * 4];
+        let err = segment_frame_native(&project, &models, "m", 0, "object", &rgba, 4, 4, true)
+            .unwrap_err();
+        assert!(err.contains("No native engine"), "{err}");
+        let err = segment_frame_native(&project, &models, "m", 0, "auto", &rgba, 4, 4, true)
+            .unwrap_err();
+        assert!(err.contains("not enabled") || err.contains("not installed"), "{err}");
+        fs::remove_dir_all(&project).unwrap();
+        fs::remove_dir_all(&models).unwrap();
+    }
+
+    #[test]
+    fn cached_mask_is_served_before_any_inference() {
+        let project = temp_dir("project-cache");
+        let models = temp_dir("models-none");
+        save_cached_mask(&project, "media", 1000, "auto", RVM_MODEL_ID, 2, 1, &[0, 255]).unwrap();
+        let rgba = vec![0u8; 16];
+        let hit = segment_frame_native(&project, &models, "media", 1100, "auto", &rgba, 2, 2, false)
+            .unwrap();
+        assert_eq!((hit.width, hit.height, hit.mask.clone()), (2, 1, vec![0, 255]));
+        assert_eq!(hit.millis, 1000);
+        // Beyond REACH_MS the cache must miss.
+        assert!(get_cached_mask(&project, "media", 1000 + REACH_MS + 1, "auto").unwrap().is_none());
+        fs::remove_dir_all(&project).unwrap();
+        fs::remove_dir_all(&models).unwrap();
+    }
+
+    #[test]
+    fn switching_models_clears_stale_masks() {
+        let project = temp_dir("project-switch");
+        save_cached_mask(&project, "media", 0, "auto", "model-a", 1, 1, &[7]).unwrap();
+        save_cached_mask(&project, "media", 5000, "auto", "model-b", 1, 1, &[9]).unwrap();
+        assert!(get_cached_mask(&project, "media", 0, "auto").unwrap().is_none());
+        let hit = get_cached_mask(&project, "media", 5000, "auto").unwrap().unwrap();
+        assert_eq!(hit.model_id, "model-b");
+        fs::remove_dir_all(&project).unwrap();
+    }
+
+    #[test]
+    fn rvm_state_resets_on_media_change_seek_or_backstep() {
+        assert!(should_reset_rvm_state(None, "a", 0, false));
+        assert!(!should_reset_rvm_state(Some(("a", 1000)), "a", 1040, false));
+        assert!(should_reset_rvm_state(Some(("a", 1000)), "b", 1040, false));
+        assert!(should_reset_rvm_state(Some(("a", 1000)), "a", 960, false));
+        assert!(should_reset_rvm_state(Some(("a", 1000)), "a", 1000 + RVM_CONTINUITY_MS + 1, false));
+        assert!(should_reset_rvm_state(Some(("a", 1000)), "a", 1040, true));
     }
 }
