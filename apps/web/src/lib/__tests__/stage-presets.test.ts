@@ -141,7 +141,7 @@ describe("Stage Presets & Compositor System", () => {
     expect(CAMERA_MOTION_PRESETS.length).toBeGreaterThanOrEqual(6);
     const zoom = CAMERA_MOTION_PRESETS.find((m) => m.id === "motion-zoom-in");
     expect(zoom).toBeDefined();
-    expect(zoom?.shortLabel).toBe("Z...");
+    expect(zoom?.shortLabel).toBe("Zoom");
     expect(zoom?.transform.startScale).toBe(1.0);
     expect(zoom?.transform.endScale).toBeGreaterThan(1.0);
   });
