@@ -59,6 +59,13 @@ export async function renderExportMasks(options: {
     if (entry) entry.matte = true;
   }
   for (const item of plan.renderList) {
+    if (item.kind === "transition" && item.glsl === "person-focus") {
+      const fromEntry = need(item.from.clip);
+      if (fromEntry) fromEntry.effect = true;
+      const toEntry = need(item.to.clip);
+      if (toEntry) toEntry.effect = true;
+      continue;
+    }
     if (item.kind !== "effect") continue;
     const scope = item.fx.clip.effectConfig?.applyTo;
     if (scope !== "subject" && scope !== "background") continue;
