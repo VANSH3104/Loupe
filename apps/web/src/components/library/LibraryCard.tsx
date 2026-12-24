@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, Trash2 } from "lucide-react";
 import type { LibraryEntry, LibrarySource } from "@/lib/library/library-types";
 import { isGlslShaderCode, renderShaderToCanvas } from "@/lib/webgl-shader-pass";
@@ -78,12 +78,56 @@ function StudioReferenceFrame({ uid }: { uid: string }) {
   );
 }
 
+const EFFECT_PREVIEW_PHOTO_URL = "/assets/effect-preview-portrait.jpg";
+
 const shaderPreviewCache = new Map<string, string>();
 let sharedRefCanvas: HTMLCanvasElement | null = null;
 let sharedGlCanvas: HTMLCanvasElement | null = null;
+let previewPhotoRevision = 0;
+let previewPhotoLoaded = false;
+let previewPhotoInit = false;
+const previewPhotoListeners = new Set<() => void>();
+
+function subscribePreviewPhoto(listener: () => void) {
+  previewPhotoListeners.add(listener);
+  return () => previewPhotoListeners.delete(listener);
+}
+
+function getPreviewPhotoSnapshot() {
+  return previewPhotoRevision;
+}
+
+function ensurePreviewPhotoLoaded() {
+  if (previewPhotoInit || typeof Image === "undefined") return;
+  previewPhotoInit = true;
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    const c = sharedRefCanvas ?? document.createElement("canvas");
+    c.width = 160;
+    c.height = 120;
+    const ctx = c.getContext("2d");
+    if (ctx && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const scale = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      const dx = (c.width - dw) / 2;
+      const dy = (c.height - dh) * 0.28;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, dx, dy, dw, dh);
+      sharedRefCanvas = c;
+      previewPhotoLoaded = true;
+      shaderPreviewCache.clear();
+      previewPhotoRevision += 1;
+      previewPhotoListeners.forEach((fn) => fn());
+    }
+  };
+  img.src = EFFECT_PREVIEW_PHOTO_URL;
+}
 
 function getSharedReferenceCanvas(): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
+  ensurePreviewPhotoLoaded();
   if (sharedRefCanvas) return sharedRefCanvas;
   const c = document.createElement("canvas");
   c.width = 160;
@@ -149,10 +193,10 @@ function getSharedReferenceCanvas(): HTMLCanvasElement | null {
   return c;
 }
 
-function renderShaderPreviewDataUrl(entry: LibraryEntry): string | null {
+function renderShaderPreviewDataUrl(entry: LibraryEntry, photoRev: number): string | null {
   if (typeof document === "undefined") return null;
   if (!entry.code || !isGlslShaderCode(entry.code)) return null;
-  const cacheKey = `${entry.id}:${entry.code}`;
+  const cacheKey = `${entry.id}:${photoRev}:${entry.code}`;
   const hit = shaderPreviewCache.get(cacheKey);
   if (hit) return hit;
 
@@ -203,9 +247,14 @@ function DefaultPreview({
   animate: boolean;
 }) {
   const p = entry.preview;
+  const photoRev = useSyncExternalStore(
+    subscribePreviewPhoto,
+    getPreviewPhotoSnapshot,
+    getPreviewPhotoSnapshot
+  );
   const shaderUrl = useMemo(
-    () => (p.kind === "filter" ? renderShaderPreviewDataUrl(entry) : null),
-    [p.kind, entry]
+    () => (p.kind === "filter" ? renderShaderPreviewDataUrl(entry, photoRev) : null),
+    [p.kind, entry, photoRev]
   );
 
   switch (p.kind) {
@@ -230,7 +279,11 @@ function DefaultPreview({
                 filter: p.filter || "contrast(1.12) saturate(1.18)",
               }}
             >
-              <StudioReferenceFrame uid={`fx-${entry.id}`} />
+              <img
+                src={EFFECT_PREVIEW_PHOTO_URL}
+                alt={entry.name}
+                className="w-full h-full object-cover object-[50%_28%] block pointer-events-none select-none"
+              />
             </div>
           )}
         </div>
