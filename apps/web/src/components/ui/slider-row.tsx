@@ -61,14 +61,17 @@ export function SliderRow({
 
   return (
     <div
-      className={`flex items-center justify-between gap-3 select-none ${className}`}
+      className={`flex items-center justify-between gap-2 select-none ${className}`}
     >
-      <span className={`text-xs text-zinc-300 font-medium ${labelWidth} shrink-0`}>
+      <span
+        title={label}
+        className={`text-xs text-zinc-300 font-medium ${labelWidth} shrink-0 truncate`}
+      >
         {label}
       </span>
 
       {/* Custom Neutral Grey Range Slider Track */}
-      <div className="flex-1 relative flex items-center h-5">
+      <div className="flex-1 min-w-[60px] relative flex items-center h-5">
         <input
           type="range"
           min={min}
@@ -87,7 +90,7 @@ export function SliderRow({
       </div>
 
       {/* Value Readout Capsule */}
-      <div className="w-20 h-7 bg-[#1a1b22] border border-[#292a34] hover:border-zinc-500 rounded-md flex items-center justify-center px-2 shrink-0 transition select-none">
+      <div className="w-16 h-7 bg-[#1a1b22] border border-[#292a34] hover:border-zinc-500 rounded-md flex items-center justify-center px-1.5 shrink-0 transition select-none">
         {isEditing ? (
           <input
             type="number"
@@ -96,6 +99,7 @@ export function SliderRow({
             onChange={(e) => setInputVal(e.target.value)}
             onBlur={commitValue}
             onKeyDown={(e) => {
+              e.stopPropagation();
               if (e.key === "Enter") commitValue();
               if (e.key === "Escape") setIsEditing(false);
             }}
