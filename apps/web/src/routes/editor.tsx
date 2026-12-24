@@ -241,6 +241,7 @@ function StudioEditorPage() {
     }
   }, [clips, getSidebarTabForClip]);
   const handleSelectClips = useCallback((ids: string[]) => {
+    setInspectedMotionClipId(null);
     setSelectedClipIds(ids);
     const primaryId = ids[ids.length - 1];
     if (primaryId) {
@@ -252,6 +253,7 @@ function StudioEditorPage() {
     }
   }, [clips, getSidebarTabForClip]);
   const handleToggleSelectClip = useCallback((id: string, isMulti: boolean) => {
+    setInspectedMotionClipId(null);
     setSelectedClipIds((prev) => {
       if (isMulti) {
         return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
@@ -334,6 +336,7 @@ function StudioEditorPage() {
 
   // Undo / Redo History Stack (Robust multi-step reversible architecture)
   const [visualTrackOrder, setVisualTrackOrder] = useState<string[]>([]);
+  const [audioTrackOrder, setAudioTrackOrder] = useState<string[]>([]);
 
   interface HistorySnapshot {
     elements: CreativeElement[];
@@ -342,6 +345,7 @@ function StudioEditorPage() {
     captionCues: CaptionCue[];
     captionStyleId: CaptionStyleId;
     visualTrackOrder: string[];
+    audioTrackOrder: string[];
     actionName: string;
   }
 
@@ -402,13 +406,14 @@ function StudioEditorPage() {
             captionCues,
             captionStyleId,
             visualTrackOrder: [...visualTrackOrder],
+            audioTrackOrder: [...audioTrackOrder],
             actionName,
           },
         ],
         future: [],
       }));
     },
-    [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder]
+    [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, audioTrackOrder]
   );
 
   const handleUndo = useCallback(() => {
@@ -424,6 +429,7 @@ function StudioEditorPage() {
         captionCues,
         captionStyleId,
         visualTrackOrder: [...visualTrackOrder],
+        audioTrackOrder: [...audioTrackOrder],
         actionName: "Current",
       };
 
@@ -433,13 +439,14 @@ function StudioEditorPage() {
       setCaptionCues(last.captionCues);
       setCaptionStyleId(last.captionStyleId);
       setVisualTrackOrder(last.visualTrackOrder);
+      setAudioTrackOrder(last.audioTrackOrder ?? []);
 
       return {
         past: newPast,
         future: [currentSnapshot, ...prev.future],
       };
     });
-  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, preserveRelinkedElementUrls]);
+  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, audioTrackOrder, preserveRelinkedElementUrls]);
 
   const handleRedo = useCallback(() => {
     setHistory((prev) => {
@@ -454,6 +461,7 @@ function StudioEditorPage() {
         captionCues,
         captionStyleId,
         visualTrackOrder: [...visualTrackOrder],
+        audioTrackOrder: [...audioTrackOrder],
         actionName: "Current",
       };
 
@@ -463,13 +471,14 @@ function StudioEditorPage() {
       setCaptionCues(next.captionCues);
       setCaptionStyleId(next.captionStyleId);
       setVisualTrackOrder(next.visualTrackOrder);
+      setAudioTrackOrder(next.audioTrackOrder ?? []);
 
       return {
         past: [...prev.past, currentSnapshot],
         future: newFuture,
       };
     });
-  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, preserveRelinkedElementUrls]);
+  }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, audioTrackOrder, preserveRelinkedElementUrls]);
 
   const selectedElement = useMemo(
     () => (selectedClipId ? elements.find((e) => e.id === selectedClipId) ?? null : null),
@@ -2694,6 +2703,7 @@ function StudioEditorPage() {
         start: Number((clip.start + part1Duration).toFixed(3)),
         duration: part2Duration,
         offset: Number(((clip.offset || 0) + part1Duration).toFixed(3)),
+        motionTransition: undefined,
       };
 
       updatedClips = updatedClips.map((c) => (c.id === clip.id ? part1 : c)).concat(part2);
@@ -2879,6 +2889,7 @@ function StudioEditorPage() {
       id: newId,
       name: `${target.name.replace(/\s*\(Copy\)/g, "")} (Copy)`,
       start: Number((target.start + target.duration).toFixed(3)),
+      motionTransition: undefined,
     };
 
     setClips((prev) => [...prev, copy]);
@@ -2922,7 +2933,9 @@ function StudioEditorPage() {
         handleSplitClip();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        if (e.shiftKey) {
+        if (inspectedMotionClipId) {
+          handleRemoveMotionTransition(inspectedMotionClipId);
+        } else if (e.shiftKey) {
           handleRippleDeleteClip();
         } else {
           handleDeleteClip();
@@ -2943,7 +2956,7 @@ function StudioEditorPage() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [totalDuration, selectedClipId, clips, currentTime, handleUndo, handleRedo, handleDeleteLeft, handleDeleteRight, handleSplitClip, handleDeleteClip, handleRippleDeleteClip, handleDuplicateClip, handleSeek]);
+  }, [totalDuration, selectedClipId, inspectedMotionClipId, clips, currentTime, handleUndo, handleRedo, handleDeleteLeft, handleDeleteRight, handleSplitClip, handleDeleteClip, handleRippleDeleteClip, handleDuplicateClip, handleSeek]);
 
   const handleRelinkFolder = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -3499,6 +3512,15 @@ function StudioEditorPage() {
       defaultVisual.sort((a, b) => orderIndex(a) - orderIndex(b));
     }
 
+    if (audioTrackOrder.length > 0) {
+      const audioOrderIndex = (track: TimelineTrack): number => {
+        const direct = audioTrackOrder.indexOf(track.id);
+        if (direct !== -1) return direct;
+        return audioTrackOrder.length;
+      };
+      aTracks.sort((a, b) => audioOrderIndex(a) - audioOrderIndex(b));
+    }
+
     const mutedSet = new Set(mutedTrackIds);
     const hiddenSet = new Set(hiddenTrackIds);
     return [...defaultVisual, ...aTracks].map((track) => ({
@@ -3507,20 +3529,29 @@ function StudioEditorPage() {
       hidden: hiddenSet.has(track.id),
       duckRole: trackDuckRoles[track.id] ?? "off",
     }));
-  }, [clips, visualTrackOrder, mutedTrackIds, hiddenTrackIds, trackDuckRoles]);
+  }, [clips, visualTrackOrder, audioTrackOrder, mutedTrackIds, hiddenTrackIds, trackDuckRoles]);
   timelineTracksRef.current = timelineTracks;
 
   const handleMoveTrack = useCallback(
     (trackId: string, direction: "up" | "down") => {
-      const visualIds = timelineTracks.filter((t) => t.type !== "audio").map((t) => t.id);
-      const idx = visualIds.indexOf(trackId);
+      const target = timelineTracks.find((t) => t.id === trackId);
+      if (!target) return;
+      const isAudio = target.type === "audio";
+      const groupIds = timelineTracks
+        .filter((t) => (isAudio ? t.type === "audio" : t.type !== "audio"))
+        .map((t) => t.id);
+      const idx = groupIds.indexOf(trackId);
       if (idx < 0) return;
       const swapIdx = direction === "up" ? idx - 1 : idx + 1;
-      if (swapIdx < 0 || swapIdx >= visualIds.length) return;
+      if (swapIdx < 0 || swapIdx >= groupIds.length) return;
       recordHistory(`Move Track ${direction === "up" ? "Up" : "Down"}`);
-      const next = [...visualIds];
+      const next = [...groupIds];
       [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
-      setVisualTrackOrder(next);
+      if (isAudio) {
+        setAudioTrackOrder(next);
+      } else {
+        setVisualTrackOrder(next);
+      }
     },
     [timelineTracks, recordHistory]
   );
@@ -3606,6 +3637,7 @@ function StudioEditorPage() {
         trackId?: string;
         intensity?: number;
         easing?: EasingType;
+        direction?: "left" | "right" | "up" | "down";
       }
     ) => {
       const targetTime =
@@ -3663,6 +3695,7 @@ function StudioEditorPage() {
           ? options.intensity
           : 1.0;
       const motionEasing: EasingType = options?.easing || "ease-in-out";
+      const resolvedDirection = options?.direction ?? motion.direction;
 
       recordHistory(`Apply Camera Motion: ${motion.name}`);
       const targetId = targetClip.id;
@@ -3679,12 +3712,16 @@ function StudioEditorPage() {
                   easing: motionEasing,
                   intensity: motionIntensity,
                   position,
+                  ...(motion.glsl ? { glsl: motion.glsl } : {}),
+                  ...(resolvedDirection ? { direction: resolvedDirection } : {}),
                 },
               }
             : c
         )
       );
-      setSelectedClipId(targetId);
+      setInspectedMotionClipId(targetId);
+      setSelectedClipId(null);
+      setSelectedClipIds([]);
     },
     [clips, currentTime, selectedClipId, recordHistory, setSelectedClipId]
   );
@@ -3700,19 +3737,35 @@ function StudioEditorPage() {
     [recordHistory]
   );
 
+  const seekToCutSeamIfOutside = useCallback(
+    (clipId: string, durationOverride?: number) => {
+      const target = clips.find((c) => c.id === clipId);
+      if (!target) return;
+      const dur = Math.max(0.2, durationOverride ?? target.motionTransition?.duration ?? 1.5);
+      const half = dur / 2;
+      if (currentTime < target.start - half || currentTime > target.start + half) {
+        setCurrentTime(target.start);
+      }
+    },
+    [clips, currentTime]
+  );
+
   const handleSelectMotionTransition = useCallback(
     (clipId: string) => {
+      setSelectedClipId(null);
+      setSelectedClipIds([]);
       setInspectedMotionClipId(clipId);
       setActiveSidebarTab("motion");
       setIsLeftCollapsed(false);
+      seekToCutSeamIfOutside(clipId);
     },
-    []
+    [seekToCutSeamIfOutside]
   );
 
   const handleUpdateMotionTransition = useCallback(
     (clipId: string, patch: Partial<NonNullable<TimelineClip["motionTransition"]>>) => {
-      if (patch.presetId) {
-        recordHistory(`Switch Camera Motion: ${patch.name || patch.presetId}`);
+      if (patch.presetId || patch.glsl !== undefined) {
+        recordHistory(`Switch Camera Motion: ${patch.name || patch.glsl || patch.presetId}`);
       }
       setClips((prev) =>
         prev.map((c) =>
@@ -3721,8 +3774,11 @@ function StudioEditorPage() {
             : c
         )
       );
+      if (patch.presetId || patch.glsl !== undefined) {
+        seekToCutSeamIfOutside(clipId, patch.duration);
+      }
     },
-    [recordHistory]
+    [recordHistory, seekToCutSeamIfOutside]
   );
 
   const handleApplyMotionToAllCuts = useCallback(
@@ -4410,11 +4466,16 @@ function StudioEditorPage() {
             fontWeight: parsedWeight,
             italic: preset.italic,
             backgroundColor: preset.backgroundColor,
+            outlineColor: preset.outlineColor,
+            outlineWidth: preset.outlineWidth,
+            behindSubject: preset.behindSubject,
+            customEffectCode: preset.customEffectCode,
             textAlign: "center",
-            animationIn,
-            animationOut: "none",
+            animationIn: (preset.defaultAnimation as TextAnimationId | undefined) && preset.defaultAnimation !== "fade-scale-in" ? (preset.defaultAnimation as TextAnimationId) : animationIn,
+            animationOut: (preset.animationOut as TextAnimationId | undefined) ?? "none",
             animationDuration: 0.5,
             outDuration: 0.4,
+            stylePresetId: preset.id,
           },
         };
         return [...prev, newClip];
@@ -4450,6 +4511,7 @@ function StudioEditorPage() {
         animationOut: "none",
         animationDuration: 0.35,
         outDuration: 0.25,
+        stylePresetId: styleId,
       };
     },
     []
@@ -4521,7 +4583,7 @@ function StudioEditorPage() {
             fadeIn: 0,
             fadeOut: 0,
             category: preset.category,
-            applyTo: "all",
+            applyTo: preset.defaultApplyTo ?? "all",
             params,
             animateInOut: false,
             entryDuration: 0.8,
@@ -5317,14 +5379,19 @@ function StudioEditorPage() {
             "push-in": "motion-cinematic-push",
             "pull-back": "motion-pull-back",
             "pan-left": "motion-pan-left",
-            "pan-right": "motion-pan-right",
-            "tilt-up": "motion-tilt-up",
-            "tilt-down": "motion-tilt-down",
+            "pan-right": "motion-pan-left",
+            "tilt-up": "motion-pan-left",
+            "tilt-down": "motion-pan-left",
             "whip-pan": "motion-whip-pan",
-            "crash-zoom": "motion-crash-zoom",
+            "crash-zoom": "motion-zoom-in",
             "dutch-tilt": "motion-dutch-tilt",
-            "breathing": "motion-breathing",
             "organic-drift": "motion-drift",
+          };
+          const DIRECTION_ALIAS_MAP: Record<string, "left" | "right" | "up" | "down"> = {
+            "pan-left": "left",
+            "pan-right": "right",
+            "tilt-up": "up",
+            "tilt-down": "down",
           };
           const VALID_EASINGS: ReadonlySet<string> = new Set([
             "linear",
@@ -5342,6 +5409,7 @@ function StudioEditorPage() {
             ) ||
             CAMERA_MOTION_PRESETS[0];
           handleApplyCameraMotion(preset, {
+            direction: DIRECTION_ALIAS_MAP[rawPresetId],
             startTime:
               typeof cmd.startTime === "number" && Number.isFinite(cmd.startTime) && cmd.startTime >= 0
                 ? cmd.startTime
@@ -5501,6 +5569,7 @@ function StudioEditorPage() {
         name: cue.text.slice(0, 24) || `Caption ${idx + 1}`,
         type: "text",
         trackId: textTrack,
+        captionStyleId: styleId,
         start: Number(cue.start.toFixed(2)),
         duration: Number(Math.max(0.4, cue.end - cue.start).toFixed(2)),
         color: "bg-orange-950/60 border-orange-500/50",
@@ -5526,6 +5595,7 @@ function StudioEditorPage() {
           animationOut: "none",
           animationDuration: 0.35,
           outDuration: 0.25,
+          stylePresetId: styleId,
         },
       }));
 
