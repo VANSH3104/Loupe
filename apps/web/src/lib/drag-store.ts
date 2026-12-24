@@ -240,6 +240,7 @@ export function initiatePointerDrag(
 ) {
   // Only trigger on primary left mouse button
   if (e.button !== 0) return;
+  e.preventDefault();
 
   const startX = e.clientX;
   const startY = e.clientY;
