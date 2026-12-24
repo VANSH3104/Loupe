@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronRight,
@@ -35,7 +36,7 @@ import { prewarmSubjectSegmenter } from "@/lib/subject-segmentation";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
 import { TEXT_ANIMATION_PRESETS } from "@/lib/text-animations";
 import { listTextMotions, type TextMotionPresetEntry } from "@/lib/text-motion-registry";
-import { listCaptionPresets } from "@/lib/caption-presets-registry";
+import { isClipStyleDirty, listCaptionPresets, saveClipStyleAsPreset } from "@/lib/caption-presets-registry";
 import type { CaptionStyleId } from "@/lib/captions-engine";
 import type { TimelineClip } from "@/types/editor";
 import { toast } from "sonner";
@@ -164,15 +165,31 @@ export function TextInspectorTabs({
           <span className="text-[11px] font-semibold text-zinc-200">
             Text Content
           </span>
-          {onApplyTextStyleToAll && (
-            <button
-              type="button"
-              onClick={() => onApplyTextStyleToAll(clip.id)}
-              className="h-6 px-2.5 rounded-md bg-[#1c1e26] border border-[#2f323f] text-[10px] font-medium text-zinc-100 hover:bg-[#262934] hover:border-[#3e4252] transition-colors cursor-pointer"
-            >
-              Apply Style to All
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isClipStyleDirty(clip, captionStyleId) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const saved = saveClipStyleAsPreset(clip);
+                  onUpdateTextOverlay(clip.id, { stylePresetId: saved.id });
+                  toast.success(`Saved "${saved.name}" to ${saved.kind === "caption" ? "Caption" : "Text"} Presets`);
+                }}
+                className="h-6 px-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-[10px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <BookmarkPlus className="w-3 h-3" />
+                <span>Save Preset</span>
+              </button>
+            )}
+            {onApplyTextStyleToAll && (
+              <button
+                type="button"
+                onClick={() => onApplyTextStyleToAll(clip.id)}
+                className="h-6 px-2.5 rounded-md bg-[#1c1e26] border border-[#2f323f] text-[10px] font-medium text-zinc-100 hover:bg-[#262934] hover:border-[#3e4252] transition-colors cursor-pointer"
+              >
+                Apply Style to All
+              </button>
+            )}
+          </div>
         </div>
         <textarea
           rows={2}

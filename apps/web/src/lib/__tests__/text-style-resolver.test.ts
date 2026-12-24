@@ -12,7 +12,7 @@ import {
   scaleTextAnimationOffsets,
   textStageScale,
 } from "../text-style-resolver";
-import { getCaptionPresetById } from "../caption-presets-registry";
+import { getCaptionPresetById, isClipStyleDirty, saveClipStyleAsPreset } from "../caption-presets-registry";
 
 describe("text sizing is resolution independent", () => {
   it("scales with stageHeight / 720 so preview and export keep the same proportion", () => {
@@ -150,6 +150,135 @@ describe("captions", () => {
     expect(boldPop.id).toBe("bold-pop");
     expect(boldPop.behindSubject).toBeFalsy();
     expect(getCaptionPresetById("does-not-exist").id).toBe("clean");
+  });
+
+  it("detects when caption or text style diverges from its preset or defaults", () => {
+    const clean = getCaptionPresetById("clean");
+    expect(
+      isClipStyleDirty(
+        {
+          type: "caption",
+          textOverlay: {
+            text: "Hello",
+            fontFamily: clean.fontFamily,
+            fontSize: clean.fontSize,
+            fontWeight: clean.fontWeight,
+            color: clean.color,
+            position: clean.position,
+          },
+        },
+        "clean"
+      )
+    ).toBe(false);
+    expect(
+      isClipStyleDirty(
+        {
+          type: "caption",
+          textOverlay: {
+            text: "Hello",
+            fontFamily: clean.fontFamily,
+            fontSize: clean.fontSize + 8,
+            color: clean.color,
+          },
+        },
+        "clean"
+      )
+    ).toBe(true);
+    expect(isClipStyleDirty({ type: "text", textOverlay: { text: "Title", fontSize: 48, fontWeight: 700, color: "#FFFFFF" } })).toBe(false);
+    expect(isClipStyleDirty({ type: "text", textOverlay: { text: "Title", fontSize: 64 } })).toBe(true);
+
+    // Title preset baseline should not be dirty until modified
+    expect(
+      isClipStyleDirty({
+        type: "text",
+        textOverlay: {
+          text: "Your Story Starts Here",
+          fontFamily: "'Inter', system-ui, sans-serif",
+          fontSize: 72,
+          fontWeight: 800,
+          color: "#FFFFFF",
+          position: "center",
+          animationIn: "none",
+          animationOut: "none",
+          stylePresetId: "hero-title",
+        },
+      })
+    ).toBe(false);
+    expect(
+      isClipStyleDirty({
+        type: "text",
+        textOverlay: {
+          text: "Your Story Starts Here",
+          fontFamily: "'Inter', system-ui, sans-serif",
+          fontSize: 80,
+          fontWeight: 800,
+          color: "#FFFFFF",
+          position: "center",
+          animationIn: "none",
+          animationOut: "none",
+          stylePresetId: "hero-title",
+        },
+      })
+    ).toBe(true);
+
+    // Saving routes caption -> caption presets and text -> text presets, and clears dirty state
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+        clear: () => { store.clear(); },
+      },
+    });
+    try {
+      const dirtyCaption = {
+        type: "caption" as const,
+        captionStyleId: "clean",
+        textOverlay: {
+          text: "Hello",
+          fontFamily: clean.fontFamily,
+          fontSize: clean.fontSize + 10,
+          fontWeight: clean.fontWeight,
+          color: "#FF0000",
+          position: clean.position,
+        },
+      };
+      const savedCaption = saveClipStyleAsPreset(dirtyCaption, "Red Clean");
+      expect(savedCaption.kind).toBe("caption");
+      expect(
+        isClipStyleDirty({
+          ...dirtyCaption,
+          textOverlay: { ...dirtyCaption.textOverlay, stylePresetId: savedCaption.id },
+        })
+      ).toBe(false);
+
+      const dirtyText = {
+        type: "text" as const,
+        textOverlay: {
+          text: "Headline",
+          fontSize: 64,
+          fontWeight: 900,
+          color: "#FACC15",
+          position: "center",
+        },
+      };
+      const savedText = saveClipStyleAsPreset(dirtyText, "Gold Headline");
+      expect(savedText.kind).toBe("text");
+      expect(
+        isClipStyleDirty({
+          ...dirtyText,
+          textOverlay: { ...dirtyText.textOverlay, stylePresetId: savedText.id },
+        })
+      ).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
   });
 
   it("highlights the active word in current-word mode and keywords in keyword mode", () => {

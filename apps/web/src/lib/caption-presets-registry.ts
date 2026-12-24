@@ -1,15 +1,15 @@
 /**
  * Dynamic Caption Presets Registry
  *
- * Non-hardcoded registry of Caption Presets organized into:
+ * Curated set of 12 high-utility creator caption presets across:
  * - Behind Subject (AI)
  * - Dynamic (word-level animation)
  * - Creator / Social
- * - Editorial / Cinematic
- * - Custom (user-edited & AI-generated)
+ * - Editorial / Broadcast
+ * Plus custom/AI-generated presets in localStorage.
  */
 
-import { CAPTION_STYLE_PRESETS, type CaptionStyleId, type CaptionStylePreset } from "./captions-engine";
+import { CAPTION_STYLE_PRESETS, TITLE_CARD_PRESETS, type CaptionStyleId, type CaptionStylePreset } from "./captions-engine";
 
 export type CaptionPresetCategory =
   | "behind-subject"
@@ -54,9 +54,7 @@ export interface ExtendedCaptionPreset extends Omit<CaptionStylePreset, "descrip
 export const CUSTOM_CAPTION_PRESETS_KEY = "ai_editor_custom_caption_presets";
 
 export const BUILTIN_EXTENDED_CAPTION_PRESETS: readonly ExtendedCaptionPreset[] = [
-  // ========================
   // Behind Subject (AI)
-  // ========================
   {
     id: "billboard" as CaptionStyleId,
     name: "Marquee Gold",
@@ -107,7 +105,7 @@ export const BUILTIN_EXTENDED_CAPTION_PRESETS: readonly ExtendedCaptionPreset[] 
   },
   {
     id: "marquee" as CaptionStyleId,
-    name: "Marquee",
+    name: "Clean Depth",
     category: "behind-subject",
     behindSubject: true,
     fontFamily: "'Inter', system-ui, sans-serif",
@@ -129,292 +127,28 @@ export const BUILTIN_EXTENDED_CAPTION_PRESETS: readonly ExtendedCaptionPreset[] 
     accentColor: "#F87171",
     source: "builtin",
   },
-  {
-    id: "longhand" as CaptionStyleId,
-    name: "Longhand",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Caveat', 'Playfair Display', cursive",
-    fontSize: 46,
-    fontWeight: 600,
-    color: "#86EFAC",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "rgba(0,0,0,0.4)",
-    position: "center",
-    animation: "fade",
-    entrance: "fade",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "you know what?\nthat's exactly",
-    previewBg: "linear-gradient(135deg, #14532d 0%, #18181b 100%)",
-    accentColor: "#86EFAC",
-    source: "builtin",
-  },
-  {
-    id: "chrome" as CaptionStyleId,
-    name: "Metallic",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 54,
-    fontWeight: 800,
-    color: "#E2E8F0",
-    highlightColor: "#38BDF8",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#0F172A",
-    position: "center",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "current-word",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: true,
-    previewText: "PARADIGM\nSHIFT",
-    previewBg: "linear-gradient(135deg, #1e293b 0%, #0f172a 100%)",
-    accentColor: "#38BDF8",
-    source: "builtin",
-  },
-  {
-    id: "cutout" as CaptionStyleId,
-    name: "Sticker",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 44,
-    fontWeight: 900,
-    color: "#111827",
-    highlightColor: "#EF4444",
-    backgroundColor: "#FFFFFF",
-    outlineColor: "#000000",
-    position: "top",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "none",
-    backgroundMode: "box",
-    exitMode: "cut",
-    uppercase: true,
-    previewText: "ALWAYS TELL\nTHE BEST",
-    previewBg: "linear-gradient(135deg, #3f3f46 0%, #18181b 100%)",
-    accentColor: "#EF4444",
-    source: "builtin",
-  },
-  {
-    id: "circled" as CaptionStyleId,
-    name: "Glow Serif",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Playfair Display', Georgia, serif",
-    fontSize: 42,
-    fontWeight: 600,
-    color: "#FFFFFF",
-    highlightColor: "#FB7185",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#FB7185",
-    position: "center",
-    animation: "fade",
-    entrance: "blur",
-    highlightMode: "keywords",
-    backgroundMode: "outline",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "here's the\npart most",
-    previewBg: "linear-gradient(135deg, #312e81 0%, #18181b 100%)",
-    accentColor: "#FB7185",
-    source: "builtin",
-  },
-  {
-    id: "blocks" as CaptionStyleId,
-    name: "Highlighter",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Bebas Neue', 'Inter', sans-serif",
-    fontSize: 52,
-    fontWeight: 900,
-    color: "#09090B",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "#A3E635",
-    outlineColor: "#09090B",
-    position: "center",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "current-word",
-    backgroundMode: "highlighter",
-    exitMode: "cut",
-    uppercase: true,
-    previewText: "MAKE IT\nREAL",
-    previewBg: "linear-gradient(135deg, #365314 0%, #18181b 100%)",
-    accentColor: "#A3E635",
-    source: "builtin",
-  },
-  {
-    id: "headline" as CaptionStyleId,
-    name: "Headline",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 42,
-    fontWeight: 800,
-    color: "#FACC15",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(9, 9, 11, 0.72)",
-    outlineColor: "#000000",
-    position: "top",
-    animation: "slide-up",
-    entrance: "slide",
-    highlightMode: "none",
-    backgroundMode: "box",
-    exitMode: "slide",
-    uppercase: true,
-    previewText: "BREAKING\nSTORIES",
-    previewBg: "linear-gradient(135deg, #1c1917 0%, #09090b 100%)",
-    accentColor: "#FACC15",
-    source: "builtin",
-  },
-  {
-    id: "depth-parallax" as CaptionStyleId,
-    name: "Depth Parallax",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 48,
-    fontWeight: 800,
-    color: "#E0E7FF",
-    highlightColor: "#818CF8",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#1E1B4B",
-    position: "center",
-    animation: "slide-up",
-    entrance: "slide",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: true,
-    previewText: "DEPTH\nLAYER",
-    previewBg: "linear-gradient(135deg, #1e1b4b 0%, #09090b 100%)",
-    accentColor: "#818CF8",
-    source: "builtin",
-  },
-  {
-    id: "wrap-around" as CaptionStyleId,
-    name: "Wrap Around",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 44,
-    fontWeight: 800,
-    color: "#F8FAFC",
-    highlightColor: "#38BDF8",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#0F172A",
-    position: "center",
-    animation: "fade",
-    entrance: "fade",
-    highlightMode: "current-word",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "around\nthe frame",
-    previewBg: "linear-gradient(135deg, #0c4a6e 0%, #09090b 100%)",
-    accentColor: "#38BDF8",
-    source: "builtin",
-  },
-  {
-    id: "orbit" as CaptionStyleId,
-    name: "Orbit",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 42,
-    fontWeight: 700,
-    color: "#FDE68A",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "center",
-    animation: "slide-up",
-    entrance: "slide",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: true,
-    previewText: "ORBITING\nTITLE",
-    previewBg: "linear-gradient(135deg, #451a03 0%, #09090b 100%)",
-    accentColor: "#FDE68A",
-    source: "builtin",
-  },
-  {
-    id: "shadow-cast" as CaptionStyleId,
-    name: "Shadow Cast",
-    category: "behind-subject",
-    behindSubject: true,
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 46,
-    fontWeight: 800,
-    color: "#E4E4E7",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "center",
-    animation: "fade",
-    entrance: "blur",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: true,
-    previewText: "SOFT\nSHADOW",
-    previewBg: "linear-gradient(135deg, #27272a 0%, #09090b 100%)",
-    accentColor: "#A1A1AA",
-    source: "builtin",
-  },
 
-  // ========================
-  // Dynamic (word-level animation)
-  // ========================
+  // Dynamic (Word-Level)
   {
-    id: "rapid" as CaptionStyleId,
-    name: "Quickfire",
+    id: "karaoke" as CaptionStyleId,
+    name: "Karaoke",
     category: "dynamic",
     fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 38,
-    fontWeight: 700,
-    color: "#FACC15",
-    highlightColor: "#FFFFFF",
+    fontSize: 44,
+    fontWeight: 800,
+    color: "#FFFFFF",
+    highlightColor: "#FACC15",
     backgroundColor: "rgba(0, 0, 0, 0)",
     outlineColor: "#000000",
     position: "bottom",
     animation: "pop",
     entrance: "pop",
     highlightMode: "current-word",
-    backgroundMode: "none",
+    backgroundMode: "outline",
     exitMode: "cut",
     uppercase: false,
-    previewText: "turn ideas into\nimpact",
+    previewText: "Follow the beat",
     accentColor: "#FACC15",
-    source: "builtin",
-  },
-  {
-    id: "stacked" as CaptionStyleId,
-    name: "Two-Line Stack",
-    category: "dynamic",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 40,
-    fontWeight: 700,
-    color: "#FFFFFF",
-    highlightColor: "#A855F7",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "slide-up",
-    entrance: "slide",
-    highlightMode: "keywords",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "stacked\nfor clarity",
-    accentColor: "#A855F7",
     source: "builtin",
   },
   {
@@ -422,459 +156,147 @@ export const BUILTIN_EXTENDED_CAPTION_PRESETS: readonly ExtendedCaptionPreset[] 
     name: "Word Pop",
     category: "dynamic",
     fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 44,
+    fontSize: 48,
     fontWeight: 900,
     color: "#FFFFFF",
     highlightColor: "#38BDF8",
     backgroundColor: "rgba(0, 0, 0, 0)",
     outlineColor: "#000000",
-    position: "bottom",
+    position: "center",
     animation: "pop",
     entrance: "pop",
     highlightMode: "current-word",
-    backgroundMode: "none",
-    exitMode: "cut",
-    uppercase: false,
-    previewText: "huge\nthis is",
-    accentColor: "#38BDF8",
-    source: "builtin",
-  },
-  {
-    id: "cascade" as CaptionStyleId,
-    name: "Cascade",
-    category: "dynamic",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 34,
-    fontWeight: 600,
-    color: "#E4E4E7",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "fade",
-    entrance: "fade",
-    highlightMode: "current-word",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "step by step",
-    accentColor: "#E4E4E7",
-    source: "builtin",
-  },
-  {
-    id: "spotlight" as CaptionStyleId,
-    name: "Solo Word",
-    category: "dynamic",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 42,
-    fontWeight: 800,
-    color: "#FFFFFF",
-    highlightColor: "#FACC15",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "current-word",
-    backgroundMode: "none",
+    backgroundMode: "outline",
     exitMode: "cut",
     uppercase: true,
-    previewText: "FOCUS",
-    accentColor: "#FFFFFF",
-    source: "builtin",
-  },
-  {
-    id: "karaoke" as CaptionStyleId,
-    name: "Karaoke",
-    category: "dynamic",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 38,
-    fontWeight: 700,
-    color: "#94A3B8",
-    highlightColor: "#FACC15",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "pop",
-    entrance: "fade",
-    highlightMode: "current-word",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "sing along now",
-    accentColor: "#FACC15",
+    previewText: "POP WORD",
+    accentColor: "#38BDF8",
     source: "builtin",
   },
   {
     id: "typewriter-cap" as CaptionStyleId,
     name: "Typewriter",
     category: "dynamic",
-    fontFamily: "'JetBrains Mono', monospace",
+    fontFamily: "'JetBrains Mono', 'SF Mono', monospace",
     fontSize: 34,
     fontWeight: 600,
-    color: "#F8FAFC",
-    highlightColor: "#38BDF8",
-    backgroundColor: "rgba(0, 0, 0, 0)",
+    color: "#E4E4E7",
+    highlightColor: "#34D399",
+    backgroundColor: "rgba(9, 10, 14, 0.72)",
     outlineColor: "#000000",
     position: "bottom",
-    animation: "fade",
+    animation: "typewriter",
     entrance: "typewriter",
-    highlightMode: "none",
-    backgroundMode: "none",
+    highlightMode: "current-word",
+    backgroundMode: "box",
     exitMode: "cut",
     uppercase: false,
-    previewText: "typing live|",
-    accentColor: "#38BDF8",
-    source: "builtin",
-  },
-  {
-    id: "bounce-in-cap" as CaptionStyleId,
-    name: "Bounce In",
-    category: "dynamic",
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 40,
-    fontWeight: 800,
-    color: "#FFFFFF",
-    highlightColor: "#A855F7",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "current-word",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "drop & bounce",
-    accentColor: "#A855F7",
-    source: "builtin",
-  },
-  {
-    id: "slide-mask-cap" as CaptionStyleId,
-    name: "Slide Mask",
-    category: "dynamic",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 36,
-    fontWeight: 700,
-    color: "#FFFFFF",
-    highlightColor: "#34D399",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "slide-up",
-    entrance: "slide",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "slide",
-    uppercase: false,
-    previewText: "clean reveal",
+    previewText: "Typing out...",
     accentColor: "#34D399",
     source: "builtin",
   },
-  {
-    id: "wave-cap" as CaptionStyleId,
-    name: "Wave",
-    category: "dynamic",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 36,
-    fontWeight: 700,
-    color: "#7DD3FC",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "fade",
-    entrance: "fade",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "fluid ripple",
-    accentColor: "#7DD3FC",
-    source: "builtin",
-  },
-  {
-    id: "blur-reveal-cap" as CaptionStyleId,
-    name: "Blur Reveal",
-    category: "dynamic",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 36,
-    fontWeight: 600,
-    color: "#F4F4F5",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "fade",
-    entrance: "blur",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "rack focus",
-    accentColor: "#E4E4E7",
-    source: "builtin",
-  },
 
-  // ========================
   // Creator / Social
-  // ========================
+  {
+    id: "hormozi" as CaptionStyleId,
+    name: "Hormozi",
+    category: "creator",
+    fontFamily: "'Montserrat', 'Impact', sans-serif",
+    fontSize: 52,
+    fontWeight: 900,
+    color: "#FFFFFF",
+    highlightColor: "#22C55E",
+    backgroundColor: "rgba(0, 0, 0, 0)",
+    outlineColor: "#000000",
+    position: "center",
+    animation: "pop",
+    entrance: "pop",
+    highlightMode: "current-word",
+    backgroundMode: "outline",
+    exitMode: "cut",
+    uppercase: true,
+    previewText: "MAKE IT\nCOUNT",
+    accentColor: "#22C55E",
+    source: "builtin",
+  },
   {
     id: "pulse" as CaptionStyleId,
-    name: "Heartbeat",
+    name: "Highlighter",
     category: "creator",
     fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 38,
+    fontSize: 44,
     fontWeight: 800,
     color: "#FFFFFF",
-    highlightColor: "#A855F7",
-    backgroundColor: "rgba(0, 0, 0, 0)",
+    highlightColor: "#FACC15",
+    backgroundColor: "#7C3AED",
     outlineColor: "#000000",
     position: "bottom",
     animation: "pop",
     entrance: "pop",
     highlightMode: "current-word",
-    backgroundMode: "none",
-    exitMode: "fade",
+    backgroundMode: "highlighter",
+    exitMode: "cut",
     uppercase: false,
-    previewText: "feel the beat",
+    previewText: "Viral hook",
     accentColor: "#A855F7",
-    source: "builtin",
-  },
-  {
-    id: "hormozi" as CaptionStyleId,
-    name: "Hype",
-    category: "creator",
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 44,
-    fontWeight: 900,
-    color: "#FFFFFF",
-    highlightColor: "#FACC15",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "keywords",
-    backgroundMode: "none",
-    exitMode: "cut",
-    uppercase: true,
-    previewText: "WATCH THIS NOW",
-    accentColor: "#FACC15",
-    source: "builtin",
-  },
-  {
-    id: "punch" as CaptionStyleId,
-    name: "Slam",
-    category: "creator",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 38,
-    fontWeight: 800,
-    color: "#FFFFFF",
-    highlightColor: "#FACC15",
-    backgroundColor: "#09090B",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "none",
-    backgroundMode: "box",
-    exitMode: "cut",
-    uppercase: true,
-    previewText: "BIG IMPACT",
-    accentColor: "#FFFFFF",
-    source: "builtin",
-  },
-  {
-    id: "glitch-cap" as CaptionStyleId,
-    name: "Glitch",
-    category: "creator",
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 40,
-    fontWeight: 900,
-    color: "#FFFFFF",
-    highlightColor: "#22D3EE",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#EC4899",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "keywords",
-    backgroundMode: "none",
-    exitMode: "cut",
-    uppercase: true,
-    previewText: "SYSTEM ERROR",
-    accentColor: "#22D3EE",
     source: "builtin",
   },
   {
     id: "neon-cap" as CaptionStyleId,
-    name: "Neon",
+    name: "Neon Glow",
     category: "creator",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 38,
+    fontFamily: "'Montserrat', 'Inter', sans-serif",
+    fontSize: 46,
     fontWeight: 800,
-    color: "#F5F3FF",
-    highlightColor: "#A855F7",
+    color: "#67E8F9",
+    highlightColor: "#F472B6",
     backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#A855F7",
-    position: "bottom",
-    animation: "fade",
+    outlineColor: "#0E7490",
+    position: "center",
+    animation: "pop",
     entrance: "blur",
     highlightMode: "keywords",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "electric glow",
-    accentColor: "#A855F7",
-    source: "builtin",
-  },
-  {
-    id: "shake-emphasis" as CaptionStyleId,
-    name: "Shake Emphasis",
-    category: "creator",
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 40,
-    fontWeight: 900,
-    color: "#FFFFFF",
-    highlightColor: "#F43F5E",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "keywords",
-    backgroundMode: "none",
-    exitMode: "cut",
-    uppercase: true,
-    previewText: "DO NOT MISS",
-    accentColor: "#F43F5E",
-    source: "builtin",
-  },
-  {
-    id: "emoji-pop" as CaptionStyleId,
-    name: "Emoji Pop",
-    category: "creator",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 36,
-    fontWeight: 700,
-    color: "#FFFFFF",
-    highlightColor: "#FACC15",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "keywords",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "mind blown 🔥",
-    accentColor: "#FACC15",
-    source: "builtin",
-  },
-  {
-    id: "outline-stroke" as CaptionStyleId,
-    name: "Outline Stroke",
-    category: "creator",
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 42,
-    fontWeight: 900,
-    color: "#FFFFFF",
-    highlightColor: "#38BDF8",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#2563EB",
-    position: "bottom",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "none",
     backgroundMode: "outline",
     exitMode: "fade",
     uppercase: true,
-    previewText: "BOLD STROKE",
-    accentColor: "#38BDF8",
-    source: "builtin",
-  },
-  {
-    id: "gradient-fill" as CaptionStyleId,
-    name: "Gradient Fill",
-    category: "creator",
-    fontFamily: "'Montserrat', 'Inter', sans-serif",
-    fontSize: 40,
-    fontWeight: 800,
-    color: "#E879F9",
-    highlightColor: "#38BDF8",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "fade",
-    entrance: "fade",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "vivid spectrum",
-    accentColor: "#E879F9",
+    previewText: "NEON GLOW",
+    accentColor: "#22D3EE",
     source: "builtin",
   },
 
-  // ========================
-  // Editorial / Cinematic
-  // ========================
+  // Editorial / Broadcast
   {
-    id: "butter" as CaptionStyleId,
-    name: "Gilded",
-    category: "editorial",
-    fontFamily: "'Playfair Display', Georgia, serif",
-    fontSize: 36,
-    fontWeight: 500,
-    color: "#FACC15",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "fade",
-    entrance: "fade",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "Golden Hour",
-    accentColor: "#FACC15",
-    source: "builtin",
-  },
-  {
-    id: "clean",
+    id: "clean" as CaptionStyleId,
     name: "Clean",
     category: "editorial",
     fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 34,
+    fontSize: 38,
     fontWeight: 600,
     color: "#FFFFFF",
     highlightColor: "#FFFFFF",
     backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "rgba(0, 0, 0, 0.85)",
+    outlineColor: "#000000",
     position: "bottom",
     animation: "fade",
     entrance: "fade",
     highlightMode: "none",
-    backgroundMode: "none",
+    backgroundMode: "outline",
     exitMode: "fade",
     uppercase: false,
-    previewText: "quick brown fox",
+    previewText: "Clean subtitle",
     accentColor: "#E4E4E7",
     source: "builtin",
   },
   {
     id: "boxed" as CaptionStyleId,
-    name: "Caption Box",
+    name: "Boxed Pill",
     category: "editorial",
     fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 36,
+    fontSize: 38,
     fontWeight: 600,
     color: "#FFFFFF",
-    highlightColor: "#38BDF8",
-    backgroundColor: "rgba(15, 23, 42, 0.82)",
+    highlightColor: "#FACC15",
+    backgroundColor: "rgba(9, 10, 14, 0.78)",
     outlineColor: "#000000",
     position: "bottom",
     animation: "fade",
@@ -883,8 +305,8 @@ export const BUILTIN_EXTENDED_CAPTION_PRESETS: readonly ExtendedCaptionPreset[] 
     backgroundMode: "box",
     exitMode: "fade",
     uppercase: false,
-    previewText: "crisp & legible",
-    accentColor: "#38BDF8",
+    previewText: "Boxed pill",
+    accentColor: "#94A3B8",
     source: "builtin",
   },
   {
@@ -892,11 +314,11 @@ export const BUILTIN_EXTENDED_CAPTION_PRESETS: readonly ExtendedCaptionPreset[] 
     name: "Lower Third",
     category: "editorial",
     fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 32,
+    fontSize: 34,
     fontWeight: 700,
-    color: "#F8FAFC",
+    color: "#F4F4F5",
     highlightColor: "#38BDF8",
-    backgroundColor: "rgba(15, 23, 42, 0.88)",
+    backgroundColor: "rgba(15, 23, 42, 0.85)",
     outlineColor: "#000000",
     position: "bottom",
     animation: "slide-up",
@@ -905,96 +327,8 @@ export const BUILTIN_EXTENDED_CAPTION_PRESETS: readonly ExtendedCaptionPreset[] 
     backgroundMode: "box",
     exitMode: "slide",
     uppercase: false,
-    previewText: "Alex Rivera · Host",
+    previewText: "Speaker Title",
     accentColor: "#38BDF8",
-    source: "builtin",
-  },
-  {
-    id: "handwritten-cap" as CaptionStyleId,
-    name: "Handwritten",
-    category: "editorial",
-    fontFamily: "'Caveat', 'Playfair Display', cursive",
-    fontSize: 40,
-    fontWeight: 600,
-    color: "#FEF3C7",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "fade",
-    entrance: "typewriter",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "personal note",
-    accentColor: "#FEF3C7",
-    source: "builtin",
-  },
-  {
-    id: "underline-sweep" as CaptionStyleId,
-    name: "Underline Sweep",
-    category: "editorial",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 36,
-    fontWeight: 700,
-    color: "#FFFFFF",
-    highlightColor: "#FACC15",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "bottom",
-    animation: "slide-up",
-    entrance: "slide",
-    highlightMode: "keywords",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "key takeaway",
-    accentColor: "#FACC15",
-    source: "builtin",
-  },
-  {
-    id: "film-title-cap" as CaptionStyleId,
-    name: "Film Title",
-    category: "editorial",
-    fontFamily: "'Playfair Display', Georgia, serif",
-    fontSize: 34,
-    fontWeight: 500,
-    color: "#E4E4E7",
-    highlightColor: "#FFFFFF",
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    outlineColor: "#000000",
-    position: "center",
-    animation: "fade",
-    entrance: "fade",
-    highlightMode: "none",
-    backgroundMode: "none",
-    exitMode: "fade",
-    uppercase: true,
-    previewText: "A C T   I",
-    accentColor: "#E4E4E7",
-    source: "builtin",
-  },
-  {
-    id: "speech-bubble" as CaptionStyleId,
-    name: "Speech Bubble",
-    category: "editorial",
-    fontFamily: "'Inter', system-ui, sans-serif",
-    fontSize: 34,
-    fontWeight: 600,
-    color: "#111827",
-    highlightColor: "#4F46E5",
-    backgroundColor: "#F8FAFC",
-    outlineColor: "#000000",
-    position: "center",
-    animation: "pop",
-    entrance: "pop",
-    highlightMode: "none",
-    backgroundMode: "box",
-    exitMode: "fade",
-    uppercase: false,
-    previewText: "Wait, really?",
-    accentColor: "#F8FAFC",
     source: "builtin",
   },
 ];
@@ -1023,16 +357,44 @@ export function listCaptionPresets(): ExtendedCaptionPreset[] {
   return Array.from(map.values());
 }
 
-/** Legacy CaptionStyleId values (captions-engine) that were renamed in this registry. */
+/** Legacy and retired CaptionStyleId values mapped to the closest curated preset. */
 const LEGACY_CAPTION_ID_ALIASES: Readonly<Record<string, string>> = {
   "lower-third": "lower-third-cap",
+  longhand: "marquee",
+  chrome: "billboard",
+  cutout: "billboard",
+  circled: "sideline",
+  blocks: "billboard",
+  headline: "marquee",
+  "depth-parallax": "sideline",
+  "wrap-around": "marquee",
+  orbit: "billboard",
+  "shadow-cast": "sideline",
+  rapid: "karaoke",
+  stacked: "word-pop",
+  cascade: "karaoke",
+  spotlight: "karaoke",
+  "bounce-in-cap": "word-pop",
+  "slide-mask-cap": "karaoke",
+  "wave-cap": "karaoke",
+  "blur-reveal-cap": "clean",
+  punch: "hormozi",
+  "glitch-cap": "neon-cap",
+  "shake-emphasis": "hormozi",
+  "emoji-pop": "pulse",
+  "outline-stroke": "hormozi",
+  "gradient-fill": "neon-cap",
+  butter: "clean",
+  "handwritten-cap": "clean",
+  "underline-sweep": "clean",
+  "film-title-cap": "clean",
+  "speech-bubble": "boxed",
 };
 
 /**
- * Resolves a caption preset by id. Ids from the legacy captions-engine list
- * ("bold-pop", "lower-third", ...) resolve to their registry equivalent or are
- * adapted from CAPTION_STYLE_PRESETS; unknown ids fall back to the neutral
- * "clean" preset, never to a behind-subject preset.
+ * Resolves a caption preset by id. Legacy and retired ids resolve to their closest
+ * curated equivalent or are adapted from CAPTION_STYLE_PRESETS; unknown ids fall
+ * back to the neutral "clean" preset, never to a behind-subject preset.
  */
 export function getCaptionPresetById(id: string): ExtendedCaptionPreset {
   const presets = listCaptionPresets();
@@ -1119,4 +481,254 @@ export function importCaptionPresetsJson(rawJson: string): ExtendedCaptionPreset
     );
   }
   return imported;
+}
+
+const SAVED_TEXT_PRESETS_KEY = "ai_editor_saved_text_presets";
+
+function normFont(f?: string): string {
+  return (f ?? "").replace(/['"]/g, "").split(",")[0].trim().toLowerCase();
+}
+
+function normBg(bg?: string): string {
+  if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return "";
+  return bg.trim().toLowerCase();
+}
+
+function readSavedTextPresets(): Array<Record<string, any>> {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(SAVED_TEXT_PRESETS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function mapCaptionAnimationToIn(animation?: string): string {
+  if (animation === "pop") return "pop-in";
+  if (animation === "fade") return "fade";
+  if (animation === "slide-up") return "rise-up";
+  return "none";
+}
+
+interface BaselineStyle {
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  color?: string;
+  italic?: boolean;
+  backgroundColor?: string;
+  outlineColor?: string;
+  outlineWidth?: number;
+  position?: string;
+  behindSubject?: boolean;
+  customEffectCode?: string;
+  animationIn?: string;
+  animationOut?: string;
+}
+
+function resolveBaselineStyle(
+  clip: { type?: string; captionStyleId?: string; textOverlay?: Record<string, any> },
+  captionStyleId?: string
+): BaselineStyle {
+  const o = clip.textOverlay ?? {};
+  const presetId = o.stylePresetId ?? clip.captionStyleId;
+
+  if (clip.type === "caption") {
+    const preset = getCaptionPresetById(presetId ?? captionStyleId ?? "clean");
+    return {
+      fontFamily: preset.fontFamily,
+      fontSize: preset.fontSize,
+      fontWeight: preset.fontWeight,
+      color: preset.color,
+      italic: false,
+      backgroundColor: preset.backgroundColor,
+      outlineColor: preset.outlineColor,
+      outlineWidth: 0,
+      position: preset.position,
+      behindSubject: Boolean(preset.behindSubject),
+      customEffectCode: preset.code ?? "",
+      animationIn: mapCaptionAnimationToIn(preset.animation),
+      animationOut: "none",
+    };
+  }
+
+  const resolvedTitleId =
+    presetId ??
+    (clip.type === "text" && clip.name
+      ? TITLE_CARD_PRESETS.find((p) => p.name === clip.name)?.id
+      : undefined);
+
+  if (resolvedTitleId) {
+    const titlePreset =
+      TITLE_CARD_PRESETS.find((p) => p.id === resolvedTitleId) ??
+      readSavedTextPresets().find((p) => p.id === resolvedTitleId);
+    if (titlePreset) {
+      const parsedWeight =
+        typeof titlePreset.fontWeight === "number"
+          ? titlePreset.fontWeight
+          : typeof titlePreset.fontWeight === "string"
+            ? parseInt(titlePreset.fontWeight, 10) || 700
+            : 700;
+      const isSaved = !TITLE_CARD_PRESETS.some((p) => p.id === resolvedTitleId);
+      const defaultAnim =
+        isSaved
+          ? (titlePreset.defaultAnimation ?? "none")
+          : titlePreset.defaultAnimation && titlePreset.defaultAnimation !== "fade-scale-in"
+            ? titlePreset.defaultAnimation
+            : "none";
+      return {
+        fontFamily: titlePreset.fontFamily || "'Inter', system-ui, sans-serif",
+        fontSize: titlePreset.fontSize,
+        fontWeight: parsedWeight,
+        color: titlePreset.color,
+        italic: Boolean(titlePreset.italic),
+        backgroundColor: titlePreset.backgroundColor,
+        outlineColor: titlePreset.outlineColor,
+        outlineWidth: titlePreset.outlineWidth ?? 0,
+        position: titlePreset.position,
+        behindSubject: Boolean(titlePreset.behindSubject),
+        customEffectCode: titlePreset.customEffectCode ?? "",
+        animationIn: defaultAnim,
+        animationOut: titlePreset.animationOut ?? "none",
+      };
+    }
+
+    const capPreset = listCaptionPresets().find((p) => p.id === resolvedTitleId);
+    if (capPreset) {
+      return {
+        fontFamily: capPreset.fontFamily,
+        fontSize: capPreset.fontSize,
+        fontWeight: capPreset.fontWeight,
+        color: capPreset.color,
+        italic: false,
+        backgroundColor: capPreset.backgroundColor,
+        outlineColor: capPreset.outlineColor,
+        outlineWidth: 0,
+        position: capPreset.position,
+        behindSubject: Boolean(capPreset.behindSubject),
+        customEffectCode: capPreset.code ?? "",
+        animationIn: mapCaptionAnimationToIn(capPreset.animation),
+        animationOut: "none",
+      };
+    }
+  }
+
+  return {
+    fontFamily: "Inter",
+    fontSize: 48,
+    fontWeight: 700,
+    color: "#ffffff",
+    italic: false,
+    backgroundColor: "",
+    outlineColor: "",
+    outlineWidth: 0,
+    behindSubject: false,
+    customEffectCode: "",
+    animationIn: "none",
+    animationOut: "none",
+  };
+}
+
+/**
+ * Returns true when a text or caption clip's styling has been modified from its
+ * active preset (captions or title presets) or default text overlay styling.
+ */
+export function isClipStyleDirty(
+  clip: { type?: string; captionStyleId?: string; textOverlay?: Record<string, any> } | null | undefined,
+  captionStyleId?: string
+): boolean {
+  const o = clip?.textOverlay;
+  if (!o || !clip) return false;
+  const base = resolveBaselineStyle(clip, captionStyleId);
+
+  if (o.fontFamily && base.fontFamily && normFont(o.fontFamily) !== normFont(base.fontFamily)) return true;
+  if (o.fontSize !== undefined && base.fontSize !== undefined && o.fontSize !== base.fontSize) return true;
+  if (o.fontWeight !== undefined && base.fontWeight !== undefined && o.fontWeight !== base.fontWeight) return true;
+  if (o.color && base.color && o.color.toLowerCase() !== base.color.toLowerCase()) return true;
+  if (Boolean(o.italic) !== Boolean(base.italic)) return true;
+  if (normBg(o.backgroundColor) !== normBg(base.backgroundColor)) return true;
+  if ((o.outlineWidth ?? 0) !== (base.outlineWidth ?? 0)) return true;
+  if (
+    o.outlineColor &&
+    base.outlineColor &&
+    o.outlineColor.toLowerCase() !== base.outlineColor.toLowerCase()
+  ) {
+    return true;
+  }
+  if (o.position && base.position && o.position !== base.position) return true;
+  if (Boolean(o.behindSubject) !== Boolean(base.behindSubject)) return true;
+  if ((o.customEffectCode ?? "") !== (base.customEffectCode ?? "")) return true;
+  if (o.animationIn !== undefined && o.animationIn !== (base.animationIn ?? "none")) return true;
+  if (o.animationOut !== undefined && o.animationOut !== (base.animationOut ?? "none")) return true;
+  return false;
+}
+
+/**
+ * Saves the clip's current text/caption styling into either the Custom Caption
+ * Presets library (for caption clips) or Saved Text Presets (for text clips).
+ */
+export function saveClipStyleAsPreset(
+  clip: { name?: string; type?: string; duration?: number; textOverlay?: Record<string, any> },
+  customName?: string
+): { id: string; kind: "caption" | "text"; name: string } {
+  const o = clip.textOverlay ?? {};
+  if (clip.type === "caption") {
+    const existingCount = readCustomCaptionPresets().length;
+    const name = customName?.trim() || `Custom Caption ${existingCount + 1}`;
+    const entry = registerCustomCaptionPreset({
+      name,
+      category: "custom",
+      behindSubject: Boolean(o.behindSubject),
+      fontFamily: o.fontFamily,
+      fontSize: o.fontSize,
+      fontWeight: o.fontWeight,
+      color: o.color,
+      backgroundColor: o.backgroundColor,
+      outlineColor: o.outlineColor,
+      position: o.position,
+      code: o.customEffectCode,
+      previewText: typeof o.text === "string" && o.text.trim() ? o.text.slice(0, 24) : name,
+      source: "user",
+    });
+    return { id: entry.id, kind: "caption", name };
+  }
+
+  const existing = readSavedTextPresets();
+  const name = customName?.trim() || `Custom Style ${existing.length + 1}`;
+  const id = `custom_txt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const entry = {
+    id,
+    name,
+    category: "title" as const,
+    description: "Saved custom text style",
+    defaultText: typeof o.text === "string" && o.text.trim() ? o.text : "Title",
+    fontSize: o.fontSize ?? 48,
+    color: o.color ?? "#FFFFFF",
+    position: (o.position as "top" | "center" | "bottom") ?? "center",
+    defaultDuration: clip.duration ?? 3,
+    fontFamily: o.fontFamily,
+    fontWeight: o.fontWeight ?? 700,
+    italic: Boolean(o.italic),
+    backgroundColor: o.backgroundColor,
+    outlineColor: o.outlineColor,
+    outlineWidth: o.outlineWidth ?? 0,
+    behindSubject: Boolean(o.behindSubject),
+    customEffectCode: o.customEffectCode,
+    previewText: typeof o.text === "string" && o.text.trim() ? o.text.slice(0, 18) : name,
+    defaultAnimation: o.animationIn ?? "none",
+    animationOut: o.animationOut ?? "none",
+  };
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(SAVED_TEXT_PRESETS_KEY, JSON.stringify([...existing, entry]));
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("saved-text-presets-updated"));
+  }
+  return { id, kind: "text", name };
 }

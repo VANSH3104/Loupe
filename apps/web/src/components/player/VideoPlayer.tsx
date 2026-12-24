@@ -43,6 +43,7 @@ import {
   MoveVertical,
   Contrast,
   Droplet,
+  BookmarkPlus,
   CopyCheck,
   Pencil,
   Film,
@@ -80,6 +81,8 @@ import {
 import { evaluateCustomTextEffect } from "@/lib/text-effect-runner";
 import { CompositorStage } from "./CompositorStage";
 import { resolveTextFontSizePx, resolveTextStyle, textStageScale } from "@/lib/text-style-resolver";
+import { isClipStyleDirty, saveClipStyleAsPreset } from "@/lib/caption-presets-registry";
+import { toast } from "sonner";
 import { positionUnitPx } from "@/lib/unified-webgl-compositor";
 import { CodeShaderOverlay, computeEffectEnvelope, getTrackLayerZIndex } from "./CodeShaderOverlay";
 import { SceneOverlay } from "./SceneOverlay";
@@ -1668,9 +1671,15 @@ export function VideoPlayer({
     const curRot = transform?.rotation ?? 0;
     const curCrop = transform?.crop || { top: 0, bottom: 0, left: 0, right: 0 };
 
-    // Calculate visual center of the clip on screen
-    const clipCenterX = stageRect.left + stageRect.width / 2 + curPosX * stageUnit;
-    const clipCenterY = stageRect.top + stageRect.height / 2 + curPosY * stageUnit;
+    // Calculate visual center of the clip on screen (use text box center for text/caption overlays)
+    const textBox = (e.currentTarget as HTMLElement)?.closest?.("[data-text-box]") as HTMLElement | null;
+    const textBoxRect = textBox ? textBox.getBoundingClientRect() : null;
+    const clipCenterX = textBoxRect
+      ? textBoxRect.left + textBoxRect.width / 2
+      : stageRect.left + stageRect.width / 2 + curPosX * stageUnit;
+    const clipCenterY = textBoxRect
+      ? textBoxRect.top + textBoxRect.height / 2
+      : stageRect.top + stageRect.height / 2 + curPosY * stageUnit;
     const startDist = Math.hypot(e.clientX - clipCenterX, e.clientY - clipCenterY);
     const startDistX = Math.abs(e.clientX - clipCenterX);
     const startDistY = Math.abs(e.clientY - clipCenterY);
@@ -3588,6 +3597,8 @@ export function VideoPlayer({
                     currentAlign === "left" ? "0%" : currentAlign === "right" ? "-100%" : "-50%";
                   const hideGlyphs = Boolean(placed) && !isInlineEditing;
 
+                  const { transform: textClipTransform, ...textContainerVisualStyle } = visualStyle;
+
                   return (
                     <Fragment key={clip.id}>
                     <div
@@ -3596,7 +3607,7 @@ export function VideoPlayer({
                         onSelectClip?.(clip.id);
                       }}
                       style={{
-                        ...visualStyle,
+                        ...textContainerVisualStyle,
                         zIndex: placed
                           ? 45
                           : overlay.behindSubject
@@ -3630,6 +3641,7 @@ export function VideoPlayer({
                       className={`absolute inset-0 flex ${alignClass} px-6 pointer-events-none ${posClass}`}
                     >
                       <div
+                        data-text-box="true"
                         data-behind-subject-text={overlay.behindSubject ? "true" : undefined}
                         onMouseDown={(e) => {
                           if (isInlineEditing) {
@@ -3673,7 +3685,13 @@ export function VideoPlayer({
                           lineHeight: currentLineHeight,
                           color: hideGlyphs ? "transparent" : currentColor,
                           opacity: currentOpacity * animFrame.opacity,
-                          transform: `translate(${animFrame.translateX}px, ${animFrame.translateY}px) scale(${animFrame.scale}) rotate(${animFrame.rotation}deg)`,
+                          transformOrigin: "center center",
+                          transform: [
+                            textClipTransform,
+                            `translate(${animFrame.translateX}px, ${animFrame.translateY}px) scale(${animFrame.scale}) rotate(${animFrame.rotation}deg)`,
+                          ]
+                            .filter(Boolean)
+                            .join(" "),
                           filter:
                             animFrame.blurPx > 0.05
                               ? `blur(${animFrame.blurPx.toFixed(2)}px)`
@@ -5302,6 +5320,28 @@ export function VideoPlayer({
                       }
                     />
                     <TooltipContent side="top">Apply style to all text</TooltipContent>
+                  </Tooltip>
+                )}
+
+                {isClipStyleDirty(activeSelectedTextClip, captionStyleId) && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const saved = saveClipStyleAsPreset(activeSelectedTextClip);
+                            updateOverlay(clipId, { stylePresetId: saved.id });
+                            toast.success(`Saved "${saved.name}" to ${saved.kind === "caption" ? "Caption" : "Text"} Presets`);
+                          }}
+                          className="h-6 px-2 rounded-full flex items-center gap-1 bg-zinc-100 hover:bg-white text-zinc-950 text-[10px] font-medium transition cursor-pointer shrink-0"
+                        >
+                          <BookmarkPlus className="w-3 h-3" />
+                          <span>Save</span>
+                        </button>
+                      }
+                    />
+                    <TooltipContent side="top">Save changed style as preset</TooltipContent>
                   </Tooltip>
                 )}
               </div>

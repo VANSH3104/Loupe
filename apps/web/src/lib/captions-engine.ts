@@ -135,6 +135,11 @@ export interface TitleCardPreset {
   borderColor?: string;
   uppercase?: boolean;
   italic?: boolean;
+  outlineColor?: string;
+  outlineWidth?: number;
+  behindSubject?: boolean;
+  customEffectCode?: string;
+  animationOut?: string;
 }
 
 export const TITLE_CARD_PRESETS: TitleCardPreset[] = [
