@@ -1820,7 +1820,7 @@ export function ClipInspectorPanel({
             {/* --------------------------------------------------------------------- */}
             {/* CARD 5: AUDIO (Volume, Mute, Fades, Normalize)                        */}
             {/* --------------------------------------------------------------------- */}
-            {(isAudio || isVideo) && (
+            {isAudio && (
               <div className="rounded-xl bg-[#16171d] border border-[#24252d] overflow-hidden">
               <div
                 onClick={() => toggleSection("audio")}
