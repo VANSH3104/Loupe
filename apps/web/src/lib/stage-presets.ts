@@ -1,4 +1,4 @@
-import type { StagePreset, StageSlot, StageSlotRect, UploadedMedia, TimelineClip, TimelineTrack } from "@/types/editor";
+import type { GlTransitionId, StagePreset, StageSlot, StageSlotRect, UploadedMedia, TimelineClip, TimelineTrack } from "@/types/editor";
 
 export const DEFAULT_STAGE_PRESETS: StagePreset[] = [
   // ==========================================
@@ -620,7 +620,9 @@ export interface CameraMotionPreset {
   name: string;
   shortLabel: string;
   description: string;
-  category?: CameraMotionCategory;
+  category?: CameraMotionCategory | "custom";
+  glsl?: GlTransitionId;
+  direction?: "left" | "right" | "up" | "down";
   iconType:
     | "zoom"
     | "pan-left"
@@ -641,7 +643,10 @@ export interface CameraMotionPreset {
     | "dissolve"
     | "flash"
     | "iris"
-    | "spin";
+    | "spin"
+    | "wipe"
+    | "crosswarp"
+    | "film-burn";
   transform: {
     startScale: number;
     endScale: number;
@@ -654,8 +659,9 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
   {
     id: "motion-zoom-in",
     name: "Dynamic Zoom",
-    shortLabel: "Z...",
+    shortLabel: "Zoom",
     description: "Snappy zoom punch into the cut and settle out",
+    category: "zoom",
     iconType: "zoom",
     transform: {
       startScale: 1.0,
@@ -669,6 +675,7 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
     name: "Cinematic Push-In",
     shortLabel: "Push",
     description: "Continuous slow push-in across both sides of the cut",
+    category: "zoom",
     iconType: "push",
     transform: {
       startScale: 1.0,
@@ -682,6 +689,7 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
     name: "Pull-Back Reveal",
     shortLabel: "Pull",
     description: "Incoming clip reveals from zoomed-in frame back to wide",
+    category: "zoom",
     iconType: "pull",
     transform: {
       startScale: 1.25,
@@ -719,36 +727,11 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
     },
   },
   {
-    id: "motion-dutch-tilt",
-    name: "Dutch Tilt",
-    shortLabel: "Dutch",
-    description: "Subtle dynamic rotational roll across the cut",
-    iconType: "dutch",
-    transform: {
-      startScale: 1.14,
-      endScale: 1.14,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: 0, y: 0 },
-    },
-  },
-  {
-    id: "motion-breathing",
-    name: "Breathing Zoom",
-    shortLabel: "Breath",
-    description: "Subtle organic scale pulse to keep static frames alive",
-    iconType: "breathing",
-    transform: {
-      startScale: 1.0,
-      endScale: 1.06,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: 0, y: 0 },
-    },
-  },
-  {
     id: "motion-drift",
     name: "Organic Drift",
     shortLabel: "Drift",
     description: "Natural handheld camera drift",
+    category: "stylized",
     iconType: "drift",
     transform: {
       startScale: 1.03,
@@ -758,96 +741,15 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
     },
   },
   {
-    id: "motion-fade",
-    name: "Fade",
-    shortLabel: "Fade",
-    description: "Fade out to black, then fade in from black",
-    iconType: "fade",
+    id: "motion-dutch-tilt",
+    name: "Dutch Tilt",
+    shortLabel: "Dutch",
+    description: "Subtle dynamic rotational roll across the cut",
+    category: "stylized",
+    iconType: "dutch",
     transform: {
-      startScale: 1.0,
-      endScale: 1.0,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: 0, y: 0 },
-    },
-  },
-  {
-    id: "motion-fly",
-    name: "Fly",
-    shortLabel: "Fly",
-    description: "Fly transition - fades while moving in a direction",
-    iconType: "fly",
-    transform: {
-      startScale: 1.0,
-      endScale: 1.08,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: 25, y: 0 },
-    },
-  },
-  {
-    id: "motion-push-transition",
-    name: "Push",
-    shortLabel: "Push T",
-    description: "Incoming clip pushes outgoing clip in the direction",
-    iconType: "push-slide",
-    transform: {
-      startScale: 1.0,
-      endScale: 1.0,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: -100, y: 0 },
-    },
-  },
-  {
-    id: "motion-slide",
-    name: "Slide",
-    shortLabel: "Slide",
-    description: "A directional reveal line slides across the frame",
-    category: "transition",
-    iconType: "slide",
-    transform: {
-      startScale: 1.0,
-      endScale: 1.0,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: 0, y: 0 },
-    },
-  },
-  {
-    id: "motion-dissolve",
-    name: "Dissolve",
-    shortLabel: "Dislv",
-    description: "Soft cross-dissolve blend across the cut",
-    category: "transition",
-    iconType: "dissolve",
-    transform: {
-      startScale: 1.0,
-      endScale: 1.03,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: 0, y: 0 },
-    },
-  },
-  {
-    id: "motion-flash",
-    name: "Flash",
-    shortLabel: "Flash",
-    description: "Quick exposure flash pulse right at the cut",
-    category: "transition",
-    iconType: "flash",
-    transform: {
-      startScale: 1.0,
-      endScale: 1.12,
-      startPosition: { x: 0, y: 0 },
-      endPosition: { x: 0, y: 0 },
-    },
-  },
-  {
-    id: "motion-iris",
-    name: "Iris Reveal",
-    shortLabel: "Iris",
-    description: "Circular iris reveal opening from the center",
-    category: "transition",
-    iconType: "iris",
-    transform: {
-      startScale: 1.0,
-      endScale: 1.0,
+      startScale: 1.14,
+      endScale: 1.14,
       startPosition: { x: 0, y: 0 },
       endPosition: { x: 0, y: 0 },
     },
@@ -866,6 +768,155 @@ export const CAMERA_MOTION_PRESETS: CameraMotionPreset[] = [
       endPosition: { x: 0, y: 0 },
     },
   },
+  {
+    id: "motion-fade",
+    name: "Fade",
+    shortLabel: "Fade",
+    description: "Fade out to black, then fade in from black",
+    category: "transition",
+    iconType: "fade",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-dissolve",
+    name: "Dissolve",
+    shortLabel: "Dissolve",
+    description: "Soft cross-dissolve blend across the cut",
+    category: "transition",
+    glsl: "dissolve",
+    iconType: "dissolve",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.03,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-slide",
+    name: "Push Slide",
+    shortLabel: "Slide",
+    description: "Incoming clip pushes outgoing clip across the frame",
+    category: "transition",
+    glsl: "slide",
+    iconType: "slide",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-wipe",
+    name: "Soft Wipe",
+    shortLabel: "Wipe",
+    description: "Soft directional wipe reveal across the cut",
+    category: "transition",
+    glsl: "wipe",
+    iconType: "wipe",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-crosswarp",
+    name: "Cross Warp",
+    shortLabel: "Warp",
+    description: "Elastic cross-warp blend between clips",
+    category: "transition",
+    glsl: "crosswarp",
+    iconType: "crosswarp",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-zoom-through",
+    name: "Zoom Through",
+    shortLabel: "Zoom",
+    description: "Seamless zoom-through blend across the cut",
+    category: "transition",
+    glsl: "zoom",
+    iconType: "zoom",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-flash",
+    name: "Flash",
+    shortLabel: "Flash",
+    description: "Bright warm exposure flash burst over the cut",
+    category: "transition",
+    glsl: "flash",
+    iconType: "flash",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-film-burn",
+    name: "Film Burn",
+    shortLabel: "Burn",
+    description: "Organic light-leak film burn across the cut",
+    category: "transition",
+    glsl: "film-burn",
+    iconType: "film-burn",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-grid",
+    name: "Grid",
+    shortLabel: "Grid",
+    description: "Staggered tile grid flip across the cut",
+    category: "transition",
+    glsl: "grid",
+    iconType: "dissolve",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.0,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "motion-person-focus",
+    name: "Person Focus",
+    shortLabel: "Focus",
+    category: "transition",
+    description: "Rack-focus bokeh pull centered on the subject",
+    glsl: "person-focus",
+    iconType: "crash-zoom",
+    transform: {
+      startScale: 1.0,
+      endScale: 1.04,
+      startPosition: { x: 0, y: 0 },
+      endPosition: { x: 0, y: 0 },
+    },
+  },
 ];
 
 export const CAMERA_MOTION_CATEGORIES: Array<{
@@ -878,15 +929,9 @@ export const CAMERA_MOTION_CATEGORIES: Array<{
   { id: "transition", label: "Transitions" },
 ];
 
-export function getMotionPresetCategory(preset: CameraMotionPreset): CameraMotionCategory {
+export function getMotionPresetCategory(preset: CameraMotionPreset): CameraMotionCategory | "custom" {
   if (preset.category) return preset.category;
-  if (
-    preset.id === "motion-pan-left" ||
-    preset.id === "motion-pan-right" ||
-    preset.id === "motion-tilt-up" ||
-    preset.id === "motion-tilt-down" ||
-    preset.id === "motion-whip-pan"
-  ) {
+  if (preset.id === "motion-pan-left" || preset.id === "motion-whip-pan") {
     return "pan";
   }
   if (
@@ -897,13 +942,15 @@ export function getMotionPresetCategory(preset: CameraMotionPreset): CameraMotio
     return "stylized";
   }
   if (
+    preset.glsl ||
     preset.id === "motion-fade" ||
-    preset.id === "motion-fly" ||
-    preset.id === "motion-push-transition" ||
     preset.id === "motion-slide" ||
     preset.id === "motion-dissolve" ||
+    preset.id === "motion-wipe" ||
+    preset.id === "motion-crosswarp" ||
+    preset.id === "motion-zoom-through" ||
     preset.id === "motion-flash" ||
-    preset.id === "motion-iris"
+    preset.id === "motion-film-burn"
   ) {
     return "transition";
   }
