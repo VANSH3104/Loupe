@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, Plus, Search } from "lucide-react";
+import { ArrowLeft, Search, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
+import { PanelOrganizerModal } from "@/components/sidebar/PanelOrganizerModal";
 import {
   LIBRARY_KIND_LABELS,
   deleteLibraryEntry,
@@ -11,9 +11,24 @@ import {
   subscribeLibrary,
 } from "@/lib/library/library-registry";
 import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
+import {
+  itemMatchesFilter,
+  loadPanelOrganizerState,
+  resolveItemBuiltInCategory,
+  resolveOrderedCategories,
+  savePanelOrganizerState,
+  type PanelOrganizerState,
+  type TileOrientation,
+} from "@/lib/panel-organizer";
 import { LibraryCard } from "./LibraryCard";
 
 const SECTION_LIMIT = 6;
+
+const ORIENTATION_CLASS: Record<TileOrientation, string> = {
+  "grid-2": "grid grid-cols-2 gap-2",
+  "grid-3": "grid grid-cols-3 gap-1.5",
+  list: "flex flex-col gap-1.5",
+};
 
 // Keyframes referenced by text-motion previews (TextMotionPresetEntry.previewKeyframes).
 const TEXT_MOTION_KEYFRAMES = `
@@ -66,8 +81,30 @@ export function LibraryBrowser({
   const [query, setQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [drilldown, setDrilldown] = useState<string | null>(null);
+  const [isOrganizerOpen, setIsOrganizerOpen] = useState(false);
+  const organizerStorageKey = `ai_editor_library_organizer_${kind}`;
   const categories = useMemo(() => libraryCategories(kind), [kind]);
   const kindLabel = LIBRARY_KIND_LABELS[kind];
+  const seedCustomTile = !categories.some((c) => c.id === "custom");
+  const [organizerState, setOrganizerState] = useState<PanelOrganizerState>(() =>
+    loadPanelOrganizerState(organizerStorageKey, { seedCustomTile })
+  );
+
+  useEffect(() => {
+    setOrganizerState(
+      loadPanelOrganizerState(organizerStorageKey, { seedCustomTile })
+    );
+  }, [organizerStorageKey, seedCustomTile]);
+
+  const updateOrganizerState = (
+    updater: (prev: PanelOrganizerState) => PanelOrganizerState
+  ) => {
+    setOrganizerState((prev) => {
+      const next = updater(prev);
+      savePanelOrganizerState(organizerStorageKey, next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     setEntries(listLibrary(kind));
@@ -85,14 +122,55 @@ export function LibraryBrowser({
       .map((s) => s.entry);
   }, [scoped, query]);
 
+  const orderedCategories = useMemo(
+    () => resolveOrderedCategories(categories, organizerState),
+    [categories, organizerState]
+  );
+
+  const visibleOrderedCategories = useMemo(
+    () => orderedCategories.filter((c) => !c.hidden),
+    [orderedCategories]
+  );
+
+  useEffect(() => {
+    if (
+      activeCategory !== "all" &&
+      !visibleOrderedCategories.some((c) => c.id === activeCategory)
+    ) {
+      setActiveCategory("all");
+    }
+    if (
+      drilldown &&
+      !visibleOrderedCategories.some((c) => c.id === drilldown)
+    ) {
+      setDrilldown(null);
+    }
+  }, [activeCategory, drilldown, visibleOrderedCategories]);
+
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const e of matching) map.set(e.category, (map.get(e.category) ?? 0) + 1);
+    for (const e of matching) {
+      const builtInId = resolveItemBuiltInCategory(e, organizerState);
+      if (builtInId) {
+        map.set(builtInId, (map.get(builtInId) ?? 0) + 1);
+      }
+    }
+    for (const cat of visibleOrderedCategories) {
+      if (cat.kind === "custom") {
+        let count = 0;
+        for (const e of matching) {
+          if (itemMatchesFilter(e, cat.id, organizerState)) {
+            count += 1;
+          }
+        }
+        map.set(cat.id, count);
+      }
+    }
     return map;
-  }, [matching]);
+  }, [matching, organizerState, visibleOrderedCategories]);
 
   const isSearching = query.trim().length > 0;
-  const visibleCategories = categories.filter((c) =>
+  const visibleCategories = visibleOrderedCategories.filter((c) =>
     drilldown ? c.id === drilldown : activeCategory === "all" || activeCategory === c.id
   );
 
@@ -131,18 +209,6 @@ export function LibraryBrowser({
         <span className="text-[11px] text-zinc-400 truncate">
           {scoped.length} {kindLabel}s
         </span>
-        {onCreateWithAi && (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => onCreateWithAi(kind)}
-            className="h-7 px-2.5 rounded-md bg-[#14151a] border-[#24252d] text-[11px] font-medium text-zinc-200 hover:bg-[#1e2028] hover:text-white gap-1 shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3 h-3" />
-            Create with AI
-          </Button>
-        )}
       </div>
 
       <div className="flex items-center gap-1.5">
@@ -162,55 +228,78 @@ export function LibraryBrowser({
       </div>
 
       {drilldown ? (
-        <div className="flex items-center justify-between pt-0.5">
+        <div className="flex items-center justify-between pt-0.5 gap-1.5">
           <button
             type="button"
             onClick={() => setDrilldown(null)}
             className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-white cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{categories.find((c) => c.id === drilldown)?.label}</span>
+            <span>{orderedCategories.find((c) => c.id === drilldown)?.label}</span>
           </button>
-          <span className="text-[11px] text-zinc-500">{counts.get(drilldown) ?? 0}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[11px] text-zinc-500">{counts.get(drilldown) ?? 0}</span>
+            <button
+              type="button"
+              onClick={() => setIsOrganizerOpen(true)}
+              title="Organize categories and layout"
+              aria-label="Organize categories and layout"
+              className="h-6 w-6 rounded-md border bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 inline-flex items-center justify-center transition cursor-pointer shrink-0"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       ) : (
-        <div
-          role="group"
-          aria-label="Categories"
-          className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_90%,transparent)] pr-4"
-        >
-          {[{ id: "all", label: "All" }, ...categories]
-            .filter((c) => c.id === "all" || c.id === activeCategory || (counts.get(c.id) ?? 0) > 0)
-            .map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setActiveCategory(cat.id)}
-                aria-pressed={activeCategory === cat.id}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border shrink-0 transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
-                  activeCategory === cat.id
-                    ? "bg-zinc-100 border-zinc-100 text-zinc-950"
-                    : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200 hover:border-zinc-600"
-                }`}
-              >
-                {cat.label}
-                <span className="ml-1 opacity-65">
-                  {cat.id === "all" ? matching.length : counts.get(cat.id) ?? 0}
-                </span>
-              </button>
-            ))}
+        <div className="flex items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="Categories"
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_90%,transparent)] pr-4"
+          >
+            {[{ id: "all", label: "All" }, ...visibleOrderedCategories]
+              .filter((c) => c.id === "all" || c.id === activeCategory || (counts.get(c.id) ?? 0) > 0)
+              .map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id)}
+                  aria-pressed={activeCategory === cat.id}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border shrink-0 transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
+                    activeCategory === cat.id
+                      ? "bg-zinc-100 border-zinc-100 text-zinc-950"
+                      : "bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-200 hover:border-zinc-600"
+                  }`}
+                >
+                  {cat.label}
+                  <span className="ml-1 opacity-65">
+                    {cat.id === "all" ? matching.length : counts.get(cat.id) ?? 0}
+                  </span>
+                </button>
+              ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsOrganizerOpen(true)}
+            title="Organize categories and layout"
+            aria-label="Organize categories and layout"
+            className="h-6 w-6 rounded-md border bg-[#14151a] border-[#24252d] text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 inline-flex items-center justify-center transition cursor-pointer shrink-0"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
       </div>
 
       {visibleCategories.map((cat) => {
-        const items = matching.filter((e) => e.category === cat.id);
+        const items = matching.filter((e) => itemMatchesFilter(e, cat.id, organizerState));
         if (items.length === 0) return null;
         const isDrilldown = drilldown === cat.id;
-        const visibleItems = isDrilldown || isSearching ? items : items.slice(0, SECTION_LIMIT);
+        const showAllInSection = isDrilldown || isSearching || activeCategory !== "all";
+        const visibleItems = showAllInSection ? items : items.slice(0, SECTION_LIMIT);
         return (
           <div key={cat.id} className="space-y-2">
-            {!isDrilldown && (
+            {!isDrilldown && activeCategory === "all" && (
               <div className="flex items-center gap-2">
                 <span className="text-[11px] font-semibold text-zinc-200">{cat.label}</span>
                 <span className="text-[10px] text-zinc-600">{items.length}</span>
@@ -226,7 +315,7 @@ export function LibraryBrowser({
                 )}
               </div>
             )}
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className={ORIENTATION_CLASS[organizerState.orientation]}>
               {visibleItems.map((entry) => (
                 <LibraryCard
                   key={entry.key}
@@ -252,21 +341,24 @@ export function LibraryBrowser({
       {matching.length === 0 && (
         <div className="py-6 text-center text-[11px] text-zinc-500 space-y-1">
           <p>{isSearching ? `No ${kindLabel}s match "${query}"` : `No ${kindLabel}s yet`}</p>
-          {onCreateWithAi && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => onCreateWithAi(kind)}
-              className="mt-1 h-7 px-2.5 rounded-md bg-[#14151a] border-[#24252d] text-[11px] font-medium text-zinc-200 hover:bg-[#1e2028] hover:text-white inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" aria-hidden="true" />
-              Create with AI
-            </Button>
-          )}
           {emptyHint}
         </div>
       )}
+
+      <PanelOrganizerModal
+        open={isOrganizerOpen}
+        onOpenChange={setIsOrganizerOpen}
+        title={`Organize ${kindLabel}s`}
+        builtInCategories={categories}
+        items={scoped.map((e) => ({
+          id: e.id,
+          name: e.name,
+          category: e.category,
+          previewText: e.name,
+        }))}
+        state={organizerState}
+        onChangeState={updateOrganizerState}
+      />
     </div>
   );
 }
