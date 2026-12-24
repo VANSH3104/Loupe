@@ -83,6 +83,7 @@ export function customMotionToCameraPreset(p: CustomAiMotionPreset): CameraMotio
     name: p.name,
     shortLabel: p.shortLabel || "AI",
     description: p.description ?? "AI-generated camera motion",
+    category: "custom",
     iconType: CUSTOM_CAMERA_ICON,
     transform: {
       startScale: first?.scale ?? 1,
@@ -231,8 +232,12 @@ const cameraMotionAdapter: LibraryAdapter = {
         categoryLabel: labelFor(CAMERA_CATEGORIES, category),
         description: m.description,
         source: "builtin",
-        tags: [category, m.shortLabel, m.iconType],
-        code: JSON.stringify(m.transform, null, 2),
+        tags: [category, m.shortLabel, m.iconType, ...(m.glsl ? ["glsl", m.glsl] : [])],
+        code: JSON.stringify(
+          m.glsl ? { ...m.transform, glsl: m.glsl } : m.transform,
+          null,
+          2
+        ),
         codeLanguage: "json",
         // Built-in motions are evaluated from motion-engine by id, not from this transform.
         codeStatus: "reference",
@@ -342,8 +347,17 @@ export function subscribeLibrary(kind: LibraryKind, cb: () => void): () => void 
   return () => window.removeEventListener(event, cb);
 }
 
+const LIBRARY_KIND_SKILL_ID: Record<LibraryKind, string> = {
+  "video-effect": "video-effects",
+  "text-effect": "text-creation",
+  "text-motion": "motion-effects",
+  "camera-motion": "motion-effects",
+  "scene-template": "template-scene",
+};
+
 export function buildCreateWithAiPrompt(kind: LibraryKind): string {
-  return `Create a new ${LIBRARY_KIND_LABELS[kind]} template: <describe the look>. Search the library first and only create a new one if nothing matches.`;
+  const skillId = LIBRARY_KIND_SKILL_ID[kind];
+  return `Load the Loupe skill "loupe://skills/${skillId}" (or read skills/loupe/sub-skills/${skillId}/SKILL.md) and create a new ${LIBRARY_KIND_LABELS[kind]} template: <describe the look>. Search the library first and only create a new one if nothing matches.`;
 }
 
 export function buildEditWithAiPrompt(entry: LibraryEntry): string {

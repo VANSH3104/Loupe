@@ -6,7 +6,6 @@ import {
   Type,
   Music,
   Subtitles,
-  SlidersHorizontal,
   Compass,
   Globe,
 } from "lucide-react";
@@ -83,28 +82,6 @@ export function NavRail({
       </div>
 
       <div className="flex-1" />
-
-      {/* Settings at the bottom */}
-      <button
-        type="button"
-        onClick={() => handleTabClick("settings")}
-        className={`w-full py-2 px-1 rounded-lg flex flex-col items-center justify-center gap-1 transition-transform duration-150 active:scale-[0.95] cursor-pointer relative ${
-          activeTab === "settings" && !isCollapsed
-            ? "text-white font-medium"
-            : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]"
-        }`}
-        title="Project Settings"
-      >
-        {activeTab === "settings" && !isCollapsed && (
-          <motion.div
-            layoutId="nav-rail-active"
-            transition={{ type: "spring", stiffness: 460, damping: 34 }}
-            className="absolute inset-0 rounded-lg bg-[#1e2028] border border-white/[0.1] shadow-xs"
-          />
-        )}
-        <SlidersHorizontal className="relative z-10 w-4 h-4" strokeWidth={1.6} />
-        <span className="relative z-10 text-[10px] tracking-tight leading-none">Settings</span>
-      </button>
     </aside>
   );
 }

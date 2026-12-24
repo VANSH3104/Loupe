@@ -47,7 +47,6 @@ import {
   type TextMotionPhase,
   type TextMotionPresetEntry,
 } from "@/lib/text-motion-registry";
-import { createWithAi } from "@/lib/ai/create-with-ai";
 import type { TextAnimationId } from "@/lib/text-animations";
 import type { PresetDragItem, TimelineClip } from "@/types/editor";
 
@@ -84,7 +83,6 @@ export function EffectsPanel({
   onUpdateTextOverlay,
   onUpdateClip,
   onPreviewTextClip,
-  onRequestAi,
   activeMatteBrush = null,
   onChangeMatteBrush,
 }: EffectsPanelProps) {
@@ -144,10 +142,6 @@ export function EffectsPanel({
       window.removeEventListener("custom-text-motions-updated", syncMotions);
     };
   }, []);
-
-  const handleCreateWithAi = onRequestAi
-    ? (kind: LibraryKind) => void createWithAi(kind, onRequestAi)
-    : undefined;
 
   const motionById = useMemo(
     () => new Map(allMotions.map((m) => [m.id, m] as const)),
@@ -582,7 +576,6 @@ export function EffectsPanel({
               selectedKey={selectedTextKey}
               onSelect={(entry) => setTextLibraryKey(entry.key)}
               onApply={applyTextEffectEntry}
-              onCreateWithAi={handleCreateWithAi}
               headerSlot={
                 <LibraryJsonButtons
                   onImport={(raw) => {
@@ -1020,7 +1013,6 @@ export function EffectsPanel({
                     e.dataTransfer.effectAllowed = "copy";
                   } catch {}
                 }}
-                onCreateWithAi={handleCreateWithAi}
                 headerSlot={
                   <LibraryJsonButtons
                     onImport={(raw) => {
@@ -1082,7 +1074,6 @@ export function EffectsPanel({
                 setMotionCodeDraft(motionById.get(entry.id)?.code ?? "");
               }}
               onApply={applyMotionEntry}
-              onCreateWithAi={handleCreateWithAi}
               headerSlot={
                 <LibraryJsonButtons
                   onImport={(raw) => {
