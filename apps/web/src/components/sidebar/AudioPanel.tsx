@@ -23,11 +23,12 @@ import {
 
 const AUDIO_QUICK_PICKS = ["Whoosh", "Riser", "Ambient", "Lofi", "Impact"] as const;
 const DEFAULT_AUDIO_DISCOVERY_QUERY = "whoosh";
-import { setGlobalDraggedMedia } from "@/lib/drag-store";
+import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
 import type { TimelineClip } from "@/types/editor";
 
 interface AudioPanelProps {
   onAddSoundAsset?: (asset: SoundAsset, addToTimeline?: boolean) => void;
+  onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
   onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
   onRecordedAudio?: (blob: Blob, durationSec: number) => void;
   duckDb?: number;
@@ -45,6 +46,7 @@ function formatSec(sec: number): string {
 
 export function AudioPanel({
   onAddSoundAsset,
+  onAddMediaClipAtClientX,
   onImportStockAsset,
 }: AudioPanelProps) {
   const initialSession = getAudioPanelSession();
@@ -408,22 +410,33 @@ export function AudioPanel({
               filteredAssets.map((asset) => {
                 const isPlaying = playingId === asset.id;
                 const isMusic = asset.group === "music";
+                const payload = {
+                  id: asset.id,
+                  name: asset.name,
+                  type: "audio" as const,
+                  url: asset.url,
+                  duration: asset.seconds,
+                };
                 return (
                   <div
                     key={asset.id}
-                    draggable
+                    draggable={false}
+                    onPointerDown={(e) => {
+                      if ((e.target as HTMLElement).closest("button")) return;
+                      initiatePointerDrag(
+                        e,
+                        payload as any,
+                        (dragged, targetTrackId, clientX) => {
+                          onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
+                        }
+                      );
+                    }}
                     onDragStart={(e) => {
-                      const payload = {
-                        id: asset.id,
-                        name: asset.name,
-                        type: "audio" as const,
-                        url: asset.url,
-                        duration: asset.seconds,
-                      };
                       e.dataTransfer.setData("application/json", JSON.stringify(payload));
+                      e.dataTransfer.effectAllowed = "copy";
                       setGlobalDraggedMedia(payload as any);
                     }}
-                    className="group flex items-center gap-2.5 p-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] transition"
+                    className="group flex items-center gap-2.5 p-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] cursor-grab active:cursor-grabbing select-none transition"
                   >
                     <button
                       type="button"

@@ -420,6 +420,7 @@ export function SidebarContainer({
         {activeTab === "audio" && (
           <AudioPanel
             onAddSoundAsset={onAddSoundAsset}
+            onAddMediaClipAtClientX={onAddMediaClipAtClientX}
             onImportStockAsset={onImportStockAsset}
             onRecordedAudio={onRecordedAudio}
             duckDb={duckDb}
