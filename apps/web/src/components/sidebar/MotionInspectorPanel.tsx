@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, LayoutGrid, Pause, Play, SlidersHorizontal, Trash2, X } from "lucide-react";
 import type { ClipMotionTransition, TimelineClip } from "@/types/editor";
-import { evaluateCutTransition, isDirectionalPreset, isDualClipTransition, type EasingType } from "@/lib/motion-engine";
-import { GL_TRANSITIONS } from "@/lib/gl-transitions";
+import { evaluateCutTransition, isDirectionalPreset, isDualClipTransition, listCustomMotionPresets, type CustomAiMotionPreset, type EasingType } from "@/lib/motion-engine";
+import { disposeGlTransitionCanvas, GL_TRANSITIONS, renderGlTransitionToCanvas } from "@/lib/gl-transitions";
+import { subscribeLibrary } from "@/lib/library/library-registry";
 import { CAMERA_MOTION_CATEGORIES, CAMERA_MOTION_PRESETS, getMotionPresetCategory } from "@/lib/stage-presets";
 import { renderMotionIcon } from "@/components/sidebar/MotionPanel";
 import { computeGrading } from "@/lib/color-grading";
@@ -49,13 +50,40 @@ const DIRECTION_OPTIONS: Array<{
   id: NonNullable<ClipMotionTransition["direction"]>;
   label: string;
   icon: typeof ArrowLeft;
-  presetId: string;
 }> = [
-  { id: "left", label: "Left", icon: ArrowLeft, presetId: "motion-pan-left" },
-  { id: "right", label: "Right", icon: ArrowRight, presetId: "motion-pan-right" },
-  { id: "up", label: "Up", icon: ArrowUp, presetId: "motion-tilt-up" },
-  { id: "down", label: "Down", icon: ArrowDown, presetId: "motion-tilt-down" },
+  { id: "left", label: "Left", icon: ArrowLeft },
+  { id: "right", label: "Right", icon: ArrowRight },
+  { id: "up", label: "Up", icon: ArrowUp },
+  { id: "down", label: "Down", icon: ArrowDown },
 ];
+
+function createGlPreviewCardCanvas(label: string, topColor: string, bottomColor: string, accentColor: string): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 320;
+  c.height = 180;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  const grad = ctx.createLinearGradient(0, 0, 320, 180);
+  grad.addColorStop(0, topColor);
+  grad.addColorStop(1, bottomColor);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 320, 180);
+
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.arc(240, 62, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255,255,255,0.12)";
+  ctx.fillRect(24, 128, 120, 8);
+  ctx.fillRect(24, 144, 72, 6);
+
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.font = "600 18px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText(label, 24, 42);
+  return c;
+}
 
 export function MotionInspectorPanel({
   clip,
@@ -74,10 +102,21 @@ export function MotionInspectorPanel({
   const progressRef = useRef(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const outgoingVideoRef = useRef<HTMLVideoElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glImgRef = useRef<HTMLImageElement | null>(null);
+  const glFallbackFromRef = useRef<HTMLCanvasElement | null>(null);
+  const glFallbackToRef = useRef<HTMLCanvasElement | null>(null);
+  const [glRenderFailed, setGlRenderFailed] = useState(false);
+  const [customPresets, setCustomPresets] = useState<CustomAiMotionPreset[]>(() => listCustomMotionPresets());
   const clipFilterCss = useMemo(
     () => computeGrading(clip.colorGrade, `motion-inspector-${clip.id}`).filterCss,
     [clip.colorGrade, clip.id]
   );
+
+  useEffect(() => {
+    setCustomPresets(listCustomMotionPresets());
+    return subscribeLibrary("camera-motion", () => setCustomPresets(listCustomMotionPresets()));
+  }, []);
 
   useEffect(() => {
     if (!mt || isPaused) return;
@@ -109,6 +148,67 @@ export function MotionInspectorPanel({
       }
     }
   }, [isPaused]);
+
+  useEffect(() => {
+    setGlRenderFailed(false);
+  }, [mt?.glsl]);
+
+  useEffect(() => {
+    return () => {
+      if (glCanvasRef.current) {
+        disposeGlTransitionCanvas(glCanvasRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mt?.glsl) return;
+    const canvas = glCanvasRef.current;
+    if (!canvas) return;
+
+    if (!glFallbackFromRef.current) {
+      glFallbackFromRef.current = createGlPreviewCardCanvas("A", "#1e293b", "#0f172a", "rgba(56, 189, 248, 0.25)");
+    }
+    if (!glFallbackToRef.current) {
+      glFallbackToRef.current = createGlPreviewCardCanvas("B", "#312e81", "#0f172a", "rgba(167, 139, 250, 0.3)");
+    }
+
+    const fromSource = glFallbackFromRef.current;
+    const videoEl = videoRef.current;
+    const imgEl = glImgRef.current;
+    const toSource: TexImageSource | null =
+      videoEl && videoEl.readyState >= 2
+        ? videoEl
+        : imgEl && imgEl.complete && imgEl.naturalWidth > 0
+          ? imgEl
+          : glFallbackToRef.current;
+
+    if (!fromSource || !toSource) return;
+    const gridModeNum =
+      mt.gridMode === "vertical"
+        ? 1
+        : mt.gridMode === "random"
+          ? 2
+          : mt.gridMode === "radial"
+            ? 3
+            : 0;
+    try {
+      const res = renderGlTransitionToCanvas(
+        canvas,
+        mt.glsl,
+        fromSource,
+        toSource,
+        previewProgress,
+        320,
+        180,
+        mt.intensity ?? 1,
+        gridModeNum
+      );
+      setGlRenderFailed(!res.ok);
+    } catch {
+      setGlRenderFailed(true);
+    }
+  }, [mt?.glsl, mt?.intensity, mt?.gridMode, previewProgress]);
 
   if (!mt) return null;
 
@@ -244,12 +344,20 @@ export function MotionInspectorPanel({
                     key={t.id}
                     type="button"
                     aria-pressed={mt.glsl === t.id}
-                    onClick={() =>
+                    onClick={() => {
+                      const nextGlsl = mt.glsl === t.id ? undefined : t.id;
+                      const matchingPreset = CAMERA_MOTION_PRESETS.find((p) => p.glsl === nextGlsl);
                       onUpdateMotion(clip.id, {
-                        glsl: mt.glsl === t.id ? undefined : t.id,
+                        glsl: nextGlsl,
+                        ...(nextGlsl
+                          ? {
+                              name: matchingPreset?.name ?? t.name,
+                              shortLabel: matchingPreset?.shortLabel ?? t.name.slice(0, 6),
+                            }
+                          : {}),
                         position: "between",
-                      })
-                    }
+                      });
+                    }}
                     className={`px-1.5 py-2 rounded-xl border text-[9px] font-medium transition cursor-pointer ${
                       mt.glsl === t.id
                         ? "bg-[#16171d] border-zinc-400 text-white ring-1 ring-zinc-400/50"
@@ -273,25 +381,21 @@ export function MotionInspectorPanel({
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {items.map((preset) => {
-                      const isSelected = !mt.glsl && mt.presetId === preset.id;
+                      const isSelected = preset.glsl
+                        ? mt.glsl === preset.glsl
+                        : !mt.glsl && mt.presetId === preset.id;
                       return (
                         <button
                           key={preset.id}
                           type="button"
                           onClick={() => {
                             const defaultDir =
-                              preset.id === "motion-pan-right" ||
                               preset.id === "motion-whip-pan" ||
-                              preset.id === "motion-fly" ||
                               preset.id === "motion-slide"
                                 ? "right"
-                                : preset.id === "motion-tilt-up"
-                                  ? "up"
-                                  : preset.id === "motion-tilt-down"
-                                    ? "down"
-                                    : "left";
+                                : "left";
                             onUpdateMotion(clip.id, {
-                              glsl: undefined,
+                              glsl: preset.glsl,
                               presetId: preset.id,
                               name: preset.name,
                               shortLabel: preset.shortLabel,
@@ -322,6 +426,55 @@ export function MotionInspectorPanel({
                 </div>
               );
             })}
+            {customPresets.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 px-0.5">
+                  Custom
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {customPresets.map((preset) => {
+                    const isSelected = !mt.glsl && mt.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateMotion(clip.id, {
+                            glsl: undefined,
+                            presetId: preset.id,
+                            name: preset.name,
+                            shortLabel: preset.shortLabel || "AI",
+                            direction: undefined,
+                            customKeyframes: preset.keyframes as ClipMotionTransition["customKeyframes"],
+                            outgoingKeyframes: preset.outgoingKeyframes as ClipMotionTransition["outgoingKeyframes"],
+                            incomingKeyframes: preset.incomingKeyframes as ClipMotionTransition["incomingKeyframes"],
+                            ...(preset.easing ? { easing: preset.easing } : {}),
+                            ...(preset.defaultIntensity !== undefined ? { intensity: preset.defaultIntensity } : {}),
+                          })
+                        }
+                        className={`group p-1.5 rounded-xl border transition cursor-pointer flex flex-col gap-1 items-center text-center ${
+                          isSelected
+                            ? "bg-[#16171d] border-zinc-400 shadow-sm ring-1 ring-zinc-400/50"
+                            : "bg-[#101116] hover:bg-[#1a1b22] border-[#24252d] hover:border-zinc-500"
+                        }`}
+                      >
+                        <div className="relative w-full aspect-[16/10] rounded-md bg-[#0c0d12] border border-[#24252d] flex items-center justify-center overflow-hidden">
+                          <div className="text-zinc-300 group-hover:text-white group-hover:scale-105 transition-transform">
+                            {renderMotionIcon("drift", "w-3.5 h-3.5")}
+                          </div>
+                          <span className="absolute bottom-0.5 right-0.5 text-[7px] font-mono text-zinc-400 px-1 rounded bg-[#181a22] leading-tight">
+                            {preset.shortLabel || "AI"}
+                          </span>
+                        </div>
+                        <span className="text-[9px] font-medium text-zinc-300 group-hover:text-white truncate w-full leading-tight">
+                          {preset.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <>
@@ -331,86 +484,128 @@ export function MotionInspectorPanel({
           title={isPaused ? "Click to play preview" : "Click to pause preview"}
           className="relative w-full aspect-[16/9] rounded-xl overflow-hidden border border-[#24252d] bg-[#14151a] cursor-pointer group"
         >
-          {isDual && evalOutgoingMotion && (
-            <div
-              style={{
-                transform: `scale(${evalOutgoingMotion.scale.toFixed(4)}) rotate(${evalOutgoingMotion.rotation.toFixed(2)}deg) translate3d(${(evalOutgoingMotion.offsetX * 100).toFixed(2)}%, ${(evalOutgoingMotion.offsetY * 100).toFixed(2)}%, 0)`,
-                transformOrigin: "center center",
-                opacity: evalOutgoingMotion.opacity ?? 1,
-                clipPath: evalOutgoingMotion.clipPath,
-              }}
-              className="absolute inset-0 w-full h-full will-change-transform"
-            >
-              {previewImg ? (
-                <img src={previewImg} alt="Outgoing clip" className="w-full h-full object-cover brightness-50 grayscale contrast-125" />
-              ) : isVideoClip ? (
+          {mt.glsl ? (
+            <>
+              {isVideoClip && (
                 <video
-                  ref={outgoingVideoRef}
+                  ref={videoRef}
                   src={clip.url}
+                  poster={clip.thumbnailUrl}
                   muted
                   playsInline
                   loop
                   autoPlay
-                  className="w-full h-full object-cover brightness-50 grayscale contrast-125"
+                  crossOrigin="anonymous"
+                  className="sr-only"
                 />
-              ) : null}
-              <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 border border-white/10 text-[9px] font-mono text-zinc-400 pointer-events-none">
-                A
-              </span>
-            </div>
-          )}
-          {isVideoClip ? (
-            <div
-              style={{
-                clipPath: evalMotion.clipPath,
-                opacity: evalMotion.opacity ?? 1,
-              }}
-              className="absolute inset-0 w-full h-full overflow-hidden"
-            >
-              <video
-                ref={videoRef}
-                src={clip.url}
-                poster={clip.thumbnailUrl}
-                muted
-                playsInline
-                loop
-                autoPlay
-                style={{
-                  transform: `scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg) translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0)`,
-                  transformOrigin: "center center",
-                  filter: clipFilterCss,
-                }}
-                className="w-full h-full object-cover will-change-transform"
-              />
-            </div>
-          ) : previewImg ? (
-            <div
-              style={{
-                clipPath: evalMotion.clipPath,
-                opacity: evalMotion.opacity ?? 1,
-              }}
-              className="absolute inset-0 w-full h-full overflow-hidden"
-            >
-              <img
-                src={previewImg}
-                alt={clip.name}
-                style={{
-                  transform: `translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0) scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg)`,
-                  transformOrigin: "center center",
-                  filter: clipFilterCss,
-                }}
-                className="w-full h-full object-cover will-change-transform"
-              />
-            </div>
+              )}
+              {!isVideoClip && previewImg && (
+                <img
+                  ref={glImgRef}
+                  src={previewImg}
+                  alt=""
+                  crossOrigin="anonymous"
+                  className="sr-only"
+                />
+              )}
+              {glRenderFailed ? (
+                <div className="w-full h-full bg-[#14151a] flex flex-col items-center justify-center gap-1 text-[11px] font-mono text-zinc-300">
+                  <span>{GL_TRANSITIONS.find((t) => t.id === mt.glsl)?.name ?? mt.glsl}</span>
+                  <span className="text-[10px] text-zinc-500">{Math.round(previewProgress * 100)}%</span>
+                </div>
+              ) : (
+                <canvas
+                  ref={glCanvasRef}
+                  width={320}
+                  height={180}
+                  className="w-full h-full object-cover"
+                />
+              )}
+            </>
           ) : (
-            <div
-              style={{
-                transform: `translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0) scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg)`,
-              }}
-              className="w-full h-full bg-[#14151a] flex items-center justify-center text-[11px] font-mono text-zinc-400"
-            >
-              {mt.shortLabel || mt.name || "MT"}
-            </div>
+            <>
+              {isDual && evalOutgoingMotion && (
+                <div
+                  style={{
+                    transform: `scale(${evalOutgoingMotion.scale.toFixed(4)}) rotate(${evalOutgoingMotion.rotation.toFixed(2)}deg) translate3d(${(evalOutgoingMotion.offsetX * 100).toFixed(2)}%, ${(evalOutgoingMotion.offsetY * 100).toFixed(2)}%, 0)`,
+                    transformOrigin: "center center",
+                    opacity: evalOutgoingMotion.opacity ?? 1,
+                    clipPath: evalOutgoingMotion.clipPath,
+                  }}
+                  className="absolute inset-0 w-full h-full will-change-transform"
+                >
+                  {previewImg ? (
+                    <img src={previewImg} alt="Outgoing clip" className="w-full h-full object-cover brightness-50 grayscale contrast-125" />
+                  ) : isVideoClip ? (
+                    <video
+                      ref={outgoingVideoRef}
+                      src={clip.url}
+                      muted
+                      playsInline
+                      loop
+                      autoPlay
+                      className="w-full h-full object-cover brightness-50 grayscale contrast-125"
+                    />
+                  ) : null}
+                  <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 border border-white/10 text-[9px] font-mono text-zinc-400 pointer-events-none">
+                    A
+                  </span>
+                </div>
+              )}
+              {isVideoClip ? (
+                <div
+                  style={{
+                    clipPath: evalMotion.clipPath,
+                    opacity: evalMotion.opacity ?? 1,
+                  }}
+                  className="absolute inset-0 w-full h-full overflow-hidden"
+                >
+                  <video
+                    ref={videoRef}
+                    src={clip.url}
+                    poster={clip.thumbnailUrl}
+                    muted
+                    playsInline
+                    loop
+                    autoPlay
+                    style={{
+                      transform: `scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg) translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0)`,
+                      transformOrigin: "center center",
+                      filter: clipFilterCss,
+                    }}
+                    className="w-full h-full object-cover will-change-transform"
+                  />
+                </div>
+              ) : previewImg ? (
+                <div
+                  style={{
+                    clipPath: evalMotion.clipPath,
+                    opacity: evalMotion.opacity ?? 1,
+                  }}
+                  className="absolute inset-0 w-full h-full overflow-hidden"
+                >
+                  <img
+                    src={previewImg}
+                    alt={clip.name}
+                    style={{
+                      transform: `translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0) scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg)`,
+                      transformOrigin: "center center",
+                      filter: clipFilterCss,
+                    }}
+                    className="w-full h-full object-cover will-change-transform"
+                  />
+                </div>
+              ) : (
+                <div
+                  style={{
+                    transform: `translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0) scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg)`,
+                  }}
+                  className="w-full h-full bg-[#14151a] flex items-center justify-center text-[11px] font-mono text-zinc-400"
+                >
+                  {mt.shortLabel || mt.name || "MT"}
+                </div>
+              )}
+            </>
           )}
 
           {/* Play/Pause Toggle + Live HUD Pill */}
@@ -501,29 +696,67 @@ export function MotionInspectorPanel({
         <div className="p-2.5 rounded-xl bg-[#14151a] border border-[#24252d] space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-300 font-medium shrink-0">Align</span>
-            <div className="flex items-center gap-1 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d]">
-              {ALIGN_OPTIONS.map((al) => {
-                const currentAlign =
-                  mt.position === "in" || mt.position === "out" ? mt.position : "between";
-                const active = currentAlign === al.id;
-                return (
-                  <button
-                    key={al.id}
-                    type="button"
-                    title={al.title}
-                    onClick={() => onUpdateMotion(clip.id, { position: al.id })}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
-                      active
-                        ? "bg-[#24252d] text-white"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {al.label}
-                  </button>
-                );
-              })}
-            </div>
+            {mt.glsl ? (
+              <span className="text-[10px] text-zinc-400 text-right">
+                WebGL transitions blend across the cut
+              </span>
+            ) : (
+              <div className="flex items-center gap-1 bg-[#0e0f13] p-0.5 rounded-lg border border-[#24252d]">
+                {ALIGN_OPTIONS.map((al) => {
+                  const currentAlign =
+                    mt.position === "in" || mt.position === "out" ? mt.position : "between";
+                  const active = currentAlign === al.id;
+                  return (
+                    <button
+                      key={al.id}
+                      type="button"
+                      title={al.title}
+                      onClick={() => onUpdateMotion(clip.id, { position: al.id })}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                        active
+                          ? "bg-[#24252d] text-white"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {al.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
+
+          {mt.glsl === "grid" && (
+            <div className="space-y-1.5 pt-2 border-t border-white/[0.05]">
+              <span className="text-[11px] text-zinc-400 font-medium block">Grid Style</span>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: "horizontal", label: "Horiz" },
+                    { id: "vertical", label: "Vert" },
+                    { id: "random", label: "Random" },
+                    { id: "radial", label: "Center" },
+                  ] as const
+                ).map((gm) => {
+                  const active = (mt.gridMode ?? "horizontal") === gm.id;
+                  return (
+                    <button
+                      key={gm.id}
+                      type="button"
+                      onClick={() => onUpdateMotion(clip.id, { gridMode: gm.id })}
+                      className={`py-1 rounded-md text-[10px] font-medium border transition cursor-pointer ${
+                        active
+                          ? "bg-[#24252d] border-zinc-400 text-white"
+                          : "bg-[#0e0f13] border-[#24252d] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {gm.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="pt-2 border-t border-white/[0.05] space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -562,15 +795,11 @@ export function MotionInspectorPanel({
                   const Icon = dir.icon;
                   const inferredDir =
                     mt.direction ||
-                    (mt.presetId === "motion-pan-right" || mt.presetId === "motion-whip-pan"
+                    (mt.presetId === "motion-whip-pan" || mt.presetId === "motion-slide"
                       ? "right"
-                      : mt.presetId === "motion-tilt-up"
-                        ? "up"
-                        : mt.presetId === "motion-tilt-down"
-                          ? "down"
-                          : mt.presetId === "motion-pan-left"
-                            ? "left"
-                            : undefined);
+                      : mt.presetId === "motion-pan-left"
+                        ? "left"
+                        : undefined);
                   const active = inferredDir === dir.id;
                   return (
                     <button
