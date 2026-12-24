@@ -136,7 +136,7 @@ export interface ClipMotionKeyframe {
 }
 
 /** Ids of the GLSL transitions in `lib/gl-transitions.ts`. */
-export type GlTransitionId = "dissolve" | "wipe" | "crosswarp" | "zoom" | "slide" | "circle";
+export type GlTransitionId = "dissolve" | "wipe" | "crosswarp" | "zoom" | "slide" | "circle" | "flash" | "film-burn" | "grid" | "person-focus";
 
 export interface ClipMotionTransition {
   presetId: string;
@@ -149,6 +149,7 @@ export interface ClipMotionTransition {
   bezier?: [number, number, number, number];
   intensity?: number;
   direction?: "left" | "right" | "up" | "down";
+  gridMode?: "horizontal" | "vertical" | "random" | "radial";
   position: "between" | "in" | "out" | "full";
   customKeyframes?: ClipMotionKeyframe[];
   outgoingKeyframes?: ClipMotionKeyframe[];
@@ -332,6 +333,8 @@ export interface TimelineClip {
     /** Color / intensity / spread the custom effect code was built from. */
     customEffectParams?: { color?: string; intensity?: number; spread?: number };
     behindSubject?: boolean;
+    /** Preset ID this clip's style was created from or last saved to. */
+    stylePresetId?: string;
   };
   stagePresetId?: string;
   stagePresetName?: string;
