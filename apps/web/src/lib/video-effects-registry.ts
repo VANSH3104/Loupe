@@ -51,6 +51,7 @@ export interface VideoEffectPreset {
   params: VideoEffectParamSchema[];
   grade: Partial<ClipColorGrade>;
   code: string;
+  defaultApplyTo?: "all" | "subject" | "background";
   isCustom?: boolean;
   source?: "builtin" | "ai" | "user" | "imported";
 }
@@ -650,6 +651,212 @@ ${GLSL_BLUR_HELPER}
 void main() {
   vec4 col = fxDiscBlur(v_uv, max(0.0, u_blur));
   fragColor = vec4(clamp(col.rgb * 1.04, 0.0, 1.0), col.a);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_shutter",
+    name: "Shutter",
+    category: "stylize",
+    description: "Directional shutter drag and motion cadence blur.",
+    accentColor: "#c084fc",
+    defaultDuration: 1.6,
+    previewFilter: "contrast(1.08) blur(0.6px)",
+    params: [
+      { key: "blur", label: "Shutter Drag", min: 0, max: 100, unit: "%", defaultValue: 55 },
+      { key: "angle", label: "Angle", min: 0, max: 360, unit: "°", defaultValue: 0 },
+    ],
+    grade: { contrast: 108 },
+    code: `uniform float u_blur;
+uniform float u_angle;
+void main() {
+  float rad = radians(u_angle);
+  float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+  vec2 dir = vec2(cos(rad), sin(rad) * aspect) * (u_blur / 100.0) * 0.045;
+  vec4 acc = vec4(0.0);
+  for (int i = 0; i < 12; i++) {
+    float t = float(i) / 11.0 - 0.5;
+    vec2 q = clamp(v_uv + dir * t, 0.0, 1.0);
+    acc += texture(u_input, q);
+  }
+  fragColor = acc / 12.0;
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_cutout_flicker",
+    name: "Cutout Flicker",
+    category: "stylize",
+    description: "Stop-motion paper-cutout exposure flicker and micro-jitter.",
+    accentColor: "#fbbf24",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.12) brightness(1.04)",
+    params: [
+      { key: "flicker", label: "Flicker", min: 0, max: 100, unit: "%", defaultValue: 45 },
+      { key: "jitter", label: "Jitter", min: 0, max: 100, unit: "%", defaultValue: 35 },
+      { key: "speed", label: "FPS", min: 4, max: 24, step: 1, unit: "fps", defaultValue: 12 },
+    ],
+    grade: { contrast: 112 },
+    code: `uniform float u_flicker;
+uniform float u_jitter;
+uniform float u_speed;
+float cfHash(float n) { return fract(sin(n) * 43758.5453123); }
+void main() {
+  float stepT = floor(u_time * max(1.0, u_speed));
+  vec2 off = (vec2(cfHash(stepT * 13.7), cfHash(stepT * 29.3)) - 0.5) * (u_jitter / 100.0) * 0.015;
+  vec2 q = clamp(v_uv + off, 0.0, 1.0);
+  vec4 base = texture(u_input, q);
+  float expMul = 1.0 + (cfHash(stepT * 7.1) - 0.5) * (u_flicker / 100.0) * 0.45;
+  vec3 c = clamp(base.rgb * expMul, 0.0, 1.0);
+  fragColor = vec4(c, base.a);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_grid_overlay",
+    name: "Grid",
+    category: "stylize",
+    description: "Crisp editorial grid lines overlaid on the frame.",
+    accentColor: "#38bdf8",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.06)",
+    params: [
+      { key: "cells", label: "Cells", min: 2, max: 24, step: 1, unit: "", defaultValue: 6 },
+      { key: "opacity", label: "Opacity", min: 0, max: 100, unit: "%", defaultValue: 55 },
+      { key: "thickness", label: "Line Width", min: 1, max: 6, step: 0.5, unit: "px", defaultValue: 1.5 },
+    ],
+    grade: {},
+    code: `uniform float u_cells;
+uniform float u_opacity;
+uniform float u_thickness;
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float n = max(2.0, floor(u_cells + 0.5));
+  vec2 res = max(u_resolution, vec2(1.0));
+  vec2 g = abs(fract(v_uv * n) - 0.5);
+  vec2 pxDist = g * (res / n);
+  float line = 1.0 - smoothstep(0.0, max(0.5, u_thickness), min(pxDist.x, pxDist.y));
+  vec3 col = mix(base.rgb, vec3(1.0), line * clamp(u_opacity / 100.0, 0.0, 1.0));
+  fragColor = vec4(col, base.a);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_popup",
+    name: "Popup",
+    category: "distort",
+    description: "Rhythmic elastic scale-pop pulse.",
+    accentColor: "#f472b6",
+    defaultDuration: 1.2,
+    previewFilter: "contrast(1.1) saturate(1.1)",
+    params: [
+      { key: "pop", label: "Pop Scale", min: 0, max: 100, unit: "%", defaultValue: 40 },
+      { key: "speed", label: "Speed", min: 0.5, max: 8, step: 0.5, unit: "Hz", defaultValue: 2.0 },
+    ],
+    grade: { contrast: 110, saturation: 110 },
+    code: `uniform float u_pop;
+uniform float u_speed;
+void main() {
+  float t = fract(u_time * max(0.2, u_speed));
+  float env = exp(-t * 5.0) * sin(t * 18.0) * 0.5 + smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(0.15, 0.6, t));
+  float sc = 1.0 + env * (u_pop / 100.0) * 0.25;
+  vec2 uv = (v_uv - 0.5) / max(0.5, sc) + 0.5;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  fragColor = texture(u_input, uv);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_red_frame",
+    name: "Red Frame",
+    category: "light-film",
+    description: "Bold red editorial border and subtle crimson edge wash.",
+    accentColor: "#ef4444",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.12) saturate(1.2)",
+    params: [
+      { key: "border", label: "Border", min: 1, max: 12, step: 0.5, unit: "%", defaultValue: 3.5 },
+      { key: "tint", label: "Red Wash", min: 0, max: 100, unit: "%", defaultValue: 25 },
+      { key: "pulse", label: "Pulse", min: 0, max: 100, unit: "%", defaultValue: 35 },
+    ],
+    grade: { contrast: 112, saturation: 120 },
+    code: `uniform float u_border;
+uniform float u_tint;
+uniform float u_pulse;
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float b = clamp(u_border / 100.0, 0.005, 0.2);
+  float edge = max(
+    step(v_uv.x, b) + step(1.0 - b, v_uv.x),
+    step(v_uv.y, b) + step(1.0 - b, v_uv.y)
+  );
+  float p = 1.0 - (u_pulse / 100.0) * 0.35 * (0.5 + 0.5 * sin(u_time * 5.0));
+  vec3 washed = mix(base.rgb, base.rgb * vec3(1.15, 0.75, 0.75) + vec3(0.12, 0.0, 0.0), clamp(u_tint / 100.0, 0.0, 1.0));
+  vec3 red = vec3(0.94, 0.16, 0.16) * p;
+  vec3 col = mix(washed, red, clamp(edge, 0.0, 1.0));
+  fragColor = vec4(clamp(col, 0.0, 1.0), base.a);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_tile_mask",
+    name: "Tile Mask",
+    category: "distort",
+    description: "Splits and masks the frame into clean tiled cells with gap.",
+    accentColor: "#2dd4bf",
+    defaultDuration: 2.0,
+    previewFilter: "contrast(1.08)",
+    params: [
+      { key: "tiles", label: "Tiles", min: 2, max: 10, step: 1, unit: "", defaultValue: 3 },
+      { key: "gap", label: "Gap", min: 0, max: 35, step: 1, unit: "%", defaultValue: 10 },
+      { key: "repeat", label: "Repeat Image", min: 0, max: 1, step: 1, unit: "", defaultValue: 0 },
+    ],
+    grade: {},
+    code: `uniform float u_tiles;
+uniform float u_gap;
+uniform float u_repeat;
+void main() {
+  float n = max(2.0, floor(u_tiles + 0.5));
+  vec2 cell = floor(v_uv * n);
+  vec2 f = fract(v_uv * n);
+  float g = clamp(u_gap / 200.0, 0.0, 0.45);
+  float mask = step(g, f.x) * step(f.x, 1.0 - g) * step(g, f.y) * step(f.y, 1.0 - g);
+  vec2 innerUv = clamp((f - g) / max(0.001, 1.0 - 2.0 * g), 0.0, 1.0);
+  vec2 sampleUv = u_repeat > 0.5 ? innerUv : (cell + innerUv) / n;
+  vec4 col = texture(u_input, clamp(sampleUv, 0.0, 1.0));
+  fragColor = vec4(col.rgb * mask, col.a * mask);
+}`,
+    source: "builtin",
+  },
+  {
+    id: "vfx_person_flash",
+    name: "Person Flash",
+    category: "light-film",
+    description: "Subject-isolated highlight flash burst that makes the person pop.",
+    accentColor: "#fde047",
+    defaultDuration: 1.0,
+    defaultApplyTo: "subject",
+    previewFilter: "brightness(1.35) contrast(1.15)",
+    params: [
+      { key: "flash", label: "Flash Peak", min: 0, max: 100, unit: "%", defaultValue: 75 },
+      { key: "glow", label: "Highlight Lift", min: 0, max: 100, unit: "%", defaultValue: 45 },
+      { key: "speed", label: "Pulse Speed", min: 0.5, max: 6, step: 0.5, unit: "Hz", defaultValue: 1.5 },
+    ],
+    grade: { brightness: 120, contrast: 112 },
+    code: `uniform float u_flash;
+uniform float u_glow;
+uniform float u_speed;
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  float t = fract(u_time * max(0.2, u_speed));
+  float burst = pow(max(0.0, 1.0 - t * 1.6), 2.0);
+  float lift = (u_glow / 100.0) * 0.25;
+  float peak = (u_flash / 100.0) * 0.85 * burst;
+  vec3 c = base.rgb * (1.0 + lift + peak * 0.8) + vec3(1.0, 0.98, 0.92) * peak * 0.65;
+  fragColor = vec4(clamp(c, 0.0, 1.0), base.a);
 }`,
     source: "builtin",
   },
