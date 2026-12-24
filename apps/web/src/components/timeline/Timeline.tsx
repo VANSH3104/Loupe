@@ -32,7 +32,6 @@ import {
   X,
   ChevronUp,
   ChevronDown,
-  BookmarkPlus,
   Mic,
 } from "lucide-react";
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
@@ -970,7 +969,7 @@ export const Timeline = memo(function Timeline({
       const audioTotalHeight = audioTracks.length * AUDIO_LANE_HEIGHT;
       const totalHeight = audioTopOffset + audioTotalHeight;
 
-      if (audioTracks.length === 0 || relativeY >= totalHeight - 16) {
+      if (audioTracks.length === 0 || relativeY >= totalHeight + 4) {
         const nextNum = audioTracks.length + 1;
         return { trackId: "new-audio", isNew: true, label: `Audio ${nextNum}` };
       }
@@ -1365,7 +1364,7 @@ export const Timeline = memo(function Timeline({
 
       if (!rafId) {
         rafId = requestAnimationFrame(() => {
-          if (pendingUpdates && !res.isNew) {
+          if (pendingUpdates) {
             // Only update `start` mid-drag so changing `trackId` never unmounts the dragged clip DOM node
             const liveUpdates = pendingUpdates.map(({ id, updates }) => ({
               id,
@@ -1968,20 +1967,6 @@ export const Timeline = memo(function Timeline({
               </>
             )}
 
-            {onSaveTimelineTemplate && (
-              <ActionTooltip title="Save Template">
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  onClick={onSaveTimelineTemplate}
-                  disabled={!clips.some((c) => c.type !== "audio")}
-                  aria-label="Save Template"
-                  className="h-7 w-7 rounded-md bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white disabled:opacity-30 active:scale-95 cursor-pointer"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.5} />
-                </Button>
-              </ActionTooltip>
-            )}
           </div>
 
           {/* Center-Right Transport Controls */}
@@ -2407,11 +2392,16 @@ export const Timeline = memo(function Timeline({
             const isCaption = track.type === "caption" || track.id.startsWith("caption");
             const isEffect = track.type === "effect" || track.id.startsWith("fx");
             const isVisualTrack = isVideo || isText || isCaption || isEffect;
-            const isFirstAudio = track.type === "audio" && tracks[trackIdx - 1]?.type !== "audio";
+            const isAudioTrack = track.type === "audio";
+            const isFirstAudio = isAudioTrack && tracks[trackIdx - 1]?.type !== "audio";
             const visualTracks = tracks.filter((t) => t.type !== "audio");
             const visualIdx = visualTracks.findIndex((t) => t.id === track.id);
             const isFirstVisual = visualIdx === 0;
             const isLastVisual = visualIdx === visualTracks.length - 1;
+            const audioTracks = tracks.filter((t) => t.type === "audio");
+            const audioIdx = audioTracks.findIndex((t) => t.id === track.id);
+            const isFirstAudioTrack = audioIdx === 0;
+            const isLastAudioTrack = audioIdx === audioTracks.length - 1;
             const height = isVideo ? VIDEO_LANE_HEIGHT : AUDIO_LANE_HEIGHT;
             const showVisualDropHeader =
               isFirstAudio &&
@@ -2480,13 +2470,13 @@ export const Timeline = memo(function Timeline({
 
                 {/* Track Controls: Layer Up/Down, Mute (M) & Visibility Eye */}
                 <div className="flex items-center gap-1 shrink-0">
-                  {isVisualTrack && onMoveTrack && (
+                  {(isVisualTrack || isAudioTrack) && onMoveTrack && (
                     <>
                       <ActionTooltip title="Move Layer Up">
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          disabled={isFirstVisual}
+                          disabled={isVisualTrack ? isFirstVisual : isFirstAudioTrack}
                           onClick={() => onMoveTrack(track.id, "up")}
                           className="h-5 w-4 text-slate-400 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer"
                         >
@@ -2497,7 +2487,7 @@ export const Timeline = memo(function Timeline({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          disabled={isLastVisual}
+                          disabled={isVisualTrack ? isLastVisual : isLastAudioTrack}
                           onClick={() => onMoveTrack(track.id, "down")}
                           className="h-5 w-4 text-slate-400 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer"
                         >
@@ -2506,7 +2496,7 @@ export const Timeline = memo(function Timeline({
                       </ActionTooltip>
                     </>
                   )}
-                  {(isVideo || (!isCaption && !isEffect && !isText)) && (
+                  {isAudioTrack && (
                     <>
                       <ActionTooltip title={track.muted ? "Unmute Audio" : "Mute Audio"} shortcut="M">
                         <Button
