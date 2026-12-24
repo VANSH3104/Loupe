@@ -19,12 +19,14 @@ import {
 } from "@/lib/export-element-layers";
 import { defaultClipTransform } from "@/types/editor";
 import {
+  evaluateEasing,
   evaluateMotionAtTime,
   evaluateTransformKeyframes,
   getCutMotionForClip,
   isAdjacentCut,
   isDualClipTransition,
   isDualTransition,
+  type EasingType,
   type MotionEvaluation,
 } from "@/lib/motion-engine";
 import {
@@ -176,6 +178,8 @@ export type PlannedRenderItem =
       to: PlannedClipLayer;
       glsl: GlTransitionId;
       progress: number;
+      intensity?: number;
+      mode?: number;
     }
   | { kind: "text"; clip: TimelineClip }
   | { kind: "caption"; clip: TimelineClip };
@@ -284,19 +288,46 @@ function cutSpan(from: TimelineClip, to: TimelineClip): number {
   return Math.min(half, from.duration / 2, to.duration / 2);
 }
 
+const VALID_GLSL_EASINGS: ReadonlySet<string> = new Set([
+  "linear",
+  "ease-in",
+  "ease-out",
+  "ease-in-out",
+  "snappy",
+  "expo-out",
+  "spring",
+  "cubic-bezier",
+]);
+
 /** The outgoing layer and progress when `to` opens with a GLSL cut that covers `timeSec`. */
 function glslCutAt(
   to: PlannedClipLayer,
   layers: readonly PlannedClipLayer[],
   timeSec: number
-): { from: PlannedClipLayer; glsl: GlTransitionId; progress: number } | null {
-  const glsl = to.clip.motionTransition?.glsl;
+): { from: PlannedClipLayer; glsl: GlTransitionId; progress: number; intensity: number; mode: number } | null {
+  const mt = to.clip.motionTransition;
+  const glsl = mt?.glsl;
   if (!glsl || visualKind(to.clip) !== "visual") return null;
   const from = layers.find((l) => visualKind(l.clip) === "visual" && isAdjacentCut(l.clip, to.clip));
   if (!from) return null;
   const span = cutSpan(from.clip, to.clip);
-  const progress = (timeSec - (to.clip.start - span)) / (2 * span);
-  return progress >= 0 && progress <= 1 ? { from, glsl, progress } : null;
+  const rawProgress = (timeSec - (to.clip.start - span)) / (2 * span);
+  if (rawProgress < 0 || rawProgress > 1) return null;
+  const easing: EasingType =
+    mt.easing && VALID_GLSL_EASINGS.has(mt.easing)
+      ? (mt.easing as EasingType)
+      : "ease-in-out";
+  const progress = evaluateEasing(rawProgress, easing, mt.bezier);
+  const intensity = typeof mt.intensity === "number" && Number.isFinite(mt.intensity) ? mt.intensity : 1;
+  const mode =
+    mt.gridMode === "vertical"
+      ? 1
+      : mt.gridMode === "random"
+      ? 2
+      : mt.gridMode === "radial"
+      ? 3
+      : 0;
+  return { from, glsl, progress, intensity, mode };
 }
 
 /**
@@ -1236,6 +1267,24 @@ function scalePlanPositions(plan: UnifiedFramePlan, k: number): UnifiedFramePlan
 }
 
 /** Text clips follow their clip transform like the preview's full-stage text layer. */
+function resolveClipTransformValues(clip: TimelineClip, localTime: number) {
+  const t = clip.transform as any;
+  let x = t?.positionX ?? t?.position?.x ?? 0;
+  let y = t?.positionY ?? t?.position?.y ?? 0;
+  let sx = t?.scaleX ?? (typeof t?.scale === "object" ? t.scale?.x : t?.scale) ?? 1;
+  let sy = t?.scaleY ?? (typeof t?.scale === "object" ? t.scale?.y : t?.scale) ?? 1;
+  let rot = t?.rotation ?? 0;
+  if (t?.keyframes) {
+    const kf = evaluateTransformKeyframes(t, localTime, Math.max(0.01, clip.duration || 1));
+    if (kf.position) ({ x, y } = kf.position);
+    if (kf.scale) ({ x: sx, y: sy } = kf.scale);
+    if (kf.rotation !== undefined) rot = kf.rotation;
+  }
+  const mx = t?.mirror?.horizontal ? -1 : 1;
+  const my = t?.mirror?.vertical ? -1 : 1;
+  return { x, y, sx, sy, rot, mx, my };
+}
+
 function applyClipTransform(
   ctx: CanvasRenderingContext2D,
   clip: TimelineClip,
@@ -1244,21 +1293,8 @@ function applyClipTransform(
   h: number,
   positionScale: number
 ) {
-  const t = clip.transform as any;
-  if (!t) return;
-  let x = t.positionX ?? t.position?.x ?? 0;
-  let y = t.positionY ?? t.position?.y ?? 0;
-  let sx = t.scaleX ?? (typeof t.scale === "object" ? t.scale?.x : t.scale) ?? 1;
-  let sy = t.scaleY ?? (typeof t.scale === "object" ? t.scale?.y : t.scale) ?? 1;
-  let rot = t.rotation ?? 0;
-  if (t.keyframes) {
-    const kf = evaluateTransformKeyframes(t, localTime, Math.max(0.01, clip.duration || 1));
-    if (kf.position) ({ x, y } = kf.position);
-    if (kf.scale) ({ x: sx, y: sy } = kf.scale);
-    if (kf.rotation !== undefined) rot = kf.rotation;
-  }
-  const mx = t.mirror?.horizontal ? -1 : 1;
-  const my = t.mirror?.vertical ? -1 : 1;
+  if (!clip.transform) return;
+  const { x, y, sx, sy, rot, mx, my } = resolveClipTransformValues(clip, localTime);
   if (!x && !y && sx * mx === 1 && sy * my === 1 && !rot) return;
   ctx.translate(w / 2 + x * positionScale, h / 2 + y * positionScale);
   ctx.scale(sx * mx, sy * my);
@@ -1612,6 +1648,14 @@ export class UnifiedWebGLCompositor {
           const hasFrom = paint(item.from, this.fromCanvas);
           const hasTo = paint(item.to, this.toCanvas);
           if (!hasFrom && !hasTo) break;
+          const fromMask =
+            item.glsl === "person-focus"
+              ? (masks?.effectMask?.(item.from.clip.id) ?? resolveMask?.(item.from.clip.id) ?? null)
+              : null;
+          const toMask =
+            item.glsl === "person-focus"
+              ? (masks?.effectMask?.(item.to.clip.id) ?? resolveMask?.(item.to.clip.id) ?? null)
+              : null;
           const res =
             hasFrom && hasTo
               ? renderGlTransitionToCanvas(
@@ -1621,7 +1665,10 @@ export class UnifiedWebGLCompositor {
                   this.toCanvas,
                   item.progress,
                   w,
-                  h
+                  h,
+                  item.intensity ?? 1,
+                  item.mode ?? 0,
+                  fromMask || toMask ? { fromMask, toMask } : undefined
                 )
               : null;
           if (res?.ok) {
@@ -2306,7 +2353,6 @@ export class UnifiedWebGLCompositor {
     const lines = displayText.split("\n");
 
     tCtx.save();
-    applyClipTransform(tCtx, txt, localT, w, h, this.positionScale);
     tCtx.globalAlpha = finalOpacity;
     if (st.blendMode !== "normal") {
       tCtx.globalCompositeOperation = st.blendMode as GlobalCompositeOperation;
@@ -2318,23 +2364,35 @@ export class UnifiedWebGLCompositor {
       tCtx.filter = `blur(${anim.blurPx.toFixed(1)}px)`;
     }
 
-    tCtx.translate(
-      baseX + anim.translateX * scaleFactor,
-      baseY + anim.translateY * scaleFactor
-    );
-    if (anim.rotation !== 0) {
-      tCtx.rotate((anim.rotation * Math.PI) / 180);
-    }
-    if (anim.scale !== 1) {
-      tCtx.scale(anim.scale, anim.scale);
-    }
-
     const totalBlockH = lines.length * lineHeightPx;
     const maxLineW = lines.reduce((maxW, line) => {
       const wLine =
         tCtx.measureText(line).width + Math.max(0, line.length - 1) * letterSpacingPx;
       return Math.max(maxW, wLine);
     }, 0);
+
+    const tr = resolveClipTransformValues(txt, localT);
+    const centerOffsetX =
+      st.textAlign === "left" ? maxLineW / 2 : st.textAlign === "right" ? -maxLineW / 2 : 0;
+    tCtx.translate(
+      baseX + tr.x * this.positionScale + centerOffsetX,
+      baseY + tr.y * this.positionScale
+    );
+    if (tr.sx * tr.mx !== 1 || tr.sy * tr.my !== 1) {
+      tCtx.scale(tr.sx * tr.mx, tr.sy * tr.my);
+    }
+    if (tr.rot !== 0) {
+      tCtx.rotate((tr.rot * Math.PI) / 180);
+    }
+    tCtx.translate(-centerOffsetX, 0);
+
+    tCtx.translate(anim.translateX * scaleFactor, anim.translateY * scaleFactor);
+    if (anim.rotation !== 0) {
+      tCtx.rotate((anim.rotation * Math.PI) / 180);
+    }
+    if (anim.scale !== 1) {
+      tCtx.scale(anim.scale, anim.scale);
+    }
 
     // Rounded background box (C4)
     if (to.backgroundColor && to.backgroundColor !== "transparent") {
