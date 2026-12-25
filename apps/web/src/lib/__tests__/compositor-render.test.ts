@@ -376,4 +376,188 @@ describe("UnifiedWebGLCompositor.renderFrame (2D path, no WebGL in jsdom)", () =
     expect(comp.isDisposed).toBe(true);
     expect(() => comp.renderFrame(maskCanvas(32, 32), buildFramePlan([], 0), () => null)).toThrow(/dispose/);
   });
+
+  it("reuses readback texture storage via texSubImage2D when dimensions match and resets on disposeReadback", () => {
+    installCanvasMocks([]);
+    const comp = new UnifiedWebGLCompositor(64, 36);
+    const glMock = {
+      TEXTURE_2D: 0x0de1,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      UNPACK_FLIP_Y_WEBGL: 0x9240,
+      FRAMEBUFFER: 0x8d40,
+      COLOR_ATTACHMENT0: 0x8ce0,
+      PIXEL_PACK_BUFFER: 0x88eb,
+      STREAM_READ: 0x88e1,
+      SYNC_GPU_COMMANDS_COMPLETE: 0x9117,
+      createFramebuffer: vi.fn(() => ({})),
+      createTexture: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({})),
+      bindBuffer: vi.fn(),
+      bufferData: vi.fn(),
+      bindTexture: vi.fn(),
+      pixelStorei: vi.fn(),
+      texImage2D: vi.fn(),
+      texSubImage2D: vi.fn(),
+      bindFramebuffer: vi.fn(),
+      framebufferTexture2D: vi.fn(),
+      readPixels: vi.fn(),
+      fenceSync: vi.fn(() => ({})),
+      flush: vi.fn(),
+      deleteSync: vi.fn(),
+      deleteBuffer: vi.fn(),
+      deleteFramebuffer: vi.fn(),
+      deleteTexture: vi.fn(),
+    };
+    (comp as unknown as { gl: unknown }).gl = glMock;
+
+    const frameA = maskCanvas(64, 36);
+    expect(comp.enqueuePboReadback(frameA, 0)).toBe(true);
+    expect(glMock.texImage2D).toHaveBeenCalledTimes(1);
+    expect(glMock.texSubImage2D).toHaveBeenCalledTimes(0);
+    expect(glMock.pixelStorei).toHaveBeenCalledTimes(1);
+
+    expect(comp.enqueuePboReadback(frameA, 1)).toBe(true);
+    expect(glMock.texImage2D).toHaveBeenCalledTimes(1);
+    expect(glMock.texSubImage2D).toHaveBeenCalledTimes(1);
+    expect(glMock.pixelStorei).toHaveBeenCalledTimes(2);
+
+    const frameB = maskCanvas(128, 72);
+    expect(comp.enqueuePboReadback(frameB, 2)).toBe(true);
+    expect(glMock.texImage2D).toHaveBeenCalledTimes(2);
+    expect(glMock.texSubImage2D).toHaveBeenCalledTimes(1);
+
+    comp.disposeReadback();
+    expect(comp.enqueuePboReadback(frameB, 3)).toBe(true);
+    expect(glMock.texImage2D).toHaveBeenCalledTimes(3);
+    expect(glMock.texSubImage2D).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips 2D flush on pure-GL frames when skip2dFlushIfGlOnly is enabled and reads from glCanvas", () => {
+    const log: Call[] = [];
+    installCanvasMocks(log);
+    const comp = new UnifiedWebGLCompositor(64, 36);
+    const glCanvasRef = (comp as unknown as { glCanvas: HTMLCanvasElement }).glCanvas;
+    const glMock = {
+      TEXTURE_2D: 0x0de1,
+      TEXTURE0: 0x84c0,
+      TEXTURE1: 0x84c1,
+      TEXTURE2: 0x84c2,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      UNPACK_FLIP_Y_WEBGL: 0x9240,
+      FRAMEBUFFER: 0x8d40,
+      COLOR_ATTACHMENT0: 0x8ce0,
+      PIXEL_PACK_BUFFER: 0x88eb,
+      STREAM_READ: 0x88e1,
+      SYNC_GPU_COMMANDS_COMPLETE: 0x9117,
+      COLOR_BUFFER_BIT: 0x4000,
+      BLEND: 0x0be2,
+      SRC_ALPHA: 0x0302,
+      ONE_MINUS_SRC_ALPHA: 0x0303,
+      TRIANGLES: 0x0004,
+      isContextLost: () => false,
+      viewport: vi.fn(),
+      clearColor: vi.fn(),
+      clear: vi.fn(),
+      useProgram: vi.fn(),
+      bindVertexArray: vi.fn(),
+      enable: vi.fn(),
+      blendFunc: vi.fn(),
+      activeTexture: vi.fn(),
+      bindTexture: vi.fn(),
+      pixelStorei: vi.fn(),
+      texImage2D: vi.fn(),
+      texSubImage2D: vi.fn(),
+      uniform1i: vi.fn(),
+      uniform1f: vi.fn(),
+      uniform2f: vi.fn(),
+      uniform4f: vi.fn(),
+      uniformMatrix3fv: vi.fn(),
+      uniform3fv: vi.fn(),
+      drawArrays: vi.fn(),
+      createFramebuffer: vi.fn(() => ({})),
+      createTexture: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({})),
+      bindBuffer: vi.fn(),
+      bufferData: vi.fn(),
+      bindFramebuffer: vi.fn(),
+      framebufferTexture2D: vi.fn(),
+      readPixels: vi.fn(),
+      fenceSync: vi.fn(() => ({})),
+      flush: vi.fn(),
+    };
+    const internal = comp as unknown as {
+      gl: unknown;
+      program: unknown;
+      vao: unknown;
+      tex: unknown;
+      maskTex: unknown;
+      curveTex: unknown;
+      loc: Record<string, unknown>;
+    };
+    internal.gl = glMock;
+    internal.program = {};
+    internal.vao = {};
+    internal.tex = {};
+    internal.maskTex = {};
+    internal.curveTex = {};
+    internal.loc = { u_cm: {}, u_co: {}, u_cmCount: {}, u_gamma: {} };
+
+    const img = { naturalWidth: 64, naturalHeight: 36, complete: true } as unknown as HTMLImageElement;
+    const vidClip = clip({ id: "v", type: "image" });
+    const target = maskCanvas(64, 36);
+
+    comp.renderFrame(target, buildFramePlan([vidClip], 1, ["v1"]), () => img, undefined, undefined, undefined, undefined, {
+      skip2dFlushIfGlOnly: true,
+    });
+    expect(log.some((c) => c.op === "fillRect")).toBe(false);
+    expect(log.some((c) => c.op === "drawImage" && c.args[0] === glCanvasRef)).toBe(false);
+    expect(glMock.clearColor).toHaveBeenCalledWith(9 / 255, 10 / 255, 15 / 255, 1);
+
+    expect(comp.enqueuePboReadback(target, 0)).toBe(true);
+    expect(glMock.texImage2D).toHaveBeenLastCalledWith(
+      glMock.TEXTURE_2D,
+      0,
+      glMock.RGBA,
+      glMock.RGBA,
+      glMock.UNSIGNED_BYTE,
+      glCanvasRef
+    );
+
+    log.length = 0;
+    const title = clip({ id: "t", type: "text", start: 0, duration: 4, url: undefined, textOverlay: { text: "Hi" } as TimelineClip["textOverlay"] });
+    comp.renderFrame(target, buildFramePlan([vidClip, title], 1, ["v1", "t1"]), () => img, undefined, undefined, undefined, undefined, {
+      skip2dFlushIfGlOnly: true,
+    });
+    expect(log.some((c) => c.op === "fillRect")).toBe(true);
+    expect(log.some((c) => c.op === "drawImage" && c.args[0] === glCanvasRef)).toBe(true);
+    expect(comp.enqueuePboReadback(target, 1)).toBe(true);
+    expect(glMock.texSubImage2D).toHaveBeenLastCalledWith(
+      glMock.TEXTURE_2D,
+      0,
+      0,
+      0,
+      glMock.RGBA,
+      glMock.UNSIGNED_BYTE,
+      target
+    );
+  });
+
+  it("uploads VideoFrame-like and canvas MediaSource objects in GL and 2D paths", () => {
+    const log: Call[] = [];
+    installCanvasMocks(log);
+    const comp = new UnifiedWebGLCompositor(64, 36);
+    const target = maskCanvas(64, 36);
+    const vf = { displayWidth: 128, displayHeight: 72, codedWidth: 128, codedHeight: 72 } as unknown as VideoFrame;
+    const vidClip = clip({ id: "v", type: "video" });
+
+    comp.renderFrame(target, buildFramePlan([vidClip], 1, ["v1"]), () => vf);
+    expect(log.some((c) => c.op === "drawImage" && c.args[0] === vf)).toBe(true);
+
+    const canvasSource = maskCanvas(64, 36);
+    log.length = 0;
+    comp.renderFrame(target, buildFramePlan([vidClip], 1, ["v1"]), () => canvasSource);
+    expect(log.some((c) => c.op === "drawImage" && c.args[0] === canvasSource)).toBe(true);
+  });
 });
