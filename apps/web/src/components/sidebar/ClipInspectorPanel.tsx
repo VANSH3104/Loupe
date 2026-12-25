@@ -45,6 +45,7 @@ import { SliderRow } from "@/components/ui/slider-row";
 export interface ClipInspectorPanelProps {
   selectedClip: TimelineClip | null;
   clips?: TimelineClip[];
+  currentTime?: number;
   onSelectClip?: (id: string) => void;
   transform?: ClipTransform;
   onUpdateTransform?: (updates: Partial<ClipTransform>, recordUndo?: boolean) => void;
@@ -73,6 +74,7 @@ export interface ClipInspectorPanelProps {
 export function ClipInspectorPanel({
   selectedClip,
   clips = [],
+  currentTime = 0,
   transform,
   onUpdateTransform,
   onUpdateClip,
@@ -977,13 +979,97 @@ export function ClipInspectorPanel({
                   <span className="text-xs font-bold text-white tracking-tight">Transform</span>
                 </div>
                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    className="text-zinc-400 hover:text-white transition"
-                    title="Keyframe"
-                  >
-                    <span className="text-xs">◇</span>
-                  </button>
+                  {(() => {
+                    const clipKf = (transform?.keyframes ?? selectedClip.transform?.keyframes) as
+                      | {
+                          position?: Array<{ time: number; value: { x: number; y: number }; easing?: string }>;
+                          scale?: Array<{ time: number; value: { x: number; y: number }; easing?: string }>;
+                          rotation?: Array<{ time: number; value: number; easing?: string }>;
+                        }
+                      | undefined;
+                    const localTime = Number(
+                      Math.max(0, Math.min(selectedClip.duration || 0, currentTime - selectedClip.start)).toFixed(3)
+                    );
+                    const hasAnyKf = Boolean(
+                      (clipKf?.position?.length ?? 0) > 0 ||
+                        (clipKf?.scale?.length ?? 0) > 0 ||
+                        (clipKf?.rotation?.length ?? 0) > 0
+                    );
+                    const hasKfAtPlayhead = Boolean(
+                      clipKf?.position?.some((k) => Math.abs(k.time - localTime) < 0.05) ||
+                        clipKf?.scale?.some((k) => Math.abs(k.time - localTime) < 0.05) ||
+                        clipKf?.rotation?.some((k) => Math.abs(k.time - localTime) < 0.05)
+                    );
+                    const handleToggleTransformKeyframe = () => {
+                      if (!onUpdateTransform) return;
+                      const posX = transform?.positionX ?? selectedClip.transform?.position?.x ?? 0;
+                      const posY = transform?.positionY ?? selectedClip.transform?.position?.y ?? 0;
+                      const sx = transform?.scaleX ?? transform?.scale ?? selectedClip.transform?.scale?.x ?? 1;
+                      const sy = transform?.scaleY ?? transform?.scale ?? selectedClip.transform?.scale?.y ?? 1;
+                      const rot = transform?.rotation ?? selectedClip.transform?.rotation ?? 0;
+                      const prevPos = clipKf?.position ?? [];
+                      const prevScale = clipKf?.scale ?? [];
+                      const prevRot = clipKf?.rotation ?? [];
+                      if (hasKfAtPlayhead) {
+                        const nextPos = prevPos.filter((k) => Math.abs(k.time - localTime) >= 0.05);
+                        const nextScale = prevScale.filter((k) => Math.abs(k.time - localTime) >= 0.05);
+                        const nextRot = prevRot.filter((k) => Math.abs(k.time - localTime) >= 0.05);
+                        const hasRem = nextPos.length > 0 || nextScale.length > 0 || nextRot.length > 0;
+                        onUpdateTransform(
+                          {
+                            keyframes: hasRem
+                              ? { ...clipKf, position: nextPos, scale: nextScale, rotation: nextRot }
+                              : undefined,
+                          },
+                          true
+                        );
+                        return;
+                      }
+                      const upsert = <T extends { time: number }>(arr: T[], item: T) =>
+                        [...arr.filter((k) => Math.abs(k.time - localTime) >= 0.05), item].sort(
+                          (a, b) => a.time - b.time
+                        );
+                      onUpdateTransform(
+                        {
+                          keyframes: {
+                            ...clipKf,
+                            position: upsert(prevPos, { time: localTime, value: { x: posX, y: posY }, easing: "ease-in-out" }),
+                            scale: upsert(prevScale, { time: localTime, value: { x: sx, y: sy }, easing: "ease-in-out" }),
+                            rotation: upsert(prevRot, { time: localTime, value: rot, easing: "ease-in-out" }),
+                          },
+                        },
+                        true
+                      );
+                    };
+                    const kfCount = Math.max(
+                      clipKf?.position?.length ?? 0,
+                      clipKf?.scale?.length ?? 0,
+                      clipKf?.rotation?.length ?? 0
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onClick={handleToggleTransformKeyframe}
+                        className={`transition cursor-pointer flex items-center gap-1 ${
+                          hasKfAtPlayhead
+                            ? "text-cyan-400 hover:text-cyan-300"
+                            : hasAnyKf
+                              ? "text-amber-300 hover:text-amber-200"
+                              : "text-zinc-400 hover:text-white"
+                        }`}
+                        title={
+                          hasKfAtPlayhead
+                            ? `Remove transform keyframe at ${localTime.toFixed(2)}s`
+                            : `Add transform keyframe at ${localTime.toFixed(2)}s`
+                        }
+                      >
+                        <span className="text-xs">{hasKfAtPlayhead ? "◆" : "◇"}</span>
+                        {kfCount > 0 && (
+                          <span className="text-[9px] font-mono tabular-nums">{kfCount}</span>
+                        )}
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={handleResetTransform}
@@ -1157,13 +1243,6 @@ export function ClipInspectorPanel({
                   <span className="text-xs font-bold text-white tracking-tight">Crop</span>
                 </div>
                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    className="text-zinc-400 hover:text-white transition"
-                    title="Keyframe"
-                  >
-                    <span className="text-xs">◇</span>
-                  </button>
                   <button
                     type="button"
                     onClick={handleResetCrop}
