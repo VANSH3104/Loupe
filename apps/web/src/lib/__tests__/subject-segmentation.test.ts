@@ -604,4 +604,78 @@ describe("subject-segmentation composeForegroundCutout", () => {
     frameCache.clear("m1");
     expect(closed).toEqual(["f1", "f3", "f2"]);
   });
+
+  it("reuses pooled ImageData per maskCanvas when dimensions match and reallocates on resize", () => {
+    const maskMock = createMockCanvas(2, 2);
+    const createSpy = vi.spyOn(maskMock.ctx, "createImageData");
+    const targetMock = createMockCanvas(0, 0);
+    const fakeSource = {} as CanvasImageSource;
+
+    composeForegroundCutout(
+      fakeSource,
+      100,
+      100,
+      new Float32Array([0.1, 0.9, 0.5, 0.8]),
+      2,
+      2,
+      maskMock.canvas,
+      targetMock.canvas,
+      false,
+      { alreadyStabilized: true }
+    );
+    composeForegroundCutout(
+      fakeSource,
+      100,
+      100,
+      new Float32Array([0.9, 0.1, 0.2, 0.4]),
+      2,
+      2,
+      maskMock.canvas,
+      targetMock.canvas,
+      false,
+      { alreadyStabilized: true }
+    );
+    expect(createSpy).toHaveBeenCalledTimes(1);
+
+    composeForegroundCutout(
+      fakeSource,
+      100,
+      100,
+      new Float32Array(9),
+      3,
+      3,
+      maskMock.canvas,
+      targetMock.canvas,
+      false,
+      { alreadyStabilized: true }
+    );
+    expect(createSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips getImageData when brushCanvas is empty", () => {
+    const maskMock = createMockCanvas(2, 2);
+    const targetMock = createMockCanvas(0, 0);
+    const getImageDataSpy = vi.fn();
+    const emptyBrushCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ getImageData: getImageDataSpy }),
+    } as unknown as HTMLCanvasElement;
+
+    const ok = composeForegroundCutout(
+      {} as CanvasImageSource,
+      100,
+      100,
+      new Float32Array([0.2, 0.8, 0.4, 0.6]),
+      2,
+      2,
+      maskMock.canvas,
+      targetMock.canvas,
+      false,
+      { alreadyStabilized: true, brushCanvas: emptyBrushCanvas }
+    );
+
+    expect(ok).toBe(true);
+    expect(getImageDataSpy).not.toHaveBeenCalled();
+  });
 });
