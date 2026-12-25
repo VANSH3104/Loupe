@@ -12,6 +12,7 @@ import { SliderRow } from "@/components/ui/slider-row";
 
 interface MotionInspectorPanelProps {
   clip: TimelineClip;
+  outgoingClip?: TimelineClip;
   trackName?: string;
   totalCutCount: number;
   onUpdateMotion: (clipId: string, patch: Partial<ClipMotionTransition>) => void;
@@ -35,6 +36,35 @@ const EASING_OPTIONS: Array<{
 ];
 
 const DURATION_CHIPS = [0.5, 1.0, 1.5, 2.5];
+
+const SILHOUETTE_OUTLINE_SWATCHES: Array<{ label: string; color: string }> = [
+  { label: "White", color: "#ffffff" },
+  { label: "Cyan", color: "#22d3ee" },
+  { label: "Rose", color: "#f43f5e" },
+  { label: "Amber", color: "#f59e0b" },
+  { label: "Emerald", color: "#10b981" },
+];
+
+type SilhouetteMotionExtras = ClipMotionTransition & {
+  outlineColor?: string;
+  outlineWidth?: number;
+};
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "").trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [0.133, 0.827, 0.933];
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  return [r, g, b];
+}
 
 const ALIGN_OPTIONS: Array<{
   id: "out" | "between" | "in";
@@ -87,6 +117,7 @@ function createGlPreviewCardCanvas(label: string, topColor: string, bottomColor:
 
 export function MotionInspectorPanel({
   clip,
+  outgoingClip,
   trackName = "Track",
   totalCutCount: _totalCutCount,
   onUpdateMotion,
@@ -100,12 +131,15 @@ export function MotionInspectorPanel({
   const [inspectorTab, setInspectorTab] = useState<"general" | "templates">("general");
   const rafRef = useRef<number | null>(null);
   const progressRef = useRef(0);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const outgoingVideoRef = useRef<HTMLVideoElement | null>(null);
+  const outgoingImgRef = useRef<HTMLImageElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const glImgRef = useRef<HTMLImageElement | null>(null);
   const glFallbackFromRef = useRef<HTMLCanvasElement | null>(null);
   const glFallbackToRef = useRef<HTMLCanvasElement | null>(null);
+  const drawGlFrameRef = useRef<(progress: number) => void>(() => {});
   const [glRenderFailed, setGlRenderFailed] = useState(false);
   const [customPresets, setCustomPresets] = useState<CustomAiMotionPreset[]>(() => listCustomMotionPresets());
   const clipFilterCss = useMemo(
@@ -118,17 +152,93 @@ export function MotionInspectorPanel({
     return subscribeLibrary("camera-motion", () => setCustomPresets(listCustomMotionPresets()));
   }, []);
 
+  drawGlFrameRef.current = (progress: number) => {
+    if (!mt?.glsl) return;
+    const canvas = glCanvasRef.current;
+    if (!canvas) return;
+
+    if (!glFallbackFromRef.current) {
+      glFallbackFromRef.current = createGlPreviewCardCanvas("A", "#1e293b", "#0f172a", "rgba(56, 189, 248, 0.25)");
+    }
+    if (!glFallbackToRef.current) {
+      glFallbackToRef.current = createGlPreviewCardCanvas("B", "#312e81", "#0f172a", "rgba(167, 139, 250, 0.3)");
+    }
+
+    const outVideoEl = outgoingVideoRef.current;
+    const outImgEl = outgoingImgRef.current;
+    const fromSource: TexImageSource | null =
+      outVideoEl && outVideoEl.readyState >= 2
+        ? outVideoEl
+        : outImgEl && outImgEl.complete && outImgEl.naturalWidth > 0
+          ? outImgEl
+          : glFallbackFromRef.current;
+
+    const videoEl = videoRef.current;
+    const imgEl = glImgRef.current;
+    const toSource: TexImageSource | null =
+      videoEl && videoEl.readyState >= 2
+        ? videoEl
+        : imgEl && imgEl.complete && imgEl.naturalWidth > 0
+          ? imgEl
+          : glFallbackToRef.current;
+
+    if (!fromSource || !toSource) return;
+    const gridModeNum =
+      mt.gridMode === "vertical"
+        ? 1
+        : mt.gridMode === "random"
+          ? 2
+          : mt.gridMode === "radial"
+            ? 3
+            : 0;
+    const mtExtras = mt as SilhouetteMotionExtras;
+    const outlineColor = mtExtras.outlineColor ?? "#22d3ee";
+    const outlineWidth = mtExtras.outlineWidth ?? 3;
+    try {
+      const res = renderGlTransitionToCanvas(
+        canvas,
+        mt.glsl,
+        fromSource,
+        toSource,
+        progress,
+        320,
+        180,
+        mt.intensity ?? 1,
+        gridModeNum,
+        mt.glsl === "silhouette-flash"
+          ? { outlineColor: hexToRgbTuple(outlineColor), outlineWidth }
+          : undefined
+      );
+      if (glRenderFailed !== !res.ok) setGlRenderFailed(!res.ok);
+    } catch {
+      if (!glRenderFailed) setGlRenderFailed(true);
+    }
+  };
+
   useEffect(() => {
     if (!mt || isPaused) return;
     const cycleMs = Math.max(600, (mt.duration || 1.5) * 1000);
     const totalMs = cycleMs + 400;
     let start = performance.now() - progressRef.current * cycleMs;
+    let lastStateUpdate = 0;
+    let lastGlDraw = 0;
 
     const loop = (now: number) => {
       const elapsed = (now - start) % totalMs;
       const p = Math.min(1, elapsed / cycleMs);
       progressRef.current = p;
-      setPreviewProgress(p);
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${p})`;
+      }
+      if (mt.glsl) {
+        if (now - lastGlDraw >= 33) {
+          lastGlDraw = now;
+          drawGlFrameRef.current(p);
+        }
+      } else if (now - lastStateUpdate >= 45) {
+        lastStateUpdate = now;
+        setPreviewProgress(p);
+      }
       rafRef.current = requestAnimationFrame(loop);
     };
 
@@ -136,7 +246,7 @@ export function MotionInspectorPanel({
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [mt?.presetId, mt?.duration, mt?.easing, mt?.intensity, isPaused]);
+  }, [mt?.presetId, mt?.glsl, mt?.duration, mt?.easing, mt?.intensity, isPaused]);
 
   useEffect(() => {
     for (const v of [videoRef.current, outgoingVideoRef.current]) {
@@ -163,52 +273,16 @@ export function MotionInspectorPanel({
 
   useEffect(() => {
     if (!mt?.glsl) return;
-    const canvas = glCanvasRef.current;
-    if (!canvas) return;
-
-    if (!glFallbackFromRef.current) {
-      glFallbackFromRef.current = createGlPreviewCardCanvas("A", "#1e293b", "#0f172a", "rgba(56, 189, 248, 0.25)");
-    }
-    if (!glFallbackToRef.current) {
-      glFallbackToRef.current = createGlPreviewCardCanvas("B", "#312e81", "#0f172a", "rgba(167, 139, 250, 0.3)");
-    }
-
-    const fromSource = glFallbackFromRef.current;
-    const videoEl = videoRef.current;
-    const imgEl = glImgRef.current;
-    const toSource: TexImageSource | null =
-      videoEl && videoEl.readyState >= 2
-        ? videoEl
-        : imgEl && imgEl.complete && imgEl.naturalWidth > 0
-          ? imgEl
-          : glFallbackToRef.current;
-
-    if (!fromSource || !toSource) return;
-    const gridModeNum =
-      mt.gridMode === "vertical"
-        ? 1
-        : mt.gridMode === "random"
-          ? 2
-          : mt.gridMode === "radial"
-            ? 3
-            : 0;
-    try {
-      const res = renderGlTransitionToCanvas(
-        canvas,
-        mt.glsl,
-        fromSource,
-        toSource,
-        previewProgress,
-        320,
-        180,
-        mt.intensity ?? 1,
-        gridModeNum
-      );
-      setGlRenderFailed(!res.ok);
-    } catch {
-      setGlRenderFailed(true);
-    }
-  }, [mt?.glsl, mt?.intensity, mt?.gridMode, previewProgress]);
+    drawGlFrameRef.current(progressRef.current);
+  }, [
+    mt?.glsl,
+    mt?.intensity,
+    mt?.gridMode,
+    (mt as SilhouetteMotionExtras | undefined)?.outlineColor,
+    (mt as SilhouetteMotionExtras | undefined)?.outlineWidth,
+    outgoingClip?.id,
+    clip.id,
+  ]);
 
   if (!mt) return null;
 
@@ -232,6 +306,14 @@ export function MotionInspectorPanel({
 
   const isVideoClip = clip.type !== "image" && Boolean(clip.url);
   const previewImg = clip.thumbnailUrl || (clip.type === "image" ? clip.url : undefined);
+  const isOutgoingVideoClip = Boolean(outgoingClip && outgoingClip.type !== "image" && outgoingClip.url);
+  const outgoingPreviewImg = outgoingClip
+    ? outgoingClip.thumbnailUrl || (outgoingClip.type === "image" ? outgoingClip.url : undefined)
+    : undefined;
+  const outEndSrc = outgoingClip
+    ? (outgoingClip.sourceIn ?? outgoingClip.offset ?? 0) +
+      outgoingClip.duration * (outgoingClip.speed ?? 1)
+    : 0;
   const activeEasing = (mt.easing as EasingType) || "ease-in-out";
   const supportsDirection = isDirectionalPreset(mt.presetId);
   const activeEasingLabel = EASING_OPTIONS.find((e) => e.id === activeEasing)?.label || "Ease in and out";
@@ -433,14 +515,15 @@ export function MotionInspectorPanel({
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {customPresets.map((preset) => {
-                    const isSelected = !mt.glsl && mt.presetId === preset.id;
+                    const customGlsl = preset.glsl ?? (preset.glslBody ? preset.id : undefined);
+                    const isSelected = mt.presetId === preset.id && (customGlsl ? mt.glsl === customGlsl : !mt.glsl);
                     return (
                       <button
                         key={preset.id}
                         type="button"
                         onClick={() =>
                           onUpdateMotion(clip.id, {
-                            glsl: undefined,
+                            glsl: customGlsl,
                             presetId: preset.id,
                             name: preset.name,
                             shortLabel: preset.shortLabel || "AI",
@@ -486,16 +569,64 @@ export function MotionInspectorPanel({
         >
           {mt.glsl ? (
             <>
-              {isVideoClip && (
+              {isOutgoingVideoClip && outgoingClip && (
                 <video
-                  ref={videoRef}
-                  src={clip.url}
-                  poster={clip.thumbnailUrl}
+                  ref={outgoingVideoRef}
+                  src={outgoingClip.url}
+                  poster={outEndSrc > 0.05 ? undefined : outgoingClip.thumbnailUrl}
                   muted
                   playsInline
                   loop
                   autoPlay
-                  crossOrigin="anonymous"
+                  crossOrigin={outgoingClip.url?.startsWith("http") ? "anonymous" : undefined}
+                  onLoadedMetadata={(e) => {
+                    const winStart = Math.max(0, outEndSrc - 5);
+                    if (e.currentTarget.currentTime < winStart || e.currentTarget.currentTime > outEndSrc) {
+                      e.currentTarget.currentTime = winStart;
+                    }
+                  }}
+                  onTimeUpdate={(e) => {
+                    const winStart = Math.max(0, outEndSrc - 5);
+                    const winEnd = Math.max(winStart + 0.5, outEndSrc);
+                    if (e.currentTarget.currentTime >= winEnd || e.currentTarget.currentTime < winStart - 0.1) {
+                      e.currentTarget.currentTime = winStart;
+                    }
+                  }}
+                  className="absolute inset-0 w-full h-full object-cover opacity-0 pointer-events-none"
+                />
+              )}
+              {!isOutgoingVideoClip && outgoingPreviewImg && (
+                <img
+                  ref={outgoingImgRef}
+                  src={outgoingPreviewImg}
+                  alt=""
+                  crossOrigin={outgoingPreviewImg.startsWith("http") ? "anonymous" : undefined}
+                  className="absolute inset-0 w-full h-full object-cover opacity-0 pointer-events-none"
+                />
+              )}
+              {isVideoClip && (
+                <video
+                  ref={videoRef}
+                  src={clip.url}
+                  poster={(clip.sourceIn ?? clip.offset ?? 0) > 0.05 ? undefined : clip.thumbnailUrl}
+                  muted
+                  playsInline
+                  loop
+                  autoPlay
+                  crossOrigin={clip.url?.startsWith("http") ? "anonymous" : undefined}
+                  onLoadedMetadata={(e) => {
+                    const cutSrc = clip.sourceIn ?? clip.offset ?? 0;
+                    if (e.currentTarget.currentTime < cutSrc || e.currentTarget.currentTime > cutSrc + 5) {
+                      e.currentTarget.currentTime = cutSrc;
+                    }
+                  }}
+                  onTimeUpdate={(e) => {
+                    const cutSrc = clip.sourceIn ?? clip.offset ?? 0;
+                    const winEnd = cutSrc + Math.min(5, Math.max(0.5, clip.duration || 5));
+                    if (e.currentTarget.currentTime >= winEnd || e.currentTarget.currentTime < cutSrc - 0.1) {
+                      e.currentTarget.currentTime = cutSrc;
+                    }
+                  }}
                   className="sr-only"
                 />
               )}
@@ -511,7 +642,7 @@ export function MotionInspectorPanel({
               {glRenderFailed ? (
                 <div className="w-full h-full bg-[#14151a] flex flex-col items-center justify-center gap-1 text-[11px] font-mono text-zinc-300">
                   <span>{GL_TRANSITIONS.find((t) => t.id === mt.glsl)?.name ?? mt.glsl}</span>
-                  <span className="text-[10px] text-zinc-500">{Math.round(previewProgress * 100)}%</span>
+                  <span className="text-[10px] text-zinc-500">{Math.round(progressRef.current * 100)}%</span>
                 </div>
               ) : (
                 <canvas
@@ -544,6 +675,21 @@ export function MotionInspectorPanel({
                       playsInline
                       loop
                       autoPlay
+                      onLoadedMetadata={(e) => {
+                        const cutSrc = clip.sourceIn ?? clip.offset ?? 0;
+                        const winStart = Math.max(0, cutSrc - 5);
+                        if (e.currentTarget.currentTime < winStart || e.currentTarget.currentTime > cutSrc) {
+                          e.currentTarget.currentTime = winStart;
+                        }
+                      }}
+                      onTimeUpdate={(e) => {
+                        const cutSrc = clip.sourceIn ?? clip.offset ?? 0;
+                        const winStart = Math.max(0, cutSrc - 5);
+                        const winEnd = Math.max(winStart + 0.5, cutSrc);
+                        if (e.currentTarget.currentTime >= winEnd || e.currentTarget.currentTime < winStart - 0.1) {
+                          e.currentTarget.currentTime = winStart;
+                        }
+                      }}
                       className="w-full h-full object-cover brightness-50 grayscale contrast-125"
                     />
                   ) : null}
@@ -563,11 +709,24 @@ export function MotionInspectorPanel({
                   <video
                     ref={videoRef}
                     src={clip.url}
-                    poster={clip.thumbnailUrl}
+                    poster={(clip.sourceIn ?? clip.offset ?? 0) > 0.05 ? undefined : clip.thumbnailUrl}
                     muted
                     playsInline
                     loop
                     autoPlay
+                    onLoadedMetadata={(e) => {
+                      const cutSrc = clip.sourceIn ?? clip.offset ?? 0;
+                      if (e.currentTarget.currentTime < cutSrc || e.currentTarget.currentTime > cutSrc + 5) {
+                        e.currentTarget.currentTime = cutSrc;
+                      }
+                    }}
+                    onTimeUpdate={(e) => {
+                      const cutSrc = clip.sourceIn ?? clip.offset ?? 0;
+                      const winEnd = cutSrc + Math.min(5, Math.max(0.5, clip.duration || 5));
+                      if (e.currentTarget.currentTime >= winEnd || e.currentTarget.currentTime < cutSrc - 0.1) {
+                        e.currentTarget.currentTime = cutSrc;
+                      }
+                    }}
                     style={{
                       transform: `scale(${evalMotion.scale.toFixed(4)}) rotate(${evalMotion.rotation.toFixed(2)}deg) translate3d(${(evalMotion.offsetX * 100).toFixed(2)}%, ${(evalMotion.offsetY * 100).toFixed(2)}%, 0)`,
                       transformOrigin: "center center",
@@ -634,8 +793,9 @@ export function MotionInspectorPanel({
           {/* Bottom Progress Scrub Indicator */}
           <div className="absolute left-2.5 right-2.5 bottom-2 h-1 rounded-full bg-white/20 overflow-hidden pointer-events-none">
             <div
-              style={{ width: `${Math.round(previewProgress * 100)}%` }}
-              className="h-full bg-white rounded-full"
+              ref={progressBarRef}
+              style={{ transform: "scaleX(0)" }}
+              className="h-full w-full origin-left bg-white rounded-full will-change-transform"
             />
           </div>
         </div>
@@ -649,7 +809,7 @@ export function MotionInspectorPanel({
                 prefix=""
                 value={Number((typeof mt.duration === "number" ? mt.duration : 0).toFixed(1))}
                 min={0.2}
-                max={5.0}
+                max={Math.max(30, Number((clip.duration || 10).toFixed(1)))}
                 step={0.1}
                 decimals={1}
                 unit="s"
@@ -757,6 +917,70 @@ export function MotionInspectorPanel({
               </div>
             </div>
           )}
+
+          {mt.glsl === "silhouette-flash" && (() => {
+            const mtExtras = mt as SilhouetteMotionExtras;
+            const activeOutlineColor = mtExtras.outlineColor ?? "#22d3ee";
+            const activeOutlineWidth = mtExtras.outlineWidth ?? 3;
+            return (
+              <div className="space-y-2.5 pt-2 border-t border-white/[0.05]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-zinc-300 font-medium">RGB Boundary</span>
+                  <div className="flex items-center gap-1.5">
+                    {SILHOUETTE_OUTLINE_SWATCHES.map((swatch) => {
+                      const active = activeOutlineColor.toLowerCase() === swatch.color.toLowerCase();
+                      return (
+                        <button
+                          key={swatch.color}
+                          type="button"
+                          title={swatch.label}
+                          aria-label={`Set outline color ${swatch.label}`}
+                          onClick={() =>
+                            onUpdateMotion(clip.id, { outlineColor: swatch.color } as Partial<ClipMotionTransition>)
+                          }
+                          style={{ backgroundColor: swatch.color }}
+                          className={`w-4 h-4 rounded-full border transition cursor-pointer ${
+                            active
+                              ? "border-white ring-2 ring-white/40 scale-110"
+                              : "border-white/25 hover:scale-105"
+                          }`}
+                        />
+                      );
+                    })}
+                    <label
+                      className="relative w-5 h-5 rounded-md border border-[#24252d] bg-[#0e0f13] flex items-center justify-center overflow-hidden cursor-pointer hover:border-zinc-400 transition"
+                      title="Custom RGB color"
+                    >
+                      <span
+                        className="w-3 h-3 rounded-xs border border-white/20"
+                        style={{ backgroundColor: activeOutlineColor }}
+                      />
+                      <input
+                        type="color"
+                        aria-label="Custom RGB outline color"
+                        value={activeOutlineColor}
+                        onChange={(e) =>
+                          onUpdateMotion(clip.id, { outlineColor: e.target.value } as Partial<ClipMotionTransition>)
+                        }
+                        className="absolute inset-0 opacity-0 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <SliderRow
+                  label="Outline Width"
+                  value={activeOutlineWidth}
+                  min={0}
+                  max={10}
+                  step={0.5}
+                  unit="px"
+                  onChange={(val) =>
+                    onUpdateMotion(clip.id, { outlineWidth: Number(val.toFixed(1)) } as Partial<ClipMotionTransition>)
+                  }
+                />
+              </div>
+            );
+          })()}
 
           <div className="pt-2 border-t border-white/[0.05] space-y-2">
             <div className="flex items-center justify-between gap-2">
