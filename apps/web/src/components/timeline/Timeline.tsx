@@ -33,8 +33,10 @@ import {
   X,
   ChevronUp,
   ChevronDown,
+  ChevronsLeft,
   Mic,
 } from "lucide-react";
+import { hasTimelineGaps } from "@/lib/timeline-gaps";
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import {
   getDefaultTrackIdForKind,
@@ -94,6 +96,7 @@ export interface TimelineProps {
   onDeleteLeft?: () => void;
   onDeleteRight?: () => void;
   onRippleDelete?: () => void;
+  onCloseGaps?: () => void;
   onDuplicateClip?: () => void;
   isPlaying?: boolean;
   setIsPlaying?: (p: boolean | ((prev: boolean) => boolean)) => void;
@@ -236,6 +239,7 @@ export const Timeline = memo(function Timeline({
   onDeleteClip,
   onDeleteLeft,
   onDeleteRight,
+  onCloseGaps,
   onDuplicateClip,
   isPlaying = false,
   setIsPlaying,
@@ -2028,6 +2032,39 @@ export const Timeline = memo(function Timeline({
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
               </Button>
             </ActionTooltip>
+
+            {/* Close Gaps (Ripple) Button */}
+            {onCloseGaps && (() => {
+              const selectedTrackId = selectedClipId
+                ? clips.find((c) => c.id === selectedClipId)?.trackId
+                : undefined;
+              const canCloseGaps = hasTimelineGaps(clips, selectedTrackId);
+              return (
+                <ActionTooltip
+                  title={
+                    selectedTrackId
+                      ? "Close gaps on selected clip track"
+                      : "Close all timeline gaps"
+                  }
+                  shortcut="G"
+                >
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={onCloseGaps}
+                    disabled={!canCloseGaps}
+                    aria-label="Close Gaps"
+                    className={`h-7 w-7 rounded-md transition disabled:opacity-30 active:scale-95 cursor-pointer ${
+                      canCloseGaps
+                        ? "bg-[#1a1d27] hover:bg-[#232736] border-white/[0.16] text-zinc-100 hover:text-white"
+                        : "bg-[#14161d] border-white/[0.08] text-zinc-400"
+                    }`}
+                  >
+                    <ChevronsLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </Button>
+                </ActionTooltip>
+              );
+            })()}
 
             {onToggleCircleFrame && (
               <>

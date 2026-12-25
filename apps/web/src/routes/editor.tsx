@@ -70,6 +70,7 @@ import {
   computeClipFadeMultiplier,
   type DuckRole,
 } from "@/lib/audio-ducking";
+import { closeTimelineGaps } from "@/lib/timeline-gaps";
 import type { SoundAsset } from "@/lib/sound-library";
 import { downloadStockAssetFile, type StockMediaAsset } from "@/lib/stock-media";
 import type {
@@ -2947,6 +2948,17 @@ function StudioEditorPage() {
     }
   }, [selectedClipId, clips, recordHistory]);
 
+  const handleCloseGaps = useCallback(() => {
+    const selectedTrackId = selectedClipId
+      ? clips.find((c) => c.id === selectedClipId)?.trackId
+      : undefined;
+    const { clips: packed, movedCount } = closeTimelineGaps(clips, selectedTrackId);
+    if (movedCount === 0) return;
+    recordHistory("Close Gaps");
+    setClips(packed);
+    toast.success(`Closed gaps (${movedCount} clip${movedCount > 1 ? "s" : ""} shifted)`);
+  }, [clips, selectedClipId, recordHistory]);
+
   const handleDuplicateClip = (clipId?: string) => {
     const sourceId = clipId ?? selectedClipId;
     if (!sourceId) return;
@@ -2999,6 +3011,9 @@ function StudioEditorPage() {
       } else if (e.key.toLowerCase() === "w") {
         e.preventDefault();
         handleDeleteRight();
+      } else if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        handleCloseGaps();
       } else if (
         ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") ||
         (!e.metaKey && !e.ctrlKey && ["s", "c", "k"].includes(e.key.toLowerCase()))
@@ -6070,6 +6085,7 @@ function StudioEditorPage() {
             onDeleteLeft={handleDeleteLeft}
             onDeleteRight={handleDeleteRight}
             onRippleDelete={handleRippleDeleteClip}
+            onCloseGaps={handleCloseGaps}
             onDuplicateClip={handleDuplicateClip}
             isPlaying={isPlaying}
             setIsPlaying={setIsPlaying}
