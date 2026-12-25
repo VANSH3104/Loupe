@@ -60,9 +60,47 @@ function saveExportDirFromPath(fullPath: string): void {
   }
 }
 
+function safeDecodeUri(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function normalizeDecodedFilePath(raw: string): string {
+  const decoded = safeDecodeUri(raw.split("?")[0]);
+  if (/^\/[A-Za-z]:[\\/]/.test(decoded)) {
+    return decoded.slice(1);
+  }
+  if (decoded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(decoded)) {
+    return decoded;
+  }
+  return `/${decoded}`;
+}
+
 function resolveAbsoluteClipFilePath(rawPath?: string | null): string | null {
   if (!rawPath || !rawPath.trim()) return null;
   const p = rawPath.trim();
+
+  if (/^file:\/\//i.test(p)) {
+    return normalizeDecodedFilePath(p.slice("file://".length));
+  }
+  if (p.startsWith("/@fs/")) {
+    return normalizeDecodedFilePath(p.slice("/@fs".length));
+  }
+  const httpFsMatch = p.match(/^https?:\/\/[^/]+\/@fs(\/.*)$/i);
+  if (httpFsMatch) {
+    return normalizeDecodedFilePath(httpFsMatch[1]);
+  }
+  const assetMatch = p.match(/^(?:asset:\/\/localhost|https?:\/\/asset\.localhost)\/(.*)$/i);
+  if (assetMatch) {
+    return normalizeDecodedFilePath(assetMatch[1]);
+  }
+  if (/^(https?:|blob:|data:)/i.test(p)) {
+    return null;
+  }
+
   if (p.startsWith("/") || p.startsWith("~") || /^[A-Za-z]:[\\/]/.test(p)) {
     return p;
   }
@@ -213,6 +251,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   }, [resolution, fps, hardwareAccel, codec, tenBitColor]);
   const [previewTimeSec, setPreviewTimeSec] = useState<number>(0);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewCompositorRef = useRef<{
+    compositor: UnifiedWebGLCompositor;
+    width: number;
+    height: number;
+  } | null>(null);
   const previewThumbUrl = useMemo(() => {
     const firstVisual = clips.find((c) => c.type !== "audio" && (c.thumbnailUrl || c.url));
     return firstVisual?.thumbnailUrl || (firstVisual?.type === "image" ? firstVisual.url : undefined);
@@ -259,6 +302,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     } finally {
       nativeJobRef.current = null;
       unlisten();
+    }
+  };
+
+  const runPostExportQc = async (filePath: string): Promise<void> => {
+    setIsRunningQc(true);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const report = await invoke<MediaQcReport>("run_media_qc", {
+        filePath,
+        targetLufs: -14,
+      });
+      setQcReport(report);
+    } catch (qcErr: any) {
+      setQcError(qcErr?.message || String(qcErr));
+    } finally {
+      setIsRunningQc(false);
     }
   };
 
@@ -446,80 +505,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     const { width, height } = resolveDimensions();
 
-    const settings: ExportSettings = {
-      output_path: outputPath,
-      width,
-      height,
-      fps,
-      video_bitrate_kbps: bitrate,
-      format: codec === "prores" ? "mov" : codec === "vp9" ? "webm" : "mp4",
-      codec,
-      ten_bit: isDesktopApp() ? tenBitColor : false,
-      audio_bitrate_kbps: audioBitrateKbps,
-      hardware_accel: hardwareAccel,
-    };
-
-    const slotPlacementByClipId: Record<string, { draw_rect: ResolvedCompositionObject["drawRect"]; clip_rect: ResolvedCompositionObject["clipRect"] }> = {};
-    for (const c of clips) {
-      if (c.stageSlots && c.stageSlots.length > 0) {
-        const resolved = resolveStageComposition(c.stageSlots, clips, width, height, c.start);
-        for (const r of resolved) {
-          if (r.sourceClipId) {
-            slotPlacementByClipId[r.sourceClipId] = {
-              draw_rect: r.drawRect,
-              clip_rect: r.clipRect,
-            };
-          }
-        }
-      }
-    }
-
-    const clipsMap: Record<string, any> = {};
-    for (const c of clips) {
-      clipsMap[c.id] = {
-        id: c.id,
-        name: c.name,
-        asset_id: c.id,
-        track_id: c.trackId || (c.type === "audio" ? "a1" : "v1"),
-        clip_type: c.type === "audio" ? "audio" : "video",
-        timeline_range: { start: c.start, duration: c.duration },
-        source_range: { start: c.sourceIn || c.offset || 0, duration: c.duration },
-        speed: c.speed || 1.0,
-        reverse: c.reverse || false,
-        volume: c.volume ?? 1.0,
-        linked_clip_id: c.linkedClipId || null,
-        color: c.color || "#3b82f6",
-        muted: c.muted || false,
-        disabled: c.disabled || false,
-        file_path: resolveAbsoluteClipFilePath(c.filePath),
-        transform: c.transform || null,
-        motion_transition: c.motionTransition || null,
-        motion_samples:
-          c.motionTransition || clips.some((n) => n.id !== c.id && n.motionTransition)
-            ? [0, 0.25, 0.5, 0.75, 1].map((frac) => {
-                const sampleTime = c.start + c.duration * frac;
-                return {
-                  t: sampleTime,
-                  eval: getCutMotionForClip(c, clips, sampleTime),
-                };
-              })
-            : null,
-        color_grade: c.colorGrade || null,
-        text_overlay: c.textOverlay || null,
-        matte: c.matte || null,
-        effect_config: c.effectConfig || null,
-        slot_placement: slotPlacementByClipId[c.id] || null,
-        stage_slots: c.stageSlots || null,
-        resolved_composition:
-          c.stageSlots && c.stageSlots.length > 0
-            ? resolveStageComposition(c.stageSlots, clips, width, height, c.start)
-            : null,
-      };
-    }
-
     const hiddenTrackIds = new Set(tracks.filter((t) => t.hidden).map((t) => t.id));
     const overlayElements = selectOverlayElements(elements, hiddenTrackIds);
-    let flattenedOverlays: Array<Record<string, unknown>> = [];
+    let flatOverlaysResult: ReturnType<typeof flattenComposition> | null = null;
     if (overlayElements.length > 0) {
       const flat = flattenComposition(overlayElements, { width, height, fps });
       if (flat.errors.length > 0 || flat.unsupportedElements.length > 0 || flat.missingAssets.length > 0) {
@@ -535,58 +523,29 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setIsExporting(false);
         return;
       }
-      flattenedOverlays = flat.visualLayers
-        .filter((l) => l.elementType === "shape" || l.elementType === "text" || l.elementType === "image")
-        .map((l) => ({
-          id: l.id,
-          kind: l.elementType,
-          start: l.start,
-          duration: l.duration,
-          z_order: l.zOrder,
-          x: l.worldTransform.x,
-          y: l.worldTransform.y,
-          scale_x: l.worldTransform.scaleX,
-          scale_y: l.worldTransform.scaleY,
-          rotation: l.worldTransform.rotation,
-          opacity: l.opacity,
-          src: l.src ?? null,
-          fit: l.fit ?? null,
-          shape_kind: l.shapeKind ?? null,
-          width: l.width ?? null,
-          height: l.height ?? null,
-          fill: l.fill ?? null,
-          stroke: l.stroke ?? null,
-          stroke_width: l.strokeWidth ?? null,
-          corner_radius: l.cornerRadius ?? null,
-          text: l.text ?? null,
-          font_family: l.fontFamily ?? null,
-          font_size: l.fontSize ?? null,
-          color: l.color ?? null,
-          text_align: l.textAlign ?? null,
-          content_hash: l.contentHash,
-        }));
+      flatOverlaysResult = flat;
     }
 
-    const timelineData = {
-      id: "export_tl",
-      name: projectName,
-      timebase_fps: fps,
-      tracks: tracks.map((t, idx) => ({
-        id: t.id,
-        name: t.name,
-        track_type: t.type === "audio" ? "audio" : "video",
-        index: idx,
-        muted: t.muted || false,
-        solo: t.solo || false,
-        locked: t.locked || false,
-        visible: !t.hidden,
-        volume: t.volume ?? 1.0,
-      })),
-      clips: clipsMap,
-      overlays: flattenedOverlays,
-    };
-
-    const streamAudioClips = buildStreamAudioClips(clips, tracks, resolveAbsoluteClipFilePath);
+    const audioSourceClips = clips.map((c) =>
+      c.filePath?.trim() ? c : { ...c, filePath: c.url ?? c.filePath }
+    );
+    const streamAudioClips = buildStreamAudioClips(
+      audioSourceClips,
+      tracks,
+      resolveAbsoluteClipFilePath
+    );
+    if (
+      streamAudioClips.length === 0 &&
+      clips.some((c) => !c.disabled && !c.muted && (c.type === "audio" || c.type === "video"))
+    ) {
+      console.warn(
+        "[export] streamAudioClips is empty — exported video will have no audio",
+        clips.map((c) => ({ id: c.id, type: c.type, filePath: c.filePath, url: c.url }))
+      );
+      if (isDesktopApp()) {
+        toast.warning("No local audio file paths found; exporting video without audio.");
+      }
+    }
     const visibleClips = selectVisibleClips(clips, tracks);
 
     const compositorRoute = requiresCanvasCompositorExport(visibleClips, resolveAbsoluteClipFilePath);
@@ -616,23 +575,133 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setExportResult({ success: true, path: rendered });
         toast.success(`Exported audio to ${rendered}`);
       } else if (isDesktopApp() && !compositorRoute.needed) {
+        const settings: ExportSettings = {
+          output_path: outputPath,
+          width,
+          height,
+          fps,
+          video_bitrate_kbps: bitrate,
+          format: codec === "prores" ? "mov" : codec === "vp9" ? "webm" : "mp4",
+          codec,
+          ten_bit: isDesktopApp() ? tenBitColor : false,
+          audio_bitrate_kbps: audioBitrateKbps,
+          hardware_accel: hardwareAccel,
+        };
+
+        const slotPlacementByClipId: Record<string, { draw_rect: ResolvedCompositionObject["drawRect"]; clip_rect: ResolvedCompositionObject["clipRect"] }> = {};
+        for (const c of clips) {
+          if (c.stageSlots && c.stageSlots.length > 0) {
+            const resolved = resolveStageComposition(c.stageSlots, clips, width, height, c.start);
+            for (const r of resolved) {
+              if (r.sourceClipId) {
+                slotPlacementByClipId[r.sourceClipId] = {
+                  draw_rect: r.drawRect,
+                  clip_rect: r.clipRect,
+                };
+              }
+            }
+          }
+        }
+
+        const clipsMap: Record<string, any> = {};
+        for (const c of clips) {
+          clipsMap[c.id] = {
+            id: c.id,
+            name: c.name,
+            asset_id: c.id,
+            track_id: c.trackId || (c.type === "audio" ? "a1" : "v1"),
+            clip_type: c.type === "audio" ? "audio" : "video",
+            timeline_range: { start: c.start, duration: c.duration },
+            source_range: { start: c.sourceIn || c.offset || 0, duration: c.duration },
+            speed: c.speed || 1.0,
+            reverse: c.reverse || false,
+            volume: c.volume ?? 1.0,
+            linked_clip_id: c.linkedClipId || null,
+            color: c.color || "#3b82f6",
+            muted: c.muted || false,
+            disabled: c.disabled || false,
+            file_path: resolveAbsoluteClipFilePath(c.filePath),
+            transform: c.transform || null,
+            motion_transition: c.motionTransition || null,
+            motion_samples:
+              c.motionTransition || clips.some((n) => n.id !== c.id && n.motionTransition)
+                ? [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                    const sampleTime = c.start + c.duration * frac;
+                    return {
+                      t: sampleTime,
+                      eval: getCutMotionForClip(c, clips, sampleTime),
+                    };
+                  })
+                : null,
+            color_grade: c.colorGrade || null,
+            text_overlay: c.textOverlay || null,
+            matte: c.matte || null,
+            effect_config: c.effectConfig || null,
+            slot_placement: slotPlacementByClipId[c.id] || null,
+            stage_slots: c.stageSlots || null,
+            resolved_composition:
+              c.stageSlots && c.stageSlots.length > 0
+                ? resolveStageComposition(c.stageSlots, clips, width, height, c.start)
+                : null,
+          };
+        }
+
+        const flattenedOverlays: Array<Record<string, unknown>> = flatOverlaysResult
+          ? flatOverlaysResult.visualLayers
+              .filter((l) => l.elementType === "shape" || l.elementType === "text" || l.elementType === "image")
+              .map((l) => ({
+                id: l.id,
+                kind: l.elementType,
+                start: l.start,
+                duration: l.duration,
+                z_order: l.zOrder,
+                x: l.worldTransform.x,
+                y: l.worldTransform.y,
+                scale_x: l.worldTransform.scaleX,
+                scale_y: l.worldTransform.scaleY,
+                rotation: l.worldTransform.rotation,
+                opacity: l.opacity,
+                src: l.src ?? null,
+                fit: l.fit ?? null,
+                shape_kind: l.shapeKind ?? null,
+                width: l.width ?? null,
+                height: l.height ?? null,
+                fill: l.fill ?? null,
+                stroke: l.stroke ?? null,
+                stroke_width: l.strokeWidth ?? null,
+                corner_radius: l.cornerRadius ?? null,
+                text: l.text ?? null,
+                font_family: l.fontFamily ?? null,
+                font_size: l.fontSize ?? null,
+                color: l.color ?? null,
+                text_align: l.textAlign ?? null,
+                content_hash: l.contentHash,
+              }))
+          : [];
+
+        const timelineData = {
+          id: "export_tl",
+          name: projectName,
+          timebase_fps: fps,
+          tracks: tracks.map((t, idx) => ({
+            id: t.id,
+            name: t.name,
+            track_type: t.type === "audio" ? "audio" : "video",
+            index: idx,
+            muted: t.muted || false,
+            solo: t.solo || false,
+            locked: t.locked || false,
+            visible: !t.hidden,
+            volume: t.volume ?? 1.0,
+          })),
+          clips: clipsMap,
+          overlays: flattenedOverlays,
+        };
+
         const rendered = await runNativeJob("render_and_export_timeline", { timelineData, settings });
         setExportResult({ success: true, path: rendered });
         toast.success(`Exported to ${rendered}`);
-
-        setIsRunningQc(true);
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          const report = await invoke<MediaQcReport>("run_media_qc", {
-            filePath: rendered,
-            targetLufs: -14,
-          });
-          setQcReport(report);
-        } catch (qcErr: any) {
-          setQcError(qcErr?.message || String(qcErr));
-        } finally {
-          setIsRunningQc(false);
-        }
+        await runPostExportQc(rendered);
       } else if (isDesktopApp()) {
         const chosenExt = CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4";
         const chosenDirIdx = Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\"));
@@ -676,6 +745,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         });
         setExportResult({ success: true, path: rendered });
         toast.success(`Exported to ${rendered}`);
+        await runPostExportQc(rendered);
       } else {
         const { blob, warnings } = await renderBrowserWebmExport({
           clips: visibleClips,
@@ -745,6 +815,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const isDesktop = isDesktopApp();
 
   useEffect(() => {
+    if (isOpen && !isExporting) return;
+    if (previewCompositorRef.current) {
+      previewCompositorRef.current.compositor.dispose();
+      previewCompositorRef.current = null;
+    }
+  }, [isOpen, isExporting]);
+
+  useEffect(() => {
+    return () => {
+      if (previewCompositorRef.current) {
+        previewCompositorRef.current.compositor.dispose();
+        previewCompositorRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isOpen || isExporting || !previewCanvasRef.current) return;
     let cancelled = false;
     const canvas = previewCanvasRef.current;
@@ -759,11 +846,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       .map((l) => l.clip)
       .filter((c) => c.url && (c.type === "video" || c.type === "image" || !c.type));
 
-    const compositor = new UnifiedWebGLCompositor(pw, ph);
+    let entry = previewCompositorRef.current;
+    if (!entry || entry.width !== pw || entry.height !== ph || entry.compositor.isDisposed) {
+      entry?.compositor.dispose();
+      entry = { compositor: new UnifiedWebGLCompositor(pw, ph), width: pw, height: ph };
+      previewCompositorRef.current = entry;
+    }
+    const compositor = entry.compositor;
     const mediaMap = new Map<string, HTMLVideoElement | HTMLImageElement>();
 
     const renderNow = async () => {
-      if (cancelled || !previewCanvasRef.current) return;
+      if (cancelled || !previewCanvasRef.current || compositor.isDisposed) return;
       await ensureSceneFonts(visible);
       const { computeGrading } = await import("@/lib/color-grading");
       const { resolveClipGrades } = await import("@/components/player/CompositorStage");
@@ -774,7 +867,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         quality: "preview",
         resolveMedia: (id) => mediaMap.get(id) ?? null,
       });
-      if (cancelled || !previewCanvasRef.current) return;
+      if (cancelled || !previewCanvasRef.current || compositor.isDisposed) return;
       const grade = resolveClipGrades(visible, plan, computeGrading);
       compositor.renderFrame(
         previewCanvasRef.current,
@@ -789,59 +882,59 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     };
 
     void renderNow();
-    if (needed.length === 0) return;
-
-    Promise.all(
-      needed.map(
-        (clip) =>
-          new Promise<void>((resolve) => {
-            const resolvedUrl = getFastPlayableUrl(clip.url) || clip.url;
-            if (!resolvedUrl) {
-              resolve();
-              return;
-            }
-            if (clip.type === "image") {
-              const img = new Image();
-              img.crossOrigin = "anonymous";
-              img.onload = () => {
-                mediaMap.set(clip.id, img);
+    if (needed.length > 0) {
+      Promise.all(
+        needed.map(
+          (clip) =>
+            new Promise<void>((resolve) => {
+              const resolvedUrl = getFastPlayableUrl(clip.url) || clip.url;
+              if (!resolvedUrl) {
                 resolve();
-              };
-              img.onerror = () => resolve();
-              img.src = resolvedUrl;
-            } else {
-              const vid = document.createElement("video");
-              vid.crossOrigin = "anonymous";
-              vid.muted = true;
-              vid.playsInline = true;
-              vid.preload = "auto";
-              const targetT = Math.max(
-                0,
-                (clip.sourceIn || 0) + (previewTimeSec - clip.start) * (clip.speed || 1)
-              );
-              const finish = () => {
-                mediaMap.set(clip.id, vid);
-                resolve();
-              };
-              vid.onseeked = finish;
-              vid.onloadeddata = () => {
-                if (Math.abs(vid.currentTime - targetT) > 0.05 && Number.isFinite(targetT)) {
-                  try {
-                    vid.currentTime = targetT;
-                  } catch {
+                return;
+              }
+              if (clip.type === "image") {
+                const img = new Image();
+                img.crossOrigin = "anonymous";
+                img.onload = () => {
+                  mediaMap.set(clip.id, img);
+                  resolve();
+                };
+                img.onerror = () => resolve();
+                img.src = resolvedUrl;
+              } else {
+                const vid = document.createElement("video");
+                vid.crossOrigin = "anonymous";
+                vid.muted = true;
+                vid.playsInline = true;
+                vid.preload = "auto";
+                const targetT = Math.max(
+                  0,
+                  (clip.sourceIn || 0) + (previewTimeSec - clip.start) * (clip.speed || 1)
+                );
+                const finish = () => {
+                  mediaMap.set(clip.id, vid);
+                  resolve();
+                };
+                vid.onseeked = finish;
+                vid.onloadeddata = () => {
+                  if (Math.abs(vid.currentTime - targetT) > 0.05 && Number.isFinite(targetT)) {
+                    try {
+                      vid.currentTime = targetT;
+                    } catch {
+                      finish();
+                    }
+                  } else {
                     finish();
                   }
-                } else {
-                  finish();
-                }
-              };
-              vid.onerror = () => resolve();
-              vid.src = resolvedUrl;
-              setTimeout(() => resolve(), 900);
-            }
-          })
-      )
-    ).then(() => void renderNow());
+                };
+                vid.onerror = () => resolve();
+                vid.src = resolvedUrl;
+                setTimeout(() => resolve(), 900);
+              }
+            })
+        )
+      ).then(() => void renderNow());
+    }
 
     return () => {
       cancelled = true;
