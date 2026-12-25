@@ -539,6 +539,12 @@ export function generateAgentsMd(options: {
       (p) =>
         `- **${p.id}** (${p.name}): templates [${p.templates.map((t) => `\`${t.id}\``).join(", ")}]`
     ),
+    "",
+    "## 10. External Skill Integration Bridge (Any Skill -> Loupe Timeline)",
+    "When the user combines `/loupe` with an external skill (such as `lemo-opuscar`, `cardboard`, `remotion`, `manim`, or any third-party plugin):",
+    "- **Keep all writes inside `.loupe/`:** Never fail or block trying to clone/install into `~/` or outside `.loupe/` under `auto` mode. Place any skill project folder, scripts, or intermediate renders inside `.loupe/.scratch/<skill-name>/` (or read an already-installed `$LIB` read-only).",
+    "- **Bridge Path A (Rendered Video/Audio -> Timeline):** Render the skill's `.mp4`, `.mov`, `.webm`, `.wav`, or `.mp3` directly into `.loupe/media/<name>.<ext>`, then add it to `timeline.tsx` (or via MCP `apply_timeline_patch`) on `v1`/`v2`/`a1`.",
+    "- **Bridge Path B (Code-First Motion / Canvas / Three.js -> `<Scene>` Node):** Translate the external skill's style, beat structure, or procedural Canvas/WebGL/SVG code into a native Loupe `<Scene>` node (`add_scene_node` on the `scene` track) so it previews live at 60fps in Loupe's compositor and exports natively.",
   ]
     .filter(Boolean)
     .join("\n");
