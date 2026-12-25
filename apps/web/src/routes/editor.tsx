@@ -3015,9 +3015,39 @@ function StudioEditorPage() {
       } else if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "g") {
         e.preventDefault();
         handleCloseGaps();
+      } else if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("loupe-toggle-snap"));
+      } else if (!e.metaKey && !e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("loupe-timeline-zoom", { detail: { fit: true } }));
+      } else if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("loupe-timeline-zoom", { detail: { delta: 12 } }));
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "-") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("loupe-timeline-zoom", { detail: { delta: -12 } }));
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "0") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("loupe-timeline-zoom", { detail: { reset: true } }));
+      } else if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        const step = e.shiftKey ? 0.5 : 1.0;
+        handleSeek((t) => Math.max(0, Number((t - step).toFixed(2))));
+      } else if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        const step = e.shiftKey ? 0.5 : 1.0;
+        handleSeek((t) => Math.min(totalDuration, Number((t + step).toFixed(2))));
+      } else if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "m") {
+        if (selectedClipId) {
+          e.preventDefault();
+          setClips((prev) =>
+            prev.map((c) => (c.id === selectedClipId ? { ...c, muted: !c.muted } : c))
+          );
+        }
       } else if (
         ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") ||
-        (!e.metaKey && !e.ctrlKey && ["s", "c", "k"].includes(e.key.toLowerCase()))
+        (!e.metaKey && !e.ctrlKey && ["c", "k"].includes(e.key.toLowerCase()))
       ) {
         e.preventDefault();
         handleSplitClip();
@@ -3039,9 +3069,26 @@ function StudioEditorPage() {
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         handleSeek((t) => Math.min(totalDuration, Number((t + 0.04).toFixed(2))));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        const cuts = Array.from(
+          new Set([0, ...clips.flatMap((c) => [c.start, Number((c.start + c.duration).toFixed(3))])])
+        ).sort((a, b) => a - b);
+        const prevCut = [...cuts].reverse().find((t) => t < currentTime - 0.03) ?? 0;
+        handleSeek(prevCut);
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        const cuts = Array.from(
+          new Set([0, ...clips.flatMap((c) => [c.start, Number((c.start + c.duration).toFixed(3))])])
+        ).sort((a, b) => a - b);
+        const nextCut = cuts.find((t) => t > currentTime + 0.03) ?? totalDuration;
+        handleSeek(nextCut);
       } else if (e.key === "Home") {
         e.preventDefault();
         handleSeek(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        handleSeek(totalDuration);
       }
     };
     window.addEventListener("keydown", handleKeyDown);

@@ -1714,13 +1714,49 @@ export const Timeline = memo(function Timeline({
     window.addEventListener("pointerup", onPointerUp);
   };
 
-  // Zoom Fit
-  const handleFit = () => {
+  // Zoom Fit + Centered Zoom
+  const applyTimelineZoom = useCallback((computeNext: (prev: number) => number) => {
+    setPixelsPerSecond((prev) => {
+      const next = Math.max(15, Math.min(120, Number(computeNext(prev).toFixed(1))));
+      const scroller = tracksScrollRef.current;
+      if (scroller && next !== prev) {
+        const anchorTime = currentTimeRef.current;
+        requestAnimationFrame(() => {
+          const targetX = anchorTime * next;
+          scroller.scrollLeft = Math.max(0, targetX - scroller.clientWidth * 0.4);
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleFit = useCallback(() => {
     if (!tracksScrollRef.current) return;
     const availableWidth = tracksScrollRef.current.clientWidth - 40;
     const idealScale = Math.max(15, Math.min(100, availableWidth / Math.max(10, totalDuration)));
     setPixelsPerSecond(Number(idealScale.toFixed(1)));
-  };
+  }, [totalDuration]);
+
+  useEffect(() => {
+    const onToggleSnap = () => setSnapEnabled((p) => !p);
+    const onZoomEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ delta?: number; fit?: boolean; reset?: boolean }>).detail;
+      if (!detail) return;
+      if (detail.fit) {
+        handleFit();
+      } else if (detail.reset) {
+        applyTimelineZoom(() => 45);
+      } else if (typeof detail.delta === "number") {
+        applyTimelineZoom((s) => s + detail.delta!);
+      }
+    };
+    window.addEventListener("loupe-toggle-snap", onToggleSnap);
+    window.addEventListener("loupe-timeline-zoom", onZoomEvent);
+    return () => {
+      window.removeEventListener("loupe-toggle-snap", onToggleSnap);
+      window.removeEventListener("loupe-timeline-zoom", onZoomEvent);
+    };
+  }, [applyTimelineZoom, handleFit]);
 
   // Toggle Track Property
   const toggleTrackProperty = (trackId: string, prop: "muted" | "locked" | "hidden") => {
@@ -2149,7 +2185,7 @@ export const Timeline = memo(function Timeline({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => setPixelsPerSecond((s) => Math.max(15, s - 6))}
+                  onClick={() => applyTimelineZoom((s) => s - 6)}
                   className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
                 >
                   <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -2176,7 +2212,7 @@ export const Timeline = memo(function Timeline({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => setPixelsPerSecond((s) => Math.min(120, s + 6))}
+                  onClick={() => applyTimelineZoom((s) => s + 6)}
                   className="w-5 h-5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.5} />
