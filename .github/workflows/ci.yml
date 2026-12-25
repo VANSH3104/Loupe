@@ -1,0 +1,82 @@
+name: Loupe CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_ffmpeg_e2e:
+        description: "Run heavy FFmpeg Rust media E2E suite"
+        type: boolean
+        default: false
+
+jobs:
+  web-and-tauri-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install Tauri Linux Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            pkg-config
+
+      - name: Install Dependencies & Build Web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @ai-editor/web build
+
+      - name: Run Deterministic Vitest Suite
+        run: pnpm --filter @ai-editor/web test
+
+      - name: Check Tauri Desktop Crate
+        run: cargo check --manifest-path apps/web/src-tauri/Cargo.toml --no-default-features
+
+  media-ffmpeg-e2e:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_ffmpeg_e2e
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust Media Export E2E Tests
+        env:
+          LOUPE_REQUIRE_FFMPEG: "1"
+        run: cargo test --manifest-path crates/media/Cargo.toml -- --nocapture
