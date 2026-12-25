@@ -1,5 +1,17 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useRef, useEffect, useMemo, useCallback, type SetStateAction } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragMoveEvent,
+  type DragStartEvent,
+  type Modifier,
+} from "@dnd-kit/core";
 import { toast } from "sonner";
 import { EditorHeader } from "@/components/shell/EditorHeader";
 import { StudioWorkspace } from "@/components/layout/StudioWorkspace";
@@ -23,6 +35,13 @@ import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
 import { Timeline } from "@/components/timeline/Timeline";
 import { ExportModal } from "@/components/export/ExportModal";
 import { DragGhostOverlay } from "@/components/common/DragGhostOverlay";
+import {
+  handleDndDragCancel,
+  handleDndDragEnd,
+  handleDndDragMove,
+  handleDndDragStart,
+  type DragItemPayload,
+} from "@/lib/drag-store";
 import {
   appendMatteBrushStroke,
   resolveClipSourceTime,
@@ -2001,6 +2020,7 @@ function StudioEditorPage() {
 
     let frameId: number;
     let lastTime = performance.now();
+    let lastDriftSeekAt = 0;
 
     const tick = (now: number) => {
       const video = videoRef.current;
@@ -2047,7 +2067,8 @@ function StudioEditorPage() {
           if (video.readyState >= 2 && !video.seeking) {
             if (lastVideoClipIdRef.current !== activeVideoClip.id) {
               lastVideoClipIdRef.current = activeVideoClip.id;
-              if (Math.abs(video.currentTime - desired) > 0.03) {
+              if (Math.abs(video.currentTime - desired) > 0.2) {
+                lastDriftSeekAt = now;
                 video.currentTime = desired;
               }
               if (video.playbackRate !== clipSpeed) {
@@ -2062,8 +2083,9 @@ function StudioEditorPage() {
               video.play().catch(() => {});
             } else {
               const vDrift = video.currentTime - desired;
-              if (Math.abs(vDrift) > 0.35) {
-                // Large drift (jump/cut): perform a clean seek
+              if (Math.abs(vDrift) > 0.35 && now - lastDriftSeekAt > 500) {
+                // Large drift (jump/cut): perform a clean seek with a 500ms cooldown so WKWebView/AVFoundation never stalls
+                lastDriftSeekAt = now;
                 video.currentTime = desired;
               }
               if (video.playbackRate !== clipSpeed) {
@@ -2342,16 +2364,20 @@ function StudioEditorPage() {
     // Resolve dynamic track names like "new-video", "new-video-bottom", "new-audio", "new-scene", etc.
     let resolvedTrackId = trackId;
     if (resolvedTrackId === "new-video" || resolvedTrackId === "new-video-bottom") {
-      const videoTrackNums = clips
-        .map((c) => c.trackId)
+      const videoTrackNums = [
+        ...clips.map((c) => c.trackId),
+        ...timelineTracks.map((t) => t.id),
+      ]
         .filter((id) => id?.startsWith("v"))
         .map((id) => parseInt(id.replace("v", ""), 10))
         .filter((n) => !isNaN(n));
       const maxVideoNum = videoTrackNums.length > 0 ? Math.max(...videoTrackNums) : 1;
       resolvedTrackId = `v${maxVideoNum + 1}`;
     } else if (resolvedTrackId === "new-audio") {
-      const audioTrackNums = clips
-        .map((c) => c.trackId)
+      const audioTrackNums = [
+        ...clips.map((c) => c.trackId),
+        ...timelineTracks.map((t) => t.id),
+      ]
         .filter((id) => id?.startsWith("a"))
         .map((id) => parseInt(id.replace("a", ""), 10))
         .filter((n) => !isNaN(n));
@@ -2511,6 +2537,7 @@ function StudioEditorPage() {
       });
       const clipId = `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       let resolvedStart = validTime;
+      let resolvedPlacedTrackId = preferredTrack;
       setClips((prev) => {
         const placed = resolveNonOverlappingTrackAndStart({
           clips: prev,
@@ -2521,6 +2548,7 @@ function StudioEditorPage() {
           duration: clipDuration,
         });
         resolvedStart = placed.start;
+        resolvedPlacedTrackId = placed.trackId;
         return [
           ...prev,
           {
@@ -2537,6 +2565,12 @@ function StudioEditorPage() {
           },
         ];
       });
+      if (typeof window !== "undefined") {
+        (window as any).__TIMELINE_ENSURE_TRACK__?.(
+          resolvedPlacedTrackId,
+          isAudio ? "audio" : "video"
+        );
+      }
       setSelectedClipId(clipId);
       setActiveVideoUrl(m.url);
       setActiveMediaItem(m);
@@ -2695,6 +2729,8 @@ function StudioEditorPage() {
       const part2Duration = Number((clip.duration - part1Duration).toFixed(3));
       if (part1Duration <= 0.02 || part2Duration <= 0.02) continue;
 
+      const baseSourceIn = clip.sourceIn ?? clip.offset ?? 0;
+      const nextSourceIn = Number((baseSourceIn + part1Duration).toFixed(3));
       const part1: TimelineClip = { ...clip, duration: part1Duration };
       const part2: TimelineClip = {
         ...clip,
@@ -2702,7 +2738,8 @@ function StudioEditorPage() {
         name: `${clip.name.replace(/\s*\(Split\)/g, "")} (Split)`,
         start: Number((clip.start + part1Duration).toFixed(3)),
         duration: part2Duration,
-        offset: Number(((clip.offset || 0) + part1Duration).toFixed(3)),
+        offset: nextSourceIn,
+        sourceIn: nextSourceIn,
         motionTransition: undefined,
       };
 
@@ -2784,11 +2821,13 @@ function StudioEditorPage() {
         prev
           .map((c) => {
             if (c.id === target!.id) {
+              const nextSourceIn = Number(((c.sourceIn ?? c.offset ?? 0) + removedDuration).toFixed(3));
               return {
                 ...c,
                 start: targetOldStart,
                 duration: Number((c.duration - removedDuration).toFixed(3)),
-                offset: Number(((c.offset || 0) + removedDuration).toFixed(3)),
+                offset: nextSourceIn,
+                sourceIn: nextSourceIn,
               };
             }
             if (c.trackId === targetTrackId && c.start > targetOldStart) {
@@ -2928,7 +2967,10 @@ function StudioEditorPage() {
       } else if (e.key.toLowerCase() === "w") {
         e.preventDefault();
         handleDeleteRight();
-      } else if (e.key === "s" || e.key === "S" || e.key === "c" || e.key === "C" || e.key === "k" || e.key === "K") {
+      } else if (
+        ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") ||
+        (!e.metaKey && !e.ctrlKey && ["s", "c", "k"].includes(e.key.toLowerCase()))
+      ) {
         e.preventDefault();
         handleSplitClip();
       } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -3413,7 +3455,13 @@ function StudioEditorPage() {
 
   // Timeline Tracks derived from clips + base tracks, honoring user/AI visual track hierarchy
   const timelineTracks = useMemo<TimelineTrack[]>(() => {
-    const trackIds = Array.from(new Set(clips.map((c) => c.trackId).filter(Boolean)));
+    const trackIds = Array.from(
+      new Set([
+        ...clips.map((c) => c.trackId).filter(Boolean),
+        ...visualTrackOrder,
+        ...audioTrackOrder,
+      ])
+    );
     if (!trackIds.includes("v1")) trackIds.push("v1");
     if (!trackIds.includes("v2")) trackIds.push("v2");
     if (!trackIds.includes("a1")) trackIds.push("a1");
@@ -3533,13 +3581,16 @@ function StudioEditorPage() {
   timelineTracksRef.current = timelineTracks;
 
   const handleMoveTrack = useCallback(
-    (trackId: string, direction: "up" | "down") => {
+    (trackId: string, direction: "up" | "down", knownGroupIds?: string[]) => {
       const target = timelineTracks.find((t) => t.id === trackId);
-      if (!target) return;
-      const isAudio = target.type === "audio";
-      const groupIds = timelineTracks
+      const isAudio = target ? target.type === "audio" : trackId.startsWith("a");
+      const baseGroupIds = timelineTracks
         .filter((t) => (isAudio ? t.type === "audio" : t.type !== "audio"))
         .map((t) => t.id);
+      const groupIds =
+        knownGroupIds && knownGroupIds.length >= baseGroupIds.length
+          ? knownGroupIds
+          : Array.from(new Set([...baseGroupIds, ...(knownGroupIds ?? [])]));
       const idx = groupIds.indexOf(trackId);
       if (idx < 0) return;
       const swapIdx = direction === "up" ? idx - 1 : idx + 1;
@@ -4712,12 +4763,14 @@ function StudioEditorPage() {
         let cursor = baseClip.start;
         return validRanges.map((range, idx) => {
           const segDuration = Math.max(0.05, range.end - range.start);
+          const nextSourceIn = (baseClip.sourceIn ?? baseClip.offset ?? 0) + range.start;
           const seg: TimelineClip = {
             ...baseClip,
             id: idx === 0 ? baseClip.id : `${baseClip.id}_${idPrefix}_${Date.now()}_${idx}`,
             start: cursor,
             duration: segDuration,
-            offset: (baseClip.offset || 0) + range.start,
+            offset: nextSourceIn,
+            sourceIn: nextSourceIn,
           };
           cursor += segDuration;
           return seg;
@@ -4762,6 +4815,8 @@ function StudioEditorPage() {
     (trackId: string) => {
       recordHistory(`Delete Track ${trackId}`);
       setClips((prev) => prev.filter((c) => c.trackId !== trackId));
+      setVisualTrackOrder((prev) => prev.filter((id) => id !== trackId));
+      setAudioTrackOrder((prev) => prev.filter((id) => id !== trackId));
       if (typeof window !== "undefined" && typeof (window as any).__TIMELINE_DELETE_TRACK__ === "function") {
         (window as any).__TIMELINE_DELETE_TRACK__(trackId, false);
       }
@@ -5619,8 +5674,66 @@ function StudioEditorPage() {
     };
   }, [captionCues, captionStyleId, handleConvertCaptionsToTextClips, handleApplyTextStyleToAll]);
 
+  const [activeDragPayload, setActiveDragPayload] = useState<DragItemPayload | null>(null);
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 5 },
+    })
+  );
+
+  const pointerOffsetModifier = useMemo<Modifier>(
+    () =>
+      ({ active, activatorEvent, draggingNodeRect, transform }) => {
+        if (draggingNodeRect && activatorEvent && "clientX" in activatorEvent) {
+          const ev = activatorEvent as PointerEvent;
+          const payload = active?.data?.current as DragItemPayload | undefined;
+          const dx = payload?.kind === "motion" ? 10 : 14;
+          const dy = payload?.kind === "motion" ? -14 : 14;
+          return {
+            ...transform,
+            x: transform.x + (ev.clientX - draggingNodeRect.left) + dx,
+            y: transform.y + (ev.clientY - draggingNodeRect.top) + dy,
+          };
+        }
+        return transform;
+      },
+    []
+  );
+
+  const handleWorkspaceDragStart = useCallback((event: DragStartEvent) => {
+    setActiveDragPayload(handleDndDragStart(event));
+  }, []);
+
+  const handleWorkspaceDragMove = useCallback((event: DragMoveEvent) => {
+    handleDndDragMove(event);
+  }, []);
+
+  const handleWorkspaceDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      handleDndDragEnd(event, {
+        onDropMedia: handleAddMediaClipAtClientX,
+        onDropCanvas: handleDropMediaOnCanvas,
+      });
+      setActiveDragPayload(null);
+    },
+    [handleAddMediaClipAtClientX, handleDropMediaOnCanvas]
+  );
+
+  const handleWorkspaceDragCancel = useCallback(() => {
+    handleDndDragCancel();
+    setActiveDragPayload(null);
+  }, []);
+
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#090a0f] text-[#f2f2f4] overflow-hidden">
+    <DndContext
+      sensors={dndSensors}
+      collisionDetection={pointerWithin}
+      onDragStart={handleWorkspaceDragStart}
+      onDragMove={handleWorkspaceDragMove}
+      onDragEnd={handleWorkspaceDragEnd}
+      onDragCancel={handleWorkspaceDragCancel}
+    >
+      <div className="flex flex-col h-screen w-screen bg-[#090a0f] text-[#f2f2f4] overflow-hidden">
       <EditorHeader
         projectName={projectName}
         onUpdateProjectName={handleUpdateProjectName}
@@ -5990,8 +6103,11 @@ function StudioEditorPage() {
         captionCues={captionCues}
         captionStyleId={captionStyleId}
       />
-      {/* Global Drag Ghost Overlay for Smooth Pointer Drag */}
-      <DragGhostOverlay />
+      {/* Global Drag Ghost Overlay via @dnd-kit/core */}
+      <DragOverlay dropAnimation={null} modifiers={[pointerOffsetModifier]} zIndex={9999}>
+        {activeDragPayload ? <DragGhostOverlay activePayload={activeDragPayload} /> : null}
+      </DragOverlay>
     </div>
+    </DndContext>
   );
 }
