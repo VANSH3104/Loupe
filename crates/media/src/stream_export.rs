@@ -625,7 +625,10 @@ pub fn start_stream_export_with_progress(
                     cmd.arg("-crf").arg("18");
                 }
             }
-            cmd.arg("-movflags").arg("+faststart");
+            // faststart rewrites the entire MP4 at finalization, doubling peak disk usage on multi-hour exports.
+            if expected_duration <= 600.0 {
+                cmd.arg("-movflags").arg("+faststart");
+            }
         }
     }
 
@@ -647,11 +650,10 @@ pub fn start_stream_export_with_progress(
         .spawn()
         .map_err(|e| format!("Failed to spawn FFmpeg ({}): {}", ffmpeg.display(), e))?;
 
-    let stdin = child
+    let mut stdin = child
         .stdin
         .take()
         .ok_or_else(|| "Failed to open FFmpeg stdin pipe".to_string())?;
-    let mut buffered_stdin = std::io::BufWriter::with_capacity(4 * 1024 * 1024, stdin);
     let stderr_handle = child.stderr.take().map(progress::spawn_stderr_reader);
     let progress_target = ProgressTarget {
         job_id: session_id.clone(),
@@ -674,7 +676,9 @@ pub fn start_stream_export_with_progress(
     let free_buffers_writer = Arc::clone(&free_buffers);
     let writer_handle = std::thread::spawn(move || -> Result<(), String> {
         while let Ok(frame) = rx.recv() {
-            if let Err(e) = buffered_stdin.write_all(&frame) {
+            // Write each contiguous RGBA frame directly to the pipe; BufWriter would copy
+            // 8-33 MB frames through a smaller intermediate buffer for no syscall savings.
+            if let Err(e) = stdin.write_all(&frame) {
                 let msg = e.to_string();
                 *writer_error_clone.lock().unwrap_or_else(|p| p.into_inner()) = Some(msg.clone());
                 return Err(msg);
@@ -684,8 +688,8 @@ pub fn start_stream_export_with_progress(
                 pool.push(frame);
             }
         }
-        let _ = buffered_stdin.flush();
-        drop(buffered_stdin);
+        let _ = stdin.flush();
+        drop(stdin);
         Ok(())
     });
 
@@ -733,11 +737,17 @@ pub fn take_stream_frame_buffer(session_id: &str, rgba_bytes: &[u8]) -> Result<V
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .pop();
-    let mut buf = match recycled {
-        Some(b) if b.len() == rgba_bytes.len() => b,
-        _ => vec![0u8; rgba_bytes.len()],
+    let buf = match recycled {
+        Some(mut b) if b.len() == rgba_bytes.len() => {
+            b.copy_from_slice(rgba_bytes);
+            b
+        }
+        _ => {
+            let mut b = Vec::with_capacity(rgba_bytes.len());
+            b.extend_from_slice(rgba_bytes);
+            b
+        }
     };
-    buf.copy_from_slice(rgba_bytes);
     Ok(buf)
 }
 
