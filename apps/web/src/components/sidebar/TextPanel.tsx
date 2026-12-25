@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useDraggable } from "@dnd-kit/core";
 import { toast } from "sonner";
 import {
   ArrowLeft,
@@ -31,7 +32,7 @@ import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
 import type { LibraryKind } from "@/lib/library/library-types";
 import type { PresetDragItem, TimelineClip } from "@/types/editor";
-import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
+import type { DragItemPayload } from "@/lib/drag-store";
 
 
 const BUILT_IN_TEXT_CATEGORIES: BuiltInCategory[] = [
@@ -235,136 +236,17 @@ export function TextPanel({
   const renderPresetCard = (
     preset: TitleCardPreset & { folder?: string },
     options?: { removable?: boolean }
-  ) => {
-    const isList = organizerState.orientation === "list";
-    const isCompact = organizerState.orientation === "grid-3";
-
-    return (
-      <div
-        key={preset.id}
-        className="group relative flex flex-col overflow-hidden rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 transition"
-      >
-        {options?.removable && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              deleteSavedPreset(preset.id);
-            }}
-            title="Remove saved preset"
-            aria-label={`Remove ${preset.name}`}
-            className="absolute top-1.5 right-1.5 z-10 w-6 h-6 rounded-md bg-[#0e0f13]/85 border border-[#24252d] text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
-          >
-            <Trash2 className="w-3 h-3" />
-          </button>
-        )}
-        <button
-          type="button"
-          draggable={false}
-          onPointerDown={(e) => {
-            const dragItem: PresetDragItem = {
-              kind: "text-preset",
-              type: "text",
-              id: preset.id,
-              name: preset.name,
-              duration: preset.defaultDuration,
-              preset,
-            };
-            initiatePointerDrag(
-              e,
-              dragItem as any,
-              (dragged, targetTrackId, clientX) => {
-                onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
-              }
-            );
-          }}
-          onDragStart={(e) => {
-            const dragItem: PresetDragItem = {
-              kind: "text-preset",
-              type: "text",
-              id: preset.id,
-              name: preset.name,
-              duration: preset.defaultDuration,
-              preset,
-            };
-            setGlobalDraggedMedia(dragItem);
-            try {
-              const payload = JSON.stringify(dragItem);
-              e.dataTransfer.setData("media-item", payload);
-              e.dataTransfer.setData("application/json", payload);
-              e.dataTransfer.setData("text/plain", preset.name || payload);
-              e.dataTransfer.effectAllowed = "copy";
-            } catch {}
-          }}
-          onClick={() => applyTitlePreset(preset)}
-          className={`flex flex-1 text-left cursor-pointer ${
-            isList ? "flex-row items-center" : "flex-col"
-          }`}
-        >
-          <div
-            className={`bg-[#1b1c22] flex items-center justify-center overflow-hidden relative ${
-              isList
-                ? "w-16 h-11 shrink-0 p-1.5"
-                : isCompact
-                ? "aspect-[4/3] w-full p-1.5"
-                : "aspect-[4/3] w-full p-3"
-            }`}
-          >
-            <span
-              className={`whitespace-pre-line text-center leading-tight line-clamp-3 transition-transform duration-200 group-hover:scale-105 ${
-                preset.backgroundColor ? "px-2 py-1 rounded-md" : ""
-              } ${preset.uppercase ? "uppercase tracking-wide" : ""}`}
-              style={{
-                fontFamily:
-                  preset.fontFamily || "'Inter', system-ui, sans-serif",
-                fontWeight: preset.fontWeight ?? 700,
-                fontStyle: preset.italic ? "italic" : "normal",
-                color: preset.color,
-                backgroundColor: preset.backgroundColor,
-                border: preset.borderColor
-                  ? `1px solid ${preset.borderColor}`
-                  : undefined,
-                WebkitTextStroke:
-                  preset.outlineWidth && preset.outlineWidth > 0 && preset.outlineColor
-                    ? `${Math.min(1.5, preset.outlineWidth * 0.4)}px ${preset.outlineColor}`
-                    : undefined,
-                textShadow: preset.shadow,
-                fontSize: isList
-                  ? Math.max(9, Math.min(13, Math.round(preset.fontSize * 0.2)))
-                  : isCompact
-                  ? Math.max(9, Math.min(15, Math.round(preset.fontSize * 0.22)))
-                  : Math.max(11, Math.min(19, Math.round(preset.fontSize * 0.28))),
-              }}
-            >
-              {preset.previewText || preset.defaultText}
-            </span>
-          </div>
-          <div
-            className={`bg-[#14151a] flex items-center justify-between gap-1.5 ${
-              isList
-                ? "flex-1 min-w-0 px-2.5 py-1.5 border-l border-[#24252d]"
-                : isCompact
-                ? "w-full px-1.5 py-1.5 border-t border-[#24252d]"
-                : "w-full px-2.5 py-2 border-t border-[#24252d]"
-            }`}
-          >
-            <span
-              className={`font-medium text-zinc-200 truncate ${
-                isCompact ? "text-[10px]" : "text-[11px]"
-              }`}
-            >
-              {preset.name}
-            </span>
-            {!isCompact && (
-              <span className="text-[10px] font-mono text-zinc-500 shrink-0">
-                {preset.defaultDuration.toFixed(1)}s
-              </span>
-            )}
-          </div>
-        </button>
-      </div>
-    );
-  };
+  ) => (
+    <TextPresetCard
+      key={preset.id}
+      preset={preset}
+      orientation={organizerState.orientation}
+      removable={options?.removable}
+      onDelete={() => deleteSavedPreset(preset.id)}
+      onApply={() => applyTitlePreset(preset)}
+      onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+    />
+  );
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden select-none text-xs bg-[#0e0f13]">
@@ -691,6 +573,137 @@ export function TextPanel({
         state={organizerState}
         onChangeState={updateOrganizerState}
       />
+    </div>
+  );
+}
+
+
+interface TextPresetCardProps {
+  preset: TitleCardPreset & { folder?: string };
+  orientation: TextOrganizerState["orientation"];
+  removable?: boolean;
+  onDelete: () => void;
+  onApply: () => void;
+  onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
+}
+
+function TextPresetCard({
+  preset,
+  orientation,
+  removable,
+  onDelete,
+  onApply,
+  onAddMediaClipAtClientX,
+}: TextPresetCardProps) {
+  const isList = orientation === "list";
+  const isCompact = orientation === "grid-3";
+
+  const dragItem: PresetDragItem = {
+    kind: "text-preset",
+    type: "text",
+    id: preset.id,
+    name: preset.name,
+    duration: preset.defaultDuration,
+    preset,
+  };
+  const dragData: DragItemPayload = {
+    kind: "media",
+    media: dragItem,
+    onDropMedia: (dragged, targetTrackId, clientX) => {
+      onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
+    },
+  };
+  const { attributes, listeners, setNodeRef } = useDraggable({
+    id: `text-preset-${preset.id}`,
+    data: dragData,
+  });
+
+  return (
+    <div className="group relative flex flex-col overflow-hidden rounded-lg bg-[#14151a] border border-[#24252d] hover:border-zinc-500 transition">
+      {removable && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          title="Remove saved preset"
+          aria-label={`Remove ${preset.name}`}
+          className="absolute top-1.5 right-1.5 z-10 w-6 h-6 rounded-md bg-[#0e0f13]/85 border border-[#24252d] text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      )}
+      <button
+        ref={setNodeRef}
+        type="button"
+        draggable={false}
+        {...attributes}
+        {...listeners}
+        onClick={onApply}
+        className={`flex flex-1 text-left cursor-pointer ${
+          isList ? "flex-row items-center" : "flex-col"
+        }`}
+      >
+        <div
+          className={`bg-[#1b1c22] flex items-center justify-center overflow-hidden relative ${
+            isList
+              ? "w-16 h-11 shrink-0 p-1.5"
+              : isCompact
+              ? "aspect-[4/3] w-full p-1.5"
+              : "aspect-[4/3] w-full p-3"
+          }`}
+        >
+          <span
+            className={`whitespace-pre-line text-center leading-tight line-clamp-3 transition-transform duration-200 group-hover:scale-105 ${
+              preset.backgroundColor ? "px-2 py-1 rounded-md" : ""
+            } ${preset.uppercase ? "uppercase tracking-wide" : ""}`}
+            style={{
+              fontFamily: preset.fontFamily || "'Inter', system-ui, sans-serif",
+              fontWeight: preset.fontWeight ?? 700,
+              fontStyle: preset.italic ? "italic" : "normal",
+              color: preset.color,
+              backgroundColor: preset.backgroundColor,
+              border: preset.borderColor ? `1px solid ${preset.borderColor}` : undefined,
+              WebkitTextStroke:
+                preset.outlineWidth && preset.outlineWidth > 0 && preset.outlineColor
+                  ? `${Math.min(1.5, preset.outlineWidth * 0.4)}px ${preset.outlineColor}`
+                  : undefined,
+              textShadow: preset.shadow,
+              fontSize: isList
+                ? Math.max(9, Math.min(13, Math.round(preset.fontSize * 0.2)))
+                : isCompact
+                ? Math.max(9, Math.min(15, Math.round(preset.fontSize * 0.22)))
+                : Math.max(11, Math.min(19, Math.round(preset.fontSize * 0.28))),
+            }}
+          >
+            {preset.previewText || preset.defaultText}
+          </span>
+        </div>
+        <div
+          className={`bg-[#14151a] flex items-center justify-between gap-1.5 ${
+            isList
+              ? "flex-1 min-w-0 px-2.5 py-1.5 border-l border-[#24252d]"
+              : isCompact
+              ? "w-full px-1.5 py-1.5 border-t border-[#24252d]"
+              : "w-full px-2.5 py-2 border-t border-[#24252d]"
+          }`}
+        >
+          <span
+            className={`font-medium text-zinc-200 truncate ${
+              isCompact ? "text-[10px]" : "text-[11px]"
+            }`}
+          >
+            {preset.name}
+          </span>
+          {!isCompact && (
+            <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+              {preset.defaultDuration.toFixed(1)}s
+            </span>
+          )}
+        </div>
+      </button>
     </div>
   );
 }
