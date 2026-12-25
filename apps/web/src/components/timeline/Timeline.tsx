@@ -1,5 +1,6 @@
 import type { TimelineTrack as EditorTrack } from "@/types/editor";
 import { useState, useRef, useCallback, useEffect, useMemo, memo, Fragment } from "react";
+import { useDroppable } from "@dnd-kit/core";
 import { createPortal } from "react-dom";
 import {
   Play,
@@ -118,7 +119,7 @@ export interface TimelineProps {
   isTimelineCollapsed?: boolean;
   onHoverSeek?: (time: number | null) => void;
   onDeleteTrack?: (trackId: string) => void;
-  onMoveTrack?: (trackId: string, direction: "up" | "down") => void;
+  onMoveTrack?: (trackId: string, direction: "up" | "down", knownGroupIds?: string[]) => void;
   trackOrderIds?: string[];
   selectedRange?: TimelineRangeSelection | null;
   onSelectRange?: (range: TimelineRangeSelection | null) => void;
@@ -409,6 +410,9 @@ export const Timeline = memo(function Timeline({
   });
 
   // Dynamically ensure a track exists and preserve proper order (grid, captions, text, effects, v2, v1, a1, a2)
+  const trackOrderIdsRef = useRef<string[] | undefined>(trackOrderIds);
+  trackOrderIdsRef.current = trackOrderIds;
+
   const ensureTrackExists = useCallback((trackId: string, trackType: "video" | "audio" | "text" | "caption" | "effect") => {
     setTracks((prev) => {
       if (prev.some((t) => t.id === trackId)) return prev;
@@ -506,14 +510,38 @@ export const Timeline = memo(function Timeline({
         return numB - numA;
       });
 
-      // Sort audios ascending (a1, a2, a3)
-      allAudios.sort((a, b) => {
-        const numA = parseInt(a.id.replace("a", ""), 10) || 0;
-        const numB = parseInt(b.id.replace("a", ""), 10) || 0;
-        return numA - numB;
-      });
+      // Preserve existing relative order when trackOrderIds is active; otherwise sort ascending (a1, a2, a3)
+      if (!trackOrderIdsRef.current || trackOrderIdsRef.current.length === 0) {
+        allAudios.sort((a, b) => {
+          const numA = parseInt(a.id.replace("a", ""), 10) || 0;
+          const numB = parseInt(b.id.replace("a", ""), 10) || 0;
+          return numA - numB;
+        });
+      }
 
-      return [...gridTracks, ...captionTracks, ...textTracks, ...effectTracks, ...allVideos, ...allAudios];
+      const combined = [...gridTracks, ...captionTracks, ...textTracks, ...effectTracks, ...allVideos, ...allAudios];
+      const orderIds = trackOrderIdsRef.current;
+      if (orderIds && orderIds.length > 0) {
+        const orderIndex = (track: TimelineTrack): number => {
+          const direct = orderIds.indexOf(track.id);
+          if (direct !== -1) return direct;
+          if (track.type === "audio") {
+            let lastIdx = -1;
+            orderIds.forEach((id, i) => {
+              const sib = combined.find((t) => t.id === id);
+              if (sib?.type === "audio") lastIdx = i;
+            });
+            return lastIdx !== -1 ? lastIdx + 0.5 : orderIds.length;
+          }
+          const firstSiblingIdx = orderIds.findIndex((id) => {
+            const sib = combined.find((t) => t.id === id);
+            return sib?.type === track.type;
+          });
+          return firstSiblingIdx !== -1 ? firstSiblingIdx - 0.5 : orderIds.length;
+        };
+        combined.sort((a, b) => orderIndex(a) - orderIndex(b));
+      }
+      return combined;
     });
   }, []);
 
@@ -557,6 +585,14 @@ export const Timeline = memo(function Timeline({
       const orderIndex = (track: TimelineTrack): number => {
         const direct = trackOrderIds.indexOf(track.id);
         if (direct !== -1) return direct;
+        if (track.type === "audio") {
+          let lastIdx = -1;
+          trackOrderIds.forEach((id, i) => {
+            const sib = prev.find((t) => t.id === id);
+            if (sib?.type === "audio") lastIdx = i;
+          });
+          return lastIdx !== -1 ? lastIdx + 0.5 : trackOrderIds.length;
+        }
         const firstSiblingIdx = trackOrderIds.findIndex((id) => {
           const sib = prev.find((t) => t.id === id);
           return sib?.type === track.type;
@@ -969,11 +1005,21 @@ export const Timeline = memo(function Timeline({
       const audioTotalHeight = audioTracks.length * AUDIO_LANE_HEIGHT;
       const totalHeight = audioTopOffset + audioTotalHeight;
 
-      if (audioTracks.length === 0 || relativeY >= totalHeight + 4) {
-        const nextNum = audioTracks.length + 1;
-        return { trackId: "new-audio", isNew: true, label: `Audio ${nextNum}` };
+      const maxAudioNum = audioTracks.reduce((max, t) => {
+        const n = parseInt(t.id.replace(/^a/, ""), 10);
+        return Number.isFinite(n) && n > max ? n : max;
+      }, 0);
+      const nextAudioNum = Math.max(audioTracks.length, maxAudioNum) + 1;
+
+      if (audioTracks.length === 0 || relativeY >= totalHeight + 2) {
+        return {
+          trackId: "new-audio",
+          isNew: true,
+          label: `Audio ${nextAudioNum}`,
+          resolvedNewTrackId: `a${nextAudioNum}`,
+        } as any;
       }
-      if (relativeY >= audioTopOffset && relativeY < totalHeight) {
+      if (relativeY >= audioTopOffset && relativeY < totalHeight + 2) {
         const relAudioY = relativeY - audioTopOffset;
         const idx = Math.min(audioTracks.length - 1, Math.max(0, Math.floor(relAudioY / AUDIO_LANE_HEIGHT)));
         const target = audioTracks[idx];
@@ -1128,6 +1174,15 @@ export const Timeline = memo(function Timeline({
       }
     },
     [tracks, onDeleteTrack]
+  );
+
+  const { setNodeRef: setTimelineDroppableRef } = useDroppable({ id: "timeline-canvas" });
+  const setTracksScrollNodeRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      tracksScrollRef.current = node;
+      setTimelineDroppableRef(node);
+    },
+    [setTimelineDroppableRef]
   );
 
   // Expose timeline utilities and AI actions globally
@@ -1523,13 +1578,14 @@ export const Timeline = memo(function Timeline({
       }
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (ev: PointerEvent) => {
       if (!hasDragged && !isAdditive) {
         if (onSelectClips) {
           onSelectClips([]);
         } else {
           onSelectClip("");
         }
+        onSeek(getTimeFromPointer(ev.clientX));
       }
       setMarqueeRect(null);
       window.removeEventListener("pointermove", onPointerMove);
@@ -1891,19 +1947,57 @@ export const Timeline = memo(function Timeline({
 
             <Separator orientation="vertical" className="hidden @[740px]:block h-4 bg-white/[0.08] mx-1" />
 
-            {/* Split Button (Icon-only) */}
-            <ActionTooltip title="Split clip at playhead" shortcut="C">
-              <Button
-                variant="outline"
-                size="icon-sm"
-                onClick={onSplitClip}
-                disabled={!selectedClipId}
-                aria-label="Split"
-                className="h-7 w-7 rounded-md bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white transition disabled:opacity-30 active:scale-95 cursor-pointer"
-              >
-                <Scissors className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </Button>
-            </ActionTooltip>
+            {/* Split Button (Icon-only — works on selected clip(s) or all clips under playhead) */}
+            {(() => {
+              const hasSelectedAtPlayhead =
+                selectedClipIds.length > 0
+                  ? clips.some(
+                      (c) =>
+                        selectedClipIds.includes(c.id) &&
+                        currentTime > c.start + 0.02 &&
+                        currentTime < c.start + c.duration - 0.02
+                    )
+                  : selectedClipId
+                  ? clips.some(
+                      (c) =>
+                        c.id === selectedClipId &&
+                        currentTime > c.start + 0.02 &&
+                        currentTime < c.start + c.duration - 0.02
+                    )
+                  : false;
+              const hasAnyClipAtPlayhead = clips.some(
+                (c) =>
+                  currentTime > c.start + 0.02 &&
+                  currentTime < c.start + c.duration - 0.02
+              );
+              const hasSelected = selectedClipIds.length > 0 || Boolean(selectedClipId);
+              const canSplit = hasSelected ? hasSelectedAtPlayhead : hasAnyClipAtPlayhead;
+              return (
+                <ActionTooltip
+                  title={
+                    selectedClipId || selectedClipIds.length > 0
+                      ? "Split selected clip at playhead"
+                      : "Split all clips at playhead"
+                  }
+                  shortcut="⌘B / C"
+                >
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={onSplitClip}
+                    disabled={!canSplit}
+                    aria-label="Split"
+                    className={`h-7 w-7 rounded-md transition disabled:opacity-30 active:scale-95 cursor-pointer ${
+                      canSplit
+                        ? "bg-[#1a1d27] hover:bg-[#232736] border-white/[0.16] text-zinc-100 hover:text-white"
+                        : "bg-[#14161d] border-white/[0.08] text-zinc-400"
+                    }`}
+                  >
+                    <Scissors className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </Button>
+                </ActionTooltip>
+              );
+            })()}
 
             {/* Duplicate Button */}
             {onDuplicateClip && (
@@ -2376,7 +2470,7 @@ export const Timeline = memo(function Timeline({
           {hoverDropTrackId === "new-video" && (
             <div
               style={{ height: `${VIDEO_LANE_HEIGHT}px` }}
-              className="border-b-2 border-dashed border-indigo-400/80 bg-indigo-950/40 px-3 py-1.5 flex items-center gap-2 select-none shrink-0 animate-pulse"
+              className="border-b-2 border-dashed border-indigo-400/80 bg-indigo-950/40 px-3 py-1.5 flex items-center gap-2 select-none shrink-0"
             >
               <Film className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
               <span className="text-xs font-semibold text-indigo-200 whitespace-nowrap">
@@ -2477,7 +2571,12 @@ export const Timeline = memo(function Timeline({
                           variant="ghost"
                           size="icon-xs"
                           disabled={isVisualTrack ? isFirstVisual : isFirstAudioTrack}
-                          onClick={() => onMoveTrack(track.id, "up")}
+                          onClick={() => {
+                            const groupIds = tracks
+                              .filter((t) => (isAudioTrack ? t.type === "audio" : t.type !== "audio"))
+                              .map((t) => t.id);
+                            onMoveTrack(track.id, "up", groupIds);
+                          }}
                           className="h-5 w-4 text-slate-400 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer"
                         >
                           <ChevronUp className="w-3 h-3" />
@@ -2488,7 +2587,12 @@ export const Timeline = memo(function Timeline({
                           variant="ghost"
                           size="icon-xs"
                           disabled={isVisualTrack ? isLastVisual : isLastAudioTrack}
-                          onClick={() => onMoveTrack(track.id, "down")}
+                          onClick={() => {
+                            const groupIds = tracks
+                              .filter((t) => (isAudioTrack ? t.type === "audio" : t.type !== "audio"))
+                              .map((t) => t.id);
+                            onMoveTrack(track.id, "down", groupIds);
+                          }}
                           className="h-5 w-4 text-slate-400 hover:text-white hover:bg-white/[0.08] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer"
                         >
                           <ChevronDown className="w-3 h-3" />
@@ -2690,7 +2794,7 @@ export const Timeline = memo(function Timeline({
           {hoverDropTrackId === "new-audio" && (
             <div
               style={{ height: `${AUDIO_LANE_HEIGHT}px` }}
-              className="border-b-2 border-dashed border-emerald-400/80 bg-emerald-950/40 px-3 py-1.5 flex items-center gap-2 select-none shrink-0 animate-pulse"
+              className="border-b-2 border-dashed border-emerald-400/80 bg-emerald-950/40 px-3 py-1.5 flex items-center gap-2 select-none shrink-0"
             >
               <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="text-xs font-semibold text-emerald-200 whitespace-nowrap">
@@ -2698,11 +2802,12 @@ export const Timeline = memo(function Timeline({
               </span>
             </div>
           )}
+          <div className="min-h-[48px] shrink-0 pointer-events-none" aria-hidden="true" />
         </div>
 
         {/* Right Scrollable Multitrack Canvas */}
         <div
-          ref={tracksScrollRef}
+          ref={setTracksScrollNodeRef}
           data-timeline-canvas="true"
           onScroll={(e) => {
             if (syncingVerticalScrollRef.current) return;
@@ -2718,15 +2823,16 @@ export const Timeline = memo(function Timeline({
           onPointerMove={(e) => {
             const time = getTimeFromPointer(e.clientX);
             setSkimmerTime(time);
-            if (hoverRafRef.current) cancelAnimationFrame(hoverRafRef.current);
-            hoverRafRef.current = requestAnimationFrame(() => {
-              onHoverSeek?.(time);
+            if (!onHoverSeek) return;
+            if (hoverRafRef.current) return;
+            hoverRafRef.current = window.setTimeout(() => {
               hoverRafRef.current = null;
-            });
+              onHoverSeek(time);
+            }, 45);
           }}
           onPointerLeave={() => {
             if (hoverRafRef.current) {
-              cancelAnimationFrame(hoverRafRef.current);
+              clearTimeout(hoverRafRef.current);
               hoverRafRef.current = null;
             }
             setSkimmerTime(null);
@@ -2828,7 +2934,7 @@ export const Timeline = memo(function Timeline({
                 left: 0,
                 transform: `translate3d(${currentTime * pixelsPerSecond}px, 0, 0)`,
                 willChange: "transform",
-                transition: isScrubbing || isPlaying ? "none" : "transform 60ms ease-out",
+                transition: "none",
               }}
               className="absolute top-0 bottom-0 w-0 overflow-visible z-40 pointer-events-none flex flex-col items-center"
             >
@@ -2969,7 +3075,7 @@ export const Timeline = memo(function Timeline({
               {hoverDropTrackId === "new-video" && (
                 <div
                   style={{ height: `${VIDEO_LANE_HEIGHT}px` }}
-                  className="border-b-2 border-dashed border-indigo-400/80 bg-indigo-950/30 flex items-center justify-center text-xs text-indigo-300 font-semibold select-none pointer-events-none shrink-0 animate-pulse shadow-[0_0_15px_rgba(99,102,241,0.25)]"
+                  className="border-b-2 border-dashed border-indigo-400/80 bg-indigo-950/30 flex items-center justify-center text-xs text-indigo-300 font-semibold select-none pointer-events-none shrink-0 shadow-[0_0_15px_rgba(99,102,241,0.25)]"
                 >
                   <span>+ Drop here to create Track {tracks.filter((t) => t.type === "video").length + 1}</span>
                 </div>
@@ -2993,7 +3099,7 @@ export const Timeline = memo(function Timeline({
                     {showVisualDropBeforeAudio && (
                       <div
                         style={{ height: `${AUDIO_LANE_HEIGHT}px` }}
-                        className="border-b-2 border-dashed border-indigo-400/80 bg-indigo-950/30 flex items-center justify-center text-xs text-indigo-300 font-semibold select-none pointer-events-none shrink-0 animate-pulse shadow-[0_0_15px_rgba(99,102,241,0.25)]"
+                        className="border-b-2 border-dashed border-indigo-400/80 bg-indigo-950/30 flex items-center justify-center text-xs text-indigo-300 font-semibold select-none pointer-events-none shrink-0 shadow-[0_0_15px_rgba(99,102,241,0.25)]"
                       >
                         <span>
                           {hoverDropTrackId === "new-scene"
@@ -3055,7 +3161,9 @@ export const Timeline = memo(function Timeline({
                       isFirstAudio ? "border-t-2 border-t-zinc-700/80" : ""
                     } relative flex items-center transition-colors ${
                       hoverDropTrackId === track.id
-                        ? "bg-indigo-950/40 ring-1 ring-indigo-500/80"
+                        ? track.type === "audio"
+                          ? "bg-emerald-950/40 ring-1 ring-emerald-500/80"
+                          : "bg-indigo-950/40 ring-1 ring-indigo-500/80"
                         : "bg-[#090a0f]"
                     } ${
                       track.hidden
@@ -3410,11 +3518,13 @@ export const Timeline = memo(function Timeline({
               {hoverDropTrackId === "new-audio" && (
                 <div
                   style={{ height: `${AUDIO_LANE_HEIGHT}px` }}
-                  className="border-b-2 border-dashed border-emerald-400/80 bg-emerald-950/30 flex items-center justify-center text-xs text-emerald-300 font-semibold select-none pointer-events-none shrink-0 animate-pulse shadow-[0_0_15px_rgba(16,185,129,0.25)]"
+                  className="border-b-2 border-dashed border-emerald-400/80 bg-emerald-950/30 flex items-center justify-center text-xs text-emerald-300 font-semibold select-none pointer-events-none shrink-0 shadow-[0_0_15px_rgba(16,185,129,0.25)]"
                 >
                   <span>+ Drop here to create Audio {tracks.filter((t) => t.type === "audio").length + 1}</span>
                 </div>
               )}
+
+              <div className="min-h-[48px] shrink-0 pointer-events-none" aria-hidden="true" />
 
               {/* Vertical Range Boundary Guides Across All Tracks */}
               {hasActiveRange && selectedRange && (
