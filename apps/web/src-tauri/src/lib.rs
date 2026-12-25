@@ -2183,6 +2183,95 @@ async fn import_video_url(
     }))
 }
 
+#[tauri::command]
+fn synthesize_tts_wav(
+    text: String,
+    voice: Option<String>,
+    rate: Option<f32>,
+) -> Result<Vec<u8>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("Script text is empty".to_string());
+    }
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "loupe_tts_{}.wav",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("/usr/bin/say");
+        cmd.arg("-o").arg(&tmp_path);
+        cmd.arg("--data-format=LEI16@24000");
+        if let Some(v) = voice.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            cmd.arg("-v").arg(v);
+        }
+        if let Some(r) = rate {
+            let wpm = ((r.clamp(0.5, 2.0)) * 180.0).round() as u32;
+            cmd.arg("-r").arg(wpm.to_string());
+        }
+        cmd.arg(trimmed);
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed to run macOS say: {}", e))?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!(
+                "macOS say failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let safe_text = trimmed.replace('\'', "''");
+        let rate_val = rate
+            .map(|r| ((r - 1.0) * 5.0).round().clamp(-10.0, 10.0) as i32)
+            .unwrap_or(0);
+        let voice_cmd = voice
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| format!("$s.SelectVoice('{}');", v.replace('\'', "''")))
+            .unwrap_or_default();
+        let ps_script = format!(
+            "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; {} $s.Rate = {}; $s.SetOutputToWaveFile('{}'); $s.Speak('{}'); $s.Dispose();",
+            voice_cmd,
+            rate_val,
+            tmp_path.to_string_lossy().replace('\'', "''"),
+            safe_text
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_script])
+            .output()
+            .map_err(|e| format!("Failed to run Windows SpeechSynthesizer: {}", e))?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!(
+                "Windows TTS failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (voice, rate);
+        return Err("Native offline TTS is only supported on macOS and Windows".to_string());
+    }
+
+    let bytes = std::fs::read(&tmp_path)
+        .map_err(|e| format!("Failed to read synthesized WAV: {}", e))?;
+    let _ = std::fs::remove_file(&tmp_path);
+    Ok(bytes)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
@@ -2233,6 +2322,7 @@ pub fn run() {
         extract_audio_to_mp3,
         extract_media_waveform,
         extract_video_thumbnail,
+        synthesize_tts_wav,
         generate_filmstrip_thumbnails,
         generate_proxy_media,
         render_and_export_timeline,

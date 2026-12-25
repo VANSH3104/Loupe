@@ -43,6 +43,7 @@ pub const RVM_MODEL_ID: &str = "rvm-mobilenetv3";
 
 /// Largest forward jump (ms) still treated as continuous playback for RVM's
 /// recurrent state; anything else (seek, backwards step, other media) resets it.
+#[allow(dead_code)]
 pub const RVM_CONTINUITY_MS: u64 = 1000;
 
 /// Native engine that handles `subject`, or an error naming why none does.
@@ -57,6 +58,7 @@ pub fn native_engine_for_subject(subject: &str) -> Result<&'static str, String> 
 
 /// Whether RVM's recurrent state must be cleared before running `media_key` at `time_ms`,
 /// given the previous frame that produced the current state.
+#[allow(dead_code)]
 pub fn should_reset_rvm_state(
     previous: Option<(&str, u64)>,
     media_key: &str,
