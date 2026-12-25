@@ -50,11 +50,20 @@ interface CachedProgram {
   vao: WebGLVertexArrayObject;
   buffer: WebGLBuffer;
   texture: WebGLTexture | null;
+  texWidth: number;
+  texHeight: number;
   maskTexture: WebGLTexture | null;
+  maskTexWidth: number;
+  maskTexHeight: number;
+  usesMask: boolean;
   source: string;
   /** Uniform locations resolved once per program; `null` records "not present". */
   locations: Map<string, WebGLUniformLocation | null>;
 }
+
+const EMPTY_MASK_PIXEL = new Uint8Array([0, 0, 0, 0]);
+const NORMALIZED_SHADER_CACHE_LIMIT = 128;
+const normalizedShaderCache = new Map<string, string>();
 
 /** Max compiled programs kept per WebGL2 context before least-recently-used eviction. */
 export const SHADER_PROGRAM_CACHE_LIMIT = 16;
@@ -154,6 +163,20 @@ export function isGlslShaderCode(code?: string | null): boolean {
 }
 
 export function normalizeFragmentShader(src: string, extraUniformNames: string[] = []): string {
+  const cacheKey = extraUniformNames.length === 0 ? src : `${src}\0${extraUniformNames.join("\0")}`;
+  const cached = normalizedShaderCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const normalized = computeNormalizedFragmentShader(src, extraUniformNames);
+  if (normalizedShaderCache.size >= NORMALIZED_SHADER_CACHE_LIMIT) {
+    const oldestKey = normalizedShaderCache.keys().next().value;
+    if (oldestKey !== undefined) normalizedShaderCache.delete(oldestKey);
+  }
+  normalizedShaderCache.set(cacheKey, normalized);
+  return normalized;
+}
+
+function computeNormalizedFragmentShader(src: string, extraUniformNames: string[] = []): string {
   const trimmed = src.trim();
   if (!trimmed) return DEFAULT_FRAGMENT_SHADER;
   if (trimmed.startsWith("#version 300 es")) return trimmed;
@@ -286,18 +309,67 @@ function getOrBuildProgram(
     if (oldest) releaseProgram(gl, oldest);
   }
 
-  const texture = gl.createTexture();
+  const texture = createConfiguredTexture(gl);
+  const maskTexture = createConfiguredTexture(gl);
   const cached: CachedProgram = {
     program,
     vao,
     buffer: buf,
     texture,
-    maskTexture: gl.createTexture(),
+    texWidth: 0,
+    texHeight: 0,
+    maskTexture,
+    maskTexWidth: 0,
+    maskTexHeight: 0,
+    usesMask: /\bu_mask\b/.test(normalized),
     source: normalized,
     locations: new Map(),
   };
   lru.set(normalized, cached);
   return { cached, error: null };
+}
+
+function createConfiguredTexture(gl: WebGL2RenderingContext): WebGLTexture | null {
+  const tex = gl.createTexture();
+  if (!tex) return null;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return tex;
+}
+
+function getTexImageDimensions(source: TexImageSource): [number, number] | null {
+  if (typeof HTMLVideoElement !== "undefined" && source instanceof HTMLVideoElement) {
+    return source.videoWidth > 0 && source.videoHeight > 0 ? [source.videoWidth, source.videoHeight] : null;
+  }
+  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
+    return source.naturalWidth > 0 && source.naturalHeight > 0 ? [source.naturalWidth, source.naturalHeight] : null;
+  }
+  if (typeof VideoFrame !== "undefined" && source instanceof VideoFrame) {
+    return source.displayWidth > 0 && source.displayHeight > 0 ? [source.displayWidth, source.displayHeight] : null;
+  }
+  const sized = source as { width?: number; height?: number };
+  if (typeof sized.width === "number" && typeof sized.height === "number" && sized.width > 0 && sized.height > 0) {
+    return [sized.width, sized.height];
+  }
+  return null;
+}
+
+function uploadTextureSource(
+  gl: WebGL2RenderingContext,
+  source: TexImageSource,
+  prevWidth: number,
+  prevHeight: number
+): [number, number] {
+  const dims = getTexImageDimensions(source);
+  if (dims && dims[0] === prevWidth && dims[1] === prevHeight && typeof gl.texSubImage2D === "function") {
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    return dims;
+  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  return dims ?? [0, 0];
 }
 
 export function isTexImageReady(source?: TexImageSource | null): source is TexImageSource {
@@ -371,11 +443,9 @@ export function renderShaderToCanvas(
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, cached.texture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.sourceElement);
+      const [w, h] = uploadTextureSource(gl, params.sourceElement, cached.texWidth, cached.texHeight);
+      cached.texWidth = w;
+      cached.texHeight = h;
       for (const samplerName of ["u_input", "u_texture", "u_tex", "iChannel0", "u_textures[0]"]) {
         const texLoc = uniformLocation(gl, cached, samplerName);
         if (texLoc) gl.uniform1i(texLoc, 0);
@@ -391,22 +461,22 @@ export function renderShaderToCanvas(
     set1f("u_hasInput", 0.0);
   }
 
-  const maskLoc = /\bu_mask\b/.test(cached.source) ? uniformLocation(gl, cached, "u_mask") : null;
+  const maskLoc = cached.usesMask ? uniformLocation(gl, cached, "u_mask") : null;
   const hasMask = Boolean(maskLoc && isTexImageReady(params.maskElement) && cached.maskTexture);
   set1f("u_hasMask", hasMask ? 1 : 0);
   if (maskLoc) {
     // Always point u_mask at unit 1 so it never aliases the input on unit 0.
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, cached.maskTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     if (hasMask && params.maskElement) {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.maskElement);
-    } else {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      const [mw, mh] = uploadTextureSource(gl, params.maskElement, cached.maskTexWidth, cached.maskTexHeight);
+      cached.maskTexWidth = mw;
+      cached.maskTexHeight = mh;
+    } else if (cached.maskTexWidth !== 1 || cached.maskTexHeight !== 1) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, EMPTY_MASK_PIXEL);
+      cached.maskTexWidth = 1;
+      cached.maskTexHeight = 1;
     }
     gl.uniform1i(maskLoc, 1);
     gl.activeTexture(gl.TEXTURE0);
