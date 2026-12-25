@@ -1,3 +1,6 @@
+import { registerCustomGlTransition } from "@/lib/gl-transitions";
+import type { GlTransitionId } from "@/types/editor";
+
 export type EasingType =
   | "linear"
   | "ease-in"
@@ -418,6 +421,7 @@ export function evaluateMotionAtTime(
 
   let result: MotionEvaluation;
 
+  hydrateCustomMotionPresets();
   const registeredAi = customAiPresetRegistry.get(presetId);
 
   if (options?.customKeyframes && options.customKeyframes.length > 0) {
@@ -448,6 +452,8 @@ export interface CustomAiMotionPreset {
   name: string;
   shortLabel: string;
   description?: string;
+  glsl?: GlTransitionId;
+  glslBody?: string;
   keyframes?: MotionKeyframe[];
   outgoingKeyframes?: MotionKeyframe[];
   incomingKeyframes?: MotionKeyframe[];
@@ -459,6 +465,19 @@ export interface CustomAiMotionPreset {
 const CUSTOM_MOTIONS_STORAGE_KEY = "ai_editor_custom_motions";
 const customAiPresetRegistry = new Map<string, CustomAiMotionPreset>();
 
+function syncCustomPresetGlsl(preset: CustomAiMotionPreset): void {
+  if (!preset.glslBody) return;
+  try {
+    registerCustomGlTransition({
+      id: preset.glsl || preset.id,
+      name: preset.name,
+      body: preset.glslBody,
+    });
+  } catch {
+    // ignore invalid custom GLSL during hydration
+  }
+}
+
 function hydrateCustomMotionPresets(): void {
   if (customAiPresetRegistry.size > 0 || typeof localStorage === "undefined") return;
   try {
@@ -468,7 +487,9 @@ function hydrateCustomMotionPresets(): void {
     if (Array.isArray(parsed)) {
       for (const p of parsed) {
         if (p && typeof p.id === "string" && typeof p.name === "string") {
-          customAiPresetRegistry.set(p.id, p as CustomAiMotionPreset);
+          const preset = p as CustomAiMotionPreset;
+          customAiPresetRegistry.set(preset.id, preset);
+          syncCustomPresetGlsl(preset);
         }
       }
     }
@@ -495,10 +516,14 @@ function persistCustomMotionPresets(): void {
  */
 export function registerCustomMotionPreset(preset: CustomAiMotionPreset): CustomAiMotionPreset {
   hydrateCustomMotionPresets();
-  customAiPresetRegistry.set(preset.id, preset);
+  const normalized: CustomAiMotionPreset = preset.glslBody && !preset.glsl
+    ? { ...preset, glsl: preset.id }
+    : preset;
+  syncCustomPresetGlsl(normalized);
+  customAiPresetRegistry.set(normalized.id, normalized);
   persistCustomMotionPresets();
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("custom-motions-updated", { detail: preset }));
-  return preset;
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("custom-motions-updated", { detail: normalized }));
+  return normalized;
 }
 
 export function getCustomMotionPreset(presetId: string): CustomAiMotionPreset | undefined {
@@ -590,6 +615,8 @@ export function isDualTransition(mt: {
   position?: string;
 }): boolean {
   if (mt.glsl) return true;
+  const custom = mt.presetId ? getCustomMotionPreset(mt.presetId) : undefined;
+  if (custom?.glsl || custom?.glslBody) return true;
   const between = !mt.position || mt.position === "between" || mt.position === "full";
   return between && isDualClipTransition(mt.presetId);
 }
@@ -647,6 +674,7 @@ export function evaluateCutTransition(
 
   let result: MotionEvaluation;
 
+  hydrateCustomMotionPresets();
   const registeredAi = customAiPresetRegistry.get(presetId);
   const phaseKeyframes =
     phase === "outgoing"
