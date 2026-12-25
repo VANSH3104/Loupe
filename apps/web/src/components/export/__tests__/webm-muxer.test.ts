@@ -54,7 +54,7 @@ function oggOpus(file: Buffer): { codecPrivate: Uint8Array; packets: WebmPacket[
 }
 
 describe.skipIf(!hasFfmpeg)("muxWebm", () => {
-  it("writes a seekable WebM with exact frame pacing and synced Opus", () => {
+  it("writes a seekable WebM with exact frame pacing and synced Opus", async () => {
     const fps = 24;
     const ivf = path.join(dir, "v.ivf");
     const ogg = path.join(dir, "a.ogg");
@@ -64,7 +64,7 @@ describe.skipIf(!hasFfmpeg)("muxWebm", () => {
     const video = ivfPackets(readFileSync(ivf), fps);
     const audio = oggOpus(readFileSync(ogg));
 
-    const parts = muxWebm({
+    const parts = await muxWebm({
       video: { codec: "V_VP9", width: 128, height: 72, fps, packets: video },
       audio: { sampleRate: 48000, channels: 2, ...audio },
       durationSec: 3,
