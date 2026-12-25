@@ -52,9 +52,9 @@ describe("Camera Motion & Keyframe Interpolation Engine", () => {
     });
   });
 
-  describe("All 18 CAMERA_MOTION_PRESETS", () => {
+  describe("All 26 CAMERA_MOTION_PRESETS", () => {
     it("covers every preset defined in CAMERA_MOTION_PRESETS", () => {
-      expect(CAMERA_MOTION_PRESETS).toHaveLength(18);
+      expect(CAMERA_MOTION_PRESETS).toHaveLength(26);
       for (const preset of CAMERA_MOTION_PRESETS) {
         const keyframes = buildMotionKeyframesForPreset(preset.id, 4);
         expect(keyframes.length).toBeGreaterThanOrEqual(2);
