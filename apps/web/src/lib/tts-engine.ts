@@ -1,6 +1,67 @@
 import { getStoredUserSettings } from "./ai-service";
 import type { CaptionCue } from "./captions-engine";
 
+export type TtsProviderMode = "auto" | "openai" | "elevenlabs" | "custom";
+
+export interface CustomTtsVoice {
+  id: string;
+  label: string;
+  voiceId: string;
+  provider: "elevenlabs" | "openai" | "custom";
+}
+
+export interface CustomTtsConfig {
+  provider: TtsProviderMode;
+  elevenLabsApiKey: string;
+  elevenLabsVoiceId: string;
+  openAiTtsKey: string;
+  openAiModel: "tts-1" | "tts-1-hd";
+  customEndpoint: string;
+  customApiKey: string;
+  customModel: string;
+  customVoice: string;
+  customVoices: CustomTtsVoice[];
+}
+
+const CUSTOM_TTS_STORAGE_KEY = "loupe_custom_tts_v1";
+
+export const DEFAULT_CUSTOM_TTS_CONFIG: CustomTtsConfig = {
+  provider: "auto",
+  elevenLabsApiKey: "",
+  elevenLabsVoiceId: "21m00Tcm4TlvDq8ikWAM",
+  openAiTtsKey: "",
+  openAiModel: "tts-1",
+  customEndpoint: "http://127.0.0.1:8880/v1",
+  customApiKey: "",
+  customModel: "kokoro",
+  customVoice: "af_heart",
+  customVoices: [],
+};
+
+export function getCustomTtsConfig(): CustomTtsConfig {
+  if (typeof window === "undefined") return DEFAULT_CUSTOM_TTS_CONFIG;
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_TTS_STORAGE_KEY);
+    if (!raw) return DEFAULT_CUSTOM_TTS_CONFIG;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_CUSTOM_TTS_CONFIG,
+      ...parsed,
+      customVoices: Array.isArray(parsed?.customVoices) ? parsed.customVoices : [],
+    };
+  } catch {
+    return DEFAULT_CUSTOM_TTS_CONFIG;
+  }
+}
+
+export function saveCustomTtsConfig(config: CustomTtsConfig): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(CUSTOM_TTS_STORAGE_KEY, JSON.stringify(config));
+    window.dispatchEvent(new CustomEvent("loupe-tts-config-updated"));
+  } catch {}
+}
+
 export const OPENAI_TTS_VOICES = [
   { id: "alloy", label: "Alloy (Balanced)" },
   { id: "nova", label: "Nova (Warm)" },
@@ -14,13 +75,14 @@ export interface TtsSynthesisOptions {
   text: string;
   voice?: string;
   openAiVoice?: string;
+  customVoiceId?: string;
   rate?: number;
 }
 
 export interface TtsSynthesisResult {
   blob: Blob;
   durationSec: number;
-  provider: "openai" | "native";
+  provider: "openai" | "elevenlabs" | "custom" | "native";
 }
 
 export function isTauriRuntime(): boolean {
@@ -86,12 +148,75 @@ export async function synthesizeTtsToBlob(
   }
   const rate = Math.max(0.5, Math.min(2.0, options.rate ?? 1.0));
   const settings = getStoredUserSettings();
+  const customCfg = getCustomTtsConfig();
   const openAiKey =
+    customCfg.openAiTtsKey.trim() ||
     (settings.aiProvider === "openai" ? settings.apiKey : "") ||
     settings.whisperApiKey ||
     "";
 
-  if (openAiKey.trim()) {
+  const activeProvider =
+    customCfg.provider !== "auto"
+      ? customCfg.provider
+      : customCfg.elevenLabsApiKey.trim()
+      ? "elevenlabs"
+      : openAiKey.trim()
+      ? "openai"
+      : "auto";
+
+  if (activeProvider === "elevenlabs") {
+    const apiKey = customCfg.elevenLabsApiKey.trim();
+    if (!apiKey) throw new Error("ElevenLabs API key is required in Settings → Speech.");
+    const voiceId = (options.customVoiceId || customCfg.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM").trim();
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
+      method: "POST",
+      headers: {
+        "xi-api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "audio/mpeg",
+      },
+      body: JSON.stringify({
+        text: trimmed,
+        model_id: "eleven_multilingual_v2",
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      throw new Error(`ElevenLabs TTS failed (${res.status}): ${errText}`);
+    }
+    const blob = await res.blob();
+    const durationSec = await measureAudioBlobDuration(blob);
+    return { blob, durationSec, provider: "elevenlabs" };
+  }
+
+  if (activeProvider === "custom") {
+    const base = customCfg.customEndpoint.trim().replace(/\/$/, "");
+    if (!base) throw new Error("Custom TTS endpoint URL is required in Settings → Speech.");
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (customCfg.customApiKey.trim()) {
+      headers["Authorization"] = `Bearer ${customCfg.customApiKey.trim()}`;
+    }
+    const res = await fetch(`${base}/audio/speech`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: customCfg.customModel.trim() || "kokoro",
+        voice: (options.customVoiceId || customCfg.customVoice || "af_heart").trim(),
+        input: trimmed,
+        speed: rate,
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      throw new Error(`Custom TTS failed (${res.status}): ${errText}`);
+    }
+    const blob = await res.blob();
+    const durationSec = await measureAudioBlobDuration(blob);
+    return { blob, durationSec, provider: "custom" };
+  }
+
+  if (activeProvider === "openai" || (activeProvider === "auto" && openAiKey.trim())) {
+    if (!openAiKey.trim()) throw new Error("OpenAI API key is required in Settings → Speech or AI.");
     const res = await fetch("https://api.openai.com/v1/audio/speech", {
       method: "POST",
       headers: {
@@ -99,7 +224,7 @@ export async function synthesizeTtsToBlob(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "tts-1",
+        model: customCfg.openAiModel || "tts-1",
         voice: options.openAiVoice || "alloy",
         input: trimmed,
         speed: rate,
@@ -127,7 +252,7 @@ export async function synthesizeTtsToBlob(
   }
 
   throw new Error(
-    "Add an OpenAI API key in Settings or use Loupe Desktop to render TTS audio to the timeline. Preview still works in browser."
+    "Configure a TTS provider in Settings → Speech (ElevenLabs, OpenAI, or Custom Endpoint), or use Loupe Desktop."
   );
 }
 

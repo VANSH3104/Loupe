@@ -1,5 +1,11 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { buildSyncedCaptionsFromScript } from "../tts-engine";
+import {
+  buildSyncedCaptionsFromScript,
+  DEFAULT_CUSTOM_TTS_CONFIG,
+  getCustomTtsConfig,
+  saveCustomTtsConfig,
+} from "../tts-engine";
 
 describe("tts-engine", () => {
   it("builds proportionally timed synced captions covering [startSec, startSec + durationSec]", () => {
@@ -17,5 +23,21 @@ describe("tts-engine", () => {
   it("returns empty array for empty text or zero duration", () => {
     expect(buildSyncedCaptionsFromScript("   ", 0, 3)).toEqual([]);
     expect(buildSyncedCaptionsFromScript("Hello", 0, 0)).toEqual([]);
+  });
+
+  it("persists and loads custom TTS provider and voices configuration", () => {
+    saveCustomTtsConfig({
+      ...DEFAULT_CUSTOM_TTS_CONFIG,
+      provider: "elevenlabs",
+      elevenLabsApiKey: "xi-test-123",
+      customVoices: [
+        { id: "v1", label: "Hindi Narrator", voiceId: "voice_abc", provider: "elevenlabs" },
+      ],
+    });
+    const loaded = getCustomTtsConfig();
+    expect(loaded.provider).toBe("elevenlabs");
+    expect(loaded.elevenLabsApiKey).toBe("xi-test-123");
+    expect(loaded.customVoices).toHaveLength(1);
+    expect(loaded.customVoices[0].label).toBe("Hindi Narrator");
   });
 });

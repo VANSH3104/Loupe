@@ -12,7 +12,15 @@ import {
   Download,
   Volume2,
   Square,
+  Plus,
+  Trash2,
 } from "lucide-react";
+import {
+  getCustomTtsConfig,
+  saveCustomTtsConfig,
+  type CustomTtsConfig,
+  type TtsProviderMode,
+} from "@/lib/tts-engine";
 import { Switch } from "@/components/ui/switch";
 import type { UserSettings } from "@/types/models";
 import { checkAgentCli, type CliCheckResult } from "@/lib/ai/cli-agent-service";
@@ -260,6 +268,17 @@ export function SettingsShell() {
   const [ttsVoiceName, setTtsVoiceName] = useState("");
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [customTts, setCustomTts] = useState<CustomTtsConfig>(() => getCustomTtsConfig());
+  const [newVoiceLabel, setNewVoiceLabel] = useState("");
+  const [newVoiceId, setNewVoiceId] = useState("");
+
+  const updateCustomTts = (patch: Partial<CustomTtsConfig>) => {
+    setCustomTts((prev) => {
+      const next = { ...prev, ...patch };
+      saveCustomTtsConfig(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -654,6 +673,175 @@ export function SettingsShell() {
                         <span>Speak</span>
                       </button>
                     </div>
+                  </div>
+                </div>
+
+                {/* Custom TTS Provider & Voices Configuration */}
+                <div className="p-4 rounded-xl bg-[#17181f] border border-[#262732] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-zinc-100 block">
+                        TTS Provider &amp; Custom Voices
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        Connect ElevenLabs, OpenAI, or any OpenAI-compatible local server (Kokoro / Piper).
+                      </span>
+                    </div>
+                    <select
+                      value={customTts.provider}
+                      onChange={(e) => updateCustomTts({ provider: e.target.value as TtsProviderMode })}
+                      className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 focus:outline-none"
+                    >
+                      <option value="auto">Auto (System / OpenAI)</option>
+                      <option value="elevenlabs">ElevenLabs</option>
+                      <option value="openai">OpenAI TTS</option>
+                      <option value="custom">Custom Endpoint</option>
+                    </select>
+                  </div>
+
+                  {customTts.provider === "elevenlabs" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <input
+                        type="password"
+                        value={customTts.elevenLabsApiKey}
+                        onChange={(e) => updateCustomTts({ elevenLabsApiKey: e.target.value })}
+                        placeholder="ElevenLabs API Key (xi-api-key)"
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                      />
+                      <input
+                        type="text"
+                        value={customTts.elevenLabsVoiceId}
+                        onChange={(e) => updateCustomTts({ elevenLabsVoiceId: e.target.value })}
+                        placeholder="Default Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)"
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                  )}
+
+                  {customTts.provider === "openai" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <input
+                        type="password"
+                        value={customTts.openAiTtsKey}
+                        onChange={(e) => updateCustomTts({ openAiTtsKey: e.target.value })}
+                        placeholder="OpenAI API Key (optional if set in AI tab)"
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                      />
+                      <select
+                        value={customTts.openAiModel}
+                        onChange={(e) =>
+                          updateCustomTts({ openAiModel: e.target.value as "tts-1" | "tts-1-hd" })
+                        }
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 focus:outline-none"
+                      >
+                        <option value="tts-1">tts-1 (Fast)</option>
+                        <option value="tts-1-hd">tts-1-hd (Studio HD)</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {customTts.provider === "custom" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <input
+                        type="text"
+                        value={customTts.customEndpoint}
+                        onChange={(e) => updateCustomTts({ customEndpoint: e.target.value })}
+                        placeholder="Base URL (e.g. http://127.0.0.1:8880/v1)"
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                      />
+                      <input
+                        type="password"
+                        value={customTts.customApiKey}
+                        onChange={(e) => updateCustomTts({ customApiKey: e.target.value })}
+                        placeholder="Bearer API Key (optional)"
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                      />
+                      <input
+                        type="text"
+                        value={customTts.customModel}
+                        onChange={(e) => updateCustomTts({ customModel: e.target.value })}
+                        placeholder="Model ID (e.g. kokoro)"
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                      />
+                      <input
+                        type="text"
+                        value={customTts.customVoice}
+                        onChange={(e) => updateCustomTts({ customVoice: e.target.value })}
+                        placeholder="Default Voice ID (e.g. af_heart)"
+                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                  )}
+
+                  {/* Add Custom Voice IDs */}
+                  <div className="pt-2 border-t border-[#262732] space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newVoiceLabel}
+                        onChange={(e) => setNewVoiceLabel(e.target.value)}
+                        placeholder="Voice name (e.g. Hindi Narrator)"
+                        className="h-8 flex-1 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={newVoiceId}
+                        onChange={(e) => setNewVoiceId(e.target.value)}
+                        placeholder="Voice ID / Model"
+                        className="h-8 flex-1 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newVoiceLabel.trim() || !newVoiceId.trim()) return;
+                          const prov =
+                            customTts.provider === "elevenlabs" || customTts.provider === "custom"
+                              ? customTts.provider
+                              : "openai";
+                          updateCustomTts({
+                            customVoices: [
+                              ...customTts.customVoices,
+                              {
+                                id: `cv_${Date.now()}`,
+                                label: newVoiceLabel.trim(),
+                                voiceId: newVoiceId.trim(),
+                                provider: prov,
+                              },
+                            ],
+                          });
+                          setNewVoiceLabel("");
+                          setNewVoiceId("");
+                        }}
+                        className="h-8 px-3 rounded-lg bg-[#242632] hover:bg-[#2f3242] text-zinc-100 text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Voice</span>
+                      </button>
+                    </div>
+                    {customTts.customVoices.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {customTts.customVoices.map((cv) => (
+                          <div
+                            key={cv.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#111217] border border-[#262732] text-[11px] text-zinc-200"
+                          >
+                            <span>{cv.label}</span>
+                            <span className="text-zinc-500 font-mono text-[10px]">({cv.voiceId})</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateCustomTts({
+                                  customVoices: customTts.customVoices.filter((v) => v.id !== cv.id),
+                                })
+                              }
+                              className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

@@ -5,11 +5,13 @@ import { getStoredUserSettings } from "@/lib/ai-service";
 import type { CaptionCue, CaptionStyleId } from "@/lib/captions-engine";
 import {
   buildSyncedCaptionsFromScript,
+  getCustomTtsConfig,
   isTauriRuntime,
   OPENAI_TTS_VOICES,
   previewTtsInBrowser,
   stopTtsPreview,
   synthesizeTtsToBlob,
+  type CustomTtsConfig,
 } from "@/lib/tts-engine";
 
 interface VoicePanelProps {
@@ -30,15 +32,38 @@ export function VoicePanel({
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedSystemVoice, setSelectedSystemVoice] = useState("");
   const [openAiVoice, setOpenAiVoice] = useState<string>("alloy");
+  const [customTts, setCustomTts] = useState<CustomTtsConfig>(() => getCustomTtsConfig());
+  const [selectedCustomVoiceId, setSelectedCustomVoiceId] = useState<string>("");
   const [syncCaptions, setSyncCaptions] = useState(true);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
 
   const settings = getStoredUserSettings();
   const hasOpenAiKey = Boolean(
-    ((settings.aiProvider === "openai" ? settings.apiKey : "") || settings.whisperApiKey || "").trim()
+    (
+      customTts.openAiTtsKey.trim() ||
+      (settings.aiProvider === "openai" ? settings.apiKey : "") ||
+      settings.whisperApiKey ||
+      ""
+    ).trim()
   );
   const desktopAvailable = isTauriRuntime();
+  const resolvedProvider =
+    customTts.provider !== "auto"
+      ? customTts.provider
+      : customTts.elevenLabsApiKey.trim()
+      ? "elevenlabs"
+      : hasOpenAiKey
+      ? "openai"
+      : desktopAvailable
+      ? "native"
+      : "preview";
+
+  useEffect(() => {
+    const syncCfg = () => setCustomTts(getCustomTtsConfig());
+    window.addEventListener("loupe-tts-config-updated", syncCfg);
+    return () => window.removeEventListener("loupe-tts-config-updated", syncCfg);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -92,6 +117,7 @@ export function VoicePanel({
         text: trimmed,
         voice: selectedSystemVoice || undefined,
         openAiVoice,
+        customVoiceId: selectedCustomVoiceId || undefined,
         rate,
       });
       const label = `TTS: ${trimmed.slice(0, 24)}${trimmed.length > 24 ? "..." : ""}`;
@@ -116,15 +142,23 @@ export function VoicePanel({
         <div className="flex items-center gap-2 min-w-0">
           <Mic className="w-3.5 h-3.5 text-teal-400 shrink-0" strokeWidth={1.6} />
           <span className="text-[11px] font-medium text-zinc-200 truncate">
-            {hasOpenAiKey
-              ? "OpenAI TTS (tts-1)"
-              : desktopAvailable
+            {resolvedProvider === "elevenlabs"
+              ? "ElevenLabs Neural TTS"
+              : resolvedProvider === "custom"
+              ? `Custom TTS (${customTts.customModel || "endpoint"})`
+              : resolvedProvider === "openai"
+              ? `OpenAI TTS (${customTts.openAiModel})`
+              : resolvedProvider === "native"
               ? "Offline System Voice (Desktop)"
               : "Browser Preview Mode"}
           </span>
         </div>
         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400 shrink-0">
-          {hasOpenAiKey ? "Cloud" : desktopAvailable ? "Offline" : "Preview"}
+          {resolvedProvider === "native"
+            ? "Offline"
+            : resolvedProvider === "preview"
+            ? "Preview"
+            : "Custom"}
         </span>
       </div>
 
@@ -141,7 +175,27 @@ export function VoicePanel({
       </div>
 
       <div className="space-y-2 rounded-xl bg-[#0e0f13] border border-[#24252d] p-2.5">
-        {hasOpenAiKey ? (
+        {resolvedProvider === "elevenlabs" || resolvedProvider === "custom" ? (
+          <div className="space-y-1">
+            <label className="text-[10px] text-zinc-400 block">
+              {resolvedProvider === "elevenlabs" ? "ElevenLabs Voice" : "Custom Endpoint Voice"}
+            </label>
+            <select
+              value={selectedCustomVoiceId}
+              onChange={(e) => setSelectedCustomVoiceId(e.target.value)}
+              className="w-full h-8 px-2 rounded-lg bg-[#14161d] border border-[#24252d] text-xs text-zinc-100 focus:outline-none"
+            >
+              <option value="">
+                Default ({resolvedProvider === "elevenlabs" ? customTts.elevenLabsVoiceId : customTts.customVoice})
+              </option>
+              {customTts.customVoices.map((cv) => (
+                <option key={cv.id} value={cv.voiceId}>
+                  {cv.label} ({cv.voiceId})
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : resolvedProvider === "openai" ? (
           <div className="space-y-1">
             <label className="text-[10px] text-zinc-400 block">OpenAI Voice</label>
             <select
