@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use crate::decode::find_ffmpeg_path;
-use crate::composition::{prepare_composition_overlays, FlattenedOverlayKind};
+use crate::composition::{prepare_composition_overlays, FlattenedOverlayKind, PreparedOverlayBatch};
 use crate::filtergraph::build_composition_filtergraph;
 use crate::probe::{find_ffprobe_path, probe_file};
 use crate::progress::{self, ProgressFn, ProgressTarget, RunError};
@@ -401,6 +401,9 @@ pub fn render_timeline_job_with_progress(
     let mut clips: Vec<&TimelineClip> = timeline.clips.values().filter(|c| !c.disabled).collect();
     clips.sort_by(|a, b| a.id.cmp(&b.id));
 
+    let mut audio_probe_cache: std::collections::HashMap<&str, bool> =
+        std::collections::HashMap::new();
+
     for clip in &clips {
         let Some(path) = clip.file_path.as_deref().filter(|p| Path::new(p).exists()) else {
             continue;
@@ -416,11 +419,13 @@ pub fn render_timeline_job_with_progress(
                         && (other.linked_clip_id.as_deref() == Some(clip.id.as_str())
                             || clip.linked_clip_id.as_deref() == Some(other.id.as_str()))
                 });
-                if !has_linked_audio
-                    && is_audible(clip)
-                    && probe_file(path).is_ok_and(|meta| meta.has_audio)
-                {
-                    audio_clips.push(with_track_gain(clip));
+                if !has_linked_audio && is_audible(clip) {
+                    let has_audio = *audio_probe_cache
+                        .entry(path)
+                        .or_insert_with(|| probe_file(path).is_ok_and(|meta| meta.has_audio));
+                    if has_audio {
+                        audio_clips.push(with_track_gain(clip));
+                    }
                 }
             }
             TrackType::Audio => {
@@ -445,6 +450,13 @@ pub fn render_timeline_job_with_progress(
             return Err(msg);
         }
     };
+    struct OverlayTempGuard<'a>(&'a PreparedOverlayBatch);
+    impl Drop for OverlayTempGuard<'_> {
+        fn drop(&mut self) {
+            self.0.cleanup_job_temps();
+        }
+    }
+    let _overlays_guard = OverlayTempGuard(&prepared_overlays);
 
     // Sort clips by timeline in
     video_clips.sort_by(|a, b| a.timeline_range.start.partial_cmp(&b.timeline_range.start).unwrap());
@@ -509,7 +521,6 @@ pub fn render_timeline_job_with_progress(
     ) {
         Ok(fg) => fg,
         Err(msg) => {
-            prepared_overlays.cleanup_job_temps();
             update_export_job(job_id, ExportJobState::Failed, 0.0, None, Some(msg.clone()));
             return Err(msg);
         }
@@ -577,7 +588,7 @@ pub fn render_timeline_job_with_progress(
                 "-c:v".into(),
                 "libx264".into(),
                 "-preset".into(),
-                "medium".into(),
+                "veryfast".into(),
                 "-pix_fmt".into(),
                 h264_pix_fmt.into(),
             ];
