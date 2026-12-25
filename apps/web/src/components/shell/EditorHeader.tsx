@@ -64,9 +64,7 @@ export function EditorHeader({
 
   // Dropdown menus
   const [aspectOpen, setAspectOpen] = useState(false);
-  const [qualityOpen, setQualityOpen] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
-  const [quality, setQuality] = useState("High");
 
   // Editable Project Name
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -161,7 +159,6 @@ export function EditorHeader({
           <button
             onClick={() => {
               setAspectOpen(!aspectOpen);
-              setQualityOpen(false);
               setZoomOpen(false);
             }}
             className="flex items-center gap-1.5 px-2 py-0.5 rounded hover:bg-white/[0.08] text-slate-300 hover:text-white transition cursor-pointer font-medium text-[11px]"
@@ -203,54 +200,12 @@ export function EditorHeader({
           )}
         </div>
 
-        {/* Quality Dropdown */}
-        <div className="relative">
-          <button
-            onClick={() => {
-              setQualityOpen(!qualityOpen);
-              setAspectOpen(false);
-              setZoomOpen(false);
-            }}
-            className="flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/[0.08] text-slate-300 hover:text-white transition cursor-pointer font-medium text-[11px]"
-          >
-            <span>{quality}</span>
-            <ChevronDown className="w-3 h-3 opacity-60" />
-          </button>
-
-          {qualityOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-40 bg-transparent"
-                onClick={() => setQualityOpen(false)}
-              />
-              <div className="absolute top-full left-0 mt-1.5 w-32 bg-[#14151a] border border-[#24252d] rounded-xl shadow-2xl py-1 z-50">
-                {["Full (4K)", "High (1080p)", "Draft (720p)", "Proxy (540p)"].map((q) => (
-                  <div
-                    key={q}
-                    onClick={() => {
-                      setQuality(q.split(" ")[0]);
-                      setQualityOpen(false);
-                    }}
-                    className={`px-3 py-1.5 hover:bg-white/[0.06] cursor-pointer flex items-center justify-between text-[11px] ${
-                      quality === q.split(" ")[0] ? "text-zinc-100 font-semibold" : "text-zinc-400"
-                    }`}
-                  >
-                    <span>{q}</span>
-                    {quality === q.split(" ")[0] && <Check className="w-3 h-3" />}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
         {/* Zoom / Scale Dropdown */}
         <div className="relative">
           <button
             onClick={() => {
               setZoomOpen(!zoomOpen);
               setAspectOpen(false);
-              setQualityOpen(false);
             }}
             className="flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/[0.08] text-slate-300 hover:text-white transition cursor-pointer font-medium text-[11px]"
           >
