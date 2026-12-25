@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, Search, SlidersHorizontal } from "lucide-react";
+import type { DragItemPayload } from "@/lib/drag-store";
 import { toast } from "sonner";
 import { PanelOrganizerModal } from "@/components/sidebar/PanelOrganizerModal";
 import {
@@ -54,6 +55,7 @@ export interface LibraryBrowserProps {
   /** Narrows the list before search/category filtering (e.g. motion phase). */
   filter?: (entry: LibraryEntry) => boolean;
   disabledReason?: (entry: LibraryEntry) => string | undefined;
+  getDragData?: (entry: LibraryEntry) => DragItemPayload | null;
   onCardPointerDown?: (entry: LibraryEntry, e: React.PointerEvent) => void;
   onCardDragStart?: (entry: LibraryEntry, e: React.DragEvent) => void;
   renderCardPreview?: (entry: LibraryEntry, isHovered: boolean) => ReactNode;
@@ -70,6 +72,7 @@ export function LibraryBrowser({
   isEntryActive,
   filter,
   disabledReason,
+  getDragData,
   onCardPointerDown,
   onCardDragStart,
   renderCardPreview,
@@ -147,31 +150,53 @@ export function LibraryBrowser({
     }
   }, [activeCategory, drilldown, visibleOrderedCategories]);
 
-  const counts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const e of matching) {
-      const builtInId = resolveItemBuiltInCategory(e, organizerState);
-      if (builtInId) {
-        map.set(builtInId, (map.get(builtInId) ?? 0) + 1);
-      }
-    }
+  const itemsByCategory = useMemo(() => {
+    const map = new Map<string, LibraryEntry[]>();
     for (const cat of visibleOrderedCategories) {
-      if (cat.kind === "custom") {
-        let count = 0;
-        for (const e of matching) {
-          if (itemMatchesFilter(e, cat.id, organizerState)) {
-            count += 1;
-          }
+      map.set(cat.id, []);
+    }
+    for (const entry of matching) {
+      const builtInId = resolveItemBuiltInCategory(entry, organizerState);
+      if (builtInId && map.has(builtInId)) {
+        map.get(builtInId)!.push(entry);
+      }
+      for (const cat of visibleOrderedCategories) {
+        if (cat.kind === "custom" && itemMatchesFilter(entry, cat.id, organizerState)) {
+          map.get(cat.id)!.push(entry);
         }
-        map.set(cat.id, count);
       }
     }
     return map;
   }, [matching, organizerState, visibleOrderedCategories]);
 
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const [id, list] of itemsByCategory) {
+      map.set(id, list.length);
+    }
+    return map;
+  }, [itemsByCategory]);
+
   const isSearching = query.trim().length > 0;
-  const visibleCategories = visibleOrderedCategories.filter((c) =>
-    drilldown ? c.id === drilldown : activeCategory === "all" || activeCategory === c.id
+  const visibleCategories = useMemo(
+    () =>
+      visibleOrderedCategories.filter((c) =>
+        drilldown ? c.id === drilldown : activeCategory === "all" || activeCategory === c.id
+      ),
+    [visibleOrderedCategories, drilldown, activeCategory]
+  );
+
+  const organizerItems = useMemo(
+    () =>
+      isOrganizerOpen
+        ? scoped.map((e) => ({
+            id: e.id,
+            name: e.name,
+            category: e.category,
+            previewText: e.name,
+          }))
+        : [],
+    [isOrganizerOpen, scoped]
   );
 
   const handleCardClick = (entry: LibraryEntry, e: React.MouseEvent) => {
@@ -201,16 +226,10 @@ export function LibraryBrowser({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {kind === "text-motion" && <style>{TEXT_MOTION_KEYFRAMES}</style>}
 
-      <div className="-mx-3 -mt-3 px-3 pt-2.5 pb-2.5 space-y-2 bg-[#0e0f13] border-b border-[#24252d]">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-zinc-400 truncate">
-          {scoped.length} {kindLabel}s
-        </span>
-      </div>
-
+      <div className="sticky -top-3 z-10 -mx-3 px-3 pt-2 pb-2 space-y-2 bg-[#0e0f13]/95 backdrop-blur-xs border-b border-[#24252d]">
       <div className="flex items-center gap-1.5">
         <div className="relative flex-1">
           <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -292,13 +311,13 @@ export function LibraryBrowser({
       </div>
 
       {visibleCategories.map((cat) => {
-        const items = matching.filter((e) => itemMatchesFilter(e, cat.id, organizerState));
+        const items = itemsByCategory.get(cat.id) ?? [];
         if (items.length === 0) return null;
         const isDrilldown = drilldown === cat.id;
         const showAllInSection = isDrilldown || isSearching || activeCategory !== "all";
         const visibleItems = showAllInSection ? items : items.slice(0, SECTION_LIMIT);
         return (
-          <div key={cat.id} className="space-y-2">
+          <div key={cat.id} className="space-y-1.5">
             {!isDrilldown && activeCategory === "all" && (
               <div className="flex items-center gap-2">
                 <span className="text-[11px] font-semibold text-zinc-200">{cat.label}</span>
@@ -322,6 +341,7 @@ export function LibraryBrowser({
                   entry={entry}
                   isSelected={entry.key === selectedKey || Boolean(isEntryActive?.(entry))}
                   disabledReason={disabledReason?.(entry)}
+                  dragData={getDragData?.(entry) ?? null}
                   renderPreview={renderCardPreview}
                   onClick={(e) => handleCardClick(entry, e)}
                   onPointerDown={
@@ -345,20 +365,17 @@ export function LibraryBrowser({
         </div>
       )}
 
-      <PanelOrganizerModal
-        open={isOrganizerOpen}
-        onOpenChange={setIsOrganizerOpen}
-        title={`Organize ${kindLabel}s`}
-        builtInCategories={categories}
-        items={scoped.map((e) => ({
-          id: e.id,
-          name: e.name,
-          category: e.category,
-          previewText: e.name,
-        }))}
-        state={organizerState}
-        onChangeState={updateOrganizerState}
-      />
+      {isOrganizerOpen && (
+        <PanelOrganizerModal
+          open={isOrganizerOpen}
+          onOpenChange={setIsOrganizerOpen}
+          title={`Organize ${kindLabel}s`}
+          builtInCategories={categories}
+          items={organizerItems}
+          state={organizerState}
+          onChangeState={updateOrganizerState}
+        />
+      )}
     </div>
   );
 }
