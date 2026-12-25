@@ -17,7 +17,6 @@ import { Switch } from "@/components/ui/switch";
 import { LibraryBrowser } from "@/components/library/LibraryBrowser";
 import { LibraryJsonButtons } from "@/components/library/LibraryJsonButtons";
 import { MatteBrushControls, type MatteBrushState } from "@/components/sidebar/MatteBrushControls";
-import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
 import type { LibraryEntry, LibraryKind } from "@/lib/library/library-types";
 import {
   BUILTIN_TEXT_EFFECT_TEMPLATES,
@@ -974,9 +973,9 @@ export function EffectsPanel({
                 selectedKey={`video-effect:${selectedVideoEffectId}`}
                 onSelect={(entry) => setSelectedVideoEffectId(entry.id)}
                 onApply={applyVideoEffectEntry}
-                onCardPointerDown={(entry, e) => {
+                getDragData={(entry) => {
                   const vfx = videoEffects.find((v) => v.id === entry.id);
-                  if (!vfx) return;
+                  if (!vfx) return null;
                   const dragItem: PresetDragItem = {
                     kind: "effect-preset",
                     type: "effect",
@@ -985,33 +984,13 @@ export function EffectsPanel({
                     duration: vfx.defaultDuration || 2.0,
                     preset: vfx,
                   };
-                  initiatePointerDrag(
-                    e,
-                    dragItem as any,
-                    (dragged, targetTrackId, clientX) => {
+                  return {
+                    kind: "media",
+                    media: dragItem,
+                    onDropMedia: (dragged, targetTrackId, clientX) => {
                       onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
-                    }
-                  );
-                }}
-                onCardDragStart={(entry, e) => {
-                  const vfx = videoEffects.find((v) => v.id === entry.id);
-                  if (!vfx) return;
-                  const dragItem: PresetDragItem = {
-                    kind: "effect-preset",
-                    type: "effect",
-                    id: vfx.id,
-                    name: vfx.name,
-                    duration: vfx.defaultDuration || 2.0,
-                    preset: vfx,
+                    },
                   };
-                  setGlobalDraggedMedia(dragItem);
-                  try {
-                    const payload = JSON.stringify(dragItem);
-                    e.dataTransfer.setData("media-item", payload);
-                    e.dataTransfer.setData("application/json", payload);
-                    e.dataTransfer.setData("text/plain", vfx.name || payload);
-                    e.dataTransfer.effectAllowed = "copy";
-                  } catch {}
                 }}
                 headerSlot={
                   <LibraryJsonButtons
