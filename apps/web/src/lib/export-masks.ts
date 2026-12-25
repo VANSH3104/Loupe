@@ -44,7 +44,12 @@ export async function renderExportMasks(options: {
 
   const need = (clip: TimelineClip): MaskNeed | null => {
     const source = resolveMedia(clip.id);
-    if (!(source instanceof HTMLVideoElement) && !(source instanceof HTMLImageElement)) return null;
+    const isSegmentable =
+      source instanceof HTMLVideoElement ||
+      source instanceof HTMLImageElement ||
+      (typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement) ||
+      (typeof VideoFrame !== "undefined" && source instanceof VideoFrame);
+    if (!isSegmentable) return null;
     let entry = needs.get(clip.id);
     if (!entry) {
       entry = { clip, source, matte: false, effect: false, text: false };
@@ -87,33 +92,47 @@ export async function renderExportMasks(options: {
     }
   }
 
-  const ready = new Map<string, MaskNeed>();
-  const failedClips: string[] = [];
-  // Sequential: the segmentation providers hold per-stream recurrent state.
+  const byMedia = new Map<string, MaskNeed[]>();
   for (const entry of needs.values()) {
-    const { clip } = entry;
-    const strokes = clip.matte?.strokes ?? [];
-    const mediaKey = resolveMediaIdentity(clip);
-    const ok = await renderForegroundPersonMask(entry.source, getClipMatteBuffers(clip.id).cutout, mediaKey, {
-      filePath: clip.filePath || "",
-      timeSec: resolveClipSourceTime(clip, timeSec),
-      fps,
-      mediaKey,
-      clipId: clip.id,
-      clipName: clip.name,
-      isPlaying: false,
-      previewMode: "scrub",
-      quality,
-      matteState: clip.matte
-        ? { ...clip.matte, strokes: strokes.filter((s) => (s.scope ?? "matte") === "matte") }
-        : undefined,
-      effectStrokes: strokes.filter((s) => s.scope === "effect"),
-      textStrokes: strokes.filter((s) => s.scope === "text"),
-      computeEffectMask: entry.effect,
-      computeTextMask: entry.text,
-    });
-    if (ok) ready.set(clip.id, entry);
-    else failedClips.push(clip.name);
+    const mediaKey = resolveMediaIdentity(entry.clip);
+    const group = byMedia.get(mediaKey);
+    if (group) group.push(entry);
+    else byMedia.set(mediaKey, [entry]);
+  }
+
+  const ready = new Map<string, MaskNeed>();
+  // Entries sharing a mediaKey run sequentially because segmentation providers hold per-stream recurrent state.
+  await Promise.all(
+    Array.from(byMedia, async ([mediaKey, entries]) => {
+      for (const entry of entries) {
+        const { clip } = entry;
+        const strokes = clip.matte?.strokes ?? [];
+        const ok = await renderForegroundPersonMask(entry.source, getClipMatteBuffers(clip.id).cutout, mediaKey, {
+          filePath: clip.filePath || "",
+          timeSec: resolveClipSourceTime(clip, timeSec),
+          fps,
+          mediaKey,
+          clipId: clip.id,
+          clipName: clip.name,
+          isPlaying: false,
+          previewMode: "scrub",
+          quality,
+          matteState: clip.matte
+            ? { ...clip.matte, strokes: strokes.filter((s) => (s.scope ?? "matte") === "matte") }
+            : undefined,
+          effectStrokes: strokes.filter((s) => s.scope === "effect"),
+          textStrokes: strokes.filter((s) => s.scope === "text"),
+          computeEffectMask: entry.effect,
+          computeTextMask: entry.text,
+        });
+        if (ok) ready.set(clip.id, entry);
+      }
+    }),
+  );
+
+  const failedClips: string[] = [];
+  for (const entry of needs.values()) {
+    if (!ready.has(entry.clip.id)) failedClips.push(entry.clip.name);
   }
 
   return {
