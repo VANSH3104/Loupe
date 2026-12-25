@@ -37,7 +37,10 @@ const run = (clips: TimelineClip[], media: (id: string) => boolean = () => true)
   });
 
 describe("renderExportMasks", () => {
-  beforeEach(() => render.mockClear());
+  beforeEach(() => {
+    render.mockReset();
+    render.mockResolvedValue(true);
+  });
 
   it("segments every matted clip, not only the bottom one", async () => {
     const out = await run([video("a", "v1", { matte }), video("b", "v2", { matte })]);
@@ -88,5 +91,96 @@ describe("renderExportMasks", () => {
     const out = await run([video("a", "v1", { matte })]);
     expect(out.failedClips).toEqual(["a"]);
     expect(out.resolveMask("a")).toBeNull();
+  });
+
+  it("segments clips with distinct mediaKeys concurrently", async () => {
+    const started: string[] = [];
+    const resolvers = new Map<string, (ok: boolean) => void>();
+    render.mockImplementation((_source, _cutout, _mediaKey, opts) => {
+      const { clipId } = opts as { clipId: string };
+      started.push(clipId);
+      return new Promise<boolean>((resolve) => {
+        resolvers.set(clipId, resolve);
+      });
+    });
+
+    const promise = run([video("a", "v1", { matte }), video("b", "v2", { matte })]);
+    await Promise.resolve();
+    expect(started).toEqual(["a", "b"]);
+
+    resolvers.get("a")!(true);
+    resolvers.get("b")!(true);
+    const out = await promise;
+    expect(out.resolveMask("a")).toBe(canvasFor("refined:a"));
+    expect(out.resolveMask("b")).toBe(canvasFor("refined:b"));
+  });
+
+  it("segments clips sharing a mediaKey sequentially", async () => {
+    const events: string[] = [];
+    const resolvers = new Map<string, (ok: boolean) => void>();
+    render.mockImplementation((_source, _cutout, _mediaKey, opts) => {
+      const { clipId } = opts as { clipId: string };
+      events.push(`start:${clipId}`);
+      return new Promise<boolean>((resolve) => {
+        resolvers.set(clipId, (ok) => {
+          events.push(`end:${clipId}`);
+          resolve(ok);
+        });
+      });
+    });
+
+    const promise = run([
+      video("a", "v1", { matte, url: "shared.mp4" }),
+      video("b", "v2", { matte, url: "shared.mp4" }),
+    ]);
+    await Promise.resolve();
+    expect(events).toEqual(["start:a"]);
+
+    resolvers.get("a")!(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(events).toEqual(["start:a", "end:a", "start:b"]);
+
+    resolvers.get("b")!(true);
+    await promise;
+    expect(events).toEqual(["start:a", "end:a", "start:b", "end:b"]);
+  });
+
+  it("preserves deterministic failedClips order when later-resolved clips fail first", async () => {
+    const resolvers = new Map<string, (ok: boolean) => void>();
+    render.mockImplementation((_source, _cutout, _mediaKey, opts) => {
+      const { clipId } = opts as { clipId: string };
+      return new Promise<boolean>((resolve) => {
+        resolvers.set(clipId, resolve);
+      });
+    });
+
+    const promise = run([video("a", "v1", { matte }), video("b", "v2", { matte })]);
+    await Promise.resolve();
+
+    resolvers.get("b")!(false);
+    resolvers.get("a")!(false);
+    const out = await promise;
+    expect(out.failedClips).toEqual(["a", "b"]);
+  });
+
+  it("accepts HTMLCanvasElement and VideoFrame sources for segmentation", async () => {
+    const canvasSource = document.createElement("canvas");
+    class MockVideoFrame {}
+    const videoFrameSource = new MockVideoFrame();
+    vi.stubGlobal("VideoFrame", MockVideoFrame);
+    try {
+      const out = await renderExportMasks({
+        plan: buildFramePlan([video("a", "v1", { matte }), video("b", "v2", { matte })], 1, ["v2", "v1"]),
+        timeSec: 1,
+        fps: 30,
+        quality: "export",
+        resolveMedia: (id) => (id === "a" ? canvasSource : videoFrameSource),
+      });
+      expect(render).toHaveBeenCalledTimes(2);
+      expect(out.resolveMask("a")).toBe(canvasFor("refined:a"));
+      expect(out.resolveMask("b")).toBe(canvasFor("refined:b"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
