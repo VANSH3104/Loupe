@@ -2,12 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { getPlatform, useIsMacOS } from "@/lib/platform";
 import {
-  RotateCcw,
-  RotateCw,
   ChevronDown,
-  MessageSquare,
-  HelpCircle,
-  Share2,
   Download,
   Minus,
   Square,
@@ -60,8 +55,8 @@ export function EditorHeader({
   onToggleTimelineCollapse,
   isRightCollapsed = false,
   onToggleRightCollapse,
-  onUndo,
-  onRedo,
+  onUndo: _onUndo,
+  onRedo: _onRedo,
   onExport,
 }: EditorHeaderProps) {
   const platform = getPlatform();
@@ -160,25 +155,6 @@ export function EditorHeader({
 
       {/* Center: Floating Toolbar */}
       <div className="titlebar-no-drag flex items-center bg-[#14151a] border border-[#24252d] rounded-lg px-2 py-1 gap-2">
-        {/* Undo / Redo */}
-        <div className="flex items-center gap-1">
-          <button
-            onClick={onUndo}
-            className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-            title="Undo (Ctrl+Z)"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={onRedo}
-            className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-            title="Redo (Ctrl+Shift+Z)"
-          >
-            <RotateCw className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="h-3 w-px bg-white/10" />
 
         {/* Aspect Ratio Dropdown */}
         <div className="relative">
@@ -308,38 +284,6 @@ export function EditorHeader({
             </>
           )}
         </div>
-
-        {/* Feedback / Comment bubble */}
-        <button
-          onClick={() => alert("Feedback & comment pins")}
-          className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-          title="Project Feedback & Comments"
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-        </button>
-
-        {/* Help icon */}
-        <button
-          onClick={() => alert("Shortcuts: Space (Play/Pause), K (Cut), Ctrl+Z (Undo)")}
-          className="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-          title="Keyboard shortcuts & help"
-        >
-          <HelpCircle className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="h-3 w-px bg-white/10" />
-
-        {/* Share Button */}
-        <button
-          onClick={() => {
-            navigator.clipboard.writeText(window.location.href);
-            alert("Project share link copied to clipboard!");
-          }}
-          className="px-2.5 py-1 rounded-md bg-[#1c1e26] hover:bg-[#262934] border border-[#2f323f] text-zinc-200 hover:text-white font-medium text-[11px] transition cursor-pointer flex items-center gap-1.5"
-        >
-          <Share2 className="w-3 h-3" />
-          <span>Share</span>
-        </button>
 
         {/* Export Split Button */}
         <div className="flex items-center rounded-md bg-gradient-to-b from-white to-zinc-200 text-[#0e0f13] shadow-xs overflow-hidden">
