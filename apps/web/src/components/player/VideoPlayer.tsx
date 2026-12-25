@@ -2006,31 +2006,22 @@ export function VideoPlayer({
         </div>
       )}
 
-      {/* Dedicated Full View Mode Top Bar (auto-fades with mouse inactivity) */}
+      {/* Dedicated Full View Mode Top Exit Pill (auto-fades with mouse inactivity) */}
       {isFullscreen && (
         <div
-          className={`fixed top-6 inset-x-8 z-[10000] flex items-center justify-between pointer-events-none transition-all duration-300 ${
+          className={`fixed top-5 right-6 z-[10000] flex items-center justify-end pointer-events-none transition-all duration-300 ${
             showControls ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-4"
           }`}
         >
-          <div className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#101116]/90 backdrop-blur-md border border-[#24252d] text-zinc-300 text-xs shadow-2xl pointer-events-auto">
-            <span className="font-semibold text-white tracking-tight">{mediaName || "Full View Preview"}</span>
-            <span className="text-zinc-600">•</span>
-            <span className="font-mono text-[11px] text-amber-400 font-medium">{formatTimecode(effectiveTime)}</span>
-            <span className="text-zinc-600">/</span>
-            <span className="font-mono text-[10px] text-zinc-500">{formatTimecode(totalDuration)}</span>
-            <span className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[9px] font-mono text-zinc-300">{aspectRatio}</span>
-          </div>
-
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#101116]/90 backdrop-blur-md border border-[#24252d] text-zinc-300 hover:text-white hover:bg-white/[0.08] text-xs font-medium shadow-2xl pointer-events-auto transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-950/45 backdrop-blur-2xl backdrop-saturate-150 border border-white/15 text-zinc-200 hover:text-white hover:bg-white/[0.12] text-xs font-medium shadow-[0_8px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.14)] pointer-events-auto transition cursor-pointer"
             title="Exit Full View (Esc / F)"
           >
             <Minimize className="w-3.5 h-3.5" />
-            <span>Exit Full View</span>
-            <kbd className="px-1 py-0.2 rounded bg-zinc-800 border border-zinc-700 text-[9px] font-mono text-zinc-400">Esc</kbd>
+            <span>Exit</span>
+            <kbd className="px-1 py-0.2 rounded bg-white/10 border border-white/10 text-[9px] font-mono text-zinc-300">Esc</kbd>
           </button>
         </div>
       )}
@@ -4873,11 +4864,11 @@ export function VideoPlayer({
           </button>
         </div>
       ) : isFullscreen ? (
-        /* Floating Dedicated Full View Cinema Toolbar (auto-hides on mouse inactivity) */
+        /* Floating Dedicated Full View Cinema Toolbar (frosted glass, auto-hides on mouse inactivity) */
         <div
           onMouseEnter={() => setIsHoveringControls(true)}
           onMouseLeave={() => setIsHoveringControls(false)}
-          className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[10000] flex flex-col items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#101116]/90 backdrop-blur-xl border border-[#24252d] shadow-2xl transition-all duration-300 w-[min(560px,calc(100vw-2rem))] ${
+          className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[10000] flex flex-col items-center gap-2 px-4 py-2.5 rounded-2xl bg-zinc-950/45 backdrop-blur-2xl backdrop-saturate-150 border border-white/15 shadow-[0_12px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] transition-all duration-300 w-[min(520px,calc(100vw-2rem))] ${
             showControls ? "opacity-100 translate-y-0 pointer-events-auto" : "opacity-0 translate-y-4 pointer-events-none"
           }`}
         >
@@ -4982,41 +4973,25 @@ export function VideoPlayer({
             <ChevronRight className="w-4 h-4" />
           </button>
 
-          <div className="w-px h-4 bg-[#24252d]" />
-
-          {/* Timecode */}
-          <div className="flex items-center gap-1 font-mono text-xs text-zinc-300 px-1">
-            <span className="text-amber-400 font-semibold">{formatTimecode(effectiveTime)}</span>
-            <span className="text-zinc-600">/</span>
-            <span className="text-zinc-500 text-[11px]">{formatTimecode(totalDuration)}</span>
-          </div>
-
-          <div className="w-px h-4 bg-[#24252d]" />
+          <div className="w-px h-4 bg-white/15" />
 
           {/* Volume / Mute */}
           <button
             type="button"
             onClick={() => setIsMuted((m) => !m)}
             className={`p-1.5 rounded-lg transition cursor-pointer ${
-              isMuted ? "text-rose-400 bg-rose-500/10" : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+              isMuted ? "text-rose-400 bg-rose-500/15" : "text-zinc-300 hover:text-white hover:bg-white/[0.1]"
             }`}
             title={isMuted ? "Unmute" : "Mute"}
           >
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
-          {/* Aspect ratio */}
-          <span className="px-1.5 py-0.5 rounded bg-[#16171d] border border-[#24252d] text-[10px] font-mono text-zinc-400">
-            {aspectRatio}
-          </span>
-
-          <div className="w-px h-4 bg-[#24252d]" />
-
           {/* Exit Full View */}
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 hover:text-white transition text-xs font-medium cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] text-zinc-200 hover:text-white transition text-xs font-medium cursor-pointer"
             title="Exit Full View (Esc / F)"
           >
             <Minimize className="w-3.5 h-3.5" />
