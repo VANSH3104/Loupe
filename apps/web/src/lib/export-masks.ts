@@ -1,3 +1,4 @@
+import { getGlTransition } from "@/lib/gl-transitions";
 import { resolveClipSourceTime, resolveMediaIdentity } from "@/lib/matting";
 import {
   getClipMatteBuffers,
@@ -25,6 +26,7 @@ interface MaskNeed {
   matte: boolean;
   effect: boolean;
   text: boolean;
+  transition: boolean;
 }
 
 /**
@@ -37,9 +39,10 @@ export async function renderExportMasks(options: {
   timeSec: number;
   fps: number;
   quality: "preview" | "export";
+  isPlaying?: boolean;
   resolveMedia: (clipId: string) => unknown;
 }): Promise<ExportFrameMasks> {
-  const { plan, timeSec, fps, quality, resolveMedia } = options;
+  const { plan, timeSec, fps, quality, isPlaying = false, resolveMedia } = options;
   const needs = new Map<string, MaskNeed>();
 
   const need = (clip: TimelineClip): MaskNeed | null => {
@@ -52,7 +55,7 @@ export async function renderExportMasks(options: {
     if (!isSegmentable) return null;
     let entry = needs.get(clip.id);
     if (!entry) {
-      entry = { clip, source, matte: false, effect: false, text: false };
+      entry = { clip, source, matte: false, effect: false, text: false, transition: false };
       needs.set(clip.id, entry);
     }
     return entry;
@@ -64,11 +67,25 @@ export async function renderExportMasks(options: {
     if (entry) entry.matte = true;
   }
   for (const item of plan.renderList) {
-    if (item.kind === "transition" && item.glsl === "person-focus") {
-      const fromEntry = need(item.from.clip);
-      if (fromEntry) fromEntry.effect = true;
-      const toEntry = need(item.to.clip);
-      if (toEntry) toEntry.effect = true;
+    if (item.kind === "transition") {
+      const glBody = getGlTransition(item.glsl)?.body ?? "";
+      const needsTransitionMask =
+        item.glsl === "person-focus" ||
+        item.glsl === "silhouette-flash" ||
+        glBody.includes("u_fromMask") ||
+        glBody.includes("u_toMask");
+      if (needsTransitionMask) {
+        const fromEntry = need(item.from.clip);
+        if (fromEntry) {
+          fromEntry.effect = true;
+          fromEntry.transition = true;
+        }
+        const toEntry = need(item.to.clip);
+        if (toEntry) {
+          toEntry.effect = true;
+          toEntry.transition = true;
+        }
+      }
       continue;
     }
     if (item.kind !== "effect") continue;
@@ -114,8 +131,8 @@ export async function renderExportMasks(options: {
           mediaKey,
           clipId: clip.id,
           clipName: clip.name,
-          isPlaying: false,
-          previewMode: "scrub",
+          isPlaying: entry.transition ? false : isPlaying,
+          previewMode: entry.transition || !isPlaying ? "scrub" : "playback",
           quality,
           matteState: clip.matte
             ? { ...clip.matte, strokes: strokes.filter((s) => (s.scope ?? "matte") === "matte") }
