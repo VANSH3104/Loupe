@@ -136,7 +136,27 @@ export interface ClipMotionKeyframe {
 }
 
 /** Ids of the GLSL transitions in `lib/gl-transitions.ts`. */
-export type GlTransitionId = "dissolve" | "wipe" | "crosswarp" | "zoom" | "slide" | "circle" | "flash" | "film-burn" | "grid" | "person-focus";
+export type BuiltinGlTransitionId =
+  | "dissolve"
+  | "wipe"
+  | "crosswarp"
+  | "zoom"
+  | "slide"
+  | "circle"
+  | "flash"
+  | "film-burn"
+  | "grid"
+  | "person-focus"
+  | "directional-wipe"
+  | "cross-zoom"
+  | "rgb-split"
+  | "window-slice"
+  | "portal-expand"
+  | "swirl"
+  | "radial"
+  | "silhouette-flash";
+
+export type GlTransitionId = BuiltinGlTransitionId | (string & {});
 
 export interface ClipMotionTransition {
   presetId: string;
@@ -150,6 +170,8 @@ export interface ClipMotionTransition {
   intensity?: number;
   direction?: "left" | "right" | "up" | "down";
   gridMode?: "horizontal" | "vertical" | "random" | "radial";
+  outlineColor?: string;
+  outlineWidth?: number;
   position: "between" | "in" | "out" | "full";
   customKeyframes?: ClipMotionKeyframe[];
   outgoingKeyframes?: ClipMotionKeyframe[];
