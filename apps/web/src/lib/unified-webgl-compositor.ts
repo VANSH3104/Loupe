@@ -11,7 +11,14 @@ import type {
   StageSlot,
   TimelineClip,
 } from "@/types/editor";
-import { disposeGlTransitionCanvas, renderGlTransitionToCanvas } from "@/lib/gl-transitions";
+import {
+  disposeGlTransitionCanvas,
+  disposeGlTransitionContext,
+  getGlTransition,
+  registerCustomGlTransition,
+  renderGlTransitionInContext,
+  renderGlTransitionToCanvas,
+} from "@/lib/gl-transitions";
 import {
   drawExportElementLayers,
   elementMediaKey,
@@ -22,6 +29,7 @@ import {
   evaluateEasing,
   evaluateMotionAtTime,
   evaluateTransformKeyframes,
+  getCustomMotionPreset,
   getCutMotionForClip,
   isAdjacentCut,
   isDualClipTransition,
@@ -180,6 +188,8 @@ export type PlannedRenderItem =
       progress: number;
       intensity?: number;
       mode?: number;
+      outlineColor?: string;
+      outlineWidth?: number;
     }
   | { kind: "text"; clip: TimelineClip }
   | { kind: "caption"; clip: TimelineClip };
@@ -282,6 +292,14 @@ export function buildRenderList(
 
 export type { CompositeLayerKind };
 
+function isGlslMotionTransition(mt: TimelineClip["motionTransition"] | undefined): boolean {
+  if (!mt) return false;
+  if (mt.glsl) return true;
+  if (!mt.presetId) return false;
+  const custom = getCustomMotionPreset(mt.presetId);
+  return Boolean(custom?.glsl || custom?.glslBody);
+}
+
 /** Half-length of a cut transition: never past the middle of either clip. */
 function cutSpan(from: TimelineClip, to: TimelineClip): number {
   const half = Math.max(0.2, to.motionTransition?.duration || 1.5) / 2;
@@ -304,15 +322,40 @@ function glslCutAt(
   to: PlannedClipLayer,
   layers: readonly PlannedClipLayer[],
   timeSec: number
-): { from: PlannedClipLayer; glsl: GlTransitionId; progress: number; intensity: number; mode: number } | null {
+): {
+  from: PlannedClipLayer;
+  glsl: GlTransitionId;
+  progress: number;
+  intensity: number;
+  mode: number;
+  outlineColor?: string;
+  outlineWidth?: number;
+} | null {
   const mt = to.clip.motionTransition;
-  const glsl = mt?.glsl;
-  if (!glsl || visualKind(to.clip) !== "visual") return null;
+  if (!mt || visualKind(to.clip) !== "visual") return null;
+  let glsl: GlTransitionId | undefined = mt.glsl;
+  if (!glsl && mt.presetId) {
+    const custom = getCustomMotionPreset(mt.presetId);
+    if (custom?.glslBody) {
+      const targetId = custom.glsl || custom.id;
+      if (!getGlTransition(targetId)) {
+        try {
+          registerCustomGlTransition({ id: targetId, name: custom.name, body: custom.glslBody });
+        } catch {
+          return null;
+        }
+      }
+      glsl = targetId;
+    } else if (custom?.glsl) {
+      glsl = custom.glsl;
+    }
+  }
+  if (!glsl) return null;
   const from = layers.find((l) => visualKind(l.clip) === "visual" && isAdjacentCut(l.clip, to.clip));
   if (!from) return null;
   const span = cutSpan(from.clip, to.clip);
   const rawProgress = (timeSec - (to.clip.start - span)) / (2 * span);
-  if (rawProgress < 0 || rawProgress > 1) return null;
+  if (rawProgress < 0 || rawProgress >= 1) return null;
   const easing: EasingType =
     mt.easing && VALID_GLSL_EASINGS.has(mt.easing)
       ? (mt.easing as EasingType)
@@ -327,7 +370,15 @@ function glslCutAt(
       : mt.gridMode === "radial"
       ? 3
       : 0;
-  return { from, glsl, progress, intensity, mode };
+  return {
+    from,
+    glsl,
+    progress,
+    intensity,
+    mode,
+    ...(mt.outlineColor ? { outlineColor: mt.outlineColor } : {}),
+    ...(typeof mt.outlineWidth === "number" ? { outlineWidth: mt.outlineWidth } : {}),
+  };
 }
 
 /**
@@ -542,7 +593,7 @@ export function buildFramePlan(
       const mt = c.motionTransition;
       if (mt && isDualTransition(mt)) {
         let span = Math.min(c.duration / 2, Math.max(0.2, mt.duration || 1.5) / 2);
-        if (mt.glsl) {
+        if (isGlslMotionTransition(mt)) {
           // A shader cut needs an outgoing clip; without one nothing starts early.
           const prev = visualPool.find((n) => isAdjacentCut(n, c));
           span = prev ? cutSpan(prev, c) : 0;
@@ -554,10 +605,11 @@ export function buildFramePlan(
         (n) => n.motionTransition && isDualTransition(n.motionTransition) && isAdjacentCut(c, n)
       );
       if (nextDual?.motionTransition) {
-        const span = nextDual.motionTransition.glsl
+        const span = isGlslMotionTransition(nextDual.motionTransition)
           ? cutSpan(c, nextDual)
-          : Math.min(c.duration / 2, Math.max(0.2, nextDual.motionTransition.duration || 1.5) / 2);
-        if (timeSec >= clipEnd && timeSec <= clipEnd + span) return true;
+          : Math.min(nextDual.duration / 2, Math.max(0.2, nextDual.motionTransition.duration || 1.5) / 2);
+        const transitionEnd = Math.max(clipEnd, nextDual.start) + span;
+        if (timeSec >= clipEnd && timeSec < transitionEnd) return true;
       }
       return false;
     })
@@ -1380,6 +1432,11 @@ export class UnifiedWebGLCompositor {
   private readbackTex: WebGLTexture | null = null;
   private readbackTexWidth = 0;
   private readbackTexHeight = 0;
+  private transitionFbo: WebGLFramebuffer | null = null;
+  private transitionFromTex: WebGLTexture | null = null;
+  private transitionToTex: WebGLTexture | null = null;
+  private transitionTexWidth = 0;
+  private transitionTexHeight = 0;
   private pboQueue: Array<{
     pbo: WebGLBuffer;
     sync: WebGLSync;
@@ -1410,11 +1467,21 @@ export class UnifiedWebGLCompositor {
     this.curveTex = null;
     this.curveKey = "";
     this.curveTexAllocated = false;
+    this.transitionFbo = null;
+    this.transitionFromTex = null;
+    this.transitionToTex = null;
+    this.transitionTexWidth = 0;
+    this.transitionTexHeight = 0;
     this.loc = null;
     this.readbackFbo = null;
     this.readbackTex = null;
     this.readbackTexWidth = 0;
     this.readbackTexHeight = 0;
+    this.transitionFbo = null;
+    this.transitionFromTex = null;
+    this.transitionToTex = null;
+    this.transitionTexWidth = 0;
+    this.transitionTexHeight = 0;
     this.lastFrameGlOnly = false;
     this.pboQueue = [];
     this.pboFreePool = [];
@@ -1530,6 +1597,11 @@ export class UnifiedWebGLCompositor {
     this.curveTexAllocated = false;
     this.readbackTexWidth = 0;
     this.readbackTexHeight = 0;
+    this.transitionFbo = null;
+    this.transitionFromTex = null;
+    this.transitionToTex = null;
+    this.transitionTexWidth = 0;
+    this.transitionTexHeight = 0;
     for (const t of [this.tex, this.maskTex, this.curveTex]) {
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1572,6 +1644,10 @@ export class UnifiedWebGLCompositor {
       if (this.tex) gl.deleteTexture(this.tex);
       if (this.maskTex) gl.deleteTexture(this.maskTex);
       if (this.curveTex) gl.deleteTexture(this.curveTex);
+      if (this.transitionFbo) gl.deleteFramebuffer(this.transitionFbo);
+      if (this.transitionFromTex) gl.deleteTexture(this.transitionFromTex);
+      if (this.transitionToTex) gl.deleteTexture(this.transitionToTex);
+      disposeGlTransitionContext(gl);
     }
     // Browsers cap live WebGL contexts; free this one instead of waiting for GC.
     gl?.getExtension?.("WEBGL_lose_context")?.loseContext();
@@ -1588,6 +1664,11 @@ export class UnifiedWebGLCompositor {
     this.curveTex = null;
     this.curveKey = "";
     this.curveTexAllocated = false;
+    this.transitionFbo = null;
+    this.transitionFromTex = null;
+    this.transitionToTex = null;
+    this.transitionTexWidth = 0;
+    this.transitionTexHeight = 0;
     this.loc = null;
     disposeShaderCanvas(this.effectCanvas, { loseContext: true });
     this.glCanvas.removeEventListener("webglcontextlost", this.onContextLost, false);
@@ -1743,9 +1824,131 @@ export class UnifiedWebGLCompositor {
           break;
         }
         case "transition": {
+          const glBody = getGlTransition(item.glsl)?.body ?? "";
+          const usesSubjectMask =
+            item.glsl === "person-focus" ||
+            item.glsl === "silhouette-flash" ||
+            glBody.includes("u_fromMask") ||
+            glBody.includes("u_toMask");
+          const fromMask =
+            usesSubjectMask
+              ? (resolvers.effectMask?.(item.from.clip.id) ?? resolveMask?.(item.from.clip.id) ?? null)
+              : null;
+          const toMask =
+            usesSubjectMask
+              ? (resolvers.effectMask?.(item.to.clip.id) ?? resolveMask?.(item.to.clip.id) ?? null)
+              : null;
+          const hasMaskOpts =
+            Boolean(fromMask || toMask || item.outlineColor || typeof item.outlineWidth === "number");
+          const maskOpts = hasMaskOpts
+            ? {
+                fromMask,
+                toMask,
+                outlineColor: item.outlineColor,
+                outlineWidth: item.outlineWidth,
+              }
+            : undefined;
+
+          if (glReady && this.gl && typeof this.gl.createFramebuffer === "function") {
+            const gl = this.gl;
+            if (!this.transitionFbo) this.transitionFbo = gl.createFramebuffer();
+            if (!this.transitionFromTex) this.transitionFromTex = gl.createTexture();
+            if (!this.transitionToTex) this.transitionToTex = gl.createTexture();
+            if (this.transitionFbo && this.transitionFromTex && this.transitionToTex) {
+              if (this.transitionTexWidth !== w || this.transitionTexHeight !== h) {
+                for (const t of [this.transitionFromTex, this.transitionToTex]) {
+                  gl.bindTexture(gl.TEXTURE_2D, t);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+                }
+                this.transitionTexWidth = w;
+                this.transitionTexHeight = h;
+              }
+
+              const paintToTex = (
+                layer: PlannedClipLayer,
+                tex: WebGLTexture,
+                fallbackCanvas: HTMLCanvasElement
+              ): boolean => {
+                const needs2d =
+                  (layer.blendMode ?? "normal") !== "normal" || (layer.cornerRadius ?? 0) > 0;
+                if (!needs2d) {
+                  gl.bindFramebuffer(gl.FRAMEBUFFER, this.transitionFbo);
+                  gl.framebufferTexture2D(
+                    gl.FRAMEBUFFER,
+                    gl.COLOR_ATTACHMENT0,
+                    gl.TEXTURE_2D,
+                    tex,
+                    0
+                  );
+                  gl.viewport(0, 0, w, h);
+                  gl.clearColor(0, 0, 0, 0);
+                  gl.clear(gl.COLOR_BUFFER_BIT);
+                  const ok = this.drawVisualLayerGl(
+                    layer,
+                    w,
+                    h,
+                    resolveMedia,
+                    resolveMask,
+                    resolveGradeFilterCss
+                  );
+                  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                  return ok;
+                }
+                UnifiedWebGLCompositor.ensureSize(fallbackCanvas, w, h);
+                const lCtx = fallbackCanvas.getContext("2d");
+                if (!lCtx) return false;
+                lCtx.clearRect(0, 0, w, h);
+                const media = resolveMedia(layer.clip.id);
+                this.drawVisualLayer2d(lCtx, layer, w, h, resolveMedia, resolveMask, resolveGradeFilterCss);
+                if (!media || !isTexImageReady(media)) return false;
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, tex);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+                gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, fallbackCanvas);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+                return true;
+              };
+
+              const hasFrom = paintToTex(item.from, this.transitionFromTex, this.fromCanvas);
+              const hasTo = paintToTex(item.to, this.transitionToTex, this.toCanvas);
+              if (!hasFrom && !hasTo) break;
+
+              if (hasFrom && hasTo) {
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                gl.viewport(0, 0, w, h);
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                const res = renderGlTransitionInContext(
+                  gl,
+                  item.glsl,
+                  { fromTex: this.transitionFromTex, toTex: this.transitionToTex },
+                  item.progress,
+                  w,
+                  h,
+                  item.intensity ?? 1,
+                  item.mode ?? 0,
+                  maskOpts
+                );
+                if (res.ok) {
+                  glDirty = true;
+                  break;
+                }
+                this.lastFrameWarnings.push(`Transition ${item.glsl} failed: ${res.error}`);
+              }
+            }
+          }
+
           used2d = true;
           ensureBg();
           flushGl();
+          if (glReady && this.gl && skip2dIfGlOnly) {
+            this.gl.clearColor(0, 0, 0, 0);
+            this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+          }
           const paint = (layer: PlannedClipLayer, into: HTMLCanvasElement): boolean => {
             UnifiedWebGLCompositor.ensureSize(into, w, h);
             const lCtx = into.getContext("2d");
@@ -1768,14 +1971,6 @@ export class UnifiedWebGLCompositor {
           const hasFrom = paint(item.from, this.fromCanvas);
           const hasTo = paint(item.to, this.toCanvas);
           if (!hasFrom && !hasTo) break;
-          const fromMask =
-            item.glsl === "person-focus"
-              ? (masks?.effectMask?.(item.from.clip.id) ?? resolveMask?.(item.from.clip.id) ?? null)
-              : null;
-          const toMask =
-            item.glsl === "person-focus"
-              ? (masks?.effectMask?.(item.to.clip.id) ?? resolveMask?.(item.to.clip.id) ?? null)
-              : null;
           const res =
             hasFrom && hasTo
               ? renderGlTransitionToCanvas(
@@ -1788,7 +1983,7 @@ export class UnifiedWebGLCompositor {
                   h,
                   item.intensity ?? 1,
                   item.mode ?? 0,
-                  fromMask || toMask ? { fromMask, toMask } : undefined
+                  maskOpts
                 )
               : null;
           if (res?.ok) {
