@@ -1,5 +1,7 @@
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useDraggable } from "@dnd-kit/core";
 import { Check, Trash2 } from "lucide-react";
+import type { DragItemPayload } from "@/lib/drag-store";
 import type { LibraryEntry, LibrarySource } from "@/lib/library/library-types";
 import { isGlslShaderCode, renderShaderToCanvas } from "@/lib/webgl-shader-pass";
 import { listVideoEffects } from "@/lib/video-effects-registry";
@@ -15,6 +17,7 @@ export interface LibraryCardProps {
   entry: LibraryEntry;
   isSelected: boolean;
   disabledReason?: string;
+  dragData?: DragItemPayload | null;
   renderPreview?: (entry: LibraryEntry, isHovered: boolean) => ReactNode;
   onClick: (e: React.MouseEvent) => void;
   onPointerDown?: (e: React.PointerEvent) => void;
@@ -78,7 +81,7 @@ function StudioReferenceFrame({ uid }: { uid: string }) {
   );
 }
 
-const EFFECT_PREVIEW_PHOTO_URL = "/assets/effect-preview-portrait.jpg";
+export const EFFECT_PREVIEW_PHOTO_URL = "/assets/effect-preview-portrait.jpg";
 
 const shaderPreviewCache = new Map<string, string>();
 let sharedRefCanvas: HTMLCanvasElement | null = null;
@@ -88,12 +91,12 @@ let previewPhotoLoaded = false;
 let previewPhotoInit = false;
 const previewPhotoListeners = new Set<() => void>();
 
-function subscribePreviewPhoto(listener: () => void) {
+export function subscribePreviewPhoto(listener: () => void) {
   previewPhotoListeners.add(listener);
   return () => previewPhotoListeners.delete(listener);
 }
 
-function getPreviewPhotoSnapshot() {
+export function getPreviewPhotoSnapshot() {
   return previewPhotoRevision;
 }
 
@@ -125,7 +128,7 @@ function ensurePreviewPhotoLoaded() {
   img.src = EFFECT_PREVIEW_PHOTO_URL;
 }
 
-function getSharedReferenceCanvas(): HTMLCanvasElement | null {
+export function getSharedReferenceCanvas(): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
   ensurePreviewPhotoLoaded();
   if (sharedRefCanvas) return sharedRefCanvas;
@@ -350,6 +353,7 @@ export function LibraryCard({
   entry,
   isSelected,
   disabledReason,
+  dragData,
   renderPreview,
   onClick,
   onPointerDown,
@@ -357,16 +361,27 @@ export function LibraryCard({
   onDelete,
 }: LibraryCardProps) {
   const [isHovered, setIsHovered] = useState(false);
+  const { attributes, listeners, setNodeRef } = useDraggable({
+    id: `library-${entry.kind}-${entry.id}`,
+    data: dragData ?? undefined,
+    disabled: !dragData,
+  });
   const badge = SOURCE_BADGES[entry.source];
   const isCustom = entry.source !== "builtin";
   return (
     <button
+      ref={setNodeRef}
       type="button"
       title={disabledReason ?? entry.description}
       draggable={false}
+      {...attributes}
+      {...listeners}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      onPointerDown={onPointerDown}
+      onPointerDown={(e) => {
+        listeners?.onPointerDown?.(e);
+        onPointerDown?.(e);
+      }}
       onDragStart={onDragStart}
       onClick={onClick}
       className={`group relative flex flex-col overflow-hidden rounded-xl border transition text-left outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
