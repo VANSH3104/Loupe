@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { buildGlTransitionShader, GL_TRANSITIONS, renderGlTransitionToCanvas } from "@/lib/gl-transitions";
-import { getCutMotionForClip } from "@/lib/motion-engine";
+import {
+  buildGlTransitionShader,
+  getGlTransition,
+  GL_TRANSITIONS,
+  registerCustomGlTransition,
+  renderGlTransitionToCanvas,
+} from "@/lib/gl-transitions";
+import { getCutMotionForClip, registerCustomMotionPreset } from "@/lib/motion-engine";
+import { CAMERA_MOTION_PRESETS } from "@/lib/stage-presets";
 import { buildFramePlan } from "@/lib/unified-webgl-compositor";
 import type { TimelineClip } from "@/types/editor";
 
@@ -32,7 +39,16 @@ describe("GLSL cut transitions", () => {
     expect(plan.renderList).toHaveLength(1);
     expect(item).toMatchObject({ kind: "transition", glsl: "wipe", progress: 0.5 });
     expect(buildFramePlan([a, b], 3).renderList[0]).toMatchObject({ progress: 0 });
-    expect(buildFramePlan([a, b], 5).renderList[0]).toMatchObject({ progress: 1 });
+    const nearEnd = buildFramePlan([a, b], 4.999).renderList[0];
+    expect(nearEnd).toMatchObject({ kind: "transition" });
+    if (nearEnd.kind === "transition") {
+      expect(nearEnd.progress).toBeGreaterThan(0.99);
+    }
+    const atEnd = buildFramePlan([a, b], 5).renderList[0];
+    expect(atEnd).toMatchObject({ kind: "visual" });
+    if (atEnd.kind === "visual") {
+      expect(atEnd.layer.clip.id).toBe("b");
+    }
   });
 
   it("draws clips normally outside the window", () => {
@@ -116,6 +132,7 @@ describe("GLSL cut transitions", () => {
       getUniformLocation: vi.fn((_p: unknown, name: string) => ({ name })),
       uniform1f: vi.fn(),
       uniform2f: vi.fn(),
+      uniform3f: vi.fn(),
       uniform1i: vi.fn(),
       activeTexture: vi.fn(),
       bindTexture: vi.fn(),
@@ -151,5 +168,84 @@ describe("GLSL cut transitions", () => {
     renderGlTransitionToCanvas(canvas, "wipe", from, to, 0.75, 64, 36, 1, 0, { fromMask, toMask });
     expect(gl.texImage2D).toHaveBeenCalledTimes(5);
     expect(gl.texSubImage2D).toHaveBeenCalledTimes(7);
+  });
+
+  it("includes all curated transitions in GL_TRANSITIONS and CAMERA_MOTION_PRESETS", () => {
+    const expectedIds = [
+      "directional-wipe",
+      "cross-zoom",
+      "rgb-split",
+      "window-slice",
+      "portal-expand",
+      "swirl",
+      "radial",
+      "silhouette-flash",
+    ];
+    for (const id of expectedIds) {
+      const t = getGlTransition(id);
+      expect(t).toBeDefined();
+      expect(t?.body).toContain("if (p <= 0.0) return getFromColor(uv);");
+      expect(t?.body).toContain("if (p >= 1.0) return getToColor(uv);");
+      expect(CAMERA_MOTION_PRESETS.some((p) => p.glsl === id && p.category === "transition")).toBe(true);
+    }
+  });
+
+  it("flash hits pure white vec3(1.0) at midpoint with u_intensity >= 1.0", () => {
+    const flash = getGlTransition("flash");
+    expect(flash).toBeDefined();
+    expect(flash?.body).toContain("vec3(1.0)");
+    expect(flash?.body).not.toContain("0.92");
+    expect(flash?.body).toContain("if (p <= 0.0) return getFromColor(uv);");
+    expect(flash?.body).toContain("if (p >= 1.0) return getToColor(uv);");
+  });
+
+  it("person-focus composites over an opaque backdrop instead of transparent alpha", () => {
+    const pf = getGlTransition("person-focus");
+    expect(pf).toBeDefined();
+    expect(pf?.body).toContain("vec4(clamp(rgb, 0.0, 1.0), 1.0)");
+    expect(pf?.body).toContain("0.001, 0.999");
+  });
+
+  it("silhouette-flash uses real segmentation masks without circle fallback and supports RGB outline", () => {
+    const sf = getGlTransition("silhouette-flash");
+    expect(sf).toBeDefined();
+    expect(sf?.body).not.toContain("fallbackMask");
+    expect(sf?.body).toContain("u_outlineColor");
+    expect(sf?.body).toContain("u_outlineWidth");
+    const wrapped = buildGlTransitionShader(sf!.body);
+    expect(wrapped).toContain("uniform vec3 u_outlineColor;");
+    expect(wrapped).toContain("uniform float u_outlineWidth;");
+  });
+
+  it("registers custom GLSL transitions and resolves them via CustomAiMotionPreset", () => {
+    const customBody = `vec4 transition(vec2 uv) {
+      return mix(getFromColor(uv), getToColor(uv), clamp(progress, 0.0, 1.0));
+    }`;
+    const registered = registerCustomGlTransition({
+      id: "ai-custom-fade",
+      name: "AI Custom Fade",
+      body: customBody,
+    });
+    expect(registered.id).toBe("ai-custom-fade");
+    expect(getGlTransition("ai-custom-fade")?.body).toBe(customBody.trim());
+
+    expect(() =>
+      registerCustomGlTransition({ id: "bad", name: "Bad", body: "void main() {}" })
+    ).toThrow(/transition\(vec2 uv\)/);
+
+    registerCustomMotionPreset({
+      id: "ai-motion-glsl",
+      name: "AI Motion GLSL",
+      shortLabel: "AI",
+      glslBody: customBody,
+    });
+    expect(getGlTransition("ai-motion-glsl")).toBeDefined();
+
+    const customIncoming = {
+      ...clip("c", 4, 4),
+      motionTransition: { presetId: "ai-motion-glsl", duration: 2, position: "between" },
+    } as TimelineClip;
+    const plan = buildFramePlan([a, customIncoming], 4);
+    expect(plan.renderList[0]).toMatchObject({ kind: "transition", glsl: "ai-motion-glsl", progress: 0.5 });
   });
 });
