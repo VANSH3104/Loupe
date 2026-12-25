@@ -541,10 +541,10 @@ export function generateAgentsMd(options: {
     ),
     "",
     "## 10. External Skill Integration Bridge (Any Skill -> Loupe Timeline)",
-    "When the user combines `/loupe` with an external skill (such as `lemo-opuscar`, `cardboard`, `remotion`, `manim`, or any third-party plugin):",
-    "- **Keep all writes inside `.loupe/`:** Never fail or block trying to clone/install into `~/` or outside `.loupe/` under `auto` mode. Place any skill project folder, scripts, or intermediate renders inside `.loupe/.scratch/<skill-name>/` (or read an already-installed `$LIB` read-only).",
-    "- **Bridge Path A (Rendered Video/Audio -> Timeline):** Render the skill's `.mp4`, `.mov`, `.webm`, `.wav`, or `.mp3` directly into `.loupe/media/<name>.<ext>`, then add it to `timeline.tsx` (or via MCP `apply_timeline_patch`) on `v1`/`v2`/`a1`.",
-    "- **Bridge Path B (Code-First Motion / Canvas / Three.js -> `<Scene>` Node):** Translate the external skill's style, beat structure, or procedural Canvas/WebGL/SVG code into a native Loupe `<Scene>` node (`add_scene_node` on the `scene` track) so it previews live at 60fps in Loupe's compositor and exports natively.",
+    "When the user combines `/loupe` with any third-party or external skill:",
+    "- **Keep all writes inside `.loupe/`:** If an external skill's setup or output script tries to write outside `.loupe/` and is blocked by permissions, keep all generated skill projects, scripts, and intermediate renders inside `.loupe/.scratch/<skill-name>/` or `.loupe/media/` (or read an already-installed library read-only).",
+    "- **Bridge Path A (Rendered Media -> Timeline):** Any skill that outputs video or audio files renders into `.loupe/media/` and adds the clip to `timeline.tsx` (or via MCP `apply_timeline_patch`).",
+    "- **Bridge Path B (Code-First Motion -> `<Scene>` Node):** Any skill that produces procedural animation, Canvas/WebGL/SVG, or beat-based visual styles can be translated directly into a native Loupe `<Scene>` node (`add_scene_node` on the `scene` track) so it previews live at 60fps and exports natively.",
   ]
     .filter(Boolean)
     .join("\n");
