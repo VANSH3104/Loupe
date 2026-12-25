@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useDraggable } from "@dnd-kit/core";
 import {
   Square,
   Play,
@@ -23,7 +24,7 @@ import {
 
 const AUDIO_QUICK_PICKS = ["Whoosh", "Riser", "Ambient", "Lofi", "Impact"] as const;
 const DEFAULT_AUDIO_DISCOVERY_QUERY = "whoosh";
-import { initiatePointerDrag, setGlobalDraggedMedia } from "@/lib/drag-store";
+import type { DragItemPayload } from "@/lib/drag-store";
 import type { TimelineClip } from "@/types/editor";
 
 interface AudioPanelProps {
@@ -268,94 +269,18 @@ export function AudioPanel({
                   : "Search Openverse, Lots of Sounds, Freesound, Jamendo, or Incompetech."}
               </div>
             ) : (
-              onlineResults.map((asset) => {
-                const isPlaying = playingId === asset.id;
-                const isImporting = importingId === asset.id;
-                return (
-                  <div
-                    key={asset.id}
-                    className="flex items-center gap-2.5 p-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] transition"
-                  >
-                    <button
-                      type="button"
-                      disabled={!asset.previewUrl}
-                      onClick={() =>
-                        handleTogglePreview({
-                          id: asset.id,
-                          name: asset.title,
-                          group: "music",
-                          popular: false,
-                          seconds: asset.duration || 5,
-                          url: asset.previewUrl || "",
-                          tags: [],
-                        })
-                      }
-                      className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
-                        isPlaying
-                          ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
-                          : "bg-[#1c1e26] text-zinc-300 hover:text-white"
-                      }`}
-                    >
-                      {isPlaying ? (
-                        <Square className="w-3 h-3 fill-current" strokeWidth={1.5} />
-                      ) : (
-                        <Play className="w-3 h-3 fill-current" strokeWidth={1.5} />
-                      )}
-                    </button>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-zinc-100 truncate">
-                        {asset.title}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
-                        <span className="uppercase">{asset.category === "music" ? "Music" : "FX"}</span>
-                        <span>·</span>
-                        <span>{asset.source}</span>
-                        {asset.duration ? <span>· {formatSec(asset.duration)}</span> : null}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        disabled={isImporting || !asset.downloadUrl}
-                        onClick={async () => {
-                          if (!onImportStockAsset) return;
-                          setImportingId(asset.id);
-                          try {
-                            await onImportStockAsset(asset, false);
-                          } finally {
-                            setImportingId(null);
-                          }
-                        }}
-                        title="Save to Audio Library"
-                        className="h-7 px-2 rounded-md bg-[#1c1e26] hover:bg-[#262934] border border-[#2f323f] disabled:opacity-40 text-zinc-200 text-[10px] font-medium flex items-center gap-1 transition cursor-pointer"
-                      >
-                        <Download className="w-3 h-3" strokeWidth={1.5} />
-                        <span>Save</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isImporting || !asset.downloadUrl}
-                        onClick={async () => {
-                          if (!onImportStockAsset) return;
-                          setImportingId(asset.id);
-                          try {
-                            await onImportStockAsset(asset, true);
-                          } finally {
-                            setImportingId(null);
-                          }
-                        }}
-                        title="Save & Add to Timeline"
-                        className="h-7 px-2 rounded-md bg-zinc-200 hover:bg-white disabled:opacity-40 text-zinc-950 text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" strokeWidth={1.5} />
-                        <span>{isImporting ? "..." : "Add"}</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
+              onlineResults.map((asset) => (
+                <DraggableOnlineAudioRow
+                  key={asset.id}
+                  asset={asset}
+                  isPlaying={playingId === asset.id}
+                  isImporting={importingId === asset.id}
+                  onTogglePreview={handleTogglePreview}
+                  onImportStockAsset={onImportStockAsset}
+                  onSetImportingId={setImportingId}
+                  onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+                />
+              ))
             )}
           </div>
         </div>
@@ -407,88 +332,247 @@ export function AudioPanel({
                 No matching {activeSection === "music" ? "music" : "sound effects"}.
               </div>
             ) : (
-              filteredAssets.map((asset) => {
-                const isPlaying = playingId === asset.id;
-                const isMusic = asset.group === "music";
-                const payload = {
-                  id: asset.id,
-                  name: asset.name,
-                  type: "audio" as const,
-                  url: asset.url,
-                  duration: asset.seconds,
-                };
-                return (
-                  <div
-                    key={asset.id}
-                    draggable={false}
-                    onPointerDown={(e) => {
-                      if ((e.target as HTMLElement).closest("button")) return;
-                      initiatePointerDrag(
-                        e,
-                        payload as any,
-                        (dragged, targetTrackId, clientX) => {
-                          onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
-                        }
-                      );
-                    }}
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData("application/json", JSON.stringify(payload));
-                      e.dataTransfer.effectAllowed = "copy";
-                      setGlobalDraggedMedia(payload as any);
-                    }}
-                    className="group flex items-center gap-2.5 p-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] cursor-grab active:cursor-grabbing select-none transition"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePreview(asset)}
-                      title={isPlaying ? "Stop preview" : "Preview sound"}
-                      className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
-                        isPlaying
-                          ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
-                          : "bg-[#1c1e26] text-zinc-300 hover:text-white"
-                      }`}
-                    >
-                      {isPlaying ? (
-                        <Square className="w-3 h-3 fill-current" strokeWidth={1.5} />
-                      ) : (
-                        <Play className="w-3 h-3 fill-current" strokeWidth={1.5} />
-                      )}
-                    </button>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-zinc-100 truncate">
-                        {asset.name}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
-                        <span className="inline-flex items-center gap-0.5">
-                          {isMusic ? (
-                            <Music className="w-2.5 h-2.5 text-teal-400" />
-                          ) : (
-                            <Sparkles className="w-2.5 h-2.5 text-zinc-400" />
-                          )}
-                          {isMusic ? "Music" : "Effect"}
-                        </span>
-                        <span>·</span>
-                        <span className="tabular-nums">{formatSec(asset.seconds)}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onAddSoundAsset?.(asset, true)}
-                      title="Add to timeline"
-                      className="h-7 px-2.5 rounded-md bg-zinc-200 hover:bg-white text-zinc-950 text-[10px] font-semibold flex items-center gap-1 shrink-0 transition cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" strokeWidth={1.5} />
-                      <span>Add</span>
-                    </button>
-                  </div>
-                );
-              })
+              filteredAssets.map((asset) => (
+                <DraggableAudioRow
+                  key={asset.id}
+                  asset={asset}
+                  isPlaying={playingId === asset.id}
+                  onTogglePreview={handleTogglePreview}
+                  onAddSoundAsset={onAddSoundAsset}
+                  onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+                />
+              ))
             )}
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+interface DraggableAudioRowProps {
+  asset: SoundAsset;
+  isPlaying: boolean;
+  onTogglePreview: (asset: SoundAsset) => void;
+  onAddSoundAsset?: (asset: SoundAsset, addToTimeline?: boolean) => void;
+  onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
+}
+
+function DraggableAudioRow({
+  asset,
+  isPlaying,
+  onTogglePreview,
+  onAddSoundAsset,
+  onAddMediaClipAtClientX,
+}: DraggableAudioRowProps) {
+  const isMusic = asset.group === "music";
+  const payload = {
+    id: asset.id,
+    name: asset.name,
+    type: "audio" as const,
+    url: asset.url,
+    duration: asset.seconds,
+  };
+  const dragData: DragItemPayload = {
+    kind: "media",
+    media: payload as any,
+    onDropMedia: (dragged, targetTrackId, clientX) => {
+      onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
+    },
+  };
+  const { attributes, listeners, setNodeRef } = useDraggable({
+    id: `audio-${asset.id}`,
+    data: dragData,
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      draggable={false}
+      {...attributes}
+      {...listeners}
+      className="group flex items-center gap-2.5 p-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] cursor-grab active:cursor-grabbing select-none transition"
+    >
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => onTogglePreview(asset)}
+        title={isPlaying ? "Stop preview" : "Preview sound"}
+        className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
+          isPlaying
+            ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
+            : "bg-[#1c1e26] text-zinc-300 hover:text-white"
+        }`}
+      >
+        {isPlaying ? (
+          <Square className="w-3 h-3 fill-current" strokeWidth={1.5} />
+        ) : (
+          <Play className="w-3 h-3 fill-current" strokeWidth={1.5} />
+        )}
+      </button>
+
+      <div className="min-w-0 flex-1">
+        <div className="text-xs font-medium text-zinc-100 truncate">
+          {asset.name}
+        </div>
+        <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
+          <span className="inline-flex items-center gap-0.5">
+            {isMusic ? (
+              <Music className="w-2.5 h-2.5 text-teal-400" />
+            ) : (
+              <Sparkles className="w-2.5 h-2.5 text-zinc-400" />
+            )}
+            {isMusic ? "Music" : "Effect"}
+          </span>
+          <span>·</span>
+          <span className="tabular-nums">{formatSec(asset.seconds)}</span>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => onAddSoundAsset?.(asset, true)}
+        title="Add to timeline"
+        className="h-7 px-2.5 rounded-md bg-zinc-200 hover:bg-white text-zinc-950 text-[10px] font-semibold flex items-center gap-1 shrink-0 transition cursor-pointer"
+      >
+        <Plus className="w-3 h-3" strokeWidth={1.5} />
+        <span>Add</span>
+      </button>
+    </div>
+  );
+}
+
+
+interface DraggableOnlineAudioRowProps {
+  asset: StockMediaAsset;
+  isPlaying: boolean;
+  isImporting: boolean;
+  onTogglePreview: (asset: SoundAsset) => void;
+  onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
+  onSetImportingId: (id: string | null) => void;
+  onAddMediaClipAtClientX?: (m: any, trackId: string, clientX: number) => void;
+}
+
+function DraggableOnlineAudioRow({
+  asset,
+  isPlaying,
+  isImporting,
+  onTogglePreview,
+  onImportStockAsset,
+  onSetImportingId,
+  onAddMediaClipAtClientX,
+}: DraggableOnlineAudioRowProps) {
+  const payload = {
+    id: asset.id,
+    name: asset.title,
+    type: "audio" as const,
+    url: asset.previewUrl || asset.downloadUrl || "",
+    duration: asset.duration || 5,
+  };
+  const dragData: DragItemPayload = {
+    kind: "media",
+    media: payload as any,
+    onDropMedia: (dragged, targetTrackId, clientX) => {
+      onAddMediaClipAtClientX?.(dragged, targetTrackId, clientX);
+    },
+  };
+  const { attributes, listeners, setNodeRef } = useDraggable({
+    id: `online-audio-${asset.id}`,
+    data: dragData,
+    disabled: !payload.url,
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      draggable={false}
+      {...attributes}
+      {...listeners}
+      className={`flex items-center gap-2.5 p-2 rounded-lg bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] select-none transition ${
+        payload.url ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
+    >
+      <button
+        type="button"
+        disabled={!asset.previewUrl}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() =>
+          onTogglePreview({
+            id: asset.id,
+            name: asset.title,
+            group: "music",
+            popular: false,
+            seconds: asset.duration || 5,
+            url: asset.previewUrl || "",
+            tags: [],
+          })
+        }
+        className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
+          isPlaying
+            ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
+            : "bg-[#1c1e26] text-zinc-300 hover:text-white"
+        }`}
+      >
+        {isPlaying ? (
+          <Square className="w-3 h-3 fill-current" strokeWidth={1.5} />
+        ) : (
+          <Play className="w-3 h-3 fill-current" strokeWidth={1.5} />
+        )}
+      </button>
+
+      <div className="min-w-0 flex-1">
+        <div className="text-xs font-medium text-zinc-100 truncate">
+          {asset.title}
+        </div>
+        <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
+          <span className="uppercase">{asset.category === "music" ? "Music" : "FX"}</span>
+          <span>·</span>
+          <span>{asset.source}</span>
+          {asset.duration ? <span>· {formatSec(asset.duration)}</span> : null}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          disabled={isImporting || !asset.downloadUrl}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={async () => {
+            if (!onImportStockAsset) return;
+            onSetImportingId(asset.id);
+            try {
+              await onImportStockAsset(asset, false);
+            } finally {
+              onSetImportingId(null);
+            }
+          }}
+          title="Save to Audio Library"
+          className="h-7 px-2 rounded-md bg-[#1c1e26] hover:bg-[#262934] border border-[#2f323f] disabled:opacity-40 text-zinc-200 text-[10px] font-medium flex items-center gap-1 transition cursor-pointer"
+        >
+          <Download className="w-3 h-3" strokeWidth={1.5} />
+          <span>Save</span>
+        </button>
+        <button
+          type="button"
+          disabled={isImporting || !asset.downloadUrl}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={async () => {
+            if (!onImportStockAsset) return;
+            onSetImportingId(asset.id);
+            try {
+              await onImportStockAsset(asset, true);
+            } finally {
+              onSetImportingId(null);
+            }
+          }}
+          title="Save & Add to Timeline"
+          className="h-7 px-2 rounded-md bg-zinc-200 hover:bg-white disabled:opacity-40 text-zinc-950 text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer"
+        >
+          <Plus className="w-3 h-3" strokeWidth={1.5} />
+          <span>{isImporting ? "..." : "Add"}</span>
+        </button>
+      </div>
     </div>
   );
 }
