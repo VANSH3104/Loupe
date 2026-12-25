@@ -72,4 +72,54 @@ describe("plan parity between preview and export", () => {
     grade("d");
     expect(seen).toEqual([{ exposure: 10 }, undefined]);
   });
+
+  it("keeps GLSL between-clip transitions synced across the seam without double-draw or gap drop", () => {
+    const a = clip({ id: "a", start: 0, duration: 4 });
+    const b = clip({
+      id: "b",
+      start: 4.08,
+      duration: 4,
+      motionTransition: {
+        presetId: "motion-dissolve",
+        glsl: "fade",
+        duration: 1.0,
+        position: "between",
+      } as never,
+    });
+
+    const before = buildFramePlan([a, b], 3.57, ["v1"]);
+    expect(before.renderList.map((i) => i.kind)).toEqual(["visual"]);
+    expect(before.visualLayers.map((l) => l.clip.id)).toEqual(["a"]);
+
+    const mid = buildFramePlan([a, b], 4.5, ["v1"]);
+    expect(mid.renderList.map((i) => i.kind)).toEqual(["transition"]);
+    if (mid.renderList[0]?.kind === "transition") {
+      expect(mid.renderList[0].from.clip.id).toBe("a");
+      expect(mid.renderList[0].to.clip.id).toBe("b");
+    }
+
+    const after = buildFramePlan([a, b], 4.58, ["v1"]);
+    expect(after.renderList.map((i) => i.kind)).toEqual(["visual"]);
+    expect(after.visualLayers.map((l) => l.clip.id)).toEqual(["b"]);
+  });
+
+  it("keeps outgoing clip active under non-GLSL dual transition when outgoing is shorter", () => {
+    const a = clip({ id: "a", start: 0, duration: 0.8 });
+    const b = clip({
+      id: "b",
+      start: 0.8,
+      duration: 4,
+      motionTransition: {
+        presetId: "motion-iris",
+        duration: 1.5,
+        position: "between",
+      } as never,
+    });
+
+    const lateInTransition = buildFramePlan([a, b], 1.4, ["v1"]);
+    expect(lateInTransition.visualLayers.map((l) => l.clip.id)).toEqual(["a", "b"]);
+    expect(lateInTransition.visualLayers[1].zIndex).toBeGreaterThan(
+      lateInTransition.visualLayers[0].zIndex
+    );
+  });
 });
