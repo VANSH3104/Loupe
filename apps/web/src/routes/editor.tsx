@@ -2956,7 +2956,6 @@ function StudioEditorPage() {
     if (movedCount === 0) return;
     recordHistory("Close Gaps");
     setClips(packed);
-    toast.success(`Closed gaps (${movedCount} clip${movedCount > 1 ? "s" : ""} shifted)`);
   }, [clips, selectedClipId, recordHistory]);
 
   const handleDuplicateClip = (clipId?: string) => {
