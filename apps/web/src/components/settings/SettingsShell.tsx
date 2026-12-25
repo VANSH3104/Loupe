@@ -14,12 +14,19 @@ import {
   Square,
   Plus,
   Trash2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
+import {
+  getCustomStockProviders,
+  saveCustomStockProviders,
+  type CustomStockProvider,
+  type StockMediaCategory,
+} from "@/lib/stock-media";
 import {
   getCustomTtsConfig,
   saveCustomTtsConfig,
   type CustomTtsConfig,
-  type TtsProviderMode,
 } from "@/lib/tts-engine";
 import { Switch } from "@/components/ui/switch";
 import type { UserSettings } from "@/types/models";
@@ -196,13 +203,21 @@ const SPEECH_VOICE_MODELS = [
 
 const SHORTCUTS = [
   { key: "Space", action: "Play / Pause" },
-  { key: "J / K / L", action: "Shuttle Reverse / Stop / Forward" },
-  { key: "S / B", action: "Split at Playhead" },
-  { key: "⌘D / Ctrl+D", action: "Duplicate Clip" },
-  { key: "⌘Z / Ctrl+Z", action: "Undo" },
-  { key: "⌘⇧Z / Ctrl+Y", action: "Redo" },
-  { key: "Shift+Backspace", action: "Ripple Delete" },
-  { key: "Backspace / Delete", action: "Delete Selected" },
+  { key: "J / L", action: "Jump Back 1s / Forward 1s (Shift: 0.5s)" },
+  { key: "← / →", action: "Step 1 Frame Back / Forward" },
+  { key: "↑ / ↓", action: "Jump to Previous / Next Cut" },
+  { key: "Home / End", action: "Jump to Start / End" },
+  { key: "S", action: "Toggle Timeline Snapping" },
+  { key: "⌘B / C / K", action: "Split Clip at Playhead" },
+  { key: "Q / W", action: "Trim Left / Right to Playhead" },
+  { key: "G", action: "Close Gaps on Selected Track" },
+  { key: "M", action: "Mute / Unmute Selected Clip" },
+  { key: "⌘+ / ⌘-", action: "Zoom Timeline In / Out (Centered)" },
+  { key: "⌘0 / ⇧Z", action: "Reset Zoom / Fit Timeline to View" },
+  { key: "⌘D / Ctrl+D", action: "Duplicate Selected Clip" },
+  { key: "⌘Z / ⌘⇧Z", action: "Undo / Redo" },
+  { key: "Shift+Del", action: "Ripple Delete Selected" },
+  { key: "Del / Backspace", action: "Delete Selected" },
   { key: "⌘E / Ctrl+E", action: "Export" },
 ];
 
@@ -271,6 +286,14 @@ export function SettingsShell() {
   const [customTts, setCustomTts] = useState<CustomTtsConfig>(() => getCustomTtsConfig());
   const [newVoiceLabel, setNewVoiceLabel] = useState("");
   const [newVoiceId, setNewVoiceId] = useState("");
+  const [showTtsSecret, setShowTtsSecret] = useState(false);
+  const [customStockProviders, setCustomStockProviders] = useState<CustomStockProvider[]>(() =>
+    getCustomStockProviders()
+  );
+  const [newStockName, setNewStockName] = useState("");
+  const [newStockUrl, setNewStockUrl] = useState("");
+  const [newStockKey, setNewStockKey] = useState("");
+  const [newStockCategory, setNewStockCategory] = useState<StockMediaCategory>("video");
 
   const updateCustomTts = (patch: Partial<CustomTtsConfig>) => {
     setCustomTts((prev) => {
@@ -677,118 +700,194 @@ export function SettingsShell() {
                 </div>
 
                 {/* Custom TTS Provider & Voices Configuration */}
-                <div className="p-4 rounded-xl bg-[#17181f] border border-[#262732] space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="p-4 rounded-xl bg-[#14151c] border border-white/[0.08] space-y-3.5 shadow-sm">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <span className="text-xs font-medium text-zinc-100 block">
+                      <span className="text-xs font-semibold text-zinc-100 block">
                         TTS Provider &amp; Custom Voices
                       </span>
                       <span className="text-[11px] text-zinc-400">
                         Connect ElevenLabs, OpenAI, or any OpenAI-compatible local server (Kokoro / Piper).
                       </span>
                     </div>
-                    <select
-                      value={customTts.provider}
-                      onChange={(e) => updateCustomTts({ provider: e.target.value as TtsProviderMode })}
-                      className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 focus:outline-none"
-                    >
-                      <option value="auto">Auto (System / OpenAI)</option>
-                      <option value="elevenlabs">ElevenLabs</option>
-                      <option value="openai">OpenAI TTS</option>
-                      <option value="custom">Custom Endpoint</option>
-                    </select>
+                    <div className="inline-flex p-0.5 rounded-lg bg-[#0d0e13] border border-white/[0.07] shrink-0">
+                      {(
+                        [
+                          { id: "auto", label: "Auto" },
+                          { id: "elevenlabs", label: "ElevenLabs" },
+                          { id: "openai", label: "OpenAI" },
+                          { id: "custom", label: "Custom" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateCustomTts({ provider: opt.id })}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                            customTts.provider === opt.id
+                              ? "bg-[#242632] text-zinc-100 shadow-xs"
+                              : "text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {customTts.provider === "elevenlabs" && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                      <input
-                        type="password"
-                        value={customTts.elevenLabsApiKey}
-                        onChange={(e) => updateCustomTts({ elevenLabsApiKey: e.target.value })}
-                        placeholder="ElevenLabs API Key (xi-api-key)"
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
-                      />
-                      <input
-                        type="text"
-                        value={customTts.elevenLabsVoiceId}
-                        onChange={(e) => updateCustomTts({ elevenLabsVoiceId: e.target.value })}
-                        placeholder="Default Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)"
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          ElevenLabs API Key
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showTtsSecret ? "text" : "password"}
+                            value={customTts.elevenLabsApiKey}
+                            onChange={(e) => updateCustomTts({ elevenLabsApiKey: e.target.value })}
+                            placeholder="xi-api-key"
+                            className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] pl-2.5 pr-8 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowTtsSecret((p) => !p)}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                            aria-label="Toggle API key visibility"
+                          >
+                            {showTtsSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          Default Voice ID
+                        </label>
+                        <input
+                          type="text"
+                          value={customTts.elevenLabsVoiceId}
+                          onChange={(e) => updateCustomTts({ elevenLabsVoiceId: e.target.value })}
+                          placeholder="21m00Tcm4TlvDq8ikWAM"
+                          className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                        />
+                      </div>
                     </div>
                   )}
 
                   {customTts.provider === "openai" && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                      <input
-                        type="password"
-                        value={customTts.openAiTtsKey}
-                        onChange={(e) => updateCustomTts({ openAiTtsKey: e.target.value })}
-                        placeholder="OpenAI API Key (optional if set in AI tab)"
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
-                      />
-                      <select
-                        value={customTts.openAiModel}
-                        onChange={(e) =>
-                          updateCustomTts({ openAiModel: e.target.value as "tts-1" | "tts-1-hd" })
-                        }
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 focus:outline-none"
-                      >
-                        <option value="tts-1">tts-1 (Fast)</option>
-                        <option value="tts-1-hd">tts-1-hd (Studio HD)</option>
-                      </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          OpenAI API Key (Optional if set in AI)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showTtsSecret ? "text" : "password"}
+                            value={customTts.openAiTtsKey}
+                            onChange={(e) => updateCustomTts({ openAiTtsKey: e.target.value })}
+                            placeholder="sk-..."
+                            className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] pl-2.5 pr-8 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowTtsSecret((p) => !p)}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                            aria-label="Toggle API key visibility"
+                          >
+                            {showTtsSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          Model Quality
+                        </label>
+                        <select
+                          value={customTts.openAiModel}
+                          onChange={(e) =>
+                            updateCustomTts({ openAiModel: e.target.value as "tts-1" | "tts-1-hd" })
+                          }
+                          className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs text-zinc-100 focus:outline-none"
+                        >
+                          <option value="tts-1">tts-1 (Fast)</option>
+                          <option value="tts-1-hd">tts-1-hd (Studio HD)</option>
+                        </select>
+                      </div>
                     </div>
                   )}
 
                   {customTts.provider === "custom" && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                      <input
-                        type="text"
-                        value={customTts.customEndpoint}
-                        onChange={(e) => updateCustomTts({ customEndpoint: e.target.value })}
-                        placeholder="Base URL (e.g. http://127.0.0.1:8880/v1)"
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
-                      />
-                      <input
-                        type="password"
-                        value={customTts.customApiKey}
-                        onChange={(e) => updateCustomTts({ customApiKey: e.target.value })}
-                        placeholder="Bearer API Key (optional)"
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
-                      />
-                      <input
-                        type="text"
-                        value={customTts.customModel}
-                        onChange={(e) => updateCustomTts({ customModel: e.target.value })}
-                        placeholder="Model ID (e.g. kokoro)"
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
-                      />
-                      <input
-                        type="text"
-                        value={customTts.customVoice}
-                        onChange={(e) => updateCustomTts({ customVoice: e.target.value })}
-                        placeholder="Default Voice ID (e.g. af_heart)"
-                        className="h-8 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          Endpoint Base URL
+                        </label>
+                        <input
+                          type="text"
+                          value={customTts.customEndpoint}
+                          onChange={(e) => updateCustomTts({ customEndpoint: e.target.value })}
+                          placeholder="http://127.0.0.1:8880/v1"
+                          className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          Bearer API Key (Optional)
+                        </label>
+                        <input
+                          type={showTtsSecret ? "text" : "password"}
+                          value={customTts.customApiKey}
+                          onChange={(e) => updateCustomTts({ customApiKey: e.target.value })}
+                          placeholder="Optional"
+                          className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          Model ID
+                        </label>
+                        <input
+                          type="text"
+                          value={customTts.customModel}
+                          onChange={(e) => updateCustomTts({ customModel: e.target.value })}
+                          placeholder="kokoro"
+                          className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                          Default Voice ID
+                        </label>
+                        <input
+                          type="text"
+                          value={customTts.customVoice}
+                          onChange={(e) => updateCustomTts({ customVoice: e.target.value })}
+                          placeholder="af_heart"
+                          className="w-full h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                        />
+                      </div>
                     </div>
                   )}
 
                   {/* Add Custom Voice IDs */}
-                  <div className="pt-2 border-t border-[#262732] space-y-2">
-                    <div className="flex items-center gap-2">
+                  <div className="pt-3 border-t border-white/[0.07] space-y-2">
+                    <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-400 block">
+                      Saved Custom Voices
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="text"
                         value={newVoiceLabel}
                         onChange={(e) => setNewVoiceLabel(e.target.value)}
                         placeholder="Voice name (e.g. Hindi Narrator)"
-                        className="h-8 flex-1 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                        className="h-8 flex-1 min-w-[140px] rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
                       />
                       <input
                         type="text"
                         value={newVoiceId}
                         onChange={(e) => setNewVoiceId(e.target.value)}
                         placeholder="Voice ID / Model"
-                        className="h-8 flex-1 rounded-lg bg-[#111217] border border-[#262732] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                        className="h-8 flex-1 min-w-[140px] rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
                       />
                       <button
                         type="button"
@@ -812,20 +911,20 @@ export function SettingsShell() {
                           setNewVoiceLabel("");
                           setNewVoiceId("");
                         }}
-                        className="h-8 px-3 rounded-lg bg-[#242632] hover:bg-[#2f3242] text-zinc-100 text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        className="h-8 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add Voice</span>
                       </button>
                     </div>
                     {customTts.customVoices.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1.5 pt-1">
                         {customTts.customVoices.map((cv) => (
                           <div
                             key={cv.id}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#111217] border border-[#262732] text-[11px] text-zinc-200"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d0e13] border border-white/[0.08] text-[11px] text-zinc-200"
                           >
-                            <span>{cv.label}</span>
+                            <span className="font-medium">{cv.label}</span>
                             <span className="text-zinc-500 font-mono text-[10px]">({cv.voiceId})</span>
                             <button
                               type="button"
@@ -1156,6 +1255,102 @@ export function SettingsShell() {
                     />
                   </div>
                 ))}
+
+                {/* Custom User-Added Stock Media Providers */}
+                <div className="py-5 space-y-3">
+                  <div>
+                    <span className="text-xs font-semibold text-zinc-100 block">
+                      Custom Stock Media Providers
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      Add your own JSON search endpoint (?q=...) for video, images, music, or SFX.
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={newStockName}
+                      onChange={(e) => setNewStockName(e.target.value)}
+                      placeholder="Provider Name"
+                      className="h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newStockUrl}
+                      onChange={(e) => setNewStockUrl(e.target.value)}
+                      placeholder="https://api.example.com/search"
+                      className="sm:col-span-2 h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                    />
+                    <select
+                      value={newStockCategory}
+                      onChange={(e) => setNewStockCategory(e.target.value as StockMediaCategory)}
+                      className="h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2 text-xs text-zinc-100 focus:outline-none"
+                    >
+                      <option value="video">Video</option>
+                      <option value="images">Images</option>
+                      <option value="music">Music</option>
+                      <option value="sound_effects">Sound Effects</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={newStockKey}
+                      onChange={(e) => setNewStockKey(e.target.value)}
+                      placeholder="Optional Bearer API Key"
+                      className="h-8 flex-1 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newStockName.trim() || !newStockUrl.trim()) return;
+                        const next: CustomStockProvider[] = [
+                          ...customStockProviders,
+                          {
+                            id: `sp_${Date.now()}`,
+                            name: newStockName.trim(),
+                            endpointUrl: newStockUrl.trim(),
+                            apiKey: newStockKey.trim() || undefined,
+                            category: newStockCategory,
+                          },
+                        ];
+                        setCustomStockProviders(next);
+                        saveCustomStockProviders(next);
+                        setNewStockName("");
+                        setNewStockUrl("");
+                        setNewStockKey("");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Provider</span>
+                    </button>
+                  </div>
+                  {customStockProviders.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {customStockProviders.map((cp) => (
+                        <div
+                          key={cp.id}
+                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-200"
+                        >
+                          <span className="font-medium">{cp.name}</span>
+                          <span className="text-zinc-500 font-mono text-[10px]">{cp.category}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = customStockProviders.filter((p) => p.id !== cp.id);
+                              setCustomStockProviders(next);
+                              saveCustomStockProviders(next);
+                            }}
+                            className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1169,6 +1364,102 @@ export function SettingsShell() {
                     </kbd>
                   </div>
                 ))}
+
+                {/* Custom User-Added Stock Media Providers */}
+                <div className="py-5 space-y-3">
+                  <div>
+                    <span className="text-xs font-semibold text-zinc-100 block">
+                      Custom Stock Media Providers
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      Add your own JSON search endpoint (?q=...) for video, images, music, or SFX.
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={newStockName}
+                      onChange={(e) => setNewStockName(e.target.value)}
+                      placeholder="Provider Name"
+                      className="h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newStockUrl}
+                      onChange={(e) => setNewStockUrl(e.target.value)}
+                      placeholder="https://api.example.com/search"
+                      className="sm:col-span-2 h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                    />
+                    <select
+                      value={newStockCategory}
+                      onChange={(e) => setNewStockCategory(e.target.value as StockMediaCategory)}
+                      className="h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2 text-xs text-zinc-100 focus:outline-none"
+                    >
+                      <option value="video">Video</option>
+                      <option value="images">Images</option>
+                      <option value="music">Music</option>
+                      <option value="sound_effects">Sound Effects</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={newStockKey}
+                      onChange={(e) => setNewStockKey(e.target.value)}
+                      placeholder="Optional Bearer API Key"
+                      className="h-8 flex-1 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newStockName.trim() || !newStockUrl.trim()) return;
+                        const next: CustomStockProvider[] = [
+                          ...customStockProviders,
+                          {
+                            id: `sp_${Date.now()}`,
+                            name: newStockName.trim(),
+                            endpointUrl: newStockUrl.trim(),
+                            apiKey: newStockKey.trim() || undefined,
+                            category: newStockCategory,
+                          },
+                        ];
+                        setCustomStockProviders(next);
+                        saveCustomStockProviders(next);
+                        setNewStockName("");
+                        setNewStockUrl("");
+                        setNewStockKey("");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Provider</span>
+                    </button>
+                  </div>
+                  {customStockProviders.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {customStockProviders.map((cp) => (
+                        <div
+                          key={cp.id}
+                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-200"
+                        >
+                          <span className="font-medium">{cp.name}</span>
+                          <span className="text-zinc-500 font-mono text-[10px]">{cp.category}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = customStockProviders.filter((p) => p.id !== cp.id);
+                              setCustomStockProviders(next);
+                              saveCustomStockProviders(next);
+                            }}
+                            className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

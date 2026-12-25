@@ -163,7 +163,12 @@ export function VoicePanel({
       </div>
 
       <div className="space-y-1.5">
-        <label className="text-[11px] font-medium text-zinc-300 block">Script</label>
+        <div className="flex items-center justify-between">
+          <label className="text-[11px] font-medium text-zinc-300">Script</label>
+          <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+            {script.trim() ? `${script.trim().split(/\s+/).length} words` : "0 words"}
+          </span>
+        </div>
         <textarea
           value={script}
           onChange={(e) => setScript(e.target.value)}
