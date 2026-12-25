@@ -102,7 +102,7 @@ export interface TimelineProps {
   setIsPlaying?: (p: boolean | ((prev: boolean) => boolean)) => void;
   onAddBlock?: (trackType: "visual" | "audio", trackId?: string) => void;
   onAddAIRegion?: () => void;
-  onUpdateClip?: (id: string, updates: Partial<TimelineClip>) => void;
+  onUpdateClip?: (id: string, updates: Partial<TimelineClip>, recordUndo?: boolean) => void;
   onUpdateClips?: (updates: Array<{ id: string; updates: Partial<TimelineClip> }>) => void;
   onBeginClipDrag?: () => void;
   onAddMediaClipAt?: (media: any, trackId: string, time: number) => void;
@@ -1619,8 +1619,13 @@ export const Timeline = memo(function Timeline({
     const initialDuration = clip.duration;
     let trimRafId: number | null = null;
     let pendingTrim: Partial<TimelineClip> | null = null;
+    let didRecordTrimHistory = false;
 
     const onPointerMove = (ev: PointerEvent) => {
+      if (!didRecordTrimHistory) {
+        didRecordTrimHistory = true;
+        onBeginClipDrag?.();
+      }
       const deltaX = ev.clientX - startX;
       const deltaSec = deltaX / pixelsPerSecond;
       let currentSnapGuide: number | null = null;
@@ -1693,7 +1698,7 @@ export const Timeline = memo(function Timeline({
       if (!trimRafId) {
         trimRafId = requestAnimationFrame(() => {
           if (pendingTrim) {
-            onUpdateClip?.(clip.id, pendingTrim);
+            onUpdateClip?.(clip.id, pendingTrim, false);
           }
           trimRafId = null;
         });
@@ -1703,7 +1708,7 @@ export const Timeline = memo(function Timeline({
     const onPointerUp = () => {
       if (trimRafId) cancelAnimationFrame(trimRafId);
       if (pendingTrim) {
-        onUpdateClip?.(clip.id, pendingTrim);
+        onUpdateClip?.(clip.id, pendingTrim, false);
       }
       setSnapGuideTime(null);
       window.removeEventListener("pointermove", onPointerMove);

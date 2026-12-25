@@ -373,9 +373,18 @@ function StudioEditorPage() {
     past: HistorySnapshot[];
     future: HistorySnapshot[];
   }>({ past: [], future: [] });
+  const historyRef = useRef(history);
+  historyRef.current = history;
 
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
+
+  const cloneTransform = (t: ClipTransform): ClipTransform => ({
+    ...t,
+    position: t.position ? { ...t.position } : t.position,
+    mirror: t.mirror ? { ...t.mirror } : t.mirror,
+    crop: t.crop ? { ...t.crop } : t.crop,
+  });
 
   // Preserve valid relinked URLs when restoring older edit snapshots
   const preserveRelinkedElementUrls = useCallback(
@@ -420,9 +429,9 @@ function StudioEditorPage() {
         past: [
           ...prev.past.slice(-30),
           {
-            elements: JSON.parse(JSON.stringify(elements)),
+            elements,
             aspectRatio,
-            transform: { ...activeTransform },
+            transform: cloneTransform(activeTransform),
             captionCues,
             captionStyleId,
             visualTrackOrder: [...visualTrackOrder],
@@ -435,69 +444,67 @@ function StudioEditorPage() {
     },
     [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, audioTrackOrder]
   );
+  const recordHistoryRef = useRef(recordHistory);
+  recordHistoryRef.current = recordHistory;
 
   const handleUndo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.past.length === 0) return prev;
-      const last = prev.past[prev.past.length - 1];
-      const newPast = prev.past.slice(0, -1);
+    const prev = historyRef.current;
+    if (prev.past.length === 0) return;
+    const last = prev.past[prev.past.length - 1];
+    const newPast = prev.past.slice(0, -1);
 
-      const currentSnapshot: HistorySnapshot = {
-        elements: JSON.parse(JSON.stringify(elements)),
-        aspectRatio,
-        transform: { ...activeTransform },
-        captionCues,
-        captionStyleId,
-        visualTrackOrder: [...visualTrackOrder],
-        audioTrackOrder: [...audioTrackOrder],
-        actionName: "Current",
-      };
+    const currentSnapshot: HistorySnapshot = {
+      elements,
+      aspectRatio,
+      transform: cloneTransform(activeTransform),
+      captionCues,
+      captionStyleId,
+      visualTrackOrder: [...visualTrackOrder],
+      audioTrackOrder: [...audioTrackOrder],
+      actionName: "Current",
+    };
 
-      setElements(preserveRelinkedElementUrls(last.elements, elements));
-      setAspectRatio(last.aspectRatio);
-      setActiveTransform(last.transform);
-      setCaptionCues(last.captionCues);
-      setCaptionStyleId(last.captionStyleId);
-      setVisualTrackOrder(last.visualTrackOrder);
-      setAudioTrackOrder(last.audioTrackOrder ?? []);
-
-      return {
-        past: newPast,
-        future: [currentSnapshot, ...prev.future],
-      };
+    setHistory({
+      past: newPast,
+      future: [currentSnapshot, ...prev.future].slice(0, 31),
     });
+    setElements(preserveRelinkedElementUrls(last.elements, elements));
+    setAspectRatio(last.aspectRatio);
+    setActiveTransform(last.transform);
+    setCaptionCues(last.captionCues);
+    setCaptionStyleId(last.captionStyleId);
+    setVisualTrackOrder(last.visualTrackOrder);
+    setAudioTrackOrder(last.audioTrackOrder ?? []);
   }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, audioTrackOrder, preserveRelinkedElementUrls]);
 
   const handleRedo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.future.length === 0) return prev;
-      const next = prev.future[0];
-      const newFuture = prev.future.slice(1);
+    const prev = historyRef.current;
+    if (prev.future.length === 0) return;
+    const next = prev.future[0];
+    const newFuture = prev.future.slice(1);
 
-      const currentSnapshot: HistorySnapshot = {
-        elements: JSON.parse(JSON.stringify(elements)),
-        aspectRatio,
-        transform: { ...activeTransform },
-        captionCues,
-        captionStyleId,
-        visualTrackOrder: [...visualTrackOrder],
-        audioTrackOrder: [...audioTrackOrder],
-        actionName: "Current",
-      };
+    const currentSnapshot: HistorySnapshot = {
+      elements,
+      aspectRatio,
+      transform: cloneTransform(activeTransform),
+      captionCues,
+      captionStyleId,
+      visualTrackOrder: [...visualTrackOrder],
+      audioTrackOrder: [...audioTrackOrder],
+      actionName: "Current",
+    };
 
-      setElements(preserveRelinkedElementUrls(next.elements, elements));
-      setAspectRatio(next.aspectRatio);
-      setActiveTransform(next.transform);
-      setCaptionCues(next.captionCues);
-      setCaptionStyleId(next.captionStyleId);
-      setVisualTrackOrder(next.visualTrackOrder);
-      setAudioTrackOrder(next.audioTrackOrder ?? []);
-
-      return {
-        past: [...prev.past, currentSnapshot],
-        future: newFuture,
-      };
+    setHistory({
+      past: [...prev.past, currentSnapshot].slice(-31),
+      future: newFuture,
     });
+    setElements(preserveRelinkedElementUrls(next.elements, elements));
+    setAspectRatio(next.aspectRatio);
+    setActiveTransform(next.transform);
+    setCaptionCues(next.captionCues);
+    setCaptionStyleId(next.captionStyleId);
+    setVisualTrackOrder(next.visualTrackOrder);
+    setAudioTrackOrder(next.audioTrackOrder ?? []);
   }, [elements, aspectRatio, activeTransform, captionCues, captionStyleId, visualTrackOrder, audioTrackOrder, preserveRelinkedElementUrls]);
 
   const selectedElement = useMemo(
@@ -1537,7 +1544,7 @@ function StudioEditorPage() {
             }
           }
           lastEditorBodyRef.current = diskBody;
-          recordHistory("AI Edit (timeline.tsx)");
+          recordHistoryRef.current("AI Edit (timeline.tsx)");
           if (typeof parsed.revision === "number") {
             lastSavedRevisionRef.current = Math.max(lastSavedRevisionRef.current, parsed.revision);
             setCurrentProject((prev) => (prev ? { ...prev, revision: parsed.revision } : prev));
@@ -3041,6 +3048,7 @@ function StudioEditorPage() {
       } else if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "m") {
         if (selectedClipId) {
           e.preventDefault();
+          recordHistory("Mute Clip");
           setClips((prev) =>
             prev.map((c) => (c.id === selectedClipId ? { ...c, muted: !c.muted } : c))
           );
@@ -3229,8 +3237,10 @@ function StudioEditorPage() {
     }
   };
 
-  const handleUpdateClip = (id: string, updates: Partial<TimelineClip>) => {
-    recordHistory("Update Clip");
+  const handleUpdateClip = (id: string, updates: Partial<TimelineClip>, recordUndo = true) => {
+    if (recordUndo) {
+      recordHistory("Update Clip");
+    }
     const targetClip = clips.find((c) => c.id === id);
     if (
       targetClip?.type === "caption" &&
@@ -4547,6 +4557,7 @@ function StudioEditorPage() {
       clipId: string,
       patch: Partial<NonNullable<TimelineClip["textOverlay"]>>
     ) => {
+      recordHistoryRef.current("Update Text");
       setClips((prev) =>
         prev.map((c) => {
           if (c.id !== clipId) return c;
@@ -4665,6 +4676,7 @@ function StudioEditorPage() {
 
   const handleChangeCaptionStyle = useCallback(
     (nextStyleId: CaptionStyleId) => {
+      recordHistoryRef.current("Change Caption Style");
       setCaptionStyleId(nextStyleId);
       setClips((prev) =>
         prev.map((c) => {
