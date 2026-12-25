@@ -276,6 +276,7 @@ interface Resources {
   vao: WebGLVertexArrayObject;
   buffer: WebGLBuffer;
   textures: [WebGLTexture, WebGLTexture, WebGLTexture, WebGLTexture];
+  textureSizes: [[number, number], [number, number], [number, number], [number, number]];
   passes: Map<GlTransitionId, Pass>;
 }
 
@@ -302,7 +303,55 @@ function createResources(gl: WebGL2RenderingContext): Resources {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
-  return { gl, vao, buffer, textures, passes: new Map() };
+  return {
+    gl,
+    vao,
+    buffer,
+    textures,
+    textureSizes: [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ],
+    passes: new Map(),
+  };
+}
+
+function getTexImageDimensions(source: TexImageSource): [number, number] | null {
+  if (typeof HTMLVideoElement !== "undefined" && source instanceof HTMLVideoElement) {
+    return source.videoWidth > 0 && source.videoHeight > 0 ? [source.videoWidth, source.videoHeight] : null;
+  }
+  if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) {
+    return source.naturalWidth > 0 && source.naturalHeight > 0 ? [source.naturalWidth, source.naturalHeight] : null;
+  }
+  if (typeof VideoFrame !== "undefined" && source instanceof VideoFrame) {
+    return source.displayWidth > 0 && source.displayHeight > 0 ? [source.displayWidth, source.displayHeight] : null;
+  }
+  const sized = source as { width?: number; height?: number };
+  if (typeof sized.width === "number" && typeof sized.height === "number" && sized.width > 0 && sized.height > 0) {
+    return [sized.width, sized.height];
+  }
+  return null;
+}
+
+function uploadTransitionTexture(
+  gl: WebGL2RenderingContext,
+  res: Resources,
+  unit: 0 | 1 | 2 | 3,
+  source: TexImageSource
+): void {
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, res.textures[unit]);
+  const dims = getTexImageDimensions(source);
+  const [prevW, prevH] = res.textureSizes[unit];
+  if (dims && dims[0] === prevW && dims[1] === prevH && typeof gl.texSubImage2D === "function") {
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    return;
+  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  res.textureSizes[unit][0] = dims ? dims[0] : 0;
+  res.textureSizes[unit][1] = dims ? dims[1] : 0;
 }
 
 function buildPass(gl: WebGL2RenderingContext, transition: GlTransition): Pass | string {
@@ -389,25 +438,18 @@ export function renderGlTransitionToCanvas(
   gl.bindVertexArray(res.vao);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  [from, to].forEach((source, unit) => {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, res.textures[unit]);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-  });
+  uploadTransitionTexture(gl, res, 0, from);
+  uploadTransitionTexture(gl, res, 1, to);
   gl.uniform1i(pass.from, 0);
   gl.uniform1i(pass.to, 1);
 
   const hasFromMask = Boolean(maskOptions?.fromMask);
   const hasToMask = Boolean(maskOptions?.toMask);
   if (maskOptions?.fromMask) {
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, res.textures[2]);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskOptions.fromMask);
+    uploadTransitionTexture(gl, res, 2, maskOptions.fromMask);
   }
   if (maskOptions?.toMask) {
-    gl.activeTexture(gl.TEXTURE3);
-    gl.bindTexture(gl.TEXTURE_2D, res.textures[3]);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskOptions.toMask);
+    uploadTransitionTexture(gl, res, 3, maskOptions.toMask);
   }
   if (pass.fromMask) gl.uniform1i(pass.fromMask, 2);
   if (pass.toMask) gl.uniform1i(pass.toMask, 3);
