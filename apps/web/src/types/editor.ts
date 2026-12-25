@@ -14,6 +14,7 @@ export type SidebarTab =
   | "templates"
   | "effects"
   | "audio"
+  | "voice"
   | "subtitles"
   | "text"
   | "connectors"

@@ -7,6 +7,7 @@ import { MotionInspectorPanel } from "./MotionInspectorPanel";
 import { TemplatesPanel } from "./TemplatesPanel";
 import { EffectsPanel } from "./EffectsPanel";
 import { AudioPanel } from "./AudioPanel";
+import { VoicePanel } from "./VoicePanel";
 import { SubtitlesPanel } from "./SubtitlesPanel";
 import { TextPanel } from "./TextPanel";
 import { ConnectorsPanel } from "./ConnectorsPanel";
@@ -117,7 +118,7 @@ interface SidebarContainerProps {
   onChangeMatteBrush?: (brush: MatteBrushState | null) => void;
   onAddSoundAsset?: (asset: SoundAsset, addToTimeline?: boolean) => void;
   onImportStockAsset?: (asset: StockMediaAsset, addToTimeline?: boolean) => Promise<void>;
-  onRecordedAudio?: (blob: Blob, durationSec: number) => void;
+  onRecordedAudio?: (blob: Blob, durationSec: number, customName?: string) => void;
   duckDb?: number;
   onChangeDuckDb?: (db: number) => void;
   onNormalizeSelectedAudio?: () => void;
@@ -212,6 +213,7 @@ export function SidebarContainer({
     templates: "Templates & Skills",
     effects: "Effects",
     audio: "Fairlight Audio",
+    voice: "Voice / Text-to-Speech",
     subtitles: "Subtitles & Captions",
     text: "Titles & Text",
     connectors: "AI Tools",
@@ -452,6 +454,14 @@ export function SidebarContainer({
             onChangeDuckDb={onChangeDuckDb}
             selectedClip={selectedClip}
             onNormalizeSelectedAudio={onNormalizeSelectedAudio}
+          />
+        )}
+        {activeTab === "voice" && (
+          <VoicePanel
+            currentTime={currentTime}
+            captionStyleId={captionStyleId}
+            onAddGeneratedAudio={onRecordedAudio}
+            onAddCaptionsToTimeline={onAddCaptionsToTimeline}
           />
         )}
         {activeTab === "subtitles" && (

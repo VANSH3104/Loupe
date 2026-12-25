@@ -943,12 +943,14 @@ function StudioEditorPage() {
   );
 
   const handleRecordedAudio = useCallback(
-    (blob: Blob, durationSec: number) => {
+    (blob: Blob, durationSec: number, customName?: string) => {
       const url = URL.createObjectURL(blob);
-      const name = `Voiceover ${new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })}`;
+      const name =
+        customName?.trim() ||
+        `Voiceover ${new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        })}`;
       const media: UploadedMedia = {
         id: `vo_${Date.now()}`,
         name,
@@ -4913,7 +4915,7 @@ function StudioEditorPage() {
   // Listen for Voiceover quick trigger from Timeline toolbar
   useEffect(() => {
     const onOpenVoiceover = () => {
-      setActiveSidebarTab("audio");
+      setActiveSidebarTab("voice");
       setIsLeftCollapsed(false);
     };
     window.addEventListener("loupe-open-voiceover", onOpenVoiceover);

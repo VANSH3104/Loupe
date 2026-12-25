@@ -5,6 +5,7 @@ import {
   Wand2,
   Type,
   Music,
+  Mic,
   Subtitles,
   Compass,
   Globe,
@@ -36,6 +37,7 @@ export function NavRail({
     { id: "effects", label: "Effects", icon: <Wand2 className="w-4 h-4" strokeWidth={1.6} /> },
     { id: "text", label: "Text", icon: <Type className="w-4 h-4" strokeWidth={1.6} /> },
     { id: "audio", label: "Audio", icon: <Music className="w-4 h-4" strokeWidth={1.6} /> },
+    { id: "voice", label: "Voice", icon: <Mic className="w-4 h-4" strokeWidth={1.6} /> },
     { id: "subtitles", label: "Captions", icon: <Subtitles className="w-4 h-4" strokeWidth={1.6} /> },
   ];
 
