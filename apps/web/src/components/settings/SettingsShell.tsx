@@ -16,6 +16,7 @@ import {
   Trash2,
   Eye,
   EyeOff,
+  ChevronDown,
 } from "lucide-react";
 import {
   getCustomStockProviders,
@@ -294,6 +295,9 @@ export function SettingsShell() {
   const [newStockUrl, setNewStockUrl] = useState("");
   const [newStockKey, setNewStockKey] = useState("");
   const [newStockCategory, setNewStockCategory] = useState<StockMediaCategory>("video");
+  const [isTtsPreviewOpen, setIsTtsPreviewOpen] = useState(false);
+  const [isTtsConfigOpen, setIsTtsConfigOpen] = useState(false);
+  const [isCustomStockOpen, setIsCustomStockOpen] = useState(false);
 
   const updateCustomTts = (patch: Partial<CustomTtsConfig>) => {
     setCustomTts((prev) => {
@@ -628,16 +632,34 @@ export function SettingsShell() {
                   })}
                 </div>
 
-                {/* Working Text-to-Speech Synthesizer */}
-                <div className="p-4 rounded-xl bg-[#17181f] border border-[#262732] space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-zinc-100">
-                      Text-to-Speech Generator
-                    </span>
-                    <span className="text-[10.5px] font-mono text-zinc-400">
-                      {systemVoices.length} OS voice{systemVoices.length === 1 ? "" : "s"} ready
-                    </span>
-                  </div>
+                {/* Working Text-to-Speech Synthesizer (Collapsible) */}
+                <div className="rounded-xl bg-[#14151c] border border-white/[0.08] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsTtsPreviewOpen((p) => !p)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-zinc-100 block">
+                        Text-to-Speech Preview
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        Test system voices and playback speed directly in Settings.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
+                        {systemVoices.length} OS voice{systemVoices.length === 1 ? "" : "s"}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-zinc-400 transition-transform duration-200 ${
+                          isTtsPreviewOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </div>
+                  </button>
+                  {isTtsPreviewOpen && (
+                    <div className="px-4 pb-4 pt-2 border-t border-white/[0.06] space-y-3">
                   <textarea
                     rows={2}
                     value={ttsText}
@@ -697,12 +719,18 @@ export function SettingsShell() {
                       </button>
                     </div>
                   </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* Custom TTS Provider & Voices Configuration */}
-                <div className="p-4 rounded-xl bg-[#14151c] border border-white/[0.08] space-y-3.5 shadow-sm">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
+                {/* Custom TTS Provider & Voices Configuration (Collapsible) */}
+                <div className="rounded-xl bg-[#14151c] border border-white/[0.08] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsTtsConfigOpen((p) => !p)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
                       <span className="text-xs font-semibold text-zinc-100 block">
                         TTS Provider &amp; Custom Voices
                       </span>
@@ -710,30 +738,45 @@ export function SettingsShell() {
                         Connect ElevenLabs, OpenAI, or any OpenAI-compatible local server (Kokoro / Piper).
                       </span>
                     </div>
-                    <div className="inline-flex p-0.5 rounded-lg bg-[#0d0e13] border border-white/[0.07] shrink-0">
-                      {(
-                        [
-                          { id: "auto", label: "Auto" },
-                          { id: "elevenlabs", label: "ElevenLabs" },
-                          { id: "openai", label: "OpenAI" },
-                          { id: "custom", label: "Custom" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => updateCustomTts({ provider: opt.id })}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
-                            customTts.provider === opt.id
-                              ? "bg-[#242632] text-zinc-100 shadow-xs"
-                              : "text-zinc-400 hover:text-zinc-200"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300 capitalize">
+                        {customTts.provider}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-zinc-400 transition-transform duration-200 ${
+                          isTtsConfigOpen ? "rotate-180" : ""
+                        }`}
+                      />
                     </div>
-                  </div>
+                  </button>
+                  {isTtsConfigOpen && (
+                    <div className="px-4 pb-4 pt-3 border-t border-white/[0.06] space-y-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[11px] font-medium text-zinc-300">Active Provider</span>
+                        <div className="inline-flex p-0.5 rounded-lg bg-[#0d0e13] border border-white/[0.07] shrink-0">
+                          {(
+                            [
+                              { id: "auto", label: "Auto" },
+                              { id: "elevenlabs", label: "ElevenLabs" },
+                              { id: "openai", label: "OpenAI" },
+                              { id: "custom", label: "Custom" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => updateCustomTts({ provider: opt.id })}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                                customTts.provider === opt.id
+                                  ? "bg-[#242632] text-zinc-100 shadow-xs"
+                                  : "text-zinc-400 hover:text-zinc-200"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
                   {customTts.provider === "elevenlabs" && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -942,6 +985,8 @@ export function SettingsShell() {
                       </div>
                     )}
                   </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1256,100 +1301,122 @@ export function SettingsShell() {
                   </div>
                 ))}
 
-                {/* Custom User-Added Stock Media Providers */}
-                <div className="py-5 space-y-3">
-                  <div>
-                    <span className="text-xs font-semibold text-zinc-100 block">
-                      Custom Stock Media Providers
-                    </span>
-                    <span className="text-[11px] text-zinc-400">
-                      Add your own JSON search endpoint (?q=...) for video, images, music, or SFX.
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                    <input
-                      type="text"
-                      value={newStockName}
-                      onChange={(e) => setNewStockName(e.target.value)}
-                      placeholder="Provider Name"
-                      className="h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={newStockUrl}
-                      onChange={(e) => setNewStockUrl(e.target.value)}
-                      placeholder="https://api.example.com/search"
-                      className="sm:col-span-2 h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-                    />
-                    <select
-                      value={newStockCategory}
-                      onChange={(e) => setNewStockCategory(e.target.value as StockMediaCategory)}
-                      className="h-8 rounded-lg bg-[#14151a] border border-[#24252d] px-2 text-xs text-zinc-100 focus:outline-none"
-                    >
-                      <option value="video">Video</option>
-                      <option value="images">Images</option>
-                      <option value="music">Music</option>
-                      <option value="sound_effects">Sound Effects</option>
-                    </select>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="password"
-                      value={newStockKey}
-                      onChange={(e) => setNewStockKey(e.target.value)}
-                      placeholder="Optional Bearer API Key"
-                      className="h-8 flex-1 rounded-lg bg-[#14151a] border border-[#24252d] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-                    />
+                {/* Custom User-Added Stock Media Providers (Collapsible) */}
+                <div className="py-4">
+                  <div className="rounded-xl bg-[#14151c] border border-white/[0.08] overflow-hidden">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!newStockName.trim() || !newStockUrl.trim()) return;
-                        const next: CustomStockProvider[] = [
-                          ...customStockProviders,
-                          {
-                            id: `sp_${Date.now()}`,
-                            name: newStockName.trim(),
-                            endpointUrl: newStockUrl.trim(),
-                            apiKey: newStockKey.trim() || undefined,
-                            category: newStockCategory,
-                          },
-                        ];
-                        setCustomStockProviders(next);
-                        saveCustomStockProviders(next);
-                        setNewStockName("");
-                        setNewStockUrl("");
-                        setNewStockKey("");
-                      }}
-                      className="h-8 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition"
+                      onClick={() => setIsCustomStockOpen((p) => !p)}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Provider</span>
+                      <div className="min-w-0">
+                        <span className="text-xs font-semibold text-zinc-100 block">
+                          Custom Stock Media Providers
+                        </span>
+                        <span className="text-[11px] text-zinc-400">
+                          Add your own JSON search endpoint (?q=...) for video, images, music, or SFX.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
+                          {customStockProviders.length} active
+                        </span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-zinc-400 transition-transform duration-200 ${
+                            isCustomStockOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </div>
                     </button>
-                  </div>
-                  {customStockProviders.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {customStockProviders.map((cp) => (
-                        <div
-                          key={cp.id}
-                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#14151a] border border-[#24252d] text-[11px] text-zinc-200"
-                        >
-                          <span className="font-medium">{cp.name}</span>
-                          <span className="text-zinc-500 font-mono text-[10px]">{cp.category}</span>
+                    {isCustomStockOpen && (
+                      <div className="px-4 pb-4 pt-3 border-t border-white/[0.06] space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                          <input
+                            type="text"
+                            value={newStockName}
+                            onChange={(e) => setNewStockName(e.target.value)}
+                            placeholder="Provider Name"
+                            className="h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={newStockUrl}
+                            onChange={(e) => setNewStockUrl(e.target.value)}
+                            placeholder="https://api.example.com/search"
+                            className="sm:col-span-2 h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                          />
+                          <select
+                            value={newStockCategory}
+                            onChange={(e) => setNewStockCategory(e.target.value as StockMediaCategory)}
+                            className="h-8 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2 text-xs text-zinc-100 focus:outline-none"
+                          >
+                            <option value="video">Video</option>
+                            <option value="images">Images</option>
+                            <option value="music">Music</option>
+                            <option value="sound_effects">Sound Effects</option>
+                          </select>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="password"
+                            value={newStockKey}
+                            onChange={(e) => setNewStockKey(e.target.value)}
+                            placeholder="Optional Bearer API Key"
+                            className="h-8 flex-1 rounded-lg bg-[#0d0e13] border border-white/[0.08] px-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                          />
                           <button
                             type="button"
                             onClick={() => {
-                              const next = customStockProviders.filter((p) => p.id !== cp.id);
+                              if (!newStockName.trim() || !newStockUrl.trim()) return;
+                              const next: CustomStockProvider[] = [
+                                ...customStockProviders,
+                                {
+                                  id: `sp_${Date.now()}`,
+                                  name: newStockName.trim(),
+                                  endpointUrl: newStockUrl.trim(),
+                                  apiKey: newStockKey.trim() || undefined,
+                                  category: newStockCategory,
+                                },
+                              ];
                               setCustomStockProviders(next);
                               saveCustomStockProviders(next);
+                              setNewStockName("");
+                              setNewStockUrl("");
+                              setNewStockKey("");
                             }}
-                            className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                            className="h-8 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add Provider</span>
                           </button>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                        {customStockProviders.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {customStockProviders.map((cp) => (
+                              <div
+                                key={cp.id}
+                                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0d0e13] border border-white/[0.08] text-[11px] text-zinc-200"
+                              >
+                                <span className="font-medium">{cp.name}</span>
+                                <span className="text-zinc-500 font-mono text-[10px]">{cp.category}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = customStockProviders.filter((p) => p.id !== cp.id);
+                                    setCustomStockProviders(next);
+                                    saveCustomStockProviders(next);
+                                  }}
+                                  className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
