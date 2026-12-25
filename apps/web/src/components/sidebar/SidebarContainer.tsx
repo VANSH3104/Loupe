@@ -304,24 +304,48 @@ export function SidebarContainer({
           />
         )}
         {activeTab === "motion" && (
-          inspectedMotionClip?.motionTransition && onUpdateMotionTransition ? (
-            <MotionInspectorPanel
-              clip={inspectedMotionClip}
-              trackName={tracks?.find((t) => t.id === inspectedMotionClip.trackId)?.name || "Track"}
-              totalCutCount={
-                (timelineClips || []).filter(
-                  (c) =>
-                    c.type !== "audio" &&
-                    c.type !== "stage" &&
-                    c.trackId === inspectedMotionClip.trackId
-                ).length
-              }
-              onUpdateMotion={onUpdateMotionTransition}
-              onApplyToAllCuts={onApplyMotionToAllCuts || (() => {})}
-              onRemoveMotion={onRemoveMotionTransition || (() => {})}
-              onClose={onCloseMotionInspector || (() => {})}
-            />
-          ) : (
+          inspectedMotionClip?.motionTransition && onUpdateMotionTransition ? (() => {
+            const visualClips = (timelineClips || []).filter(
+              (c) =>
+                c.id !== inspectedMotionClip.id &&
+                c.type !== "audio" &&
+                c.type !== "stage" &&
+                c.trackId !== "layout"
+            );
+            const cutStart = inspectedMotionClip.start;
+            const sameTrackAdjacent = visualClips.find(
+              (c) =>
+                c.trackId === inspectedMotionClip.trackId &&
+                Math.abs(c.start + c.duration - cutStart) <= 0.15
+            );
+            const anyTrackAdjacent =
+              sameTrackAdjacent ??
+              visualClips.find((c) => Math.abs(c.start + c.duration - cutStart) <= 0.15);
+            const outgoingClip =
+              anyTrackAdjacent ??
+              visualClips
+                .filter((c) => c.start + c.duration <= cutStart + 0.15)
+                .sort((a, b) => b.start + b.duration - (a.start + a.duration))[0];
+            return (
+              <MotionInspectorPanel
+                clip={inspectedMotionClip}
+                outgoingClip={outgoingClip}
+                trackName={tracks?.find((t) => t.id === inspectedMotionClip.trackId)?.name || "Track"}
+                totalCutCount={
+                  (timelineClips || []).filter(
+                    (c) =>
+                      c.type !== "audio" &&
+                      c.type !== "stage" &&
+                      c.trackId === inspectedMotionClip.trackId
+                  ).length
+                }
+                onUpdateMotion={onUpdateMotionTransition}
+                onApplyToAllCuts={onApplyMotionToAllCuts || (() => {})}
+                onRemoveMotion={onRemoveMotionTransition || (() => {})}
+                onClose={onCloseMotionInspector || (() => {})}
+              />
+            );
+          })() : (
             <MotionPanel onApplyCameraMotion={onApplyCameraMotion} onRequestAi={onRequestAi} />
           )
         )}
@@ -347,6 +371,7 @@ export function SidebarContainer({
             <ClipInspectorPanel
               selectedClip={selectedClip || null}
               clips={timelineClips}
+              currentTime={currentTime || 0}
               onSelectClip={onSelectClip}
               transform={transform}
               onUpdateTransform={onUpdateTransform}
