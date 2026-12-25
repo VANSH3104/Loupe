@@ -2602,19 +2602,6 @@ export const Timeline = memo(function Timeline({
                   )}
                   {isAudioTrack && (
                     <>
-                      <ActionTooltip title={track.muted ? "Unmute Audio" : "Mute Audio"} shortcut="M">
-                        <Button
-                          variant={track.muted ? "destructive" : "ghost"}
-                          size="icon-xs"
-                          onClick={() => toggleTrackProperty(track.id, "muted")}
-                          className={`h-5 w-5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${
-                            track.muted ? "bg-red-500/20 text-red-400 border border-red-500/30" : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
-                          }`}
-                        >
-                          M
-                        </Button>
-                      </ActionTooltip>
-
                       <div
                         className="relative"
                         onPointerDown={(e) => e.stopPropagation()}

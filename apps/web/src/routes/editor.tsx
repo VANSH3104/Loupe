@@ -2803,34 +2803,48 @@ function StudioEditorPage() {
 
   // Delete Left (Q): Ripple trim everything to the left of the playhead on the active clip
   const handleDeleteLeft = useCallback(() => {
+    const cutPoint = getPlaybackTime();
+    const isUnderPlayhead = (c: TimelineClip) =>
+      cutPoint > c.start + 0.02 && cutPoint < c.start + c.duration - 0.02;
+
     let target = selectedClipId ? clips.find((c) => c.id === selectedClipId) : null;
-    if (!target) {
-      target = clips.find((c) => currentTime >= c.start && currentTime <= c.start + c.duration) || null;
+    if (!target || !isUnderPlayhead(target)) {
+      target =
+        clips.find((c) => isUnderPlayhead(c)) ||
+        target ||
+        clips.find((c) => cutPoint >= c.start && cutPoint <= c.start + c.duration) ||
+        null;
     }
     if (!target) return;
 
-    recordHistory("Delete Left (Q)");
-    const cutPoint = currentTime;
+    const linkedIds = new Set<string>([target.id]);
+    if (target.linkedClipId) linkedIds.add(target.linkedClipId);
+    for (const c of clips) {
+      if (c.linkedClipId === target.id) linkedIds.add(c.id);
+    }
 
-    if (cutPoint > target.start && cutPoint < target.start + target.duration) {
+    if (isUnderPlayhead(target)) {
+      recordHistory("Delete Left (Q)");
       const removedDuration = Number((cutPoint - target.start).toFixed(3));
-      const targetTrackId = target.trackId;
       const targetOldStart = target.start;
+      const affectedTracks = new Set(
+        clips.filter((c) => linkedIds.has(c.id)).map((c) => c.trackId)
+      );
 
       setClips((prev) =>
         prev
           .map((c) => {
-            if (c.id === target!.id) {
+            if (linkedIds.has(c.id)) {
               const nextSourceIn = Number(((c.sourceIn ?? c.offset ?? 0) + removedDuration).toFixed(3));
               return {
                 ...c,
-                start: targetOldStart,
+                start: c.start,
                 duration: Number((c.duration - removedDuration).toFixed(3)),
                 offset: nextSourceIn,
                 sourceIn: nextSourceIn,
               };
             }
-            if (c.trackId === targetTrackId && c.start > targetOldStart) {
+            if (affectedTracks.has(c.trackId) && c.start > targetOldStart) {
               return {
                 ...c,
                 start: Math.max(0, Number((c.start - removedDuration).toFixed(3))),
@@ -2841,15 +2855,17 @@ function StudioEditorPage() {
           .filter((c) => c.duration > 0.05)
       );
     } else if (cutPoint >= target.start + target.duration) {
-      const targetId = target.id;
-      const targetTrackId = target.trackId;
+      recordHistory("Delete Left (Q)");
+      const affectedTracks = new Set(
+        clips.filter((c) => linkedIds.has(c.id)).map((c) => c.trackId)
+      );
       const deletedStart = target.start;
       const deletedDuration = target.duration;
       setClips((prev) =>
         prev
-          .filter((c) => c.id !== targetId)
+          .filter((c) => !linkedIds.has(c.id))
           .map((c) => {
-            if (c.trackId === targetTrackId && c.start >= deletedStart) {
+            if (affectedTracks.has(c.trackId) && c.start >= deletedStart) {
               return { ...c, start: Math.max(0, Number((c.start - deletedDuration).toFixed(3))) };
             }
             return c;
@@ -2858,34 +2874,48 @@ function StudioEditorPage() {
       setSelectedClipId(null);
       setSelectedClipIds([]);
     }
-  }, [selectedClipId, clips, currentTime, recordHistory]);
+  }, [selectedClipId, clips, recordHistory]);
 
   // Delete Right (W): Ripple trim everything to the right of the playhead on the active clip
   const handleDeleteRight = useCallback(() => {
+    const cutPoint = getPlaybackTime();
+    const isUnderPlayhead = (c: TimelineClip) =>
+      cutPoint > c.start + 0.02 && cutPoint < c.start + c.duration - 0.02;
+
     let target = selectedClipId ? clips.find((c) => c.id === selectedClipId) : null;
-    if (!target) {
-      target = clips.find((c) => currentTime >= c.start && currentTime <= c.start + c.duration) || null;
+    if (!target || !isUnderPlayhead(target)) {
+      target =
+        clips.find((c) => isUnderPlayhead(c)) ||
+        target ||
+        clips.find((c) => cutPoint >= c.start && cutPoint <= c.start + c.duration) ||
+        null;
     }
     if (!target) return;
 
-    recordHistory("Delete Right (W)");
-    const cutPoint = currentTime;
+    const linkedIds = new Set<string>([target.id]);
+    if (target.linkedClipId) linkedIds.add(target.linkedClipId);
+    for (const c of clips) {
+      if (c.linkedClipId === target.id) linkedIds.add(c.id);
+    }
 
-    if (cutPoint > target.start && cutPoint < target.start + target.duration) {
+    if (isUnderPlayhead(target)) {
+      recordHistory("Delete Right (W)");
       const removedDuration = Number((target.start + target.duration - cutPoint).toFixed(3));
-      const targetTrackId = target.trackId;
       const targetOldEnd = target.start + target.duration;
+      const affectedTracks = new Set(
+        clips.filter((c) => linkedIds.has(c.id)).map((c) => c.trackId)
+      );
 
       setClips((prev) =>
         prev
           .map((c) => {
-            if (c.id === target!.id) {
+            if (linkedIds.has(c.id)) {
               return {
                 ...c,
-                duration: Number((cutPoint - target!.start).toFixed(3)),
+                duration: Number((cutPoint - c.start).toFixed(3)),
               };
             }
-            if (c.trackId === targetTrackId && c.start >= targetOldEnd - 0.01) {
+            if (affectedTracks.has(c.trackId) && c.start >= targetOldEnd - 0.01) {
               return {
                 ...c,
                 start: Math.max(0, Number((c.start - removedDuration).toFixed(3))),
@@ -2896,15 +2926,17 @@ function StudioEditorPage() {
           .filter((c) => c.duration > 0.05)
       );
     } else if (cutPoint <= target.start) {
-      const targetId = target.id;
-      const targetTrackId = target.trackId;
+      recordHistory("Delete Right (W)");
+      const affectedTracks = new Set(
+        clips.filter((c) => linkedIds.has(c.id)).map((c) => c.trackId)
+      );
       const deletedStart = target.start;
       const deletedDuration = target.duration;
       setClips((prev) =>
         prev
-          .filter((c) => c.id !== targetId)
+          .filter((c) => !linkedIds.has(c.id))
           .map((c) => {
-            if (c.trackId === targetTrackId && c.start >= deletedStart) {
+            if (affectedTracks.has(c.trackId) && c.start >= deletedStart) {
               return { ...c, start: Math.max(0, Number((c.start - deletedDuration).toFixed(3))) };
             }
             return c;
@@ -2913,7 +2945,7 @@ function StudioEditorPage() {
       setSelectedClipId(null);
       setSelectedClipIds([]);
     }
-  }, [selectedClipId, clips, currentTime, recordHistory]);
+  }, [selectedClipId, clips, recordHistory]);
 
   const handleDuplicateClip = (clipId?: string) => {
     const sourceId = clipId ?? selectedClipId;
