@@ -1,4 +1,5 @@
 import { Fragment, memo, useState, useCallback, useMemo, useRef, useEffect, type RefObject } from "react";
+import { useDroppable } from "@dnd-kit/core";
 import { captureStageCompositeDataUrl } from "@/lib/ai/agent-context-transfer";
 import Moveable from "react-moveable";
 import {
@@ -383,6 +384,15 @@ export function VideoPlayer({
   }, [relinkRevision]);
 
   // Register high-precision canvas coordinate resolver and drop executor for drag-store
+  const { setNodeRef: setCanvasDroppableRef } = useDroppable({ id: "canvas-stage" });
+  const setCanvasStageNodeRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      canvasStageRef.current = node;
+      setCanvasDroppableRef(node);
+    },
+    [setCanvasDroppableRef]
+  );
+
   useEffect(() => {
     (window as any).__CANVAS_RESOLVE_COORDS__ = (clientX: number, clientY: number) => {
       const el = stageContainerRef.current || canvasStageRef.current;
@@ -455,6 +465,7 @@ export function VideoPlayer({
   const subjectMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageCompositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeSubjectSourceRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
+  const lastAttachedSyncElRef = useRef<HTMLVideoElement | null>(null);
   const mediaElementByClipIdRef = useRef<Record<string, HTMLImageElement | HTMLVideoElement | null>>({});
   const [subjectSourceEpoch, setSubjectSourceEpoch] = useState(0);
   useEffect(() => {
@@ -468,10 +479,43 @@ export function VideoPlayer({
     });
     return () => cancelAnimationFrame(raf);
   }, [editingTextClipId]);
+  const clipsRefForClock = useRef(clips);
+  clipsRefForClock.current = clips;
   useEffect(() => {
     if (!isPlaying) return;
     setPlaybackTime(getPlaybackTime());
-    return subscribePlaybackTime(setPlaybackTime);
+    let lastPushAt = performance.now();
+    let lastBoundaryKey = "";
+    return subscribePlaybackTime((t) => {
+      const list = clipsRefForClock.current;
+      let needsSmoothUi = false;
+      let boundaryKey = "";
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        const preWin = c.motionTransition ? Math.max(0.75, (c.motionTransition.duration || 1.5) / 2) : 0.75;
+        if (t >= c.start - preWin && t <= c.start + c.duration + preWin) {
+          boundaryKey += `${c.id},`;
+          if (
+            c.motionTransition ||
+            c.type === "text" ||
+            c.type === "caption" ||
+            c.type === "scene" ||
+            c.type === "shader" ||
+            c.type === "code" ||
+            c.type === "stage"
+          ) {
+            needsSmoothUi = true;
+          }
+        }
+      }
+      const now = performance.now();
+      const minInterval = needsSmoothUi ? 33 : 200;
+      if (boundaryKey !== lastBoundaryKey || now - lastPushAt >= minInterval) {
+        lastBoundaryKey = boundaryKey;
+        lastPushAt = now;
+        setPlaybackTime(t);
+      }
+    });
   }, [isPlaying]);
 
   // When hovering on timeline, effective preview time tracks cursor point by point; otherwise tracks playhead
@@ -488,7 +532,7 @@ export function VideoPlayer({
       if (z > maxZ) maxZ = z;
     }
     return maxZ;
-  }, [clips, effectiveTime, trackOrderIds]);
+  }, [clips, effectiveTime, trackOrderIds, isPlaying]);
 
   const hasBehindSubjectText = useMemo(
     () =>
@@ -1033,12 +1077,14 @@ export function VideoPlayer({
         // Keep incoming Clip B mounted across [c.start - span, c.start] during dual-clip transitions
         const mt = c.motionTransition;
         if (mt && isDualTransition(mt)) {
-          const span = Math.min(c.duration / 2, Math.max(0.2, mt.duration || 1.5) / 2);
+          const prevDual = visualPool.find((p) => p.id !== c.id && isAdjacentCut(p, c));
+          const maxSpan = prevDual ? Math.min(prevDual.duration / 2, c.duration / 2) : c.duration / 2;
+          const span = Math.min(maxSpan, Math.max(0.2, mt.duration || 1.5) / 2);
           if (effectiveTime >= c.start - span && effectiveTime < c.start) {
             return true;
           }
         }
-        // Keep outgoing Clip A mounted across [clipEnd, clipEnd + span] during dual-clip transitions
+        // Keep outgoing Clip A mounted across [clipEnd, nextDual.start + span) during dual-clip transitions
         const clipEnd = c.start + c.duration;
         const nextDual = visualPool.find(
           (n) => n.motionTransition && isDualTransition(n.motionTransition) && isAdjacentCut(c, n)
@@ -1046,10 +1092,36 @@ export function VideoPlayer({
         if (nextDual?.motionTransition) {
           const span = Math.min(
             c.duration / 2,
+            nextDual.duration / 2,
             Math.max(0.2, nextDual.motionTransition.duration || 1.5) / 2
           );
-          if (effectiveTime >= clipEnd && effectiveTime <= clipEnd + span) {
+          if (effectiveTime >= clipEnd && effectiveTime < Math.max(clipEnd, nextDual.start) + span) {
             return true;
+          }
+        }
+        // Pre-mount upcoming clips 0.75s before their visible start (including dual-transition pre-roll)
+        // so metadata + first frame are decoded before the cut or transition window begins.
+        if (isPlaying && c.type === "video") {
+          const mtPre = c.motionTransition;
+          const preSpan =
+            mtPre && isDualTransition(mtPre)
+              ? Math.min(c.duration / 2, Math.max(0.2, mtPre.duration || 1.5) / 2)
+              : 0;
+          const visibleStart = c.start - preSpan;
+          if (visibleStart > effectiveTime && visibleStart <= effectiveTime + 0.75) {
+            const prevContinuous =
+              preSpan === 0 &&
+              visualPool.some((p) => {
+                if (p.id === c.id || p.trackId !== c.trackId || p.url !== c.url) return false;
+                if (Math.abs((p.start + p.duration) - c.start) > 0.08) return false;
+                if ((p.speed ?? 1) !== (c.speed ?? 1) || Boolean(p.reverse) !== Boolean(c.reverse)) return false;
+                const expectedIn = (p.sourceIn ?? p.offset ?? 0) + p.duration * (p.speed ?? 1);
+                const actualIn = c.sourceIn ?? c.offset ?? 0;
+                return Math.abs(actualIn - expectedIn) < 0.08;
+              });
+            if (!prevContinuous) {
+              return true;
+            }
           }
         }
         return false;
@@ -1067,7 +1139,7 @@ export function VideoPlayer({
         if (aLayer !== bLayer) return aLayer - bLayer;
         return a.start - b.start;
       });
-  }, [clips, effectiveTime, trackOrderIds]);
+  }, [clips, effectiveTime, trackOrderIds, isPlaying]);
 
   // Merge all active Adjustment / Color Grade layers at effectiveTime (bottom-to-top)
   const activeAdjustmentClip = useMemo(() => {
@@ -1093,7 +1165,7 @@ export function VideoPlayer({
       undefined
     );
     return { ...activeAdjustments[activeAdjustments.length - 1], colorGrade: merged };
-  }, [clips, effectiveTime, trackOrderIds]);
+  }, [clips, effectiveTime, trackOrderIds, isPlaying]);
 
   // Active Stage Compositor Node (if playhead intersects a stage layout block)
   const activeStageClip = useMemo(() => {
@@ -1966,7 +2038,7 @@ export function VideoPlayer({
       {/* Main Video Monitor Canvas */}
       <div className={`w-full flex items-center justify-center min-h-0 relative z-10 ${isFullscreen ? "h-full flex-1 p-0" : "flex-1 py-1"}`}>
         <div
-          ref={canvasStageRef}
+          ref={setCanvasStageNodeRef}
           data-loupe-stage="true"
           data-canvas-stage="true"
           onDragOver={(e) => {
@@ -3044,8 +3116,8 @@ export function VideoPlayer({
                 
                 // Single source of truth for transform:
                 // When selected and active transform exists, use transform; otherwise use clipT
-                const posX = isSelected && transform ? transform.positionX : (clipT.positionX ?? (typeof clipT.position === "object" ? clipT.position?.x : 0) ?? 0);
-                const posY = isSelected && transform ? transform.positionY : (clipT.positionY ?? (typeof clipT.position === "object" ? clipT.position?.y : 0) ?? 0);
+                let posX = isSelected && transform ? transform.positionX : (clipT.positionX ?? (typeof clipT.position === "object" ? clipT.position?.x : 0) ?? 0);
+                let posY = isSelected && transform ? transform.positionY : (clipT.positionY ?? (typeof clipT.position === "object" ? clipT.position?.y : 0) ?? 0);
                 const curScaleX = isSelected && transform ? (transform.scaleX ?? transform.scale ?? 1.0) : (clipT.scaleX ?? (typeof clipT.scale === "object" ? clipT.scale?.x : clipT.scale) ?? 1.0);
                 const curScaleY = isSelected && transform ? (transform.scaleY ?? transform.scale ?? 1.0) : (clipT.scaleY ?? (typeof clipT.scale === "object" ? clipT.scale?.y : clipT.scale) ?? 1.0);
                 const effMirrorH = isSelected && transform?.mirror ? transform.mirror.horizontal : Boolean(clipT.mirror?.horizontal);
@@ -3062,6 +3134,10 @@ export function VideoPlayer({
                 if (clipT.keyframes) {
                   const elapsed = Math.max(0, effectiveTime - clip.start);
                   const kfEval = evaluateTransformKeyframes(clipT, elapsed, Math.max(0.01, clip.duration || 1));
+                  if (kfEval.position) {
+                    posX = kfEval.position.x;
+                    posY = kfEval.position.y;
+                  }
                   if (kfEval.scale) {
                     effScaleX = kfEval.scale.x * (effMirrorH ? -1 : 1) * videoScale;
                     effScaleY = kfEval.scale.y * (effMirrorV ? -1 : 1) * videoScale;
@@ -3162,13 +3238,24 @@ export function VideoPlayer({
                 const clipZ = isIncomingDualTransition ? baseClipZ + 1 : baseClipZ;
                 const clipTrackFilter = getTrackEffectFiltersForClip(clip.trackId, isTextOrCaption).trackFilter;
 
+                const isUpcomingPreload =
+                  effectiveTime < clip.start &&
+                  !(
+                    clip.motionTransition &&
+                    isDualTransition(clip.motionTransition) &&
+                    effectiveTime >=
+                      clip.start -
+                        Math.min(clip.duration / 2, Math.max(0.2, clip.motionTransition.duration || 1.5) / 2)
+                  );
+
                 const visualStyle: React.CSSProperties = {
                   transform: motionResult
                     ? `translate3d(${posX * stageUnit}px, ${posY * stageUnit}px, 0px) scale(${finalScaleX}, ${finalScaleY}) rotate(${finalRot}deg)${motionTranslateCss}`
                     : `translate(${posX * stageUnit}px, ${posY * stageUnit}px) scale(${finalScaleX}, ${finalScaleY}) rotate(${finalRot}deg)`,
                   willChange: motionResult ? "transform" : undefined,
                   backfaceVisibility: motionResult ? "hidden" : undefined,
-                  opacity: effOpacity * motionOpacity,
+                  opacity: isUpcomingPreload ? 0 : effOpacity * motionOpacity,
+                  pointerEvents: isUpcomingPreload ? "none" : undefined,
                   filter: [
                     isImg && curveTables ? imageFilterCss || filterCss : filterCss,
                     clipTrackFilter,
@@ -3178,7 +3265,7 @@ export function VideoPlayer({
                   mixBlendMode: effBlendCss as any,
                   clipPath: motionClipPath || clipPathCss,
                   borderRadius: effCornerRadius ? `${effCornerRadius}%` : undefined,
-                  zIndex: clipZ,
+                  zIndex: isUpcomingPreload ? -1 : clipZ,
                 };
 
                 const isTextClip = clip.type === "text" || Boolean(clip.textOverlay?.text);
@@ -3372,8 +3459,44 @@ export function VideoPlayer({
                 }
 
                 if (clip.url && clip.type === "video") {
+                  // Reuse the same <video> DOM element across continuous same-source split cuts
+                  // ONLY when neither the clip nor its seam has a dual-clip transition (so key never flips mid-playback).
+                  let streamKey = clip.id;
+                  const hasDualOnClipOrNext = Boolean(
+                    (clip.motionTransition && isDualTransition(clip.motionTransition)) ||
+                      activeVisualClips.some(
+                        (n) =>
+                          n.id !== clip.id &&
+                          n.motionTransition &&
+                          isDualTransition(n.motionTransition) &&
+                          isAdjacentCut(clip, n)
+                      )
+                  );
+                  if (!hasDualOnClipOrNext) {
+                    let curClip = clip;
+                    for (let guard = 0; guard < 16; guard++) {
+                      const prev = clips.find(
+                        (p) =>
+                          p.id !== curClip.id &&
+                          p.type === "video" &&
+                          p.trackId === curClip.trackId &&
+                          p.url === curClip.url &&
+                          !(curClip.motionTransition && isDualTransition(curClip.motionTransition)) &&
+                          Math.abs(p.start + p.duration - curClip.start) < 0.08 &&
+                          (p.speed ?? 1) === (curClip.speed ?? 1) &&
+                          Boolean(p.reverse) === Boolean(curClip.reverse) &&
+                          Math.abs(
+                            (curClip.sourceIn ?? curClip.offset ?? 0) -
+                              ((p.sourceIn ?? p.offset ?? 0) + p.duration * (p.speed ?? 1))
+                          ) < 0.08
+                      );
+                      if (!prev) break;
+                      streamKey = prev.id;
+                      curClip = prev;
+                    }
+                  }
                   return (
-                    <div key={clip.id} className="contents">
+                    <div key={streamKey} className="contents">
                       {/* Split Comparison Left (Original Un-graded) for Video */}
                       {isColorSplitCompare && isSelected && (
                         <video
@@ -3434,9 +3557,14 @@ export function VideoPlayer({
                                 coalescedSeekVideo(el, targetT, (v, settled) => {
                                   void videoFrameCache.captureFromVideo(v, mKey, settled, cFps);
                                 });
+                              } else if (isPlaying && el.paused && el.readyState >= 2) {
+                                el.play().catch(() => {});
                               }
                             }
-                            timelineSync.attachVideoElement(el);
+                            if (lastAttachedSyncElRef.current !== el) {
+                              lastAttachedSyncElRef.current = el;
+                              timelineSync.attachVideoElement(el);
+                            }
                           } else if (el) {
                             const clipSpeed = resolveClipSpeedAtTime(clip, effectiveTime);
                             const targetT = resolveClipSourceTime(clip, effectiveTime);
@@ -3449,13 +3577,20 @@ export function VideoPlayer({
                               }
                               if (!el.paused) el.pause();
                             } else {
-                              if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.04) {
-                                el.currentTime = targetT;
-                              }
-                              if (effectiveTime >= clip.start && el.paused && el.readyState >= 2) {
-                                el.play().catch(() => {});
-                              } else if (effectiveTime < clip.start && !el.paused) {
-                                el.pause();
+                              const isOutsideActiveWindow =
+                                effectiveTime < clip.start || effectiveTime >= clip.start + clip.duration;
+                              if (isOutsideActiveWindow) {
+                                if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.04) {
+                                  el.currentTime = targetT;
+                                }
+                                if (!el.paused) el.pause();
+                              } else {
+                                if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.25) {
+                                  el.currentTime = targetT;
+                                }
+                                if (el.paused && el.readyState >= 2) {
+                                  el.play().catch(() => {});
+                                }
                               }
                             }
                           }
@@ -3463,7 +3598,7 @@ export function VideoPlayer({
                         src={getFastPlayableUrl(clip.url)}
                         crossOrigin={getFastPlayableUrl(clip.url)?.startsWith("http") ? "anonymous" : undefined}
                         data-fast-epoch={fastBlobEpoch}
-                        poster={clip.thumbnailUrl}
+                        poster={(clip.sourceIn ?? clip.offset ?? 0) > 0.05 ? undefined : clip.thumbnailUrl}
                         preload="auto"
                         playsInline
                         muted={clip.id === topVideoClip?.id ? (isMuted || Boolean(clip.muted)) : true}
@@ -3471,6 +3606,29 @@ export function VideoPlayer({
                           const vid = e.currentTarget;
                           const clipSpeed = resolveClipSpeedAtTime(clip, effectiveTime);
                           vid.playbackRate = clipSpeed;
+                          const targetT = resolveClipSourceTime(clip, effectiveTime);
+                          if (Math.abs(vid.currentTime - targetT) > 0.04) {
+                            vid.currentTime = targetT;
+                          } else if (isPlaying && effectiveTime >= clip.start && vid.paused && vid.readyState >= 2) {
+                            vid.play().catch(() => {});
+                          }
+                        }}
+                        onCanPlay={(e) => {
+                          const vid = e.currentTarget;
+                          const targetT = resolveClipSourceTime(clip, effectiveTime);
+                          if (!vid.seeking && Math.abs(vid.currentTime - targetT) > 0.15) {
+                            vid.currentTime = targetT;
+                            return;
+                          }
+                          if (isPlaying && effectiveTime >= clip.start && !vid.seeking && vid.paused) {
+                            vid.play().catch(() => {});
+                          }
+                        }}
+                        onSeeked={(e) => {
+                          const vid = e.currentTarget;
+                          if (isPlaying && effectiveTime >= clip.start && vid.paused) {
+                            vid.play().catch(() => {});
+                          }
                         }}
                         onLoadedData={() => setSubjectSourceEpoch((n) => n + 1)}
                         onError={() => clip.url && setFailedUrls((prev) => new Set(prev).add(clip.url!))}
