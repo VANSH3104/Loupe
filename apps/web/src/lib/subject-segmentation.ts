@@ -47,7 +47,7 @@ import {
   type MatteAnalysisProgress,
 } from "./segmentation";
 
-export type SegmentableSource = HTMLImageElement | HTMLVideoElement;
+export type SegmentableSource = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | VideoFrame;
 
 export const matteTemporalProcessor = new MatteTemporalProcessor();
 export const matteEdgeRefiner = new MatteEdgeRefiner();
@@ -96,6 +96,7 @@ const telemetry: MatteSyncTelemetry = {
 
 let inferenceWorkCanvas: HTMLCanvasElement | null = null;
 let brushScratchCanvas: HTMLCanvasElement | null = null;
+const maskImageDataCache = new WeakMap<HTMLCanvasElement, ImageData>();
 let lastSegmenterError: string | null = null;
 let segmenterReady = false;
 
@@ -421,7 +422,11 @@ function write2DAlphaMaskCanvas(
   }
   const mCtx = maskCanvas.getContext("2d");
   if (!mCtx) return;
-  const imgData = mCtx.createImageData(tw, th);
+  let imgData = maskImageDataCache.get(maskCanvas);
+  if (!imgData || imgData.width !== tw || imgData.height !== th) {
+    imgData = mCtx.createImageData(tw, th);
+    maskImageDataCache.set(maskCanvas, imgData);
+  }
   const dst = imgData.data;
   const sameSize = tw === mw && th === mh;
   const scale = confidence instanceof Uint8Array ? 1 / 255 : 1;
@@ -473,6 +478,9 @@ function readBrushPixels(
   tw: number,
   th: number
 ): Uint8ClampedArray | null {
+  if (brushCanvas.width <= 0 || brushCanvas.height <= 0 || tw <= 0 || th <= 0) {
+    return null;
+  }
   if (brushCanvas.width === tw && brushCanvas.height === th) {
     const ctx = brushCanvas.getContext("2d");
     return ctx ? ctx.getImageData(0, 0, tw, th).data : null;
@@ -653,10 +661,23 @@ function getSourceDimensions(source: SegmentableSource): { w: number; h: number;
       ready: source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0,
     };
   }
+  if (source instanceof HTMLImageElement) {
+    return {
+      w: source.naturalWidth,
+      h: source.naturalHeight,
+      ready: source.complete && source.naturalWidth > 0 && source.naturalHeight > 0,
+    };
+  }
+  if (typeof VideoFrame !== "undefined" && source instanceof VideoFrame) {
+    const w = source.displayWidth || source.codedWidth;
+    const h = source.displayHeight || source.codedHeight;
+    return { w, h, ready: w > 0 && h > 0 };
+  }
+  const canvas = source as HTMLCanvasElement;
   return {
-    w: source.naturalWidth,
-    h: source.naturalHeight,
-    ready: source.complete && source.naturalWidth > 0 && source.naturalHeight > 0,
+    w: canvas.width,
+    h: canvas.height,
+    ready: canvas.width > 0 && canvas.height > 0,
   };
 }
 
@@ -842,6 +863,9 @@ async function resolveUntaintedSource(
   outH: number,
   nativeFallback?: NativeFrameFallback
 ): Promise<CanvasImageSource | null> {
+  if (!(source instanceof HTMLVideoElement) && !(source instanceof HTMLImageElement)) {
+    return source;
+  }
   const srcUrl = source.currentSrc || source.src || "";
   const isTauriAsset =
     srcUrl.startsWith("asset://") || srcUrl.startsWith("http://asset.localhost");
@@ -960,10 +984,16 @@ export async function renderForegroundPersonMask(
 ): Promise<boolean> {
   if (typeof window === "undefined") return false;
   const isVideo = source instanceof HTMLVideoElement;
+  const isVideoSource = isVideo || (typeof VideoFrame !== "undefined" && source instanceof VideoFrame);
+  const sourceSrc = isVideo
+    ? source.currentSrc || source.src
+    : source instanceof HTMLImageElement
+      ? source.src
+      : "";
   const effectiveClipKey =
     nativeFallback?.mediaKey ||
     cacheKey ||
-    (isVideo ? source.currentSrc || source.src : source.src) ||
+    sourceSrc ||
     "subject";
   const bufferId = nativeFallback?.clipId || cacheKey || effectiveClipKey;
   const buffers = getClipMatteBuffers(bufferId);
@@ -983,10 +1013,13 @@ export async function renderForegroundPersonMask(
 
   const rawVideoPts = isVideo
     ? nativeFallback?.sourceFrameTimestampSec ?? source.currentTime ?? 0
-    : 0;
-  const timeSec = isVideo ? Math.max(0, nativeFallback?.timeSec ?? rawVideoPts) : 0;
+    : isVideoSource
+      ? nativeFallback?.sourceFrameTimestampSec ??
+        (typeof (source as VideoFrame).timestamp === "number" ? (source as VideoFrame).timestamp / 1_000_000 : 0)
+      : 0;
+  const timeSec = isVideoSource ? Math.max(0, nativeFallback?.timeSec ?? rawVideoPts) : 0;
   const fps = sanitizeMatteFps(nativeFallback?.fps);
-  const frameIndex = isVideo ? timeSecToFrameIndex(timeSec, fps) : 0;
+  const frameIndex = isVideoSource ? timeSecToFrameIndex(timeSec, fps) : 0;
   const previewMode: PreviewSyncMode =
     nativeFallback?.previewMode ?? (nativeFallback?.isPlaying ? "playback" : "scrub");
 
@@ -1145,7 +1178,14 @@ export async function renderForegroundPersonMask(
     computeTextMask && textStrokes.length > 0
       ? matteEditor.rasterizeBrushLayer(textStrokes, outW, outH, timeSec, "text", bufferId)
       : null;
-  const scopedMaskSize = quality === "export" ? { width: outW, height: outH } : undefined;
+  const scopedMaskScale = quality === "export" ? Math.min(1, 1920 / Math.max(outW, outH)) : 1;
+  const scopedMaskSize =
+    quality === "export"
+      ? {
+          width: Math.max(1, Math.round(outW * scopedMaskScale)),
+          height: Math.max(1, Math.round(outH * scopedMaskScale)),
+        }
+      : undefined;
   const historyKey = nativeFallback?.clipId || effectiveClipKey;
   // Export keeps its own temporal history, so it never blends with preview masks.
   const stabilizeKey = quality === "export" ? `export:${historyKey}` : historyKey;
@@ -1238,16 +1278,18 @@ export async function renderForegroundPersonMask(
     telemetry.maxInferenceMs = Math.max(telemetry.maxInferenceMs, infMs);
   }
 
-  const editSig =
-    activeMatteStrokes.length > 0 ? computeStrokeSignature(activeMatteStrokes) : undefined;
-  const diskFolderKey = nativeFallback?.clipName
-    ? `${nativeFallback.clipName}-${nativeFallback.clipId || "clip"}`
-    : nativeFallback?.clipId || effectiveClipKey;
-  persistSubjectMaskToLoupe(diskFolderKey, buffers.subjectMask, timeSec, frameIndex, editSig).catch(
-    (err: unknown) => {
-      telemetry.lastError = `Matte cache write failed: ${err instanceof Error ? err.message : String(err)}`;
-      console.warn("[matting]", telemetry.lastError);
-    }
-  );
+  if (quality !== "export") {
+    const editSig =
+      activeMatteStrokes.length > 0 ? computeStrokeSignature(activeMatteStrokes) : undefined;
+    const diskFolderKey = nativeFallback?.clipName
+      ? `${nativeFallback.clipName}-${nativeFallback.clipId || "clip"}`
+      : nativeFallback?.clipId || effectiveClipKey;
+    persistSubjectMaskToLoupe(diskFolderKey, buffers.subjectMask, timeSec, frameIndex, editSig).catch(
+      (err: unknown) => {
+        telemetry.lastError = `Matte cache write failed: ${err instanceof Error ? err.message : String(err)}`;
+        console.warn("[matting]", telemetry.lastError);
+      }
+    );
+  }
   return true;
 }
