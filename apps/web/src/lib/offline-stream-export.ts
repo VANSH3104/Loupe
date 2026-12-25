@@ -6,6 +6,7 @@ import { resolveStageComposition } from "@/lib/stage-presets";
 import { getFastPlayableUrl } from "@/lib/subject-segmentation";
 import { renderExportMasks } from "@/lib/export-masks";
 import { ensureSceneFonts } from "@/lib/scene/scene-draw";
+import { MediabunnyClipDecoder } from "@/lib/mediabunny-video-decoder";
 import {
   buildFramePlan,
   UnifiedWebGLCompositor,
@@ -225,7 +226,9 @@ export function buildStreamAudioClips(
   const trackById = new Map(tracks.map((t) => [t.id, t]));
   const anySolo = tracks.some((t) => t.solo);
   const isTrackHidden = (trackId: string) => Boolean(trackById.get(trackId)?.hidden);
-  const liveAudioIds = new Set(clips.filter((c) => c.type === "audio" && !c.disabled).map((c) => c.id));
+  const liveAudioIds = new Set(
+    clips.filter((c) => c.type === "audio" && !c.disabled && Boolean(resolvePath(c.filePath))).map((c) => c.id)
+  );
   const out: StreamAudioClipPayload[] = [];
 
   for (const clip of clips) {
@@ -310,187 +313,7 @@ function needsCorsAttr(url: string): boolean {
   }
 }
 
-const HAVE_CURRENT_DATA = 2;
-
-type VideoWithFrameCallback = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: (now: number, metadata: { mediaTime: number }) => void) => number;
-  cancelVideoFrameCallback?: (handle: number) => void;
-};
-
-/** A presented frame may start this much after the requested time (timestamp rounding). */
-const MEDIA_TIME_EPSILON = 0.005;
-/** Before `seeked` fires, only a frame this close behind the target can be the new one. */
-const EARLY_FRAME_LAG = 0.05;
-/** A seek this close after the last verified frame may stay on it or skip rVFC in WebKit. */
-const SAME_FRAME_WINDOW = 0.5;
-const SAME_FRAME_GRACE_MS = 60;
-const NEW_FRAME_GRACE_MS = 1500;
-const SEEK_TIMEOUT_MS = 12000;
-
-const lastPresented = new WeakMap<HTMLVideoElement, number>();
-
-/**
- * Makes `video` show the decoded frame at `targetTime` (paused), or throws.
- *
- * With `requestVideoFrameCallback` the presented frame's `mediaTime` must belong to the
- * target: a frame from the future, or an old one, is never accepted. A seek that stays on
- * the previously verified frame may not present again, so only then is silence accepted.
- *
- * Without the callback, or in a hidden document (where it never fires), the HTML seek
- * contract is the guarantee: at `seeked` with `readyState >= HAVE_CURRENT_DATA` the
- * element draws the frame at `currentTime`.
- */
-export async function seekVideoDeterministically(
-  video: HTMLVideoElement,
-  targetTime: number,
-  fps: number
-): Promise<void> {
-  try {
-    await seekVideoDeterministicallyOnce(video, targetTime, fps, true);
-  } catch (err) {
-    // Do not retry wrong-frame mismatches or invalid times; retry transient WebKit seek/rVFC stalls once.
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("got mediaTime") || msg.includes("Invalid video frame time") || msg.includes("decode failed")) {
-      throw err;
-    }
-    await seekVideoDeterministicallyOnce(video, targetTime, fps, false);
-  }
-}
-
-async function seekVideoDeterministicallyOnce(
-  video: HTMLVideoElement,
-  targetTime: number,
-  fps: number,
-  allowEarlyReturn: boolean
-): Promise<void> {
-  if (!video.paused) video.pause();
-  const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
-  const clamped = Math.max(0, Math.min(targetTime, duration === Infinity ? targetTime : Math.max(0, duration - 0.001)));
-  if (!Number.isFinite(clamped)) {
-    throw new Error(`Invalid video frame time ${targetTime}`);
-  }
-  const halfFrame = 0.5 / Math.max(1, fps);
-  if (
-    allowEarlyReturn &&
-    !video.seeking &&
-    video.readyState >= HAVE_CURRENT_DATA &&
-    Math.abs(video.currentTime - clamped) <= halfFrame * 0.5
-  ) {
-    if (lastPresented.get(video) === undefined) {
-      lastPresented.set(video, video.currentTime);
-    }
-    return;
-  }
-
-  const v = video as VideoWithFrameCallback;
-  const canVerify = () =>
-    typeof v.requestVideoFrameCallback === "function" &&
-    (typeof document === "undefined" || document.visibilityState !== "hidden");
-  const previous = lastPresented.get(video);
-  const atVideoEnd =
-    duration !== Infinity &&
-    previous !== undefined &&
-    duration - clamped <= 0.25 &&
-    clamped >= previous - MEDIA_TIME_EPSILON;
-  const mayStayOnFrame =
-    atVideoEnd ||
-    (previous !== undefined &&
-      clamped >= previous - MEDIA_TIME_EPSILON &&
-      clamped - previous <= SAME_FRAME_WINDOW);
-
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let seeked = false;
-    let presented: number | null = null;
-    let rejectedFrame: number | null = null;
-    let rvfcHandle: number | null = null;
-    let grace: ReturnType<typeof setTimeout> | null = null;
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      if (grace !== null) clearTimeout(grace);
-      video.removeEventListener("seeked", onSeeked);
-      video.removeEventListener("error", onError);
-      video.removeEventListener("loadeddata", settleSeek);
-      video.removeEventListener("canplay", settleSeek);
-      if (rvfcHandle !== null) v.cancelVideoFrameCallback?.call(video, rvfcHandle);
-    };
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (err) reject(err);
-      else resolve();
-    };
-    const accept = () => {
-      lastPresented.set(video, presented ?? clamped);
-      finish();
-    };
-    function settleSeek() {
-      if (settled || !seeked || video.readyState < HAVE_CURRENT_DATA) return;
-      if (presented !== null || !canVerify()) {
-        accept();
-        return;
-      }
-      if (grace !== null) return;
-      grace = setTimeout(
-        () => {
-          if (mayStayOnFrame || !canVerify()) accept();
-          else {
-            finish(
-              new Error(
-                `Video frame at ${clamped.toFixed(3)}s was never presented` +
-                  (rejectedFrame === null ? "" : ` (got mediaTime ${rejectedFrame.toFixed(3)}s)`)
-              )
-            );
-          }
-        },
-        mayStayOnFrame ? SAME_FRAME_GRACE_MS : NEW_FRAME_GRACE_MS
-      );
-    }
-    const onSeeked = () => {
-      seeked = true;
-      video.addEventListener("loadeddata", settleSeek);
-      video.addEventListener("canplay", settleSeek);
-      settleSeek();
-    };
-    const onFrame = (_now: number, metadata: { mediaTime: number }) => {
-      rvfcHandle = null;
-      if (settled) return;
-      const lag = clamped - metadata.mediaTime;
-      // Media whose first frame starts after 0 shows that frame for an earlier target.
-      const atStart = clamped < SAME_FRAME_WINDOW && metadata.mediaTime < SAME_FRAME_WINDOW;
-      if (atStart || (lag >= -MEDIA_TIME_EPSILON && (seeked || lag <= EARLY_FRAME_LAG))) {
-        presented = metadata.mediaTime;
-        settleSeek();
-        return;
-      }
-      rejectedFrame = metadata.mediaTime;
-      rvfcHandle = v.requestVideoFrameCallback!.call(video, onFrame);
-    };
-    const onError = () => finish(new Error(`Video decode failed while seeking to ${clamped.toFixed(3)}s`));
-    const timer = setTimeout(
-      () => finish(new Error(`Video seek timed out at ${clamped.toFixed(3)}s (readyState ${video.readyState})`)),
-      SEEK_TIMEOUT_MS
-    );
-    video.addEventListener("seeked", onSeeked);
-    video.addEventListener("error", onError);
-    if (typeof v.requestVideoFrameCallback === "function") {
-      rvfcHandle = v.requestVideoFrameCallback.call(video, onFrame);
-    }
-    try {
-      video.currentTime = clamped;
-    } catch (err) {
-      finish(err instanceof Error ? err : new Error(String(err)));
-    }
-  });
-
-  if (Math.abs(video.currentTime - clamped) > Math.max(halfFrame * 2, 0.05)) {
-    throw new Error(`Video seek landed at ${video.currentTime.toFixed(3)}s instead of ${clamped.toFixed(3)}s`);
-  }
-}
-
-type ExportMedia = HTMLVideoElement | HTMLImageElement;
+type ExportMedia = HTMLImageElement;
 
 interface MediaLoadRequest {
   key: string;
@@ -520,68 +343,41 @@ function loadImage(url: string, fallbackUrl: string | undefined): Promise<HTMLIm
   });
 }
 
-function loadVideo(url: string, fallbackUrl: string | undefined, host: HTMLElement | null): Promise<HTMLVideoElement> {
-  return new Promise((resolve, reject) => {
-    const attempts: Array<[string, boolean]> = [[url, needsCorsAttr(url)]];
-    if (needsCorsAttr(url)) attempts.push([url, false]);
-    if (fallbackUrl && fallbackUrl !== url) attempts.push([fallbackUrl, needsCorsAttr(fallbackUrl)]);
-    const tryNext = (lastError?: string) => {
-      const next = attempts.shift();
-      if (!next) {
-        reject(new Error(`Video failed to load: ${url}${lastError ? ` (${lastError})` : ""}`));
-        return;
-      }
-      const vid = document.createElement("video");
-      if (next[1]) vid.crossOrigin = "anonymous";
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.preload = "auto";
-      if (host) {
-        vid.style.width = "2px";
-        vid.style.height = "2px";
-        host.appendChild(vid);
-      }
-      const timer = setTimeout(() => {
-        vid.remove();
-        tryNext("timed out after 15s");
-      }, 15000);
-      vid.onloadeddata = () => {
-        clearTimeout(timer);
-        resolve(vid);
-      };
-      vid.onerror = () => {
-        clearTimeout(timer);
-        vid.remove();
-        tryNext(vid.error?.message || `media error ${vid.error?.code ?? "unknown"}`);
-      };
-      vid.src = next[0];
-      vid.load();
-    };
-    tryNext();
-  });
-}
-
 async function loadExportMedia(
   requests: MediaLoadRequest[],
-  host: HTMLElement | null,
   rawUrlFor: (key: string) => string | undefined
-): Promise<{ media: Map<string, ExportMedia>; failures: string[] }> {
+): Promise<{
+  media: Map<string, ExportMedia>;
+  decoders: Map<string, MediabunnyClipDecoder>;
+  failures: string[];
+}> {
   const media = new Map<string, ExportMedia>();
+  const decoders = new Map<string, MediabunnyClipDecoder>();
   const failures: string[] = [];
   await Promise.all(
     requests.map(async (req) => {
       try {
-        const el =
-          req.kind === "image"
-            ? await loadImage(req.url, rawUrlFor(req.key))
-            : await loadVideo(req.url, rawUrlFor(req.key), host);
-        media.set(req.key, el);
+        if (req.kind === "image") {
+          media.set(req.key, await loadImage(req.url, rawUrlFor(req.key)));
+          return;
+        }
+        if (typeof VideoDecoder === "undefined") {
+          throw new Error("WebCodecs VideoDecoder is unavailable in this environment");
+        }
+        const fallbackUrl = rawUrlFor(req.key);
+        const decoder =
+          (await MediabunnyClipDecoder.open(req.url)) ??
+          (fallbackUrl && fallbackUrl !== req.url ? await MediabunnyClipDecoder.open(fallbackUrl) : null);
+        if (!decoder) {
+          throw new Error(`Video could not be decoded with WebCodecs: ${req.url}`);
+        }
+        decoders.set(req.key, decoder);
       } catch (err) {
         failures.push(`${req.label}: ${err instanceof Error ? err.message : String(err)}`);
       }
     })
   );
-  return { media, failures };
+  return { media, decoders, failures };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -606,7 +402,7 @@ export interface ExportFrameRenderer {
   readonly width: number;
   readonly height: number;
   /** Renders the timeline at `timeSec` into `canvas`. */
-  renderAt(timeSec: number): Promise<UnifiedFramePlan>;
+  renderAt(timeSec: number, opts?: { skip2dFlushIfGlOnly?: boolean }): Promise<UnifiedFramePlan>;
   dispose(): void;
 }
 
@@ -645,13 +441,6 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
     throw new Error(`Export preflight failed: ${elementPlan.problems.join("; ")}`);
   }
   await ensureSceneFonts(clips);
-
-  // Offscreen 2x2px host keeps WKWebView/Safari hardware decoding alive across seeks.
-  const videoHost = document.createElement("div");
-  videoHost.setAttribute("aria-hidden", "true");
-  videoHost.style.cssText =
-    "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;overflow:hidden;z-index:1;";
-  document.body.appendChild(videoHost);
 
   const requests: MediaLoadRequest[] = [];
   const rawUrls = new Map<string, string>();
@@ -712,27 +501,16 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
       })
     : requests;
 
-  const { media: mediaMap, failures } = await loadExportMedia(initialRequests, videoHost, (k) => rawUrls.get(k));
-  const disposeSingleVideo = (key: string) => {
-    const el = mediaMap.get(key);
-    if (el instanceof HTMLVideoElement) {
-      el.pause();
-      el.removeAttribute("src");
-      el.load();
-      el.remove();
-      mediaMap.delete(key);
-    }
-  };
+  const {
+    media: mediaMap,
+    decoders: mediabunnyDecoders,
+    failures,
+  } = await loadExportMedia(initialRequests, (k) => rawUrls.get(k));
   const disposeMedia = () => {
-    for (const el of mediaMap.values()) {
-      if (el instanceof HTMLVideoElement) {
-        el.pause();
-        el.removeAttribute("src");
-        el.load();
-        el.remove();
-      }
+    for (const dec of mediabunnyDecoders.values()) {
+      dec.dispose();
     }
-    videoHost.remove();
+    mediabunnyDecoders.clear();
   };
   if (failures.length > 0) {
     disposeMedia();
@@ -742,7 +520,7 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx2d = canvas.getContext("2d", { willReadFrequently: true });
+  const ctx2d = canvas.getContext("2d");
   if (!ctx2d) {
     disposeMedia();
     throw new Error("Could not acquire 2D canvas context for export");
@@ -753,15 +531,18 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
 
   // No matte pre-analysis here: it would cache preview-resolution inference under the export
   // resolution key. `renderExportMasks` segments every frame, in order, at export quality.
+  const clipById = new Map(clips.map((c) => [c.id, c]));
   const maskFailures = new Set<string>();
   let slotSources = new Map<string, string | null>();
-  const resolveMedia = (key: string): ExportMedia | null => {
+  const currentVideoFrames = new Map<string, VideoFrame>();
+  const resolveMedia = (key: string): ExportMedia | VideoFrame | null => {
     const source = slotSources.get(key);
-    if (source === undefined) return mediaMap.get(key) ?? null;
-    return source ? (mediaMap.get(source) ?? null) : null;
+    const resolvedKey = source === undefined ? key : source;
+    if (!resolvedKey) return null;
+    return currentVideoFrames.get(resolvedKey) ?? mediaMap.get(resolvedKey) ?? null;
   };
 
-  const renderAt = async (t: number): Promise<UnifiedFramePlan> => {
+  const renderAt = async (t: number, opts?: { skip2dFlushIfGlOnly?: boolean }): Promise<UnifiedFramePlan> => {
     const plan = buildFramePlan(clips, t, trackOrderIds);
     const elementLayers: ExportElementLayer[] = selectActiveElementLayers(elementPlan.layers, t);
     if (elementLayers.length > 0) plan.elementLayers = elementLayers;
@@ -779,58 +560,69 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
           for (const slot of layer.clip.stageSlots) {
             const key = slotMediaKey(slot as { slotId: string; clipId?: string });
             const source = slotSources.get(slot.slotId) ?? key;
-            if (!mediaMap.has(source) && requestByKey.get(source)?.kind === "video") {
+            if (!mediabunnyDecoders.has(source) && requestByKey.get(source)?.kind === "video") {
               neededKeys.push(source);
             }
           }
           continue;
         }
-        if (!mediaMap.has(layer.clip.id) && requestByKey.get(layer.clip.id)?.kind === "video") {
+        if (!mediabunnyDecoders.has(layer.clip.id) && requestByKey.get(layer.clip.id)?.kind === "video") {
           neededKeys.push(layer.clip.id);
         }
       }
       if (neededKeys.length > 0) {
         const toLoad = neededKeys.map((k) => requestByKey.get(k)!).filter(Boolean);
-        const { media: loaded, failures: loadErrs } = await loadExportMedia(toLoad, videoHost, (k) => rawUrls.get(k));
+        const { decoders: loadedDecoders, failures: loadErrs } = await loadExportMedia(toLoad, (k) => rawUrls.get(k));
+        for (const [k, d] of loadedDecoders) mediabunnyDecoders.set(k, d);
         if (loadErrs.length > 0) throw new Error(`Export could not load media: ${loadErrs.join("; ")}`);
-        for (const [k, v] of loaded) mediaMap.set(k, v);
       }
-      let activeVideoCount = 0;
-      for (const el of mediaMap.values()) {
-        if (el instanceof HTMLVideoElement) activeVideoCount++;
-      }
-      if (activeVideoCount > 10) {
-        for (const [k, el] of [...mediaMap.entries()]) {
-          if (!(el instanceof HTMLVideoElement)) continue;
+      if (mediabunnyDecoders.size > 10) {
+        for (const [k, dec] of [...mediabunnyDecoders.entries()]) {
           const win = clipWindowByKey.get(k);
           if (win && win.end < t - 5) {
-            disposeSingleVideo(k);
+            dec.dispose();
+            mediabunnyDecoders.delete(k);
           }
         }
       }
     }
 
-    // One seek per element, even if several layers or slots share it.
-    const seekTargets = new Map<HTMLVideoElement, number>();
+    // One decode per clip, even if several layers or slots share it.
+    currentVideoFrames.clear();
+    const decodeTargets = new Map<string, { decoder: MediabunnyClipDecoder; time: number }>();
+    const scheduleClipSource = (sourceKey: string, timingClip: TimelineClip) => {
+      const dec = mediabunnyDecoders.get(sourceKey);
+      if (dec) {
+        decodeTargets.set(sourceKey, { decoder: dec, time: resolveClipSourceTime(timingClip, t) });
+      }
+    };
     for (const layer of plan.visualLayers) {
       if (layer.clip.type === "stage" && layer.clip.stageSlots?.length) {
         for (const slot of layer.clip.stageSlots) {
           const key = slotMediaKey(slot as { slotId: string; clipId?: string });
           const source = slotSources.get(slot.slotId) ?? key;
-          const el = mediaMap.get(source);
-          if (el instanceof HTMLVideoElement) {
-            const timing = clips.find((c) => c.id === source) ?? slotTimingClips.get(source) ?? layer.clip;
-            seekTargets.set(el, resolveClipSourceTime(timing, t));
-          }
+          const timing = clipById.get(source) ?? slotTimingClips.get(source) ?? layer.clip;
+          scheduleClipSource(source, timing);
         }
         continue;
       }
-      const el = mediaMap.get(layer.clip.id);
-      if (el instanceof HTMLVideoElement) seekTargets.set(el, resolveClipSourceTime(layer.clip, t));
+      scheduleClipSource(layer.clip.id, layer.clip);
     }
-    await Promise.all([...seekTargets].map(([el, time]) => seekVideoDeterministically(el, time, fps)));
+    await Promise.all(
+      [...decodeTargets].map(async ([key, { decoder, time }]) => {
+        const frame = await decoder.decodeAt(time);
+        if (frame) currentVideoFrames.set(key, frame);
+      })
+    );
 
-    const frameMasks = await renderExportMasks({ plan, timeSec: t, fps, quality: "export", resolveMedia });
+    const resolveCompositorMedia = resolveMedia as unknown as (clipId: string) => ExportMedia | null;
+    const frameMasks = await renderExportMasks({
+      plan,
+      timeSec: t,
+      fps,
+      quality: "export",
+      resolveMedia: resolveCompositorMedia,
+    });
     for (const name of frameMasks.failedClips) {
       if (maskFailures.has(name)) continue;
       maskFailures.add(name);
@@ -842,12 +634,15 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
     compositor.renderFrame(
       canvas,
       plan,
-      resolveMedia,
+      resolveCompositorMedia,
       frameMasks.resolveMask,
       frameMasks.masks,
       captionCues?.length ? { cues: captionCues, styleId: captionStyleId } : undefined,
       (clipId) => grade(clipId).filterCss,
-      { resolveCurveTables: (clipId) => grade(clipId).curveTables }
+      {
+        resolveCurveTables: (clipId) => grade(clipId).curveTables,
+        skip2dFlushIfGlOnly: opts?.skip2dFlushIfGlOnly,
+      }
     );
     return plan;
   };
@@ -860,7 +655,7 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
     height,
     renderAt,
     dispose: () => {
-      compositor.disposeReadback();
+      compositor.dispose();
       disposeMedia();
     },
   };
@@ -871,7 +666,7 @@ export async function createExportFrameRenderer(options: ExportFrameRendererOpti
 // ---------------------------------------------------------------------------------------------
 
 /** Frames whose readback row order is still verified against getImageData. */
-const ORIENTATION_PROBE_FRAMES = 120;
+const ORIENTATION_PROBE_FRAMES = 8;
 
 export async function runOfflineStreamExport(options: OfflineStreamExportOptions): Promise<string> {
   const {
@@ -929,24 +724,32 @@ export async function runOfflineStreamExport(options: OfflineStreamExportOptions
     throw err;
   }
 
-  const ring = new FrameBufferRing(frameBytes, 3);
+  const ring = new FrameBufferRing(frameBytes, 4);
+  const slotInFlight: Array<Promise<void> | null> = Array.from({ length: ring.size }, () => null);
+  let nextSlot = 0;
   const rowScratch = new Uint8Array(width * 4);
   let rowOrder: ReadbackRowOrder | null = null;
   const probeRows = new Map<number, { top: Uint8ClampedArray; bottom: Uint8ClampedArray }>();
 
-  // Frames are pushed strictly in order with at most one IPC call in flight, so rendering the
-  // next frame overlaps encoding of the previous one.
-  let inFlight: Promise<void> | null = null;
+  // Frames are pushed strictly in order with at most one IPC call in flight, while drainOne
+  // only waits when all ring buffers are occupied so renderAt(i+1) overlaps the previous IPC.
+  let inFlight: Promise<void> = Promise.resolve();
   let framesPushed = 0;
-  const pushFrame = async (bytes: Uint8Array, frameIndex: number) => {
-    if (inFlight) await inFlight;
-    inFlight = invoke<void>("export_push_frame", bytes, { headers: { "x-session-id": sessionId } }).then(() => {
+  const pushFrame = (bytes: Uint8Array, frameIndex: number): Promise<void> => {
+    const next = inFlight.then(async () => {
+      await invoke<void>("export_push_frame", bytes, { headers: { "x-session-id": sessionId } });
       framesPushed += 1;
       onProgress(Math.min(98, Math.round(((frameIndex + 1) / totalFrames) * 98)), frameIndex + 1, totalFrames);
     });
+    inFlight = next;
+    void next.catch(() => undefined);
+    return next;
   };
 
   const drainOne = async () => {
+    const slotIndex = nextSlot;
+    nextSlot = (nextSlot + 1) % ring.size;
+    if (slotInFlight[slotIndex]) await slotInFlight[slotIndex];
     const target = ring.acquire();
     const drained = await compositor.drainOldestPboReadback(target);
     if (!drained) return;
@@ -957,14 +760,21 @@ export async function runOfflineStreamExport(options: OfflineStreamExportOptions
       if (rowOrder !== null) probeRows.clear();
     }
     if (rowOrder === "bottom-up") flipRowsInPlace(drained.bytes, width, height, rowScratch);
-    await pushFrame(drained.bytes, drained.frameIndex);
+    const pushPromise = pushFrame(drained.bytes, drained.frameIndex);
+    slotInFlight[slotIndex] = pushPromise;
+    void pushPromise.finally(() => {
+      if (slotInFlight[slotIndex] === pushPromise) slotInFlight[slotIndex] = null;
+    });
   };
 
   try {
     for (let i = 0; i < totalFrames; i++) {
       if (isCancelled?.()) throw new Error("Export cancelled by user");
       const t = i / fps;
-      await renderer.renderAt(t);
+      const need2dCanvas =
+        (rowOrder === null && i < ORIENTATION_PROBE_FRAMES) ||
+        Boolean(onFrame && (i % 4 === 0 || i === totalFrames - 1));
+      await renderer.renderAt(t, { skip2dFlushIfGlOnly: !need2dCanvas });
       if (onFrame && (i % 4 === 0 || i === totalFrames - 1)) onFrame(canvas, t);
 
       if (compositor.enqueuePboReadback(canvas, i)) {
