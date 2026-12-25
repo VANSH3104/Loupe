@@ -80,11 +80,20 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: apps/web
           tagName: loupe-__VERSION__
           releaseName: "Loupe Studio v__VERSION__"
-          releaseBody: "Cross-platform desktop installers for macOS (Apple Silicon & Intel), Windows (.exe / .msi), and Linux (.AppImage / .deb / .rpm)."
+          releaseBody: |
+            Cross-platform desktop installers for macOS (Apple Silicon & Intel), Windows (.exe / .msi), and Linux (.AppImage / .deb / .rpm).
+
+            > **macOS note:** If installing an unsigned draft build and Gatekeeper says the app is damaged, run `xattr -cr "/Applications/Loupe Studio.app"` after dragging to Applications.
           releaseDraft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
           prerelease: false
           args: ${{ matrix.args }}
