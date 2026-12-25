@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { useDraggable } from "@dnd-kit/core";
 import {
   FileVideo,
   Music,
@@ -16,7 +17,7 @@ import {
   Film,
 } from "lucide-react";
 import type { UploadedMedia, TimelineClip } from "@/types/editor";
-import { initiatePointerDrag } from "@/lib/drag-store";
+import type { DragItemPayload } from "@/lib/drag-store";
 import { useVideoThumbnail } from "@/lib/video-thumbnails";
 import { listDownloadedStockRecords } from "@/lib/stock-media";
 
@@ -52,7 +53,8 @@ interface MediaCardProps {
   onSelect: (m: UploadedMedia) => void;
   onAdd?: (m: UploadedMedia) => void;
   onDelete: (id: string) => void;
-  onPointerDragStart: (e: React.PointerEvent) => void;
+  onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
+  onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
   onRelinkClick?: () => void;
 }
 
@@ -64,13 +66,28 @@ function MediaCard({
   onSelect,
   onAdd,
   onDelete,
-  onPointerDragStart,
+  onAddMediaClipAtClientX,
+  onDropMediaOnCanvas,
   onRelinkClick,
 }: MediaCardProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [imgLoadError, setImgLoadError] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const thumb = useVideoThumbnail(media.url, media.thumbnailUrl);
+  const dragData: DragItemPayload = {
+    kind: "media",
+    media,
+    onDropMedia: (draggedMedia, targetTrackId, clientX) => {
+      onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
+    },
+    onDropCanvas: (draggedMedia, clientX, clientY) => {
+      onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
+    },
+  };
+  const { attributes, listeners, setNodeRef } = useDraggable({
+    id: `media-${media.id}`,
+    data: dragData,
+  });
 
   useEffect(() => {
     setImgLoadError(false);
@@ -93,12 +110,14 @@ function MediaCard({
 
   return (
     <div
+      ref={setNodeRef}
       draggable={false}
+      {...attributes}
+      {...listeners}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onClick={() => onSelect(media)}
       onDoubleClick={() => onAdd?.(media)}
-      onPointerDown={onPointerDragStart}
       className={`group relative rounded-xl border overflow-hidden transition-colors duration-150 cursor-grab active:cursor-grabbing flex flex-col bg-[#14151a] select-none ${
         isActive
           ? "border-zinc-200 ring-1 ring-white/40"
@@ -114,6 +133,7 @@ function MediaCard({
             {onRelinkClick && (
               <button
                 type="button"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRelinkClick();
@@ -172,6 +192,7 @@ function MediaCard({
                     {onRelinkClick && (
                       <button
                         type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           onRelinkClick();
@@ -229,6 +250,7 @@ function MediaCard({
         <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition duration-150 z-20">
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onAdd?.(media);
@@ -240,6 +262,7 @@ function MediaCard({
           </button>
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onDelete(media.id);
@@ -547,18 +570,8 @@ export function MediaPanel({
                     setRelinkTargetId(m.id);
                     relinkInputRef.current?.click();
                   }}
-                  onPointerDragStart={(e) => {
-                    initiatePointerDrag(
-                      e,
-                      m,
-                      (draggedMedia, targetTrackId, clientX) => {
-                        onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
-                      },
-                      (draggedMedia, clientX, clientY) => {
-                        onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
-                      }
-                    );
-                  }}
+                  onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+                  onDropMediaOnCanvas={onDropMediaOnCanvas}
                 />
               );
             })}
@@ -566,84 +579,125 @@ export function MediaPanel({
         ) : (
           /* LIST VIEW */
           <div className="flex flex-col space-y-1">
-            {filteredMedia.map((m) => {
-              const isActive = activeMediaUrl === m.url;
-
-              return (
-                <div
-                  key={m.id}
-                  draggable={false}
-                  onClick={() => onSelectMedia(m)}
-                  onDoubleClick={() => onAddToTimeline?.(m)}
-                  onPointerDown={(e) => {
-                    initiatePointerDrag(
-                      e,
-                      m,
-                      (draggedMedia, targetTrackId, clientX) => {
-                        onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
-                      },
-                      (draggedMedia, clientX, clientY) => {
-                        onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
-                      }
-                    );
-                  }}
-                  className={`group px-2.5 py-2 rounded-lg border flex items-center justify-between text-xs transition cursor-grab active:cursor-grabbing ${
-                    isActive
-                      ? "bg-indigo-600/15 border-indigo-500/60 text-white"
-                      : "bg-[#11131c] border-white/[0.04] hover:border-white/[0.12] text-slate-300 hover:text-white"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded bg-[#090a0f] flex items-center justify-center shrink-0 overflow-hidden border border-white/[0.06]">
-                      {m.type === "video" ? (
-                        <FileVideo className="w-4 h-4 text-indigo-400" />
-                      ) : m.type === "image" ? (
-                        <ImageIcon className="w-4 h-4 text-emerald-400" />
-                      ) : (
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleAudioPreview(m);
-                          }}
-                          title={playingAudioId === m.id ? "Stop preview" : "Preview audio"}
-                          className="w-full h-full flex items-center justify-center text-emerald-400 hover:text-emerald-200 cursor-pointer"
-                        >
-                          {playingAudioId === m.id ? (
-                            <Square className="w-3.5 h-3.5 fill-current" />
-                          ) : (
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex flex-col">
-                      <span className="font-medium truncate">{m.name}</span>
-                      <span className="text-[10px] font-mono text-slate-500">
-                        {m.type === "image" ? m.dimensions || "IMAGE" : formatDuration(m.duration)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteMedia(m.id);
-                      }}
-                      className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-white/[0.04] transition opacity-0 group-hover:opacity-100 cursor-pointer"
-                      title="Delete"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {filteredMedia.map((m) => (
+              <MediaListRow
+                key={m.id}
+                media={m}
+                isActive={activeMediaUrl === m.url}
+                isAudioPlaying={playingAudioId === m.id}
+                onSelect={onSelectMedia}
+                onAdd={onAddToTimeline}
+                onDelete={onDeleteMedia}
+                onToggleAudioPreview={handleToggleAudioPreview}
+                onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+                onDropMediaOnCanvas={onDropMediaOnCanvas}
+              />
+            ))}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+interface MediaListRowProps {
+  media: UploadedMedia;
+  isActive: boolean;
+  isAudioPlaying: boolean;
+  onSelect: (m: UploadedMedia) => void;
+  onAdd?: (m: UploadedMedia) => void;
+  onDelete: (id: string) => void;
+  onToggleAudioPreview: (m: UploadedMedia) => void;
+  onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
+  onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
+}
+
+function MediaListRow({
+  media,
+  isActive,
+  isAudioPlaying,
+  onSelect,
+  onAdd,
+  onDelete,
+  onToggleAudioPreview,
+  onAddMediaClipAtClientX,
+  onDropMediaOnCanvas,
+}: MediaListRowProps) {
+  const dragData: DragItemPayload = {
+    kind: "media",
+    media,
+    onDropMedia: (draggedMedia, targetTrackId, clientX) => {
+      onAddMediaClipAtClientX?.(draggedMedia, targetTrackId, clientX);
+    },
+    onDropCanvas: (draggedMedia, clientX, clientY) => {
+      onDropMediaOnCanvas?.(draggedMedia, clientX, clientY);
+    },
+  };
+  const { attributes, listeners, setNodeRef } = useDraggable({
+    id: `media-list-${media.id}`,
+    data: dragData,
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      draggable={false}
+      {...attributes}
+      {...listeners}
+      onClick={() => onSelect(media)}
+      onDoubleClick={() => onAdd?.(media)}
+      className={`group px-2.5 py-2 rounded-lg border flex items-center justify-between text-xs transition cursor-grab active:cursor-grabbing ${
+        isActive
+          ? "bg-indigo-600/15 border-indigo-500/60 text-white"
+          : "bg-[#11131c] border-white/[0.04] hover:border-white/[0.12] text-slate-300 hover:text-white"
+      }`}
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="w-8 h-8 rounded bg-[#090a0f] flex items-center justify-center shrink-0 overflow-hidden border border-white/[0.06]">
+          {media.type === "video" ? (
+            <FileVideo className="w-4 h-4 text-indigo-400" />
+          ) : media.type === "image" ? (
+            <ImageIcon className="w-4 h-4 text-emerald-400" />
+          ) : (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleAudioPreview(media);
+              }}
+              title={isAudioPlaying ? "Stop preview" : "Preview audio"}
+              className="w-full h-full flex items-center justify-center text-emerald-400 hover:text-emerald-200 cursor-pointer"
+            >
+              {isAudioPlaying ? (
+                <Square className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              )}
+            </button>
+          )}
+        </div>
+        <div className="min-w-0 flex flex-col">
+          <span className="font-medium truncate">{media.name}</span>
+          <span className="text-[10px] font-mono text-slate-500">
+            {media.type === "image" ? media.dimensions || "IMAGE" : formatDuration(media.duration)}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(media.id);
+          }}
+          className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-white/[0.04] transition opacity-0 group-hover:opacity-100 cursor-pointer"
+          title="Delete"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
       </div>
     </div>
   );
