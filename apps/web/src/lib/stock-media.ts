@@ -38,6 +38,35 @@ const BRIDGE_COOLDOWN_MS = 30_000;
 let bridgeOfflineUntil = 0;
 const inFlightSearches = new Map<string, Promise<{ assets: StockMediaAsset[]; fromCache: boolean }>>();
 
+export interface CustomStockProvider {
+  id: string;
+  name: string;
+  endpointUrl: string;
+  apiKey?: string;
+  category: StockMediaCategory;
+}
+
+const CUSTOM_STOCK_PROVIDERS_KEY = "loupe_custom_stock_providers_v1";
+
+export function getCustomStockProviders(): CustomStockProvider[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_STOCK_PROVIDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomStockProviders(providers: CustomStockProvider[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(CUSTOM_STOCK_PROVIDERS_KEY, JSON.stringify(providers));
+  } catch {}
+}
+
 export interface StockPanelSession {
   query: string;
   category: "all" | "video" | "images";
@@ -513,6 +542,44 @@ async function searchBrowserFallback(
         )
       );
     }
+  }
+
+  const customProviders = getCustomStockProviders().filter((cp) =>
+    categories.includes(cp.category)
+  );
+  for (const cp of customProviders) {
+    const base = cp.endpointUrl.trim();
+    if (!base) continue;
+    const sep = base.includes("?") ? "&" : "?";
+    const url = `${base}${sep}q=${encodeURIComponent(query)}&page=${page}`;
+    const headers: Record<string, string> = {};
+    if (cp.apiKey?.trim()) headers["Authorization"] = `Bearer ${cp.apiKey.trim()}`;
+    tasks.push(
+      fetch(url, { headers })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((j) => {
+          const items = Array.isArray(j) ? j : Array.isArray(j?.results) ? j.results : Array.isArray(j?.assets) ? j.assets : [];
+          return (items as any[]).flatMap((item, idx) => {
+            const dl = item.downloadUrl || item.url || item.previewUrl || item.src;
+            if (!dl) return [];
+            return [
+              {
+                id: `custom_${cp.id}:${item.id ?? idx}`,
+                title: item.title || item.name || `${cp.name} #${idx + 1}`,
+                category: cp.category,
+                source: cp.name.toLowerCase(),
+                thumbnailUrl: item.thumbnailUrl || item.thumbnail || (cp.category === "images" ? dl : undefined),
+                previewUrl: item.previewUrl || dl,
+                downloadUrl: dl,
+                duration: typeof item.duration === "number" ? item.duration : undefined,
+                license: item.license || "Custom Provider",
+                commercialUse: item.commercialUse ?? true,
+                attributionRequired: item.attributionRequired ?? false,
+              } satisfies StockMediaAsset,
+            ];
+          });
+        })
+    );
   }
 
   const settled = await Promise.allSettled(tasks);
