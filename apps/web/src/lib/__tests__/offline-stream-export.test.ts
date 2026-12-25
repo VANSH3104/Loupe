@@ -175,6 +175,15 @@ describe("buildStreamAudioClips", () => {
     expect(solo.map((s) => s.file_path)).toEqual(["/media/x.mp4"]);
   });
 
+  it("keeps video clip audio when its linked audio clip has no resolvable filePath", () => {
+    const clips = [
+      clip({ id: "v", trackId: "v1", linkedClipId: "a", filePath: "/media/v.mp4" }),
+      clip({ id: "a", trackId: "a1", type: "audio", filePath: undefined }),
+    ];
+    const out = buildStreamAudioClips(clips, [{ id: "v1" }, { id: "a1" }], identityPath);
+    expect(out.map((s) => s.file_path)).toEqual(["/media/v.mp4"]);
+  });
+
   it("keeps audio of a hidden-track clip only while a visible stage slot shows it", () => {
     const clips = [
       clip({ id: "src", trackId: "hidden", start: 0, duration: 6 }),
