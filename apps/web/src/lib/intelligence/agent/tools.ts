@@ -7,6 +7,7 @@ import { getActiveProject } from "@/lib/project-store";
 import { BUILTIN_TEMPLATES } from "@/lib/template-engine";
 import { CAMERA_MOTION_PRESETS } from "@/lib/stage-presets";
 import { listCustomMotionPresets, registerCustomMotionPreset } from "@/lib/motion-engine";
+import { registerCustomGlTransition } from "@/lib/gl-transitions";
 import { EDITOR_FONT_FAMILIES, TEXT_ANIMATION_PRESETS } from "@/lib/text-animations";
 import { listCustomTextEffects, registerCustomTextEffect } from "@/lib/text-effect-runner";
 import { BUILTIN_TEXT_EFFECT_TEMPLATES } from "@/lib/text-effects-catalog";
@@ -1696,10 +1697,13 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     name: string;
     description?: string;
     duration?: number;
-    keyframes: Array<{ t: number; scale?: number; x?: number; y?: number; rotate?: number }>;
+    glsl?: string;
+    glslBody?: string;
+    keyframes?: Array<{ t: number; scale?: number; x?: number; y?: number; rotate?: number }>;
   }> = {
     name: "create_custom_motion",
-    description: "Creates and registers a reusable custom camera motion preset in the motion engine for the user/AI Playground. Call search_resources first; create only when no existing template matches the request.",
+    description:
+      "Creates and registers a reusable custom camera motion preset or GLSL transition in the motion engine (persisted to localStorage) for the user/AI Playground. Call search_resources first; create only when no existing template matches the request.",
     category: "knowledge",
     jsonSchema: {
       type: "object",
@@ -1708,9 +1712,11 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         name: { type: "string" },
         description: { type: "string" },
         duration: { type: "number" },
+        glsl: { type: "string" },
+        glslBody: { type: "string" },
         keyframes: { type: "array" },
       },
-      required: ["name", "keyframes"],
+      required: ["name"],
     },
     parseArgs: makeParser(
       z.object({
@@ -1718,6 +1724,8 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         name: z.string().min(1),
         description: z.string().optional(),
         duration: z.number().positive().optional(),
+        glsl: z.string().optional(),
+        glslBody: z.string().optional(),
         keyframes: z
           .array(
             z.object({
@@ -1728,27 +1736,59 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
               rotate: z.number().optional(),
             })
           )
-          .min(2),
+          .min(2)
+          .optional(),
       })
     ),
     execute: async (args) => {
       const id = args.id || `custom_motion_${Date.now()}`;
+      const hasGlsl = Boolean(args.glslBody?.trim() || args.glsl?.trim());
+      if (!hasGlsl && (!args.keyframes || args.keyframes.length < 2)) {
+        return {
+          ok: false,
+          text: "Provide either `glslBody` (or `glsl`) for a GLSL transition, or at least 2 `keyframes` for a camera motion preset.",
+        };
+      }
+      const glslId = args.glslBody?.trim() ? args.glsl?.trim() || id : args.glsl?.trim();
+      if (args.glslBody?.trim() && glslId) {
+        try {
+          registerCustomGlTransition({
+            id: glslId,
+            name: args.name,
+            body: args.glslBody.trim(),
+          });
+        } catch (err) {
+          return {
+            ok: false,
+            text: `Invalid GLSL transition shader: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+      }
+      const keyframes = (args.keyframes && args.keyframes.length >= 2
+        ? args.keyframes
+        : [
+            { t: 0, scale: 1, x: 0, y: 0, rotate: 0 },
+            { t: 1, scale: 1, x: 0, y: 0, rotate: 0 },
+          ]
+      ).map((k) => ({
+        t: k.t,
+        scale: k.scale ?? 1,
+        offsetX: k.x ?? 0,
+        offsetY: k.y ?? 0,
+        rotation: k.rotate ?? 0,
+      }));
       const preset = registerCustomMotionPreset({
         id,
         name: args.name,
         shortLabel: args.name.slice(0, 12),
         description: args.description || `AI-created motion: ${args.name}`,
-        keyframes: args.keyframes.map((k) => ({
-          t: k.t,
-          scale: k.scale ?? 1,
-          x: k.x ?? 0,
-          y: k.y ?? 0,
-          rotate: k.rotate ?? 0,
-        })),
+        ...(glslId ? { glsl: glslId } : {}),
+        ...(args.glslBody?.trim() ? { glslBody: args.glslBody.trim() } : {}),
+        keyframes,
       });
       return {
         ok: true,
-        text: `Registered custom motion "${preset.name}" (${preset.id}). Use set_motion_preset or APPLY_CAMERA_MOTION to apply it.`,
+        text: `Registered custom ${hasGlsl ? "GL transition" : "motion"} "${preset.name}" (${preset.id}) in localStorage. Use set_motion_preset or APPLY_CAMERA_MOTION to apply it.`,
         data: { preset },
       };
     },
