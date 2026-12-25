@@ -27,6 +27,7 @@ function createCountingGl() {
     ARRAY_BUFFER: 5,
     STATIC_DRAW: 6,
     TEXTURE0: 7,
+    TEXTURE1: 21,
     TEXTURE_2D: 8,
     UNPACK_FLIP_Y_WEBGL: 9,
     TEXTURE_WRAP_S: 10,
@@ -83,6 +84,7 @@ function createCountingGl() {
     pixelStorei: vi.fn(),
     texParameteri: vi.fn(),
     texImage2D: vi.fn(),
+    texSubImage2D: vi.fn(),
     drawArrays: vi.fn(),
   };
   return { gl, live, counts };
@@ -145,5 +147,35 @@ describe("webgl-shader-pass caches", () => {
     }
     expect(getCodeClipCacheSize()).toBe(CODE_CLIP_CACHE_LIMIT);
     expect(compileCodeClip("function draw(s){}").fn).toBeTypeOf("function");
+  });
+
+  it("reuses texSubImage2D for matching dimensions, caches 1x1 dummy mask, and sets texParameteri once", () => {
+    const { gl } = createCountingGl();
+    const canvas = document.createElement("canvas");
+    vi.spyOn(canvas, "getContext").mockReturnValue(gl as unknown as WebGL2RenderingContext);
+
+    const src = document.createElement("canvas");
+    src.width = 64;
+    src.height = 36;
+    const maskShader =
+      "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_input;\nuniform sampler2D u_mask;\nout vec4 fragColor;\nvoid main(){ fragColor = texture(u_input, v_uv) * texture(u_mask, v_uv).a; }";
+
+    renderShaderToCanvas(canvas, maskShader, { ...params, sourceElement: src });
+    expect(gl.texParameteri).toHaveBeenCalledTimes(8);
+    expect(gl.texImage2D).toHaveBeenCalledTimes(2);
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(0);
+
+    for (let i = 0; i < 4; i++) {
+      renderShaderToCanvas(canvas, maskShader, { ...params, sourceElement: src });
+    }
+    expect(gl.texParameteri).toHaveBeenCalledTimes(8);
+    expect(gl.texImage2D).toHaveBeenCalledTimes(2);
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(4);
+
+    src.width = 128;
+    src.height = 72;
+    renderShaderToCanvas(canvas, maskShader, { ...params, sourceElement: src });
+    expect(gl.texImage2D).toHaveBeenCalledTimes(3);
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(4);
   });
 });
