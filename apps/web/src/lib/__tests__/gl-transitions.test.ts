@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { buildGlTransitionShader, GL_TRANSITIONS } from "@/lib/gl-transitions";
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import { buildGlTransitionShader, GL_TRANSITIONS, renderGlTransitionToCanvas } from "@/lib/gl-transitions";
 import { getCutMotionForClip } from "@/lib/motion-engine";
 import { buildFramePlan } from "@/lib/unified-webgl-compositor";
 import type { TimelineClip } from "@/types/editor";
@@ -63,5 +64,92 @@ describe("GLSL cut transitions", () => {
         expect(src).toContain(name);
       }
     }
+  });
+
+  it("reuses texSubImage2D for matching dimensions across from, to, and masks", () => {
+    const gl = {
+      VERTEX_SHADER: 1,
+      FRAGMENT_SHADER: 2,
+      COMPILE_STATUS: 3,
+      LINK_STATUS: 4,
+      ARRAY_BUFFER: 5,
+      STATIC_DRAW: 6,
+      TEXTURE0: 7,
+      TEXTURE_2D: 8,
+      UNPACK_FLIP_Y_WEBGL: 9,
+      UNPACK_PREMULTIPLY_ALPHA_WEBGL: 10,
+      TEXTURE_WRAP_S: 11,
+      TEXTURE_WRAP_T: 12,
+      TEXTURE_MIN_FILTER: 13,
+      TEXTURE_MAG_FILTER: 14,
+      CLAMP_TO_EDGE: 15,
+      LINEAR: 16,
+      RGBA: 17,
+      UNSIGNED_BYTE: 18,
+      FLOAT: 19,
+      TRIANGLES: 20,
+      isContextLost: () => false,
+      createShader: vi.fn(() => ({})),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      getShaderParameter: vi.fn(() => true),
+      getShaderInfoLog: vi.fn(() => ""),
+      deleteShader: vi.fn(),
+      createProgram: vi.fn(() => ({})),
+      attachShader: vi.fn(),
+      bindAttribLocation: vi.fn(),
+      linkProgram: vi.fn(),
+      getProgramParameter: vi.fn(() => true),
+      getProgramInfoLog: vi.fn(() => ""),
+      deleteProgram: vi.fn(),
+      createVertexArray: vi.fn(() => ({})),
+      isVertexArray: vi.fn(() => true),
+      createBuffer: vi.fn(() => ({})),
+      bindVertexArray: vi.fn(),
+      bindBuffer: vi.fn(),
+      bufferData: vi.fn(),
+      enableVertexAttribArray: vi.fn(),
+      vertexAttribPointer: vi.fn(),
+      createTexture: vi.fn(() => ({})),
+      viewport: vi.fn(),
+      useProgram: vi.fn(),
+      getUniformLocation: vi.fn((_p: unknown, name: string) => ({ name })),
+      uniform1f: vi.fn(),
+      uniform2f: vi.fn(),
+      uniform1i: vi.fn(),
+      activeTexture: vi.fn(),
+      bindTexture: vi.fn(),
+      pixelStorei: vi.fn(),
+      texParameteri: vi.fn(),
+      texImage2D: vi.fn(),
+      texSubImage2D: vi.fn(),
+      drawArrays: vi.fn(),
+    };
+    const canvas = document.createElement("canvas");
+    vi.spyOn(canvas, "getContext").mockReturnValue(gl as unknown as WebGL2RenderingContext);
+
+    const makeSource = (w: number, h: number) => {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      return c;
+    };
+    const from = makeSource(64, 36);
+    const to = makeSource(64, 36);
+    const fromMask = makeSource(64, 36);
+    const toMask = makeSource(64, 36);
+
+    renderGlTransitionToCanvas(canvas, "wipe", from, to, 0.25, 64, 36, 1, 0, { fromMask, toMask });
+    expect(gl.texImage2D).toHaveBeenCalledTimes(4);
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(0);
+
+    renderGlTransitionToCanvas(canvas, "wipe", from, to, 0.5, 64, 36, 1, 0, { fromMask, toMask });
+    expect(gl.texImage2D).toHaveBeenCalledTimes(4);
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(4);
+
+    to.width = 128;
+    renderGlTransitionToCanvas(canvas, "wipe", from, to, 0.75, 64, 36, 1, 0, { fromMask, toMask });
+    expect(gl.texImage2D).toHaveBeenCalledTimes(5);
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(7);
   });
 });
