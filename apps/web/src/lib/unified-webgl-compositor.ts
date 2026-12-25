@@ -1149,7 +1149,7 @@ export function parseClipPathForShader(clipPath?: string): {
   return { mode: 0, params: [0, 0, 0, 0] };
 }
 
-type MediaSource = HTMLVideoElement | HTMLImageElement;
+type MediaSource = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | VideoFrame | ImageBitmap;
 
 /** Per-clip mask resolvers. Each subsystem resolves its own mask; none falls back to another. */
 export interface CompositorMaskResolvers {
@@ -1211,9 +1211,46 @@ function hasPixels(c: HTMLCanvasElement | null | undefined): c is HTMLCanvasElem
 }
 
 function mediaDims(media: MediaSource): { w: number; h: number } {
-  return media instanceof HTMLVideoElement
-    ? { w: media.videoWidth, h: media.videoHeight }
-    : { w: media.naturalWidth, h: media.naturalHeight };
+  if (typeof HTMLVideoElement !== "undefined" && media instanceof HTMLVideoElement) {
+    return { w: media.videoWidth, h: media.videoHeight };
+  }
+  if (typeof HTMLImageElement !== "undefined" && media instanceof HTMLImageElement) {
+    return { w: media.naturalWidth, h: media.naturalHeight };
+  }
+  if (typeof VideoFrame !== "undefined" && media instanceof VideoFrame) {
+    return { w: media.displayWidth || media.codedWidth, h: media.displayHeight || media.codedHeight };
+  }
+  if (
+    (typeof HTMLCanvasElement !== "undefined" && media instanceof HTMLCanvasElement) ||
+    (typeof ImageBitmap !== "undefined" && media instanceof ImageBitmap)
+  ) {
+    return { w: media.width, h: media.height };
+  }
+  const anyMedia = media as {
+    videoWidth?: number;
+    videoHeight?: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
+    displayWidth?: number;
+    displayHeight?: number;
+    codedWidth?: number;
+    codedHeight?: number;
+    width?: number;
+    height?: number;
+  };
+  if (typeof anyMedia.videoWidth === "number" && typeof anyMedia.videoHeight === "number") {
+    return { w: anyMedia.videoWidth, h: anyMedia.videoHeight };
+  }
+  if (typeof anyMedia.naturalWidth === "number" && typeof anyMedia.naturalHeight === "number") {
+    return { w: anyMedia.naturalWidth, h: anyMedia.naturalHeight };
+  }
+  if (typeof anyMedia.displayWidth === "number" || typeof anyMedia.codedWidth === "number") {
+    return {
+      w: anyMedia.displayWidth || anyMedia.codedWidth || 0,
+      h: anyMedia.displayHeight || anyMedia.codedHeight || 0,
+    };
+  }
+  return { w: anyMedia.width ?? 0, h: anyMedia.height ?? 0 };
 }
 
 /** SVG-style `tableValues` strings for the red, green and blue transfer curves. */
@@ -1226,6 +1263,12 @@ export interface CurveTables {
 export interface RenderFrameOptions {
   /** Colour-curve tables of a clip's grade, applied after the colour matrices. */
   resolveCurveTables?: (clipId: string) => CurveTables | null | undefined;
+  /**
+   * When true and the frame has no 2D-canvas layers, keeps the rendered frame
+   * on `this.glCanvas` and skips the `ctx2d` flush so `enqueuePboReadback` can
+   * read directly from the WebGL canvas.
+   */
+  skip2dFlushIfGlOnly?: boolean;
 }
 
 /** Resamples three `tableValues` strings into a 256x1 RGBA lookup row. */
@@ -1312,8 +1355,13 @@ export class UnifiedWebGLCompositor {
   private vao: WebGLVertexArrayObject | null = null;
   private quadBuffer: WebGLBuffer | null = null;
   private tex: WebGLTexture | null = null;
+  private texWidth = 0;
+  private texHeight = 0;
   private maskTex: WebGLTexture | null = null;
+  private maskTexWidth = 0;
+  private maskTexHeight = 0;
   private curveTex: WebGLTexture | null = null;
+  private curveTexAllocated = false;
   private readonly fromCanvas: HTMLCanvasElement;
   private readonly toCanvas: HTMLCanvasElement;
   private readonly transitionCanvas: HTMLCanvasElement;
@@ -1330,6 +1378,8 @@ export class UnifiedWebGLCompositor {
   private sceneCanvas: HTMLCanvasElement;
   private readbackFbo: WebGLFramebuffer | null = null;
   private readbackTex: WebGLTexture | null = null;
+  private readbackTexWidth = 0;
+  private readbackTexHeight = 0;
   private pboQueue: Array<{
     pbo: WebGLBuffer;
     sync: WebGLSync;
@@ -1339,6 +1389,7 @@ export class UnifiedWebGLCompositor {
   private pboFreePool: Array<{ pbo: WebGLBuffer; byteLength: number }> = [];
   private disposed = false;
   private contextLost = false;
+  private lastFrameGlOnly = false;
   /** Non-fatal render problems from the last renderFrame call (unsupported filters, shader errors). */
   public lastFrameWarnings: string[] = [];
 
@@ -1351,10 +1402,20 @@ export class UnifiedWebGLCompositor {
     this.vao = null;
     this.quadBuffer = null;
     this.tex = null;
+    this.texWidth = 0;
+    this.texHeight = 0;
     this.maskTex = null;
+    this.maskTexWidth = 0;
+    this.maskTexHeight = 0;
+    this.curveTex = null;
+    this.curveKey = "";
+    this.curveTexAllocated = false;
     this.loc = null;
     this.readbackFbo = null;
     this.readbackTex = null;
+    this.readbackTexWidth = 0;
+    this.readbackTexHeight = 0;
+    this.lastFrameGlOnly = false;
     this.pboQueue = [];
     this.pboFreePool = [];
   };
@@ -1459,9 +1520,16 @@ export class UnifiedWebGLCompositor {
     this.quadBuffer = buf;
     this.loc = loc;
     this.tex = gl.createTexture();
+    this.texWidth = 0;
+    this.texHeight = 0;
     this.maskTex = gl.createTexture();
+    this.maskTexWidth = 0;
+    this.maskTexHeight = 0;
     this.curveTex = gl.createTexture();
     this.curveKey = "";
+    this.curveTexAllocated = false;
+    this.readbackTexWidth = 0;
+    this.readbackTexHeight = 0;
     for (const t of [this.tex, this.maskTex, this.curveTex]) {
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1512,8 +1580,14 @@ export class UnifiedWebGLCompositor {
     this.vao = null;
     this.quadBuffer = null;
     this.tex = null;
+    this.texWidth = 0;
+    this.texHeight = 0;
     this.maskTex = null;
+    this.maskTexWidth = 0;
+    this.maskTexHeight = 0;
     this.curveTex = null;
+    this.curveKey = "";
+    this.curveTexAllocated = false;
     this.loc = null;
     disposeShaderCanvas(this.effectCanvas, { loseContext: true });
     this.glCanvas.removeEventListener("webglcontextlost", this.onContextLost, false);
@@ -1534,6 +1608,23 @@ export class UnifiedWebGLCompositor {
       c.height = 0;
     }
     this.disposed = true;
+    this.lastFrameGlOnly = false;
+  }
+
+  private static uploadTex2D(
+    gl: WebGL2RenderingContext,
+    source: TexImageSource,
+    w: number,
+    h: number,
+    prevW: number,
+    prevH: number
+  ): boolean {
+    if (prevW === w && prevH === h) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      return false;
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    return true;
   }
 
   private static ensureSize(c: HTMLCanvasElement, w: number, h: number) {
@@ -1572,23 +1663,42 @@ export class UnifiedWebGLCompositor {
     const ctx2d = targetCanvas.getContext("2d");
     if (!ctx2d) throw new Error("UnifiedWebGLCompositor: target canvas has no 2D context");
     this.lastFrameWarnings = [];
+    this.lastFrameGlOnly = false;
 
     const resolvers = this.normalizeMasks(plan, masks);
 
-    ctx2d.fillStyle = "#090a0f";
-    ctx2d.fillRect(0, 0, w, h);
-
     const glReady = this.isWebGLReady();
+    const skip2dIfGlOnly = Boolean(glReady && options.skip2dFlushIfGlOnly);
+    let bgFilled = false;
+    const ensureBg = () => {
+      if (bgFilled) return;
+      bgFilled = true;
+      ctx2d.fillStyle = "#090a0f";
+      ctx2d.fillRect(0, 0, w, h);
+    };
+    if (!skip2dIfGlOnly) {
+      ensureBg();
+    }
+
     let glDirty = false;
+    let used2d = false;
     if (glReady && this.gl) {
       UnifiedWebGLCompositor.ensureSize(this.glCanvas, w, h);
       this.gl.viewport(0, 0, w, h);
-      this.gl.clearColor(0, 0, 0, 0);
+      if (skip2dIfGlOnly) {
+        this.gl.clearColor(9 / 255, 10 / 255, 15 / 255, 1);
+      } else {
+        this.gl.clearColor(0, 0, 0, 0);
+      }
       this.gl.clear(this.gl.COLOR_BUFFER_BIT);
     }
     const flushGl = () => {
       if (!glDirty || !this.gl) return;
+      ensureBg();
       ctx2d.drawImage(this.glCanvas, 0, 0, w, h);
+      if (skip2dIfGlOnly) {
+        this.gl.clearColor(0, 0, 0, 0);
+      }
       this.gl.clear(this.gl.COLOR_BUFFER_BIT);
       glDirty = false;
     };
@@ -1602,6 +1712,8 @@ export class UnifiedWebGLCompositor {
     const drawElements = () => {
       if (!elementsPending || !plan.elementLayers) return;
       elementsPending = false;
+      used2d = true;
+      ensureBg();
       flushGl();
       drawExportElementLayers(ctx2d, plan.elementLayers, plan.timeSec, { width: w, height: h }, (src) => {
         const media = resolveMedia(elementMediaKey(src));
@@ -1614,17 +1726,25 @@ export class UnifiedWebGLCompositor {
         case "visual": {
           const needs2d =
             (item.layer.blendMode ?? "normal") !== "normal" || (item.layer.cornerRadius ?? 0) > 0;
-          if (needs2d) flushGl();
+          if (needs2d) {
+            used2d = true;
+            ensureBg();
+            flushGl();
+          }
           if (glReady && !needs2d) {
             if (this.drawVisualLayerGl(item.layer, w, h, resolveMedia, resolveMask, resolveGradeFilterCss)) {
               glDirty = true;
             }
           } else {
+            used2d = true;
+            ensureBg();
             this.drawVisualLayer2d(ctx2d, item.layer, w, h, resolveMedia, resolveMask, resolveGradeFilterCss);
           }
           break;
         }
         case "transition": {
+          used2d = true;
+          ensureBg();
           flushGl();
           const paint = (layer: PlannedClipLayer, into: HTMLCanvasElement): boolean => {
             UnifiedWebGLCompositor.ensureSize(into, w, h);
@@ -1687,10 +1807,14 @@ export class UnifiedWebGLCompositor {
           break;
         }
         case "stage":
+          used2d = true;
+          ensureBg();
           flushGl();
           this.drawStageLayer(ctx2d, targetCanvas, item.layer, plan.timeSec, w, h, resolveMedia, captions?.cues ?? []);
           break;
         case "scene":
+          used2d = true;
+          ensureBg();
           flushGl();
           if (item.layer.clip.sceneConfig?.behindSubject && !item.background) {
             this.drawSceneBehindSubject(ctx2d, targetCanvas, item.layer, plan, w, h, resolveMedia, resolvers, captions?.cues ?? []);
@@ -1699,11 +1823,15 @@ export class UnifiedWebGLCompositor {
           }
           break;
         case "effect":
+          used2d = true;
+          ensureBg();
           flushGl();
           this.drawEffectLayer(ctx2d, targetCanvas, item.fx, item.targets, w, h, resolveMedia, resolvers);
           break;
         case "text":
         case "caption": {
+          used2d = true;
+          ensureBg();
           flushGl();
           this.drawTextClip(ctx2d, item.clip, plan, w, h, resolveMedia, resolvers);
           break;
@@ -1715,7 +1843,15 @@ export class UnifiedWebGLCompositor {
       }
     }
     drawElements();
-    flushGl();
+    if (captions?.cues?.length) {
+      used2d = true;
+    }
+    if (skip2dIfGlOnly && !used2d && glDirty) {
+      this.lastFrameGlOnly = true;
+    } else {
+      ensureBg();
+      flushGl();
+    }
     if (glReady && this.gl) this.gl.bindVertexArray(null);
 
     this.drawCaptionCues(ctx2d, plan, w, h, captions);
@@ -1805,7 +1941,10 @@ export class UnifiedWebGLCompositor {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media);
+    if (UnifiedWebGLCompositor.uploadTex2D(gl, media, mw, mh, this.texWidth, this.texHeight)) {
+      this.texWidth = mw;
+      this.texHeight = mh;
+    }
     gl.uniform1i(loc.u_tex, 0);
 
     const maskEl = resolveMask?.(layer.clip.id) ?? null;
@@ -1818,7 +1957,19 @@ export class UnifiedWebGLCompositor {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     if (hasMask && maskEl) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskEl);
+      if (
+        UnifiedWebGLCompositor.uploadTex2D(
+          gl,
+          maskEl,
+          maskEl.width,
+          maskEl.height,
+          this.maskTexWidth,
+          this.maskTexHeight
+        )
+      ) {
+        this.maskTexWidth = maskEl.width;
+        this.maskTexHeight = maskEl.height;
+      }
     }
     gl.uniform1i(loc.u_mask, 1);
 
@@ -1921,7 +2072,13 @@ export class UnifiedWebGLCompositor {
     const key = `${tables.r}|${tables.g}|${tables.b}`;
     if (key === this.curveKey) return;
     this.curveKey = key;
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, buildCurveLut(tables));
+    const lut = buildCurveLut(tables);
+    if (this.curveTexAllocated) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+      this.curveTexAllocated = true;
+    }
   }
 
   private drawStageLayer(
@@ -2675,17 +2832,36 @@ export class UnifiedWebGLCompositor {
 
     gl.bindTexture(gl.TEXTURE_2D, this.readbackTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, PBO_READBACK_ROW_ORDER === "bottom-up");
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    const readSource =
+      this.lastFrameGlOnly &&
+      sourceCanvas !== this.glCanvas &&
+      this.glCanvas.width === w &&
+      this.glCanvas.height === h
+        ? this.glCanvas
+        : sourceCanvas;
+    const reallocated = UnifiedWebGLCompositor.uploadTex2D(
+      gl,
+      readSource,
+      w,
+      h,
+      this.readbackTexWidth,
+      this.readbackTexHeight
+    );
+    if (reallocated) {
+      this.readbackTexWidth = w;
+      this.readbackTexHeight = h;
+    }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.readbackFbo);
-    gl.framebufferTexture2D(
-      gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT0,
-      gl.TEXTURE_2D,
-      this.readbackTex,
-      0
-    );
+    if (reallocated) {
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        this.readbackTex,
+        0
+      );
+    }
 
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
@@ -2751,6 +2927,8 @@ export class UnifiedWebGLCompositor {
   }
 
   public disposeReadback(): void {
+    this.readbackTexWidth = 0;
+    this.readbackTexHeight = 0;
     const gl = this.gl;
     if (!gl) return;
     for (const entry of this.pboQueue) {
