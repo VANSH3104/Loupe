@@ -2541,7 +2541,9 @@ export class UnifiedWebGLCompositor {
         this.lastFrameWarnings.push(`Effect ${fx.clip.id} rendered without input: ${res.inputError}`);
       }
       drawTargetCtx.save();
-      drawTargetCtx.globalAlpha = Math.max(0, Math.min(1, fx.amountNorm));
+      // GLSL effect shaders already receive amount/intensity/strength uniforms and blend against u_source;
+      // multiplying globalAlpha here would double-attenuate fade envelopes and cause boundary jumps.
+      drawTargetCtx.globalAlpha = 1;
       drawTargetCtx.drawImage(this.effectCanvas, 0, 0, w, h);
       drawTargetCtx.restore();
     } else if (cssFilter) {
