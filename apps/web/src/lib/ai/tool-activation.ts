@@ -24,8 +24,13 @@ export function createAgentToolCatalog(): AgentToolDefinition<any>[] {
 export const CORE_TOOL_NAMES: readonly string[] = [
   "get_timeline",
   "get_clip",
+  "inspect_bundle_image",
+  "load_skill",
   "search_resources",
   "list_resources",
+  "search_stock_media",
+  "place_broll",
+  "add_scene_node",
   "split",
   "trim",
   "move",

@@ -21,19 +21,9 @@ export interface TaskClassification {
 
 const UNSUPPORTED_CAPABILITY_PATTERNS: Array<{ pattern: RegExp; capability: string; label: string }> = [
   {
-    pattern: /\b(transcribe|transcription|auto[- ]?caption|generate subtitles?|whisper)\b/i,
-    capability: "native.whisper_subtitles",
-    label: "Speech transcription / auto-subtitles (Whisper is not yet wired in this build)",
-  },
-  {
     pattern: /\b(text[- ]?to[- ]?speech|tts|generate voiceover|ai voice)\b/i,
     capability: "native.tts",
     label: "Neural text-to-speech voiceover",
-  },
-  {
-    pattern: /\b(remove background|green screen|chroma key|rotoscope|object track|face track)\b/i,
-    capability: "vision.segmentation",
-    label: "Background removal / subject tracking",
   },
 ];
 

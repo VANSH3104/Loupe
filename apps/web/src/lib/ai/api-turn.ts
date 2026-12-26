@@ -400,17 +400,27 @@ export async function runAiSdkTurn(input: ApiTurnInput): Promise<ApiTurnOutput> 
     },
   ];
 
-  // Playbooks stay out of the prompt; the model loads one with load_skill.
+  // Playbooks stay out of the prompt; the model loads relevant ones with load_skill.
+  const matchedSkills = input.skillRegistry.matchSkills(input.prompt).slice(0, 3);
+  const matchedLine =
+    matchedSkills.length > 0
+      ? `Suggested skills for this request (call load_skill first): ${matchedSkills
+          .map((s) => `${s.id} — ${s.description}`)
+          .join(" | ")}`
+      : "";
   const skillNames = input.skillRegistry.getAll().map((s) => s.id);
   const workspace = formatWorkspaceSummary(agentCtx, countLibraryByKind());
   const systemPrompt = [
     AGENT_CORE_SYSTEM_PROMPT,
     `# Workspace\n${workspace}`,
+    matchedLine,
     `Skills (load_skill <id> for a playbook): ${skillNames.join(", ") || "none"}`,
     exposure === "core"
       ? `Tools: you see a core set. Call find_tools to reach the other ${catalog.length - CORE_TOOL_NAMES.length} (effects, motion, color, audio, captions, speed, reframe, macros).`
       : `Tools: all ${catalog.length} editor tools are available.`,
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   const initialActive = activeToolNames();
   const initialToolNames = initialActive ?? Object.keys(tools);

@@ -139,9 +139,9 @@ describe("M1: Task Classifier & Deterministic-First Routing", () => {
 
   it("rejects unsupported capabilities clearly instead of guessing", () => {
     const clip = makeClip({ id: "c1" });
-    const result = classifyTask("transcribe this video with whisper", [clip], 1, "c1", reg);
+    const result = classifyTask("generate ai voiceover with text-to-speech", [clip], 1, "c1", reg);
     expect(result.route).toBe("unsupported");
-    expect(result.reason).toContain("Whisper");
+    expect(result.reason).toContain("text-to-speech");
   });
 
   it("routes creative/semantic prompts to model_required", () => {

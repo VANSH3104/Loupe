@@ -10,7 +10,7 @@ import type {
   ModelTurnResponse,
   ToolTraceEntry,
 } from "./types";
-import { compressMessages, formatCompactProjectSummary } from "./context-manager";
+import { compressMessages, formatCompactProjectSummary, formatWorkspaceSummary } from "./context-manager";
 import { buildSystemPromptForTier, WEAK_GUIDED_PROMPTS } from "./prompts";
 import { runPostEditVerification } from "./verification";
 
@@ -151,16 +151,29 @@ function createProviderTurnCaller(config: AgentLoopConfig): {
         ? (customEndpoint || "https://api.openai.com/v1").replace(/\/$/, "")
         : "https://api.openai.com/v1";
     const caller: ModelTurnCaller = async ({ messages, tools, signal }) => {
-      const openAiMsgs = messages.map((m) => {
+      const openAiMsgs = messages.flatMap<Record<string, unknown>>((m) => {
         if (m.role === "tool") {
-          return {
+          const toolMsg = {
             role: "tool",
             tool_call_id: m.toolCallId || "call_0",
             content: m.content,
           };
+          if (m.images?.length) {
+            return [
+              toolMsg,
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: `Visual frames returned by ${m.toolName || "tool"}:` },
+                  ...m.images.map((img) => ({ type: "image_url", image_url: { url: img.dataUrl } })),
+                ],
+              },
+            ];
+          }
+          return [toolMsg];
         }
         if (m.role === "assistant" && m.toolCalls?.length) {
-          return {
+          return [{
             role: "assistant",
             content: m.content || null,
             tool_calls: m.toolCalls.map((tc) => ({
@@ -168,18 +181,18 @@ function createProviderTurnCaller(config: AgentLoopConfig): {
               type: "function",
               function: { name: tc.name, arguments: JSON.stringify(tc.args) },
             })),
-          };
+          }];
         }
         if (m.role === "user" && m.images?.length) {
-          return {
+          return [{
             role: "user",
             content: [
               { type: "text", text: m.content },
               ...m.images.map((img) => ({ type: "image_url", image_url: { url: img.dataUrl } })),
             ],
-          };
+          }];
         }
-        return { role: m.role, content: m.content };
+        return [{ role: m.role, content: m.content }];
       });
 
       const res = await fetch(`${base}/chat/completions`, {
@@ -232,9 +245,22 @@ function createProviderTurnCaller(config: AgentLoopConfig): {
         .filter((m) => m.role !== "system")
         .map((m) => {
           if (m.role === "tool") {
+            const toolContent: any = m.images?.length
+              ? [
+                  { type: "text", text: m.content },
+                  ...m.images.map((img) => ({
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      media_type: img.mimeType,
+                      data: img.dataUrl.replace(/^data:image\/\w+;base64,/, ""),
+                    },
+                  })),
+                ]
+              : m.content;
             return {
               role: "user",
-              content: [{ type: "tool_result", tool_use_id: m.toolCallId || "call_0", content: m.content }],
+              content: [{ type: "tool_result", tool_use_id: m.toolCallId || "call_0", content: toolContent }],
             };
           }
           if (m.role === "assistant" && m.toolCalls?.length) {
@@ -247,6 +273,22 @@ function createProviderTurnCaller(config: AgentLoopConfig): {
                   id: tc.id,
                   name: tc.name,
                   input: tc.args,
+                })),
+              ],
+            };
+          }
+          if (m.role === "user" && m.images?.length) {
+            return {
+              role: "user",
+              content: [
+                { type: "text", text: m.content },
+                ...m.images.map((img) => ({
+                  type: "image",
+                  source: {
+                    type: "base64",
+                    media_type: img.mimeType,
+                    data: img.dataUrl.replace(/^data:image\/\w+;base64,/, ""),
+                  },
                 })),
               ],
             };
@@ -599,7 +641,26 @@ export async function runAgentLoop(
   const byName = new Map(tools.map((t) => [t.name, t]));
   const visibleTools: AgentToolDefinition[] =
     config.tier === "medium"
-      ? tools.filter((t) => t.category !== "edit" || ["split", "delete_range", "add_text", "add_captions", "set_color_grade", "reframe"].includes(t.name))
+      ? tools.filter(
+          (t) =>
+            t.category !== "edit" ||
+            [
+              "split",
+              "trim",
+              "move",
+              "delete_range",
+              "add_text",
+              "update_text",
+              "add_captions",
+              "set_caption_style",
+              "set_color_grade",
+              "set_motion_preset",
+              "add_scene_node",
+              "place_broll",
+              "reframe",
+              "set_speed",
+            ].includes(t.name)
+        )
       : tools;
 
   // WEAK tier uses the deterministic code-driven guided state machine
@@ -650,11 +711,18 @@ export async function runAgentLoop(
     }
   }
 
+  const matchedSkills = config.state.skillRegistry.matchSkills(config.prompt).slice(0, 3);
+  const skillHints =
+    matchedSkills.length > 0
+      ? `SUGGESTED SKILLS (call load_skill first): ${matchedSkills.map((s) => `${s.id} — ${s.description}`).join(" | ")}`
+      : undefined;
+
   const systemPrompt = buildSystemPromptForTier({
     tier: config.tier,
-    projectSummary: formatCompactProjectSummary(config.state),
+    projectSummary: formatWorkspaceSummary(config.state),
     tools: visibleTools,
     useTextToolProtocol: usesTextProtocol,
+    skillHints,
   });
 
   const messages: ModelMessage[] = [
@@ -722,7 +790,11 @@ export async function runAgentLoop(
 
     if (turn.toolCalls.length === 0) {
       // If edits were made but model didn't verify yet, run deterministic verification automatically
-      if (config.state.appliedCommands.length > 0 && !toolTrace.some((t) => t.toolName === "qc_report")) {
+      let rolledBackMsg: string | undefined;
+      if (
+        config.state.appliedCommands.length > 0 &&
+        !toolTrace.some((t) => t.toolName === "qc_report" || t.toolName === "verify_timeline")
+      ) {
         const verification = await runPostEditVerification({ state: config.state, tools });
         emitStep({
           id: "auto_verify",
@@ -730,9 +802,13 @@ export async function runAgentLoop(
           label: `Verified (${verification.qcSummary})`,
           status: verification.passed ? "done" : "error",
         });
+        if (verification.rolledBack) {
+          rolledBackMsg = `Edits were rolled back during verification (${verification.qcSummary}).`;
+        }
       }
 
       const finalMsg =
+        rolledBackMsg ||
         config.state.finishedSummary ||
         turn.text.trim() ||
         "Done.";
@@ -853,8 +929,15 @@ export async function runAgentLoop(
       });
 
       if (config.state.finishedSummary || config.state.pendingQuestion) {
-        if (config.state.appliedCommands.length > 0 && !toolTrace.some((t) => t.toolName === "qc_report")) {
-          await runPostEditVerification({ state: config.state, tools });
+        let rolledBackMsg: string | undefined;
+        if (
+          config.state.appliedCommands.length > 0 &&
+          !toolTrace.some((t) => t.toolName === "qc_report" || t.toolName === "verify_timeline")
+        ) {
+          const verification = await runPostEditVerification({ state: config.state, tools });
+          if (verification.rolledBack) {
+            rolledBackMsg = `Edits were rolled back during verification (${verification.qcSummary}).`;
+          }
         }
         const runLog: AgentRunLog = {
           runId: `run_${startMs}`,
@@ -871,6 +954,7 @@ export async function runAgentLoop(
         recordRunLog(runLog);
         return {
           explanation:
+            rolledBackMsg ||
             config.state.finishedSummary ||
             config.state.pendingQuestion?.question ||
             "Done.",
