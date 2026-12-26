@@ -527,7 +527,7 @@ export function DashboardShell() {
                     New project
                   </DialogTitle>
                   <DialogDescription className="text-xs text-zinc-400">
-                    Frame, rate, and background can be changed later in settings.
+                    Aspect ratio can be changed anytime in the editor, and default frame rate in Settings.
                   </DialogDescription>
                 </DialogHeader>
                 <button
@@ -581,7 +581,7 @@ export function DashboardShell() {
                       {![DEFAULT_DISK_PATH, "~/Movies/Loupe", "~/Documents/Loupe", "~/Desktop/Loupe"].includes(projectLocation) && (
                         <option value={projectLocation} className="bg-[#121318] text-zinc-100">Custom</option>
                       )}
-                      <option value={DEFAULT_DISK_PATH} className="bg-[#121318] text-zinc-100">Default (~/.loupe/projects)</option>
+                      <option value={DEFAULT_DISK_PATH} className="bg-[#121318] text-zinc-100">Default</option>
                       <option value="~/Movies/Loupe" className="bg-[#121318] text-zinc-100">Movies</option>
                       <option value="~/Documents/Loupe" className="bg-[#121318] text-zinc-100">Documents</option>
                       <option value="~/Desktop/Loupe" className="bg-[#121318] text-zinc-100">Desktop</option>

@@ -15,7 +15,6 @@ import {
   RotateCw,
   Move,
   Grid,
-  Crosshair,
   AlertTriangle,
   Link2,
   FolderSearch,
@@ -356,7 +355,7 @@ export function VideoPlayer({
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
-  const [showSafeAreas, setShowSafeAreas] = useState(false);
+  const showSafeAreas = false;
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [clipToOutput, setClipToOutput] = useState(false);
   const [isInteractingSlot, setIsInteractingSlot] = useState(false);
@@ -1943,21 +1942,6 @@ export function VideoPlayer({
               title="Toggle Rule-of-Thirds Grid"
             >
               <Grid className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowSafeAreas((prev) => !prev);
-              }}
-              className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
-                showSafeAreas
-                  ? "bg-[#24252d] text-zinc-100 border-[#3a3d4d]"
-                  : "border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-[#1c1e26]"
-              }`}
-              title="Toggle Action & Title Safe Areas"
-            >
-              <Crosshair className="w-3.5 h-3.5" />
             </button>
           </div>
 
