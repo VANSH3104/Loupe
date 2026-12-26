@@ -11,23 +11,9 @@ import {
   Check,
   LayoutGrid,
 } from "lucide-react";
+import { openExternalUrl } from "@/lib/app-updater";
 
 const GITHUB_ISSUES_URL = "https://github.com/VANSH3104/Loupe/issues/new";
-
-async function openBugReportPage() {
-  if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("open_external_url", { url: GITHUB_ISSUES_URL });
-      return;
-    } catch {
-      // Fallback to window.open
-    }
-  }
-  if (typeof window !== "undefined") {
-    window.open(GITHUB_ISSUES_URL, "_blank", "noopener,noreferrer");
-  }
-}
 import {
   ToggleLeftSidebarIcon,
   ToggleTimelineIcon,
@@ -288,7 +274,7 @@ export function EditorHeader({
       <div className="flex items-center gap-1 titlebar-no-drag">
         <button
           type="button"
-          onClick={() => void openBugReportPage()}
+          onClick={() => void openExternalUrl(GITHUB_ISSUES_URL)}
           className="group inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition cursor-pointer"
           title="Found a bug? Report an issue on GitHub"
           aria-label="Report a bug on GitHub"

@@ -13,7 +13,13 @@ import {
   Keyboard,
   Settings,
   X,
+  ArrowUpCircle,
 } from "lucide-react";
+import {
+  checkForAppUpdate,
+  openExternalUrl,
+  type AppUpdateInfo,
+} from "@/lib/app-updater";
 import {
   Dialog,
   DialogContent,
@@ -46,6 +52,19 @@ export function DashboardShell() {
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectAspect, setNewProjectAspect] = useState<AspectRatio>("16:9");
   const [projectLocation, setProjectLocation] = useState(DEFAULT_DISK_PATH);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkForAppUpdate().then((info) => {
+      if (!cancelled && info?.hasUpdate) {
+        setUpdateInfo(info);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -304,6 +323,25 @@ export function DashboardShell() {
         </div>
 
         <div className="space-y-1 pt-4 border-t border-[#1e2028]">
+          {updateInfo?.hasUpdate && (
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
+              className="w-full mb-2 p-2.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/30 text-left transition-colors cursor-pointer group"
+              title={`Download Loupe Studio v${updateInfo.latestVersion} (current: v${updateInfo.currentVersion})`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                  <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                  Update v{updateInfo.latestVersion}
+                </span>
+                <ArrowRight className="w-3 h-3 text-emerald-400 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+              <p className="mt-0.5 text-[10px] text-zinc-400">
+                New release available (current v{updateInfo.currentVersion})
+              </p>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigate({ to: "/settings" })}
@@ -409,7 +447,7 @@ export function DashboardShell() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
             {filteredProjects.map((proj) => {
               const firstMedia = proj.clips.find(
                 (c) => (c.type === "video" || c.type === "image") && (c.url || c.thumbnailUrl)
@@ -433,7 +471,7 @@ export function DashboardShell() {
                       vid.currentTime = 0;
                     }
                   }}
-                  className="group rounded-2xl bg-[#14151a]/95 border border-white/[0.07] hover:border-white/[0.16] hover:bg-[#171820] transition-[border-color,background-color] duration-150 overflow-hidden flex flex-col justify-between cursor-pointer"
+                  className="group rounded-xl bg-[#14151a]/95 border border-white/[0.07] hover:border-white/[0.16] hover:bg-[#171820] transition-[border-color,background-color] duration-150 overflow-hidden flex flex-col justify-between cursor-pointer"
                 >
                   {/* Thumbnail Container */}
                   <div className="relative aspect-video w-full bg-[#0b0c10] overflow-hidden flex items-center justify-center border-b border-white/[0.06]">
@@ -463,12 +501,12 @@ export function DashboardShell() {
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/70 to-transparent" />
 
                     {/* Top-left Aspect Badge */}
-                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#0e0f13]/85 backdrop-blur-sm text-[10px] font-mono text-zinc-200 border border-white/10">
+                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-[#0e0f13]/85 backdrop-blur-sm text-[10px] font-mono text-zinc-200 border border-white/10">
                       {proj.aspectRatio}
                     </span>
 
                     {/* Bottom Metadata */}
-                    <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between text-[10px] font-mono text-zinc-300">
+                    <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] font-mono text-zinc-300">
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0e0f13]/80 border border-white/10">
                         <Layers className="w-2.5 h-2.5 text-zinc-400" />
                         {proj.clips.length} clip{proj.clips.length === 1 ? "" : "s"}
@@ -480,28 +518,28 @@ export function DashboardShell() {
                   </div>
 
                   {/* Details & Actions */}
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <h3 className="font-semibold text-sm text-zinc-100 group-hover:text-white transition-colors truncate">
+                  <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+                    <div className="space-y-0.5 min-w-0">
+                      <h3 className="font-semibold text-xs text-zinc-100 group-hover:text-white transition-colors truncate">
                         {proj.name}
                       </h3>
-                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                        <Clock className="w-3 h-3 text-zinc-500 shrink-0" />
+                      <div className="flex items-center gap-1 text-[10px] text-zinc-400">
+                        <Clock className="w-2.5 h-2.5 text-zinc-500 shrink-0" />
                         <span className="truncate">Updated {proj.updatedAt}</span>
                       </div>
                     </div>
 
-                    <div className="pt-3 border-t border-[#20222b] flex items-center justify-between">
+                    <div className="pt-2 border-t border-[#20222b] flex items-center justify-between">
                       <button
                         type="button"
                         onClick={(e) => handleDeleteProject(e, proj.id)}
-                        className="p-1.5 rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                        className="p-1 rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                         title="Delete project"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
 
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#1c1e26] border border-[#2c2e3a] group-hover:bg-zinc-100 group-hover:border-zinc-100 text-zinc-200 group-hover:text-[#0e0f13] font-medium text-xs transition-colors">
+                      <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#1c1e26] border border-[#2c2e3a] group-hover:bg-zinc-100 group-hover:border-zinc-100 text-zinc-200 group-hover:text-[#0e0f13] font-medium text-[11px] transition-colors">
                         <span>Open</span>
                         <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                       </div>

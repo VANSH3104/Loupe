@@ -1,25 +1,15 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
-import { Bug, SlidersHorizontal, Folder } from "lucide-react";
+import { ArrowUpCircle, Bug, SlidersHorizontal, Folder } from "lucide-react";
 import { getCustomSaveDirectory, DEFAULT_DISK_PATH } from "@/lib/project-store";
 import { useIsMacOS } from "@/lib/platform";
+import {
+  checkForAppUpdate,
+  openExternalUrl,
+  type AppUpdateInfo,
+} from "@/lib/app-updater";
 
 const GITHUB_ISSUES_URL = "https://github.com/VANSH3104/Loupe/issues/new";
-
-async function openBugReportPage() {
-  if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("open_external_url", { url: GITHUB_ISSUES_URL });
-      return;
-    } catch {
-      // Fallback to window.open
-    }
-  }
-  if (typeof window !== "undefined") {
-    window.open(GITHUB_ISSUES_URL, "_blank", "noopener,noreferrer");
-  }
-}
 
 function formatShortFolder(dir: string): string {
   const cleaned = dir.replace(/\/+$/, "");
@@ -29,7 +19,20 @@ function formatShortFolder(dir: string): string {
 
 export function AppHeader() {
   const [currentSaveDir, setCurrentSaveDir] = useState(DEFAULT_DISK_PATH);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const isMac = useIsMacOS();
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkForAppUpdate().then((info) => {
+      if (!cancelled && info?.hasUpdate) {
+        setUpdateInfo(info);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     setCurrentSaveDir(getCustomSaveDirectory());
@@ -78,9 +81,22 @@ export function AppHeader() {
           </span>
         </div>
 
+        {updateInfo?.hasUpdate && (
+          <button
+            type="button"
+            onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 text-[11px] font-medium transition-colors cursor-pointer"
+            title={`Loupe Studio v${updateInfo.latestVersion} is available (current: v${updateInfo.currentVersion}). Click to download.`}
+            aria-label={`Update available: v${updateInfo.latestVersion}`}
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>Update v{updateInfo.latestVersion}</span>
+          </button>
+        )}
+
         <button
           type="button"
-          onClick={() => void openBugReportPage()}
+          onClick={() => void openExternalUrl(GITHUB_ISSUES_URL)}
           className="group inline-flex items-center gap-1.5 h-7 px-2 rounded-md bg-[#14151a] border border-[#24252d] hover:bg-[#1e2028] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
           title="Found a bug? Report an issue on GitHub"
           aria-label="Report a bug on GitHub"
