@@ -47,6 +47,10 @@ Every project is saved as a human- and agent-readable `<project-name>.loupe/` fo
 
 Prebuilt cross-platform desktop installers are available on [GitHub Releases](https://github.com/VANSH3104/Loupe/releases/latest).
 
+> **Note (Unsigned Preview Builds):**
+> - **macOS**: If macOS blocks opening the app, run `xattr -dr com.apple.quarantine "/Applications/Loupe Studio.app"` in Terminal.
+> - **Windows**: If SmartScreen prompts, click **More info › Run anyway**.
+
 ---
 
 ## Build from Source
