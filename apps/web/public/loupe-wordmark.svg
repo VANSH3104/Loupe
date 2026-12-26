@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 140" width="500" height="140" fill="none" role="img" aria-label="Loupe">
+  <defs>
+    <linearGradient id="loupeHeaderGrad" gradientUnits="userSpaceOnUse" x1="102" y1="24" x2="192" y2="118">
+      <stop offset="0%" stop-color="#FF4D6D"/>
+      <stop offset="100%" stop-color="#5B5CE6"/>
+    </linearGradient>
+  </defs>
+  <text x="36" y="102" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Display', system-ui, sans-serif" font-size="94" font-weight="700" letter-spacing="-3">L</text>
+  <g transform="translate(82, 10)">
+    <path d="M 80 80 L 98 98" stroke="url(#loupeHeaderGrad)" stroke-width="11" stroke-linecap="round"/>
+    <circle cx="56" cy="56" r="34" fill="#171924" stroke="url(#loupeHeaderGrad)" stroke-width="9"/>
+    <path d="M 46 41 L 72 56 L 46 71 Z" fill="url(#loupeHeaderGrad)" stroke="url(#loupeHeaderGrad)" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M 56 34 V 78" stroke="#171924" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M 56 34 V 78" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="56" cy="34" r="4" fill="#FFFFFF"/>
+  </g>
+  <text x="194" y="102" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Display', system-ui, sans-serif" font-size="94" font-weight="700" letter-spacing="-3">upe</text>
+</svg>

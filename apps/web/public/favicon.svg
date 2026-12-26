@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none" role="img" aria-label="Loupe">
+  <defs>
+    <linearGradient id="loupeIconGrad" gradientUnits="userSpaceOnUse" x1="24" y1="22" x2="106" y2="106">
+      <stop offset="0%" stop-color="#FF4D6D"/>
+      <stop offset="100%" stop-color="#5B5CE6"/>
+    </linearGradient>
+    <linearGradient id="loupeIconBg" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="124" y2="124">
+      <stop offset="0%" stop-color="#171924"/>
+      <stop offset="100%" stop-color="#0B0C11"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#loupeIconBg)"/>
+  <rect x="5" y="5" width="118" height="118" rx="27" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="2"/>
+  <path d="M 84 82 L 103 101" stroke="url(#loupeIconGrad)" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="58" cy="56" r="32" fill="#171924" stroke="url(#loupeIconGrad)" stroke-width="9"/>
+  <path d="M 48 41 L 74 56 L 48 71 Z" fill="url(#loupeIconGrad)" stroke="url(#loupeIconGrad)" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M 58 34 V 78" stroke="#171924" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M 58 34 V 78" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="58" cy="34" r="4" fill="#FFFFFF"/>
+</svg>

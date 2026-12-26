@@ -118,9 +118,11 @@ export function EditorHeader({
 
         {/* Studio Badge */}
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-[#14151a] border border-[#24252d] flex items-center justify-center text-zinc-200 font-semibold text-[10px] tracking-tight font-sans">
-            VK
-          </div>
+          <img
+            src="/favicon.svg"
+            alt="Loupe"
+            className="w-6 h-6 rounded-md select-none"
+          />
 
           {/* Project Title (Click to rename) */}
           {isEditingTitle ? (

@@ -39,12 +39,11 @@ export function AppHeader() {
       {/* Left: App Identity */}
       <div className="flex items-center gap-3 titlebar-no-drag">
         <Link to="/" className="flex items-center gap-2 group" title="Loupe Studio">
-          <div className="w-6 h-6 rounded-md bg-zinc-100 flex items-center justify-center text-[#0e0f13] font-bold text-[11px] tracking-tight font-sans group-hover:bg-white transition-colors">
-            L
-          </div>
-          <span className="font-semibold text-zinc-100 text-xs tracking-tight">
-            Loupe Studio
-          </span>
+          <img
+            src="/loupe-wordmark.svg"
+            alt="Loupe"
+            className="h-6 w-auto select-none"
+          />
         </Link>
       </div>
 
