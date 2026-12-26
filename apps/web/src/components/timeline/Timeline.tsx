@@ -37,6 +37,7 @@ import {
   Mic,
 } from "lucide-react";
 import { hasTimelineGaps } from "@/lib/timeline-gaps";
+import { renumberTrackNames } from "@/lib/timeline-tracks";
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import {
   getDefaultTrackIdForKind,
@@ -545,7 +546,7 @@ export const Timeline = memo(function Timeline({
         };
         combined.sort((a, b) => orderIndex(a) - orderIndex(b));
       }
-      return combined;
+      return renumberTrackNames(combined);
     });
   }, []);
 
@@ -1172,7 +1173,7 @@ export const Timeline = memo(function Timeline({
       }
 
       deletedTrackIdsRef.current.add(trackId);
-      setTracks((prev) => prev.filter((t) => t.id !== trackId));
+      setTracks((prev) => renumberTrackNames(prev.filter((t) => t.id !== trackId)));
       if (notifyParent) {
         onDeleteTrack?.(trackId);
       }
