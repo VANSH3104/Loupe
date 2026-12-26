@@ -533,8 +533,10 @@ export function generateAgentsMd(options: {
     "## 8. Supported Timeline JSX Elements",
     tagList,
     "",
-    "## 9. Skill Packs & Scene Templates (MCP Tools)",
+    "## 9. Skill Packs, Scene Templates & B-Roll (MCP Tools)",
     "Call `list_skill_packs`, `add_scene_node`, `update_scene_node`, `upgrade_scene_node`, and `save_scene_template` directly via MCP (no filesystem search outside `.loupe/` needed):",
+    "- **Renderer choice for `add_scene_node`:** Use `svg-canvas` for crisp animated vector diagrams, icons, callouts, and UI mockups (supports `{{progress}}`, `{{t}}`, `{{duration}}`, gradients, and `stroke-dasharray`); use `canvas-2d` for data/charts/cards; `three-3d` for 3D depth/orbit scenes; `glsl` for shader backgrounds.",
+    "- **Multi-source B-Roll:** Combine `search_stock_media` + `place_broll` (stock video/images on `v2`), `import_video_url` (external URLs/reels), and `add_scene_node` (`svg-canvas` custom vector visuals on `scene`). Always keep `1.5s–3.5s` pacing, vary camera motion (avoid repeating `motion-zoom-in` on every cut), and protect bottom captions (`y: 65%–82%`).",
     ...skillPackRegistry.listPacks().map(
       (p) =>
         `- **${p.id}** (${p.name}): templates [${p.templates.map((t) => `\`${t.id}\``).join(", ")}]`

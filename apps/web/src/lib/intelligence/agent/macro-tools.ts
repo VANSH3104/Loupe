@@ -289,14 +289,41 @@ export function createMacroTools(): AgentToolDefinition<any>[] {
       if (visuals.length === 0 || beats.length === 0) {
         return { ok: false, text: "Insufficient beats or visual clips for beat sync." };
       }
+      const strongBeats = beats.filter((b) => (b.strength ?? 0.5) >= 0.45);
+      const targetBeats = strongBeats.length > 0 ? strongBeats : beats;
+      const cmds: EngineCommand[] = [];
+
+      // Split long visual clips at strong beat boundaries so cuts land on rhythm
+      for (const c of visuals) {
+        if (c.duration >= 3.0) {
+          const splitBeat = targetBeats.find(
+            (b) => b.time > c.start + 0.9 && b.time < c.start + c.duration - 0.9
+          );
+          if (splitBeat) {
+            cmds.push({
+              type: "SPLIT_CLIP",
+              clipId: c.id,
+              splitTime: Number(splitBeat.time.toFixed(3)),
+            });
+          }
+        }
+      }
+
       const motionIds = CAMERA_MOTION_PRESETS.filter((m) => m.category !== "transition").map((m) => m.id);
-      const cmds: EngineCommand[] = visuals.map((c, idx) => ({
-        type: "APPLY_CAMERA_MOTION",
-        presetId: motionIds[idx % Math.max(1, motionIds.length)] ?? "motion-zoom-in",
-        startTime: c.start,
-        duration: Math.min(c.duration, 2.5),
-        trackId: c.trackId,
-      }));
+      visuals.forEach((c, idx) => {
+        const beatAnchor = targetBeats[idx % targetBeats.length];
+        const startTime =
+          beatAnchor && beatAnchor.time >= c.start && beatAnchor.time < c.start + c.duration - 0.5
+            ? Number(beatAnchor.time.toFixed(3))
+            : c.start;
+        cmds.push({
+          type: "APPLY_CAMERA_MOTION",
+          presetId: motionIds[idx % Math.max(1, motionIds.length)] ?? "motion-zoom-in",
+          startTime,
+          duration: Math.min(c.duration, 2.2),
+          trackId: c.trackId,
+        });
+      });
       return executeMacroTransaction(
         cmds,
         `Synced ${visuals.length} visual clip(s) against ${beats.length} detected music beat(s).`,

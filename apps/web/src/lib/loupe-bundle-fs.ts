@@ -240,6 +240,52 @@ export async function readLoupeText(
 }
 
 /**
+ * Reads an image file from the active bundle as a base64 data URL so vision models
+ * can inspect `.loupe/cache/attachments/`, `.loupe/look/`, or `.loupe/media/`.
+ */
+export async function readLoupeImageDataUrl(
+  relPath: string,
+  targetOverride?: Partial<LoupeTarget>
+): Promise<{ dataUrl: string; mimeType: "image/jpeg" | "image/png" } | null> {
+  const mimeType: "image/jpeg" | "image/png" = /\.png(\?|$)/i.test(relPath)
+    ? "image/png"
+    : "image/jpeg";
+
+  const blobToDataUrl = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("FileReader failed"));
+      reader.readAsDataURL(blob);
+    });
+
+  if (isBrowserLoupeFsAvailable()) {
+    const res = await fetch(resolveBrowserLoupeFileUrl(relPath), { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`readLoupeImageDataUrl(${relPath}) failed: HTTP ${res.status}`);
+    const blob = await res.blob();
+    return { dataUrl: await blobToDataUrl(blob), mimeType };
+  }
+
+  if (isTauriRuntime()) {
+    const bundleDir = await resolveActiveBundleDir(targetOverride);
+    if (!bundleDir) return null;
+    try {
+      const { convertFileSrc } = await import("@tauri-apps/api/core");
+      const normalizedRel = relPath.replace(/^\/+/, "");
+      const url = convertFileSrc(`${bundleDir.replace(/\/+$/, "")}/${normalizedRel}`);
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return { dataUrl: await blobToDataUrl(blob), mimeType };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * Lists entry names in a bundle directory (empty when it does not exist).
  * Resolves null when no bundle backend is available.
  */
@@ -299,6 +345,7 @@ export interface LoupeBundleDiskSnapshot {
   cacheWaveforms: string[];
   cacheThumbnails: string[];
   cacheTranscripts: string[];
+  cacheAttachments: string[];
   agentChats: string[];
   contextFiles: string[];
   scratchFiles: string[];
@@ -315,6 +362,7 @@ const SNAPSHOT_DIRS = {
   cacheWaveforms: "cache/waveforms",
   cacheThumbnails: "cache/thumbnails",
   cacheTranscripts: "cache/transcripts",
+  cacheAttachments: "cache/attachments",
   agentChats: "agent/chats",
   contextFiles: ".context",
   scratchFiles: ".scratch",

@@ -38,6 +38,12 @@ import { validateCommands } from "../command-validator";
 import { executeValidatedBatch } from "../timeline-transaction";
 import { reviewTimeline } from "../auto-director";
 import { verifyTimeline, verifyTimelineQuality } from "../quality-verifier";
+import {
+  searchStockMedia,
+  downloadStockAssetFile,
+  type StockMediaCategory,
+  type StockMediaAsset,
+} from "@/lib/stock-media";
 import { parseTimelineTsx, serializeTimelineToTsx } from "@/lib/timeline-jsx";
 import { generateAgentsMd, generateTimelineDts, getBundleDirectories } from "@/lib/loupe-bundle";
 import {
@@ -47,6 +53,7 @@ import {
   persistMediaToLoupeBundle,
   persistTranscriptToLoupe,
   readLoupeBundleFromDisk,
+  readLoupeImageDataUrl,
   sanitizeBundleFilename,
 } from "@/lib/loupe-bundle-fs";
 import { extractBrowserWaveformPeaks } from "../resource-planner";
@@ -1239,11 +1246,20 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     saturation?: number;
     brightness?: number;
     temperature?: number;
+    exposure?: number;
+    tint?: number;
+    vibrance?: number;
+    highlights?: number;
+    shadows?: number;
+    vignette?: number;
+    filmGrain?: number;
     lutPreset?: string;
+    lutIntensity?: number;
     dryRun?: boolean;
   }> = {
     name: "set_color_grade",
-    description: "Applies color grading or a LUT preset to a clip.",
+    description:
+      "Applies color grading (contrast, saturation, brightness, temperature, exposure, tint, vibrance, highlights, shadows, vignette, filmGrain) or a LUT preset to a clip.",
     category: "edit",
     jsonSchema: {
       type: "object",
@@ -1253,7 +1269,15 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         saturation: { type: "number" },
         brightness: { type: "number" },
         temperature: { type: "number" },
+        exposure: { type: "number" },
+        tint: { type: "number" },
+        vibrance: { type: "number" },
+        highlights: { type: "number" },
+        shadows: { type: "number" },
+        vignette: { type: "number" },
+        filmGrain: { type: "number" },
         lutPreset: { type: "string" },
+        lutIntensity: { type: "number" },
         dryRun: { type: "boolean" },
       },
       required: ["clipId"],
@@ -1265,8 +1289,16 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         saturation: z.number().min(-100).max(100).optional(),
         brightness: z.number().min(-100).max(100).optional(),
         temperature: z.number().min(-100).max(100).optional(),
+        exposure: z.number().min(-100).max(100).optional(),
+        tint: z.number().min(-100).max(100).optional(),
+        vibrance: z.number().min(-100).max(100).optional(),
+        highlights: z.number().min(-100).max(100).optional(),
+        shadows: z.number().min(-100).max(100).optional(),
+        vignette: z.number().min(0).max(100).optional(),
+        filmGrain: z.number().min(0).max(100).optional(),
         lutPreset: z.string().optional(),
-        dryRun: z.boolean().optional(),
+        lutIntensity: z.number().min(0).max(1).optional(),
+        dryRun: { type: "boolean" } as any,
       })
     ),
     execute: async (args, state) => {
@@ -1278,14 +1310,26 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       }
       const cmds: EngineCommand[] = [];
       if (args.lutPreset) {
-        cmds.push({ type: "APPLY_LUT", clipId: clip.id, lutId: args.lutPreset, intensity: 0.8 });
+        cmds.push({
+          type: "APPLY_LUT",
+          clipId: clip.id,
+          lutId: args.lutPreset,
+          intensity: args.lutIntensity ?? 0.8,
+        });
       }
-      if (
+      const hasGradeField =
         args.contrast !== undefined ||
         args.saturation !== undefined ||
         args.brightness !== undefined ||
-        args.temperature !== undefined
-      ) {
+        args.temperature !== undefined ||
+        args.exposure !== undefined ||
+        args.tint !== undefined ||
+        args.vibrance !== undefined ||
+        args.highlights !== undefined ||
+        args.shadows !== undefined ||
+        args.vignette !== undefined ||
+        args.filmGrain !== undefined;
+      if (hasGradeField) {
         cmds.push({
           type: "SET_COLOR_GRADE",
           clipId: clip.id,
@@ -1295,6 +1339,13 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
             saturation: args.saturation ?? 0,
             brightness: args.brightness ?? 0,
             temperature: args.temperature ?? 0,
+            ...(args.exposure !== undefined ? { exposure: args.exposure } : {}),
+            ...(args.tint !== undefined ? { tint: args.tint } : {}),
+            ...(args.vibrance !== undefined ? { vibrance: args.vibrance } : {}),
+            ...(args.highlights !== undefined ? { highlights: args.highlights } : {}),
+            ...(args.shadows !== undefined ? { shadows: args.shadows } : {}),
+            ...(args.vignette !== undefined ? { vignette: args.vignette } : {}),
+            ...(args.filmGrain !== undefined ? { filmGrain: args.filmGrain } : {}),
           },
         });
       }
@@ -1302,6 +1353,130 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         return { ok: false, text: "Specify at least one color grade parameter or lutPreset." };
       }
       return runBatchWithDiff(cmds, `Updated color grade on ${shortId}.`, args.dryRun, state);
+    },
+  };
+
+  const setClipTransformTool: AgentToolDefinition<{
+    clipId: string;
+    x?: number;
+    y?: number;
+    scale?: number;
+    rotation?: number;
+    opacity?: number;
+    cornerRadius?: number;
+    mirror?: boolean;
+  }> = {
+    name: "set_clip_transform",
+    description:
+      "Sets spatial transform and compositing parameters on a clip (x, y offset in canvas px, scale, rotation deg, opacity 0-1, cornerRadius, mirror).",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        x: { type: "number" },
+        y: { type: "number" },
+        scale: { type: "number" },
+        rotation: { type: "number" },
+        opacity: { type: "number" },
+        cornerRadius: { type: "number" },
+        mirror: { type: "boolean" },
+      },
+      required: ["clipId"],
+    },
+    parseArgs: makeParser(
+      z.object({
+        clipId: z.string().min(1),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        scale: z.number().min(0.05).max(10).optional(),
+        rotation: z.number().min(-360).max(360).optional(),
+        opacity: z.number().min(0).max(1).optional(),
+        cornerRadius: z.number().min(0).max(400).optional(),
+        mirror: z.boolean().optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const resolved = resolveClipId(args.clipId, state);
+      if ("error" in resolved) return { ok: false, text: resolved.error };
+      const { clip, shortId } = resolved;
+      if (isClipOrTrackLocked(clip, state)) {
+        return { ok: false, text: `Clip ${shortId} or its track is locked.` };
+      }
+      const patch: Partial<TimelineClip> = {
+        ...(args.x !== undefined ? { x: args.x } : {}),
+        ...(args.y !== undefined ? { y: args.y } : {}),
+        ...(args.scale !== undefined ? { scale: args.scale } : {}),
+        ...(args.rotation !== undefined ? { rotation: args.rotation } : {}),
+        ...(args.opacity !== undefined ? { opacity: args.opacity } : {}),
+        ...(args.cornerRadius !== undefined ? { cornerRadius: args.cornerRadius } : {}),
+        ...(args.mirror !== undefined ? { mirror: args.mirror } : {}),
+      };
+      if (Object.keys(patch).length === 0) {
+        return { ok: false, text: "Specify at least one transform property to update." };
+      }
+      return runBatchWithDiff(
+        [{ type: "UPDATE_CLIP", clipId: clip.id, patch }],
+        `Updated transform on ${shortId}.`,
+        false,
+        state
+      );
+    },
+  };
+
+  const setClipAudioTool: AgentToolDefinition<{
+    clipId: string;
+    volume?: number;
+    muted?: boolean;
+    pan?: number;
+    disabled?: boolean;
+  }> = {
+    name: "set_clip_audio",
+    description:
+      "Controls audio and playback state on a clip (volume 0-2, muted boolean, stereo pan -1..1, disabled boolean).",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        clipId: { type: "string" },
+        volume: { type: "number" },
+        muted: { type: "boolean" },
+        pan: { type: "number" },
+        disabled: { type: "boolean" },
+      },
+      required: ["clipId"],
+    },
+    parseArgs: makeParser(
+      z.object({
+        clipId: z.string().min(1),
+        volume: z.number().min(0).max(2).optional(),
+        muted: z.boolean().optional(),
+        pan: z.number().min(-1).max(1).optional(),
+        disabled: z.boolean().optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const resolved = resolveClipId(args.clipId, state);
+      if ("error" in resolved) return { ok: false, text: resolved.error };
+      const { clip, shortId } = resolved;
+      if (isClipOrTrackLocked(clip, state)) {
+        return { ok: false, text: `Clip ${shortId} or its track is locked.` };
+      }
+      const patch: Partial<TimelineClip> = {
+        ...(args.volume !== undefined ? { volume: args.volume } : {}),
+        ...(args.muted !== undefined ? { muted: args.muted } : {}),
+        ...(args.pan !== undefined ? { pan: args.pan } : {}),
+        ...(args.disabled !== undefined ? { disabled: args.disabled } : {}),
+      };
+      if (Object.keys(patch).length === 0) {
+        return { ok: false, text: "Specify at least one audio/state property." };
+      }
+      return runBatchWithDiff(
+        [{ type: "UPDATE_CLIP", clipId: clip.id, patch }],
+        `Updated audio state on ${shortId}.`,
+        false,
+        state
+      );
     },
   };
 
@@ -1672,7 +1847,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
             : "";
         return {
           ok: true,
-          text: `[Skill: ${found.name} (${found.id})]\nAllowed ops: ${found.allowedOperations.join(", ")}${refsLine}\n${found.instructions.slice(0, 2200)}`,
+          text: `[Skill: ${found.name} (${found.id})]\nAllowed ops: ${found.allowedOperations.join(", ")}${refsLine}\n${found.instructions.slice(0, 12000)}`,
         };
       }
       const customSkills = readStoredList<{ id: string; name: string; description: string; instructions: string }>("ai_editor_custom_skills");
@@ -2602,6 +2777,45 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
   };
 
+  const inspectBundleImageTool: AgentToolDefinition<{ relPath: string }> = {
+    name: "inspect_bundle_image",
+    description:
+      "Loads an image or attachment from the .loupe/ bundle (e.g. cache/attachments/<file>, look/<file>, media/<file>) and attaches it visually for inspection.",
+    category: "read",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        relPath: {
+          type: "string",
+          description: "Relative path inside .loupe/ (e.g. 'cache/attachments/ref.jpg' or 'look/frame.png').",
+        },
+      },
+      required: ["relPath"],
+    },
+    parseArgs: makeParser(z.object({ relPath: z.string().min(1) })),
+    execute: async (args) => {
+      try {
+        const img = await readLoupeImageDataUrl(args.relPath);
+        if (!img) {
+          return {
+            ok: false,
+            text: `Image not found in .loupe/ at "${args.relPath}". Call inspect_bundle first to list available files.`,
+          };
+        }
+        return {
+          ok: true,
+          text: `Loaded .loupe/${args.relPath} (${img.mimeType}) for visual inspection.`,
+          images: [{ dataUrl: img.dataUrl, mimeType: img.mimeType, label: args.relPath }],
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          text: `inspect_bundle_image failed: ${err?.message || String(err)}`,
+        };
+      }
+    },
+  };
+
   const inspectBundleTool: AgentToolDefinition<{ includeDts?: boolean }> = {
     name: "inspect_bundle",
     description: "Returns the full `.loupe` project bundle contents (`timeline.tsx`, `project.json` summary, `AGENTS.md`, media/proxy inventory, and optional `timeline.d.ts`) so the AI has complete internal access to the project.",
@@ -2955,6 +3169,12 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       })
     ),
     execute: async (args, state) => {
+      if (!args.templateId && !args.codeOverride?.trim()) {
+        return {
+          ok: false,
+          text: "Custom add_scene_node calls without templateId must include codeOverride (<svg>...</svg> for svg-canvas, render(ctx, state) for canvas-2d/three-3d, or GLSL shader).",
+        };
+      }
       const baseConfig = args.templateId
         ? skillPackRegistry.instantiateSceneConfig(args.templateId, {
             ...(args.mode ? { mode: args.mode } : {}),
@@ -2987,7 +3207,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
         trackId: args.trackId ?? "scene",
         start,
         duration: args.duration ?? 4.0,
-        color: "bg-amber-950/70 border-amber-400/50",
+        color: "bg-pink-950/80 border-pink-400/50",
         sceneConfig: baseConfig,
       };
       const res = runBatchWithDiff(
@@ -3223,6 +3443,236 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     },
   };
 
+  const stockAssetCache = new Map<string, StockMediaAsset>();
+
+  const searchStockMediaTool: AgentToolDefinition<{
+    query: string;
+    categories?: StockMediaCategory[];
+    limit?: number;
+  }> = {
+    name: "search_stock_media",
+    description:
+      "Searches configured stock media providers (Pexels, Pixabay, Coverr, Unsplash, custom providers) for B-roll video, images, music, or SFX.",
+    category: "media",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        categories: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["video", "images", "music", "sound_effects", "textures", "3d_models"],
+          },
+        },
+        limit: { type: "number" },
+      },
+      required: ["query"],
+    },
+    parseArgs: makeParser(
+      z.object({
+        query: z.string().min(1),
+        categories: z
+          .array(z.enum(["video", "images", "music", "sound_effects", "textures", "3d_models"]))
+          .optional(),
+        limit: z.number().min(1).max(20).optional(),
+      })
+    ),
+    execute: async (args) => {
+      try {
+        const categories: StockMediaCategory[] = args.categories?.length
+          ? args.categories
+          : ["video", "images"];
+        const limit = args.limit ?? 6;
+        const { assets, fromCache } = await searchStockMedia({
+          query: args.query,
+          categories,
+          limit,
+        });
+        const top = assets.slice(0, limit);
+        for (const a of top) stockAssetCache.set(a.id, a);
+        if (top.length === 0) {
+          return {
+            ok: true,
+            text: `No stock media found for "${args.query}" across ${categories.join(", ")}. You can also use import_video_url or add_scene_node (svg-canvas) to create custom visual B-roll.`,
+            data: { assets: [], fromCache },
+          };
+        }
+        const summary = top
+          .map(
+            (a) =>
+              `- id=${a.id} | ${a.category} | "${a.title}" (${a.source}${a.duration ? `, ${a.duration.toFixed(1)}s` : ""}${a.resolution ? `, ${a.resolution}` : ""}) | url=${a.downloadUrl || a.previewUrl || ""}`
+          )
+          .join("\n");
+        return {
+          ok: true,
+          text: `Found ${top.length} stock asset(s) for "${args.query}"${fromCache ? " (cached)" : ""}:\n${summary}`,
+          data: { assets: top, fromCache },
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          text: `search_stock_media failed: ${err?.message || String(err)}`,
+        };
+      }
+    },
+  };
+
+  const placeBrollTool: AgentToolDefinition<{
+    assetId?: string;
+    url?: string;
+    name?: string;
+    type?: "video" | "image" | "audio";
+    trackId?: string;
+    start?: number;
+    duration?: number;
+    muted?: boolean;
+    motionPreset?: string;
+    autoCutout?: boolean;
+    x?: number;
+    y?: number;
+    scale?: number;
+    rotation?: number;
+  }> = {
+    name: "place_broll",
+    description:
+      "Places a stock asset (by assetId from search_stock_media), downloaded URL, or local media path onto the timeline (defaults to v2 overlay track, muted for video B-roll, 1.5s-3.5s), with optional autoCutout background removal and spatial transform.",
+    category: "edit",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        assetId: { type: "string" },
+        url: { type: "string" },
+        name: { type: "string" },
+        type: { type: "string", enum: ["video", "image", "audio"] },
+        trackId: { type: "string" },
+        start: { type: "number" },
+        duration: { type: "number" },
+        muted: { type: "boolean" },
+        motionPreset: { type: "string" },
+        autoCutout: { type: "boolean" },
+        x: { type: "number" },
+        y: { type: "number" },
+        scale: { type: "number" },
+        rotation: { type: "number" },
+      },
+    },
+    parseArgs: makeParser(
+      z.object({
+        assetId: z.string().optional(),
+        url: z.string().optional(),
+        name: z.string().optional(),
+        type: z.enum(["video", "image", "audio"]).optional(),
+        trackId: z.string().optional(),
+        start: z.number().min(0).optional(),
+        duration: z.number().min(0.4).max(30).optional(),
+        muted: z.boolean().optional(),
+        motionPreset: z.string().optional(),
+        autoCutout: z.boolean().optional(),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        scale: z.number().min(0.05).max(10).optional(),
+        rotation: z.number().min(-360).max(360).optional(),
+      })
+    ),
+    execute: async (args, state) => {
+      const cachedAsset = args.assetId ? stockAssetCache.get(args.assetId) : undefined;
+      let resolvedUrl = args.url || cachedAsset?.downloadUrl || cachedAsset?.previewUrl || "";
+      const inferredType: "video" | "image" | "audio" =
+        args.type ??
+        (cachedAsset?.category === "images" || cachedAsset?.category === "textures"
+          ? "image"
+          : cachedAsset?.category === "music" || cachedAsset?.category === "sound_effects"
+            ? "audio"
+            : /\.(png|jpe?g|webp|gif)(\?|$)/i.test(resolvedUrl)
+              ? "image"
+              : /\.(mp3|wav|m4a|aac|ogg)(\?|$)/i.test(resolvedUrl)
+                ? "audio"
+                : "video");
+
+      if (cachedAsset && cachedAsset.downloadUrl && typeof URL !== "undefined") {
+        try {
+          const file = await downloadStockAssetFile(cachedAsset);
+          resolvedUrl = URL.createObjectURL(file);
+        } catch {
+          // Fall back to direct URL if blob download fails
+        }
+      }
+
+      if (!resolvedUrl) {
+        return {
+          ok: false,
+          text: "place_broll requires either a valid assetId from search_stock_media or a media url/path.",
+        };
+      }
+
+      const start = args.start ?? state.currentTime ?? 0;
+      const duration = args.duration ?? Math.min(3.0, cachedAsset?.duration ?? 2.5);
+      const trackId =
+        args.trackId ?? (inferredType === "audio" ? "a2" : "v2");
+      const name = args.name || cachedAsset?.title || "B-Roll";
+      const idStem = `broll_${Math.round(start * 1000)}`;
+      let clipId = idStem;
+      for (let n = 2; state.clips.some((c) => c.id === clipId); n++) clipId = `${idStem}_${n}`;
+
+      const newClip: TimelineClip = {
+        id: clipId,
+        name,
+        type: inferredType,
+        trackId,
+        start,
+        duration,
+        color:
+          inferredType === "audio"
+            ? "bg-emerald-950/70 border-emerald-400/50"
+            : "bg-sky-950/70 border-sky-400/50",
+        url: resolvedUrl,
+        thumbnailUrl: cachedAsset?.thumbnailUrl,
+        muted: args.muted ?? inferredType === "video",
+        volume: inferredType === "audio" ? 0.35 : 1,
+        ...(args.x !== undefined ? { x: args.x } : {}),
+        ...(args.y !== undefined ? { y: args.y } : {}),
+        ...(args.scale !== undefined ? { scale: args.scale } : {}),
+        ...(args.rotation !== undefined ? { rotation: args.rotation } : {}),
+      };
+
+      const commands: EngineCommand[] = [{ type: "ADD_CLIP", clip: newClip }];
+      if (args.autoCutout && inferredType !== "audio") {
+        commands.push({
+          type: "SET_CLIP_MATTE",
+          clipId,
+          matte: {
+            kind: "auto_subject",
+            mode: "isolate_subject",
+            inverted: false,
+            softness: 0.12,
+          },
+        });
+      }
+      if (args.motionPreset && inferredType !== "audio") {
+        commands.push({
+          type: "APPLY_CAMERA_MOTION",
+          clipId,
+          presetId: args.motionPreset,
+        });
+      }
+
+      const res = runBatchWithDiff(
+        commands,
+        `Place B-roll "${name}" at ${start.toFixed(2)}s on ${trackId}`,
+        false,
+        state
+      );
+      return {
+        ok: res.ok,
+        text: res.ok
+          ? `Placed ${inferredType} B-roll "${name}" (${clipId}) at ${start.toFixed(2)}s–${(start + duration).toFixed(2)}s on ${trackId}.`
+          : `Failed to place B-roll: ${res.text}`,
+        data: { clipId, trackId, start, duration },
+      };
+    },
+  };
+
   const replaceClipMediaTool: AgentToolDefinition<{
     clipId?: string;
     oldUrlOrPath?: string;
@@ -3373,6 +3823,8 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     updateTextTool,
     addCaptionsTool,
     setColorGradeTool,
+    setClipTransformTool,
+    setClipAudioTool,
     setMotionPresetTool,
     setClipMatteTool,
     reframeTool,
@@ -3391,6 +3843,8 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     upgradeSceneNodeTool,
     saveSceneTemplateTool,
     importVideoUrlTool,
+    searchStockMediaTool,
+    placeBrollTool,
     replaceClipMediaTool,
     createCustomCaptionPresetTool,
     setCaptionStyleTool,
@@ -3399,6 +3853,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
     validateTool,
     verifyTimelineTool,
     inspectBundleTool,
+    inspectBundleImageTool,
     sourcePrintTool,
     sourceApplyTool,
     qcReportTool,
