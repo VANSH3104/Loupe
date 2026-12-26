@@ -2,7 +2,7 @@ export const GITHUB_RELEASES_API_URL =
   "https://api.github.com/repos/VANSH3104/Loupe/releases/latest";
 export const GITHUB_RELEASES_PAGE_URL =
   "https://github.com/VANSH3104/Loupe/releases/latest";
-export const FALLBACK_APP_VERSION = "0.1.2";
+export const FALLBACK_APP_VERSION = "0.1.3";
 
 const SESSION_CACHE_KEY = "loupe:update-check:v1";
 
