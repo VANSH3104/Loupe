@@ -224,6 +224,71 @@ vec4 transition(vec2 uv) {
 }`,
   },
   {
+    id: "grid-shift-unwrap",
+    name: "Grid Shift Unwrap",
+    body: `
+vec4 transition(vec2 uv) {
+  float p = clamp(progress, 0.0, 1.0);
+  if (p <= 0.0) return getFromColor(uv);
+  if (p >= 1.0) return getToColor(uv);
+  float k = clamp(u_intensity, 0.4, 2.2);
+  vec2 g = vec2(3.0, 3.0);
+  vec2 cell = floor(uv * g);
+  vec2 lc = fract(uv * g);
+  float rowDir = mod(cell.y, 2.0) < 0.5 ? 1.0 : -1.0;
+  float rowDelay = (2.0 - cell.y) * 0.12 + cell.x * 0.06;
+  float tp = smoothstep(0.0, 1.0, clamp((p * 1.32) - rowDelay, 0.0, 1.0));
+  float ease = tp * tp * (3.0 - 2.0 * tp);
+  // Dark grid hairline seams during shift
+  float seam = 0.014 * sin(p * 3.14159265);
+  if (lc.x < seam || lc.x > 1.0 - seam || lc.y < seam || lc.y > 1.0 - seam) {
+    return vec4(0.02, 0.02, 0.03, 1.0);
+  }
+  // Simultaneous slide-shift + unwrap reveal of incoming clip
+  float shift = ease * rowDir * k;
+  float localX = lc.x - shift;
+  vec2 fromUv = vec2(uv.x - ease * rowDir / g.x, uv.y);
+  vec2 toUv = vec2(uv.x + (1.0 - ease) * rowDir / g.x, uv.y);
+  if (rowDir > 0.0) {
+    return localX >= 0.0 ? getFromColor(clamp(fromUv, 0.0, 1.0)) : getToColor(clamp(toUv, 0.0, 1.0));
+  }
+  return localX <= 1.0 ? getFromColor(clamp(fromUv, 0.0, 1.0)) : getToColor(clamp(toUv, 0.0, 1.0));
+}`,
+  },
+  {
+    id: "grid-snake",
+    name: "Grid Snake",
+    body: `
+vec4 transition(vec2 uv) {
+  float p = clamp(progress, 0.0, 1.0);
+  if (p <= 0.0) return getFromColor(uv);
+  if (p >= 1.0) return getToColor(uv);
+  vec2 g = vec2(4.0, 3.0);
+  vec2 cell = floor(uv * g);
+  vec2 lc = fract(uv * g);
+  float rowFromTop = (g.y - 1.0) - cell.y;
+  float colInSnake = mod(rowFromTop, 2.0) < 0.5 ? cell.x : (g.x - 1.0 - cell.x);
+  float idx = rowFromTop * g.x + colInSnake;
+  float total = g.x * g.y - 1.0;
+  float order = idx / max(1.0, total);
+  float stagger = 0.62;
+  float tp = smoothstep(0.0, 1.0, clamp(p * (1.0 + stagger) - order * stagger, 0.0, 1.0));
+  float snakeDir = mod(rowFromTop, 2.0) < 0.5 ? 1.0 : -1.0;
+  float seam = 0.016 * sin(p * 3.14159265);
+  if (lc.x < seam || lc.x > 1.0 - seam || lc.y < seam || lc.y > 1.0 - seam) {
+    return vec4(0.02, 0.02, 0.03, 1.0);
+  }
+  float slide = tp * snakeDir;
+  float check = snakeDir > 0.0 ? lc.x - slide : (1.0 - lc.x) + slide;
+  if (check < 0.0) {
+    vec2 toUv = clamp((cell + vec2(lc.x + (1.0 - tp) * snakeDir * 0.25, lc.y)) / g, 0.0, 1.0);
+    return getToColor(toUv);
+  }
+  vec2 fromUv = clamp((cell + vec2(lc.x - tp * snakeDir * 0.25, lc.y)) / g, 0.0, 1.0);
+  return getFromColor(fromUv);
+}`,
+  },
+  {
     id: "person-focus",
     name: "Person Focus",
     body: `
