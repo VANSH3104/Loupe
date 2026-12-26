@@ -93,7 +93,7 @@ export function ClipInspectorPanel({
   onOpenCaptionThemes,
   activeMatteBrush = null,
   onChangeMatteBrush,
-  onRequestAi,
+  onRequestAi: _onRequestAi,
 }: ClipInspectorPanelProps) {
   // Primary tabs: "general" | "color" for visual clips
   const [activeMode, setActiveMode] = useState<"general" | "color">("general");
@@ -961,9 +961,68 @@ export function ClipInspectorPanel({
               <SceneInspectorSection
                 clip={selectedClip}
                 onUpdateClip={onUpdateClip}
-                onRequestAi={onRequestAi}
               />
             )}
+            {(selectedClip.type === "video" || selectedClip.type === "image") &&
+              (selectedClip.trackId !== "v1" || selectedClip.id.startsWith("broll_")) &&
+              onUpdateClip && (
+                <div className="rounded-xl bg-[#16171d] border border-[#24252d] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-zinc-400" />
+                      <span className="text-xs font-semibold text-zinc-100">B-Roll Overlay</span>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded bg-[#0e0f13] border border-white/[0.08] text-[10px] font-mono text-zinc-400">
+                      {selectedClip.trackId}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { label: "Full", x: 0, y: 0, scale: 1 },
+                      { label: "PiP Top-R", x: 280, y: -160, scale: 0.36 },
+                      { label: "PiP Bot-R", x: 280, y: 120, scale: 0.36 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          onUpdateTransform?.({
+                            position: { x: preset.x, y: preset.y },
+                            positionX: preset.x,
+                            positionY: preset.y,
+                            scale: preset.scale,
+                            scaleX: preset.scale,
+                            scaleY: preset.scale,
+                          })
+                        }
+                        className="h-7 rounded-md bg-[#0e0f13] hover:bg-[#1c1e26] border border-[#24252d] text-[11px] font-medium text-zinc-200 transition-colors cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedClip.type === "video" && (
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[11px] text-zinc-400">Keep dialogue clean (mute B-roll)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateClip(selectedClip.id, { muted: !selectedClip.muted })
+                        }
+                        className={`h-6 px-2.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                          selectedClip.muted
+                            ? "bg-sky-500/15 border-sky-400/40 text-sky-200"
+                            : "bg-[#0e0f13] border-[#24252d] text-zinc-300 hover:text-white"
+                        }`}
+                      >
+                        {selectedClip.muted ? "Muted" : "Audio On"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             {/* --------------------------------------------------------------------- */}
             {/* CARD 1: TRANSFORM (Position, Size, Scale, Rotation, Flip)              */}
             {/* --------------------------------------------------------------------- */}

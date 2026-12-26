@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { BookmarkPlus, Code2, Palette, RotateCcw, Sparkles } from "lucide-react";
+import React, { useMemo } from "react";
+import { Code2, Palette, RotateCcw, Sparkles } from "lucide-react";
 import { detectSceneCodeFeatures } from "@/lib/scene/scene-code-features";
 import { compileSceneCode } from "@/lib/scene/scene-renderers";
 import { skillPackRegistry } from "@/lib/skills/skill-pack-registry";
@@ -8,7 +8,6 @@ import type { SceneNodeConfig, TimelineClip } from "@/types/editor";
 interface SceneInspectorSectionProps {
   clip: TimelineClip;
   onUpdateClip: (id: string, updates: Partial<TimelineClip>) => void;
-  onRequestAi?: (prompt: string) => void;
 }
 
 const ANIM_IN_KINDS = ["none", "fade", "pop", "slide-up", "slide-left", "draw"] as const;
@@ -17,9 +16,7 @@ const ANIM_OUT_KINDS = ["none", "fade", "pop", "slide-down"] as const;
 export const SceneInspectorSection: React.FC<SceneInspectorSectionProps> = ({
   clip,
   onUpdateClip,
-  onRequestAi,
 }) => {
-  const [savedNotice, setSavedNotice] = useState(false);
   const config = clip.sceneConfig;
 
   const fallbackSchema = useMemo(() => {
@@ -33,9 +30,22 @@ export const SceneInspectorSection: React.FC<SceneInspectorSectionProps> = ({
   );
 
   const codeError = useMemo(() => {
-    if (!config?.codeOverride?.trim() || config.renderer === "glsl") return null;
-    return compileSceneCode(config.codeOverride).error;
+    const raw = config?.codeOverride?.trim();
+    if (!raw || config?.renderer === "glsl") return null;
+    if (config?.renderer === "svg-canvas" && raw.startsWith("<")) return null;
+    return compileSceneCode(raw).error;
   }, [config?.codeOverride, config?.renderer]);
+
+  const fallbackStarterCode = useMemo(() => {
+    if (!config) return "";
+    if (config.codeOverride?.trim()) return config.codeOverride;
+    if (config.renderer === "svg-canvas") {
+      const title = String(config.props?.title ?? config.props?.label ?? clip.name ?? "Scene");
+      const accent = config.theme?.accent ?? "#FF4D6D";
+      return `<svg viewBox="0 0 1280 720" width="1280" height="720" xmlns="http://www.w3.org/2000/svg">\n  <rect x="80" y="500" width="420" height="96" rx="14" fill="#14151a" fill-opacity="0.92" stroke="${accent}" stroke-width="2" />\n  <text x="112" y="558" fill="#f4f4f5" font-size="28" font-family="Inter, sans-serif" font-weight="600">${title}</text>\n</svg>`;
+    }
+    return `// Template: ${config.templateRef.templateId} (${config.blocks.length} block(s))\n// Edit below to customize rendering directly:\nfunction render(ctx, { t, duration, width, height, params, theme }) {\n  const progress = Math.min(1, Math.max(0, t / Math.max(0.01, duration)));\n  ctx.save();\n  ctx.globalAlpha = Math.min(1, progress * 3);\n  ctx.fillStyle = theme.accent || "#FF4D6D";\n  ctx.font = "600 32px Inter, sans-serif";\n  ctx.fillText(String(params.title || "${clip.name}"), 72, 110);\n  ctx.restore();\n}`;
+  }, [config, clip.name]);
 
   if (!config || !detected) return null;
 
@@ -51,30 +61,13 @@ export const SceneInspectorSection: React.FC<SceneInspectorSectionProps> = ({
     });
   };
 
-  const handleSaveTemplate = () => {
-    const id = `user-${clip.id.replace(/[^a-z0-9-_]/gi, "-").toLowerCase()}-${Date.now().toString(36)}`;
-    skillPackRegistry.saveUserTemplate({
-      id,
-      skillId: config.templateRef.skillId || "custom",
-      version: config.templateRef.templateVersion || 1,
-      name: `${clip.name} Template`,
-      category: "custom",
-      description: `Saved from scene clip "${clip.name}"`,
-      tags: ["custom", config.renderer, config.mode],
-      config,
-      source: "user",
-    });
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 1800);
-  };
-
   return (
     <div className="space-y-3">
       {/* Code-First Scene Card */}
       <div className="rounded-xl bg-[#16171d] border border-[#24252d] p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Code2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <Code2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span className="text-xs font-semibold text-zinc-100 truncate">
               Scene Code ({config.renderer})
             </span>
@@ -89,29 +82,6 @@ export const SceneInspectorSection: React.FC<SceneInspectorSectionProps> = ({
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleSaveTemplate}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 transition"
-            >
-              <BookmarkPlus className="w-3.5 h-3.5 text-indigo-400" />
-              <span>{savedNotice ? "Saved" : "Save"}</span>
-            </button>
-            {onRequestAi && (
-              <button
-                type="button"
-                onClick={() =>
-                  onRequestAi(
-                    `Customize scene clip "${clip.name}" (id: ${clip.id}) — update its code, colors, or animations while keeping it clean and editable.`
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25 transition"
-                title="Send this scene to AI to customize"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>AI Edit</span>
               </button>
             )}
           </div>
@@ -141,8 +111,8 @@ export const SceneInspectorSection: React.FC<SceneInspectorSectionProps> = ({
         <textarea
           rows={9}
           spellCheck={false}
-          placeholder="// render(ctx, { t, duration, width, height, params, source }) or inline ctx.* drawing code"
-          value={config.codeOverride ?? ""}
+          placeholder="// render(ctx, { t, duration, width, height, params, source }) or <svg>...</svg> for svg-canvas"
+          value={config.codeOverride ?? fallbackStarterCode}
           onChange={(e) => updateConfig({ codeOverride: e.target.value })}
           className="w-full rounded-lg bg-[#0d0e12] border border-[#24252d] p-2.5 font-mono text-[11px] leading-relaxed text-zinc-100 focus:outline-none focus:border-indigo-500/50"
         />
@@ -157,7 +127,7 @@ export const SceneInspectorSection: React.FC<SceneInspectorSectionProps> = ({
       {detected.usedThemeTokens.length > 0 && (
         <div className="rounded-xl bg-[#16171d] border border-[#24252d] p-3 space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
-            <Palette className="w-3.5 h-3.5 text-amber-400" />
+            <Palette className="w-3.5 h-3.5 text-zinc-400" />
             <span>Detected Style</span>
           </div>
           {palettes.length > 0 && (
@@ -201,7 +171,7 @@ export const SceneInspectorSection: React.FC<SceneInspectorSectionProps> = ({
       {detected.hasAnimation && (
         <div className="rounded-xl bg-[#16171d] border border-[#24252d] p-3 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <Sparkles className="w-3.5 h-3.5 text-zinc-400" />
             <span>Detected Animation</span>
           </div>
           <div className="grid grid-cols-2 gap-2">

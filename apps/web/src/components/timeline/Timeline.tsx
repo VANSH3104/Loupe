@@ -3390,9 +3390,9 @@ export const Timeline = memo(function Timeline({
                               </span>
                             </div>
                           ) : clip.type === "scene" ? (
-                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-amber-600/90 via-amber-500/85 to-orange-600/90 border border-amber-400/60 rounded-md shadow-sm">
+                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-pink-500/90 via-rose-500/85 to-pink-600/90 border border-pink-300/60 rounded-md shadow-sm">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="px-1 py-0.2 rounded bg-black/35 text-[8.5px] font-mono font-bold text-amber-200 uppercase shrink-0">
+                                <span className="px-1 py-0.2 rounded bg-black/30 text-[8.5px] font-mono font-bold text-pink-100 uppercase shrink-0">
                                   {clip.sceneConfig?.renderer === "three-3d"
                                     ? "3D"
                                     : clip.sceneConfig?.renderer === "svg-canvas"
@@ -3406,7 +3406,7 @@ export const Timeline = memo(function Timeline({
                                 </span>
                               </div>
                               {clip.sceneConfig?.codeOverride?.trim() && (
-                                <span className="px-1 py-0.2 rounded bg-black/30 text-[8.5px] font-mono text-amber-100 shrink-0">
+                                <span className="px-1 py-0.2 rounded bg-black/25 text-[8.5px] font-mono text-pink-100 shrink-0">
                                   Code
                                 </span>
                               )}
