@@ -1,8 +1,16 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
-import { SlidersHorizontal, Folder } from "lucide-react";
+import { Bug, SlidersHorizontal, Folder } from "lucide-react";
 import { getCustomSaveDirectory, DEFAULT_DISK_PATH } from "@/lib/project-store";
 import { useIsMacOS } from "@/lib/platform";
+
+const GITHUB_ISSUES_URL = "https://github.com/VANSH3104/Loupe/issues/new";
+
+function openBugReportPage() {
+  if (typeof window !== "undefined") {
+    window.open(GITHUB_ISSUES_URL, "_blank", "noopener,noreferrer");
+  }
+}
 
 function formatShortFolder(dir: string): string {
   const cleaned = dir.replace(/\/+$/, "");
@@ -61,6 +69,19 @@ export function AppHeader() {
             {formatShortFolder(currentSaveDir)}
           </span>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void openBugReportPage()}
+          className="group inline-flex items-center gap-1.5 h-7 px-2 rounded-md bg-[#14151a] border border-[#24252d] hover:bg-[#1e2028] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
+          title="Found a bug? Report an issue on GitHub"
+          aria-label="Report a bug on GitHub"
+        >
+          <Bug className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden group-hover:inline text-[11px] font-medium whitespace-nowrap">
+            Report Bug
+          </span>
+        </button>
 
         <Link
           to="/settings"

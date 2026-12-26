@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { getPlatform, useIsMacOS } from "@/lib/platform";
 import {
+  Bug,
   ChevronDown,
   Download,
   Minus,
@@ -10,6 +11,14 @@ import {
   Check,
   LayoutGrid,
 } from "lucide-react";
+
+const GITHUB_ISSUES_URL = "https://github.com/VANSH3104/Loupe/issues/new";
+
+function openBugReportPage() {
+  if (typeof window !== "undefined") {
+    window.open(GITHUB_ISSUES_URL, "_blank", "noopener,noreferrer");
+  }
+}
 import {
   ToggleLeftSidebarIcon,
   ToggleTimelineIcon,
@@ -121,7 +130,7 @@ export function EditorHeader({
           <img
             src="/favicon.svg?v=3"
             alt="Loupe"
-            className="w-6 h-6 rounded-md select-none"
+            className="w-5 h-5 rounded-md select-none"
           />
 
           {/* Project Title (Click to rename) */}
@@ -261,8 +270,23 @@ export function EditorHeader({
         </div>
       </div>
 
-      {/* Right: Panel Layout Toggles */}
+      {/* Right: Panel Layout Toggles & Bug Report */}
       <div className="flex items-center gap-1 titlebar-no-drag">
+        <button
+          type="button"
+          onClick={() => void openBugReportPage()}
+          className="group inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition cursor-pointer"
+          title="Found a bug? Report an issue on GitHub"
+          aria-label="Report a bug on GitHub"
+        >
+          <Bug className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden group-hover:inline text-[11px] font-medium whitespace-nowrap">
+            Report Bug
+          </span>
+        </button>
+
+        <div className="w-px h-3.5 bg-white/[0.08] mx-0.5" />
+
         <button
           onClick={onToggleLeftCollapse}
           className={`p-1.5 rounded-md hover:bg-white/[0.06] transition cursor-pointer ${
