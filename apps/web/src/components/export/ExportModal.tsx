@@ -6,10 +6,10 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   Download,
   Film,
   Loader2,
-  ShieldCheck,
   X,
 } from "lucide-react";
 import type { ExportSettings } from "@/lib/media-engine";
@@ -246,6 +246,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   );
   const bitrate = bitrateMbps * 1000;
   const [audioBitrateKbps, setAudioBitrateKbps] = useState<number>(192);
+  const [qcExpanded, setQcExpanded] = useState(false);
   const isAudioOnly = codec === "mp3" || codec === "wav";
   const [tenBitColor, setTenBitColor] = useState<boolean>(false);
   const [hardwareAccel, setHardwareAccel] = useState<boolean>(
@@ -1006,56 +1007,57 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.98, opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className="relative z-10 w-full max-w-5xl max-h-[calc(100vh-48px)] bg-[#14151a] border border-[#24252d] rounded-2xl shadow-2xl flex flex-col overflow-hidden select-none"
+            className="relative z-10 w-full max-w-5xl max-h-[calc(100vh-48px)] bg-[#121318] border border-white/[0.08] rounded-2xl shadow-2xl flex flex-col overflow-hidden select-none"
           >
             {/* Header */}
-            <div className="px-6 py-3.5 border-b border-[#24252d] flex items-center justify-between bg-[#14151a] shrink-0">
-              <div className="w-8" />
+            <div className="h-12 px-6 border-b border-white/[0.08] flex items-center justify-between bg-[#121318] shrink-0">
               <div className="flex items-center gap-2">
-                <ArrowUpRight className="w-3.5 h-3.5" style={{ color: "var(--loupe-accent, #38bdf8)" }} />
-                <h2 className="text-xs font-semibold text-zinc-100">Export</h2>
+                <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">Export</h2>
+                <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
+                  {width}×{height} · {fps} fps
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 disabled={isExporting}
                 title="Close (Esc)"
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition disabled:opacity-40 cursor-pointer"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors disabled:opacity-40 cursor-pointer"
               >
                 <X className="w-4 h-4" strokeWidth={1.5} />
               </button>
             </div>
 
             {/* 3-Column Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-5">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
               {unboundSlots.length > 0 && (
-                <div className="p-3 rounded-lg bg-amber-950/25 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2.5">
+                <div className="p-4 rounded-xl bg-[#17181f] border border-white/[0.08] text-xs text-zinc-200 flex items-start gap-3">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.5} />
-                  <div className="space-y-0.5">
-                    <div className="font-medium">
+                  <div className="space-y-1">
+                    <div className="font-medium text-zinc-100">
                       {unboundSlots.length} empty video {unboundSlots.length === 1 ? "slot" : "slots"}
                     </div>
-                    <p className="text-[11px] text-amber-200/80">
-                      Drop video media onto every dashed slot on the timeline before rendering.
+                    <p className="text-[11px] text-zinc-400">
+                      Drop video media onto every dashed slot on the timeline before rendering
                     </p>
                   </div>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 {/* Left Column: Preview & Summary */}
                 <div className="space-y-5">
-                  <div className="space-y-2.5">
-                    <h3 className="text-xs font-semibold text-zinc-100">Preview</h3>
-                    <div className="rounded-xl overflow-hidden bg-[#0e0f13] border border-[#24252d] aspect-video flex items-center justify-center relative">
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-medium text-zinc-300">Preview</h3>
+                    <div className="rounded-xl overflow-hidden bg-[#0b0c10] border border-white/[0.08] aspect-video flex items-center justify-center relative">
                       <canvas
                         ref={previewCanvasRef}
                         className="w-full h-full object-contain"
                       />
                       {!previewThumbUrl && clips.length === 0 && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-zinc-500 pointer-events-none">
-                          <Film className="w-6 h-6" strokeWidth={1.4} />
-                          <span className="text-[11px] font-mono">{width}×{height}</span>
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-zinc-500 pointer-events-none">
+                          <Film className="w-5 h-5" strokeWidth={1.5} />
+                          <span className="text-[11px] font-mono tabular-nums">{width}×{height}</span>
                         </div>
                       )}
                     </div>
@@ -1067,7 +1069,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           : Math.min(100, Math.max(0, (previewTimeSec / maxDur) * 100));
                         return (
                           <div className="relative h-4 flex items-center group">
-                            <div className="w-full h-1 rounded-full bg-[#24252d] overflow-hidden">
+                            <div className="w-full h-1 rounded-full bg-white/[0.08] overflow-hidden">
                               <div
                                 className="h-full rounded-full transition-[width] duration-75"
                                 style={{
@@ -1078,7 +1080,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                             </div>
                             {!isExporting && (
                               <div
-                                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white shadow border border-black/40 pointer-events-none transition-transform group-hover:scale-125"
+                                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-zinc-100 shadow border border-black/40 pointer-events-none"
                                 style={{ left: `${pct}%` }}
                               />
                             )}
@@ -1097,40 +1099,40 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           </div>
                         );
                       })()}
-                      <div className="flex items-center justify-between text-[10.5px] font-mono text-zinc-500 tabular-nums">
+                      <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500 tabular-nums">
                         <span>
                           00:00:{(isExporting ? (exportProgress / 100) * telemetry.durationSec : previewTimeSec).toFixed(2).padStart(5, "0")} / 00:00:{telemetry.durationSec.toFixed(2).padStart(5, "0")}
                         </span>
                         {isExporting && (
-                          <span className="text-zinc-300">Rendering {exportProgress}%</span>
+                          <span className="text-zinc-200">Rendering {exportProgress}%</span>
                         )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="space-y-2 pt-2 border-t border-[#24252d]">
-                    <h3 className="text-xs font-semibold text-zinc-100">Summary</h3>
-                    <div className="rounded-xl bg-[#17181f] border border-[#24252d] divide-y divide-[#24252d] text-xs">
-                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                        <span className="text-zinc-400">Format</span>
-                        <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
+                  <div className="space-y-3 pt-4 border-t border-white/[0.08]">
+                    <h3 className="text-xs font-medium text-zinc-300">Summary</h3>
+                    <div className="rounded-xl bg-[#17181f] border border-white/[0.08] divide-y divide-white/[0.06] text-xs">
+                      <div className="px-3 py-2 flex items-center justify-between gap-3">
+                        <span className="text-zinc-400 shrink-0">Format</span>
+                        <span className="font-mono text-[11px] text-zinc-200 tabular-nums text-right truncate">
                           {isAudioOnly
                             ? codec === "wav"
-                              ? "WAV · 48 kHz · 16-bit PCM Stereo"
-                              : `MP3 · 48 kHz · ${audioBitrateKbps} kbps Stereo`
+                              ? "WAV · 48 kHz · 16-bit"
+                              : `MP3 · ${audioBitrateKbps}k Stereo`
                             : codec === "prores"
-                              ? `${width} × ${height} · ${fps} fps · PRORES 422 HQ · ${audioBitrateKbps}k`
-                              : `${width} × ${height} · ${fps} fps · ${codec.toUpperCase()} · ${bitrateMbps}M · ${audioBitrateKbps}k${isDesktop && tenBitColor ? " · 10-bit" : ""}`}
+                              ? `${width}×${height} · ProRes 422 HQ`
+                              : `${width}×${height} · ${codec.toUpperCase()} · ${bitrateMbps}M${isDesktop && tenBitColor ? " · 10-bit" : ""}`}
                         </span>
                       </div>
-                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                        <span className="text-zinc-400">Duration</span>
+                      <div className="px-3 py-2 flex items-center justify-between gap-3">
+                        <span className="text-zinc-400 shrink-0">Duration</span>
                         <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
                           {telemetry.durationSec.toFixed(1)}s ({telemetry.estSizeLabel})
                         </span>
                       </div>
-                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                        <span className="text-zinc-400">Contents</span>
+                      <div className="px-3 py-2 flex items-center justify-between gap-3">
+                        <span className="text-zinc-400 shrink-0">Contents</span>
                         <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
                           {telemetry.clipCount} clips · {telemetry.activeTracks} tracks
                         </span>
@@ -1141,8 +1143,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
                 {/* Middle Column: Output */}
                 <div className="space-y-3">
-                  <h3 className="text-xs font-semibold text-zinc-100">Output</h3>
-                  <div className="space-y-2.5 text-xs">
+                  <h3 className="text-xs font-medium text-zinc-300">Output</h3>
+                  <div className="space-y-2 text-xs">
                     <div className="flex items-center justify-between gap-3 py-1">
                       <span className="text-zinc-400">Format</span>
                       <select
@@ -1318,13 +1320,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
 
                 {/* Right Column: Destination & NLE */}
-                <div className="space-y-5">
-                  <div className="space-y-2.5">
-                    <h3 className="text-xs font-semibold text-zinc-100">Destination</h3>
+                <div className="space-y-6">
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-medium text-zinc-300">Destination</h3>
                     {isDesktop ? (
-                      <div className="space-y-2">
-                        <div className="space-y-1">
-                          <label className="text-[10.5px] font-medium text-zinc-400">File name</label>
+                      <div className="space-y-3">
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-medium text-zinc-400">File name</label>
                           <div className="flex items-center">
                             <input
                               type="text"
@@ -1340,15 +1342,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                                 setOutputPath(`${dir}${sep}${rawBase}.${ext}`);
                               }}
                               placeholder="my_export"
-                              className="flex-1 min-w-0 h-8 bg-[#17181f] border border-[#24252d] border-r-0 rounded-l-lg px-2.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-zinc-400 transition"
+                              className="flex-1 min-w-0 h-8 bg-[#17181f] border border-white/[0.08] border-r-0 rounded-l-lg px-2.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-zinc-400 transition-colors"
                             />
-                            <span className="h-8 px-2.5 bg-[#121318] border border-[#24252d] rounded-r-lg text-[11px] font-mono text-zinc-400 flex items-center select-none shrink-0">
+                            <span className="h-8 px-2.5 bg-[#0e0f13] border border-white/[0.08] rounded-r-lg text-[11px] font-mono text-zinc-400 flex items-center select-none shrink-0">
                               .{CODEC_OPTIONS.find((c) => c.id === codec)?.ext ?? "mp4"}
                             </span>
                           </div>
                         </div>
-                        <div className="space-y-1">
-                          <label className="text-[10.5px] font-medium text-zinc-400">Folder</label>
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-medium text-zinc-400">Folder</label>
                           <div className="flex items-center gap-2">
                             <input
                               type="text"
@@ -1364,33 +1366,33 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                                 setOutputPath(next);
                                 saveExportDirFromPath(next);
                               }}
-                              className="flex-1 min-w-0 h-8 bg-[#17181f] border border-[#24252d] rounded-lg px-2.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-zinc-400 transition"
+                              className="flex-1 min-w-0 h-8 bg-[#17181f] border border-white/[0.08] rounded-lg px-2.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-zinc-400 transition-colors"
                             />
                             <button
                               type="button"
                               onClick={handleBrowseOutputPath}
-                              className="h-8 px-2.5 rounded-lg bg-[#1b1c24] hover:bg-[#242632] border border-[#2e303c] text-xs text-zinc-200 flex items-center gap-1.5 transition shrink-0 cursor-pointer"
+                              className="h-8 px-3 rounded-lg bg-[#1b1c24] hover:bg-[#242632] border border-white/[0.1] text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.5} />
                               <span>Browse</span>
                             </button>
                           </div>
                         </div>
-                        <p className="text-[10.5px] font-mono text-zinc-500 truncate">{outputPath}</p>
+                        <p className="text-[11px] font-mono text-zinc-500 truncate">{outputPath}</p>
                       </div>
                     ) : (
-                      <div className="rounded-lg bg-[#17181f] border border-[#24252d] px-3 py-2.5 text-[11px] text-zinc-400 flex items-center justify-between gap-2">
+                      <div className="rounded-xl bg-[#17181f] border border-white/[0.08] px-3 py-2.5 text-[11px] text-zinc-400 flex items-center justify-between gap-2">
                         <span>Downloads directly as WebM</span>
                         <span className="font-mono text-zinc-200">.webm</span>
                       </div>
                     )}
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-3 pt-4 border-t border-white/[0.08]">
                     <div>
-                      <h3 className="text-xs font-semibold text-zinc-100">Timeline interchange</h3>
-                      <p className="text-[11px] text-zinc-500 mt-0.5">
-                        Export cuts & markers for Premiere, DaVinci, or YouTube.
+                      <h3 className="text-xs font-medium text-zinc-300">Timeline interchange</h3>
+                      <p className="text-[11px] text-zinc-500 mt-1">
+                        Export cuts and markers for Premiere, DaVinci, or YouTube
                       </p>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
@@ -1406,13 +1408,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           type="button"
                           disabled={isExporting || clips.length === 0}
                           onClick={() => handleDownloadNle(item.id)}
-                          className="px-2.5 py-2 rounded-lg bg-[#17181f] hover:bg-[#1e202a] border border-[#24252d] text-left transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer group"
+                          className="p-2.5 rounded-xl bg-[#17181f] hover:bg-[#1e202a] border border-white/[0.08] text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer group"
                         >
                           <div className="flex items-center justify-between text-[11px] font-medium text-zinc-200">
                             <span>{item.label}</span>
-                            <ArrowUpRight className="w-3 h-3 text-zinc-500 group-hover:text-zinc-200 transition" strokeWidth={1.5} />
+                            <ArrowUpRight className="w-3 h-3 text-zinc-500 group-hover:text-zinc-200 transition-colors" strokeWidth={1.5} />
                           </div>
-                          <div className="text-[10px] font-mono text-zinc-500">{item.ext}</div>
+                          <div className="text-[11px] font-mono text-zinc-500 mt-0.5">{item.ext}</div>
                         </button>
                       ))}
                     </div>
@@ -1425,118 +1427,123 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
               </div>
 
-              {/* Render Result */}
-              {exportResult && (
-                <div
-                  className={`p-3 rounded-lg border flex items-start gap-2.5 text-xs ${
-                    exportResult.success
-                      ? "bg-emerald-950/25 border-emerald-500/35 text-emerald-200"
-                      : "bg-red-950/25 border-red-500/35 text-red-200"
-                  }`}
-                >
-                  {exportResult.success ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" strokeWidth={1.5} />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" strokeWidth={1.5} />
+              {/* Render Result & QC (single compact status row) */}
+              {(exportResult || isRunningQc || qcReport || qcError) && (
+                <div className="pt-4 border-t border-white/[0.08] flex flex-col gap-2 text-xs">
+                  {exportResult && (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {exportResult.success ? (
+                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" strokeWidth={1.5} />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 shrink-0 text-red-400" strokeWidth={1.5} />
+                        )}
+                        <span className="font-medium text-zinc-100 shrink-0">
+                          {exportResult.success ? "Saved" : "Export failed"}
+                        </span>
+                        <span
+                          className="font-mono text-[11px] text-zinc-400 truncate"
+                          title={exportResult.success ? exportResult.path : exportResult.error}
+                        >
+                          {exportResult.success
+                            ? (exportResult.path ?? "").split(/[/\\]/).pop() || exportResult.path || "Completed"
+                            : exportResult.error}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        {isRunningQc && (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+                            <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
+                            Checking loudness
+                          </span>
+                        )}
+                        {!isRunningQc && qcReport && (() => {
+                          const hasWarnings =
+                            qcReport.issues.length > 0 ||
+                            qcReport.black_ranges.length > 0 ||
+                            qcReport.freeze_ranges.length > 0 ||
+                            qcReport.silence_ranges.length > 0;
+                          return (
+                            <div className="inline-flex items-center gap-2 font-mono text-[11px] text-zinc-400 tabular-nums">
+                              {hasWarnings ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setQcExpanded((v) => !v)}
+                                  className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 transition-colors cursor-pointer font-sans font-medium"
+                                >
+                                  <span>{qcReport.passed ? "QC passed" : "QC warning"}</span>
+                                  <ChevronDown
+                                    className={`w-3 h-3 transition-transform ${qcExpanded ? "rotate-180" : ""}`}
+                                    strokeWidth={1.5}
+                                  />
+                                </button>
+                              ) : (
+                                <span className={qcReport.passed ? "text-emerald-400 font-sans font-medium" : "text-amber-400 font-sans font-medium"}>
+                                  {qcReport.passed ? "QC passed" : "QC warning"}
+                                </span>
+                              )}
+                              {qcReport.integrated_lufs !== null && (
+                                <span>{qcReport.integrated_lufs.toFixed(1)} LUFS</span>
+                              )}
+                              {qcReport.true_peak_dbtp !== null && (
+                                <span>{qcReport.true_peak_dbtp.toFixed(1)} dBTP</span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                        {!isRunningQc && qcError && (
+                          <span className="text-[11px] text-zinc-500" title={qcError}>
+                            QC skipped
+                          </span>
+                        )}
+                        {exportResult.success && exportResult.downloadUrl && (
+                          <a
+                            href={exportResult.downloadUrl}
+                            download={exportResult.downloadName || "loupe_export.webm"}
+                            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 text-[11px] font-medium transition-colors"
+                          >
+                            <Download className="w-3 h-3" strokeWidth={1.5} />
+                            <span>Download</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
                   )}
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <p className="font-medium">
-                      {exportResult.success ? "Render complete" : "Export failed"}
-                    </p>
-                    <p className="font-mono text-[11px] break-all max-h-24 overflow-y-auto opacity-80">
-                      {exportResult.success ? exportResult.path : exportResult.error}
-                    </p>
-                    {exportResult.success && exportResult.downloadUrl && (
-                      <a
-                        href={exportResult.downloadUrl}
-                        download={exportResult.downloadName || "loupe_export.webm"}
-                        className="inline-flex items-center gap-1.5 mt-1 px-2.5 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-100 text-[11px] font-medium transition"
-                      >
-                        <Download className="w-3 h-3" strokeWidth={1.5} />
-                        <span>Download again</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
 
-              {/* Post-Render QC */}
-              {(isRunningQc || qcReport || qcError) && (
-                <div
-                  className={`p-3 rounded-lg border text-xs space-y-2 ${
-                    isRunningQc
-                      ? "bg-[#12141c] border-white/[0.08] text-zinc-300"
-                      : qcError || (qcReport && !qcReport.passed)
-                        ? "bg-amber-950/25 border-amber-500/35 text-amber-200"
-                        : "bg-emerald-950/20 border-emerald-500/35 text-emerald-200"
-                  }`}
-                >
-                  {isRunningQc ? (
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300" />
-                      <span>Running Post-Render QC (-14 LUFS)...</span>
+                  {!exportResult && isRunningQc && (
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                      <span>Checking loudness</span>
                     </div>
-                  ) : qcError ? (
-                    <div className="flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" strokeWidth={1.5} />
-                      <div>
-                        <p className="font-medium">Post-Render QC unavailable</p>
-                        <p className="text-[11px] opacity-80 font-mono">{qcError}</p>
-                      </div>
-                    </div>
-                  ) : qcReport ? (
-                    <>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 font-medium">
-                          {qcReport.passed ? (
-                            <ShieldCheck className="w-4 h-4 text-emerald-400" strokeWidth={1.5} />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
-                          )}
-                          <span>{qcReport.passed ? "QC passed" : "QC warning"}</span>
-                        </div>
-                        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
-                          <span>
-                            LUFS:{" "}
-                            {qcReport.integrated_lufs !== null
-                              ? qcReport.integrated_lufs.toFixed(1)
-                              : "N/A"}
-                          </span>
-                          <span>
-                            Peak:{" "}
-                            {qcReport.true_peak_dbtp !== null
-                              ? qcReport.true_peak_dbtp.toFixed(1)
-                              : "N/A"}
-                          </span>
-                        </div>
-                      </div>
-                      {(qcReport.issues.length > 0 ||
-                        qcReport.black_ranges.length > 0 ||
-                        qcReport.freeze_ranges.length > 0 ||
-                        qcReport.silence_ranges.length > 0) && (
-                        <ul className="space-y-0.5 text-[11px] opacity-90 list-disc list-inside">
-                          {qcReport.issues.map((issue, idx) => (
-                            <li key={idx}>{issue.message}</li>
-                          ))}
-                          {qcReport.issues.length === 0 && qcReport.black_ranges.length > 0 && (
-                            <li>{qcReport.black_ranges.length} black frame segment(s) detected</li>
-                          )}
-                          {qcReport.issues.length === 0 && qcReport.freeze_ranges.length > 0 && (
-                            <li>{qcReport.freeze_ranges.length} freeze frame segment(s) detected</li>
-                          )}
-                          {qcReport.issues.length === 0 && qcReport.silence_ranges.length > 0 && (
-                            <li>{qcReport.silence_ranges.length} silence segment(s) detected</li>
-                          )}
-                        </ul>
+                  )}
+
+                  {!isRunningQc && qcExpanded && qcReport && (
+                    qcReport.issues.length > 0 ||
+                    qcReport.black_ranges.length > 0 ||
+                    qcReport.freeze_ranges.length > 0 ||
+                    qcReport.silence_ranges.length > 0
+                  ) && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-6 text-[11px] text-amber-300/90">
+                      {qcReport.issues.map((issue, idx) => (
+                        <span key={idx}>{issue.message}</span>
+                      ))}
+                      {qcReport.issues.length === 0 && qcReport.black_ranges.length > 0 && (
+                        <span>{qcReport.black_ranges.length} black segment(s)</span>
                       )}
-                    </>
-                  ) : null}
+                      {qcReport.issues.length === 0 && qcReport.freeze_ranges.length > 0 && (
+                        <span>{qcReport.freeze_ranges.length} freeze segment(s)</span>
+                      )}
+                      {qcReport.issues.length === 0 && qcReport.silence_ranges.length > 0 && (
+                        <span>{qcReport.silence_ranges.length} silence segment(s)</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
             {/* Footer */}
-            <div className="px-6 py-3.5 bg-[#14151a] border-t border-[#24252d] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-6 py-3 bg-[#121318] border-t border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => {
