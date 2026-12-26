@@ -3169,12 +3169,6 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
       })
     ),
     execute: async (args, state) => {
-      if (!args.templateId && !args.codeOverride?.trim()) {
-        return {
-          ok: false,
-          text: "Custom add_scene_node calls without templateId must include codeOverride (<svg>...</svg> for svg-canvas, render(ctx, state) for canvas-2d/three-3d, or GLSL shader).",
-        };
-      }
       const baseConfig = args.templateId
         ? skillPackRegistry.instantiateSceneConfig(args.templateId, {
             ...(args.mode ? { mode: args.mode } : {}),

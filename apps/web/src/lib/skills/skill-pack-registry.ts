@@ -203,7 +203,12 @@ export class SkillPackRegistry {
         .join("\n\n");
 
       if (typeof (skillRegistry as { register?: unknown }).register === "function") {
-        (skillRegistry as { register: (skill: any) => unknown }).register({
+        const sr = skillRegistry as {
+          get?: (id: string) => unknown;
+          register: (skill: any) => unknown;
+        };
+        if (typeof sr.get === "function" && sr.get(pack.id)) continue;
+        sr.register({
           id: pack.id,
           name: pack.name,
           version: "1.0.0",
