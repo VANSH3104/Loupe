@@ -44,8 +44,8 @@ failureConditions:
 # Audio Mastering & Mixing
 
 ## Workflow
-1. **Inspect Audio**: Call `get_timeline` and `get_audio_stats({ clipId })` to read active `a1`/`a2` clips, RMS/peak levels, and silence regions (`find_dead_air`).
+1. **Inspect Audio**: Call `get_timeline` and `get_audio_stats({ clipId })` to read active `a1`/`a2` clips, energy levels, and silence regions (`find_dead_air`).
 2. **Balance Mix (`master_audio`)**:
-   - Call `master_audio({ dialogueVolume?, musicVolume? })` to balance primary speech (`~1.0`) against background music (`0.15–0.28` under speech).
-   - If dialogue has harsh pauses or dead air, call `transcribe` + `find_dead_air` before trimming.
-3. **Verify**: Run `verify_timeline` and `qc_report` (or `qc_media_file({ targetLufs: -14 })` after export).
+   - Call `master_audio({ startTime?, endTime? })` to balance primary dialogue (`1.0`) against music/audio beds (`0.25`) across the timeline or target range.
+   - For fine-grained per-clip gain, adjust individual clips via `set_volume` / `trim`; call `transcribe` + `find_dead_air` before trimming harsh pauses.
+3. **Verify**: Run `verify_timeline` and `qc_report` (or MCP-only `qc_media_file({ targetLufs: -14 })` after export).

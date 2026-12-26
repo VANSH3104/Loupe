@@ -48,5 +48,9 @@ failureConditions:
    - Titles/lower-thirds: `add_text({ text, startTime, duration, position: "top" | "center" | "bottom", fontFamily, fontSize, color, backgroundColor, animationIn, animationOut, behindSubject })`.
    - Captions: `transcribe` first, then `add_captions` / `set_caption_style`.
    - Rich cards/badges: `add_scene_node` on the `scene` track (`update_scene_node` to patch).
-   - Keep `5%–95%` safe margins (`10%–80%` vertical in `9:16`) and `>= 4.5:1` contrast.
+   - **`svg-canvas` Authoring Contract** (`renderer: "svg-canvas"` with `<svg ...>` `codeOverride`):
+     - Use valid SVG tags only: `<svg>`, `<g>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`, `<path>`, `<text>`, and `<defs>` with `<linearGradient>` / `<radialGradient>` (`url(#id)`).
+     - Animate with `{{progress}}` (`0..1`), `{{t}}` (seconds), and `{{duration}}` tokens (plus `{{themeBg}}`, `{{themeSurface}}`, `{{themeAccent}}`, `{{themeText}}`, `{{themeFont}}`, or `props` keys).
+     - Never use `<foreignObject>`, `<filter>` / `fe*` filter primitives, or async external `<image>` URLs.
+   - **Caption Safe-Zone & Contrast**: Keep lower-thirds, callouts, and `scene` overlays out of the bottom caption band (`y: 65%–82%`), stay within `5%–95%` horizontal (`10%–80%` vertical in `9:16`), and maintain `>= 4.5:1` contrast.
 3. **Verify**: Run `verify_timeline` and `inspect_frame` at overlay midpoints.

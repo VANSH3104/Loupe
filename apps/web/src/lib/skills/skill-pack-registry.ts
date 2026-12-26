@@ -48,21 +48,19 @@ function dispatchTemplatesUpdated(): void {
 function loadUserTemplatesFromStorage(): SkillPackTemplate[] {
   if (typeof window === "undefined" || !window.localStorage) return [];
   try {
-    const raw = window.localStorage.getItem(USER_TEMPLATES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SkillPackTemplate[]) : [];
+    window.localStorage.removeItem(USER_TEMPLATES_STORAGE_KEY);
   } catch {
-    return [];
+    // Ignore storage errors
   }
+  return [];
 }
 
-function saveUserTemplatesToStorage(templates: SkillPackTemplate[]): void {
+function saveUserTemplatesToStorage(_templates: SkillPackTemplate[]): void {
   if (typeof window === "undefined" || !window.localStorage) return;
   try {
-    window.localStorage.setItem(USER_TEMPLATES_STORAGE_KEY, JSON.stringify(templates));
+    window.localStorage.removeItem(USER_TEMPLATES_STORAGE_KEY);
   } catch {
-    // Ignore storage quota errors in constrained environments
+    // Ignore storage errors
   }
 }
 
@@ -184,7 +182,9 @@ export class SkillPackRegistry {
   }
 
   syncToAgentSkillRegistry(
-    skillRegistry: Record<string, { name: string; description: string; instructions: string }>
+    skillRegistry:
+      | { register: (skill: any) => unknown }
+      | Record<string, { name: string; description: string; instructions: string }>
   ): void {
     for (const pack of this.packs.values()) {
       const templateLines = pack.templates
@@ -192,19 +192,56 @@ export class SkillPackRegistry {
         .join("\n");
       const paletteLines = pack.palettes.map((p) => `- ${p.id}: ${p.name}`).join("\n");
       const rulesLines = pack.rules.map((r) => `- ${r}`).join("\n");
-      skillRegistry[pack.id] = {
-        name: pack.name,
-        description: pack.description,
-        instructions: [
-          pack.skillMarkdown ?? pack.description,
-          pack.beatStructure?.length ? `Beat Structure: ${pack.beatStructure.join(" -> ")}` : "",
-          rulesLines ? `Rules:\n${rulesLines}` : "",
-          paletteLines ? `Palettes:\n${paletteLines}` : "",
-          templateLines ? `Templates:\n${templateLines}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-      };
+      const instructions = [
+        pack.skillMarkdown ?? pack.description,
+        pack.beatStructure?.length ? `Beat Structure: ${pack.beatStructure.join(" -> ")}` : "",
+        rulesLines ? `Rules:\n${rulesLines}` : "",
+        paletteLines ? `Palettes:\n${paletteLines}` : "",
+        templateLines ? `Templates:\n${templateLines}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      if (typeof (skillRegistry as { register?: unknown }).register === "function") {
+        (skillRegistry as { register: (skill: any) => unknown }).register({
+          id: pack.id,
+          name: pack.name,
+          version: "1.0.0",
+          description: pack.description,
+          triggers: {
+            intents: ["scene", "template", "motion", "broll"],
+            keywords: [pack.id, pack.name.toLowerCase(), ...pack.templates.map((t) => t.id)],
+          },
+          requirements: {
+            resources: ["deterministic.engine_bus"],
+            capabilities: ["timeline.mutate"],
+            needsVision: true,
+            needsAudioAnalysis: false,
+          },
+          modelRequirements: {
+            minimumCapabilities: ["structuredJson"],
+            preferredCapabilities: ["toolCalling"],
+          },
+          inputsSchema: {},
+          outputsSchema: {},
+          allowedOperations: ["ADD_CLIP", "UPDATE_CLIP"],
+          dependencies: [],
+          executionPolicy: {
+            requiresApproval: false,
+            destructive: false,
+            reversible: true,
+          },
+          failureConditions: [],
+          fallbackBehavior: "deterministic",
+          instructions,
+        });
+      } else {
+        (skillRegistry as Record<string, { name: string; description: string; instructions: string }>)[pack.id] = {
+          name: pack.name,
+          description: pack.description,
+          instructions,
+        };
+      }
     }
   }
 }

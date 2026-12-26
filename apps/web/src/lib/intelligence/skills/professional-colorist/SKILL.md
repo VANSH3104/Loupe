@@ -40,8 +40,8 @@ failureConditions: []
 
 ## Workflow
 1. **Inspect First**: Call `get_timeline` and `inspect_frame` to check white balance, exposure, shadow crush, and skin tones.
-2. **Apply Grade (`set_color_grade` / `apply_color_grade`)**:
-   - **Internal `set_color_grade({ clipId, contrast?, saturation?, brightness?, temperature?, lutPreset?, dryRun? })`**: All numeric sliders in `[-100, +100]`.
+2. **Apply Grade (`set_color_grade`)**:
+   - Call `set_color_grade({ clipId, contrast?, saturation?, brightness?, temperature?, lutPreset?, dryRun? })` with all numeric sliders in `[-100, +100]`.
    - **Valid LUT Presets (`lutPreset`)**: `Teal & Orange`, `Moody Film Noir`, `Kodak Portra 400`, `Golden Hour`, `Cyberpunk Neon`, `CineStill 800T`, `Fuji 3513`, `Fuji Eterna 250D`, `Hollywood Blockbuster`.
    - For optical halation, glow, or bleach bypass (`vfx_halation`, `vfx_bleach_bypass`), add an `fx1` clip via `add_effect_clip` (`amount: 35–65`).
 3. **Verify**: Run `inspect_frame` and `verify_timeline` to ensure natural skin tones and zero highlight clipping.

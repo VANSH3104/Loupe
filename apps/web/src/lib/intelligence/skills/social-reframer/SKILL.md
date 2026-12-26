@@ -44,9 +44,9 @@ failureConditions: []
 # Social Media Reframer
 
 ## Workflow
-1. **Reframe Canvas**: Call `reframe({ aspect })` (internal) or `set_aspect_ratio({ aspectRatio })` (MCP). Valid values: `"16:9" | "9:16" | "1:1" | "21:9"`.
+1. **Reframe Canvas**: Call `reframe({ aspect })` (internal; or `social_reframe({ aspect })` macro). MCP-only equivalent: `set_aspect_ratio({ aspectRatio })`. Valid values: `"16:9" | "9:16" | "1:1" | "21:9"`.
 2. **Recenter & Pace**:
-   - Inspect frames via `inspect_frame`; recenter subjects using `set_clip_transform({ clipId, x, y, scale })` (MCP) or `set_motion_preset` (`motion-zoom-in`).
+   - Inspect frames via `inspect_frame`; recenter off-center subjects using MCP-only `set_clip_transform({ clipId, x, y, scale })` (do not use `set_motion_preset` / `motion-zoom-in` to recenter static framing).
    - Add timed captions: call `transcribe({ clipId })` then `add_captions({ clipId, style: "clean", position: "bottom" })` or `set_caption_style({ styleId: "hormozi" })`.
    - Keep text/captions inside `5%–95%` horizontal and `10%–80%` vertical safe margins in `9:16`.
 3. **Verify**: Run `verify_timeline` and `inspect_frame` at key timestamps.
