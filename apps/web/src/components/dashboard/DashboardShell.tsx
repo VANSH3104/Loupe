@@ -267,16 +267,24 @@ export function DashboardShell() {
         </div>
       </aside>
 
-      {/* Right Welcome Workspace */}
-      <main className="flex-1 overflow-y-auto px-6 py-6 sm:px-10 sm:py-8">
+      {/* Right Studio Workspace */}
+      <main
+        className="relative flex-1 overflow-y-auto px-6 py-6 sm:px-10 sm:py-8 border-t border-white/[0.04]"
+        style={{
+          backgroundColor: "#0e0f13",
+          backgroundImage:
+            "radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px), linear-gradient(180deg, #13151c 0%, #0d0e13 42%, #0b0c10 100%)",
+          backgroundSize: "24px 24px, 100% 100%",
+        }}
+      >
         <div className="max-w-5xl mx-auto w-full space-y-6">
           {/* Header & Search */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[#24252d]/80">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-white/[0.06]">
             <div className="flex items-baseline gap-3">
               <h1 className="text-2xl font-semibold text-zinc-100 tracking-tight">
-                Welcome back
+                Projects
               </h1>
-              <span className="px-2 py-0.5 rounded-full bg-[#14151a] border border-[#24252d] text-[11px] font-mono text-zinc-400 tabular-nums">
+              <span className="px-2 py-0.5 rounded-md bg-[#14151a] border border-white/[0.08] text-[11px] font-mono text-zinc-400 tabular-nums">
                 {projects.length} {projects.length === 1 ? "project" : "projects"}
               </span>
             </div>
@@ -286,10 +294,10 @@ export function DashboardShell() {
                 <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search projects..."
+                  placeholder="Search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full h-8 bg-[#14151a] border border-[#24252d] rounded-lg pl-8 pr-7 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
+                  className="w-full h-8 bg-[#14151a]/90 border border-white/[0.08] rounded-lg pl-8 pr-7 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
                 />
                 {searchQuery ? (
                   <button
@@ -369,10 +377,10 @@ export function DashboardShell() {
                       vid.currentTime = 0;
                     }
                   }}
-                  className="group rounded-2xl bg-[#14151a] border border-[#24252d] hover:border-[#3a3d4d] transition-all overflow-hidden flex flex-col justify-between cursor-pointer"
+                  className="group rounded-2xl bg-[#14151a]/95 border border-white/[0.07] hover:border-white/[0.16] hover:bg-[#171820] transition-[border-color,background-color] duration-150 overflow-hidden flex flex-col justify-between cursor-pointer"
                 >
                   {/* Thumbnail Container */}
-                  <div className="relative aspect-video w-full bg-[#0b0c10] overflow-hidden flex items-center justify-center border-b border-[#24252d]">
+                  <div className="relative aspect-video w-full bg-[#0b0c10] overflow-hidden flex items-center justify-center border-b border-white/[0.06]">
                     {isVideoMedia && firstMedia?.url ? (
                       <video
                         src={firstMedia.url}
@@ -381,13 +389,13 @@ export function DashboardShell() {
                         loop
                         playsInline
                         preload="metadata"
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 opacity-90 group-hover:opacity-100 pointer-events-none"
+                        className="w-full h-full object-cover transition-opacity duration-200 opacity-90 group-hover:opacity-100 pointer-events-none"
                       />
                     ) : thumbUrl ? (
                       <img
                         src={thumbUrl}
                         alt={proj.name}
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 opacity-90 group-hover:opacity-100"
+                        className="w-full h-full object-cover transition-opacity duration-200 opacity-90 group-hover:opacity-100"
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#101116]">
