@@ -42,7 +42,7 @@ export function AppHeader() {
           <img
             src="/loupe-wordmark.svg"
             alt="Loupe"
-            className="h-[22px] w-auto block select-none"
+            className="h-7 w-auto block select-none"
           />
         </Link>
       </div>
