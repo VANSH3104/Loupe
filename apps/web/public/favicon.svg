@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 104 104" width="128" height="128" fill="none" role="img" aria-label="Loupe">
   <defs>
-    <linearGradient id="loupeHeaderGrad" gradientUnits="userSpaceOnUse" x1="20" y1="14" x2="110" y2="108">
+    <linearGradient id="loupeHeaderGrad" gradientUnits="userSpaceOnUse" x1="102" y1="24" x2="192" y2="118">
       <stop offset="0%" stop-color="#FF4D6D"/>
       <stop offset="100%" stop-color="#5B5CE6"/>
     </linearGradient>

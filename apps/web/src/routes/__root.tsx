@@ -28,12 +28,12 @@ export const Route = createRootRoute({
     links: [
       {
         rel: 'icon',
-        href: '/favicon.svg?v=2',
+        href: '/favicon.svg?v=3',
         type: 'image/svg+xml',
       },
       {
         rel: 'alternate icon',
-        href: '/favicon.ico?v=2',
+        href: '/favicon.ico?v=3',
         type: 'image/x-icon',
       },
       {
