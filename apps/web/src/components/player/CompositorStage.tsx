@@ -229,9 +229,11 @@ export function CompositorStage(props: CompositorStageProps) {
           .finally(() => (maskJobRunning = false));
       }
 
-      const dpr = p.isPlaying
-        ? 1
-        : Math.min(window.devicePixelRatio || 1, MAX_PREVIEW_EDGE / Math.max(cssW, cssH));
+      const hasMotion = plan.visualLayers.some((l) => Boolean(l.motion));
+      const dpr =
+        p.isPlaying && plan.effectLayers.length === 0 && !hasMotion
+          ? 1
+          : Math.min(window.devicePixelRatio || 1, MAX_PREVIEW_EDGE / Math.max(cssW, cssH));
       const w = Math.max(1, Math.round(cssW * dpr));
       const h = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== w || canvas.height !== h) {

@@ -2502,16 +2502,25 @@ export class UnifiedWebGLCompositor {
       }
     }
 
+    const isBackgroundEffect = fx.clip.effectConfig?.category === "backgrounds";
+    const shouldClipToTargets =
+      (fx.clip.type === "effect" || fx.clip.type === "adjustment") &&
+      !isBackgroundEffect &&
+      targets.length > 0;
+
     // Render into an offscreen canvas whenever we read targetCanvas or need masking,
     // so targetCanvas is never read and written in the same draw.
     const useOffscreen = Boolean(aligned || (!isGlsl && cssFilter));
     let drawTargetCtx: CanvasRenderingContext2D = ctx2d;
+    let clippedCtx2d = false;
     if (useOffscreen) {
       UnifiedWebGLCompositor.ensureSize(this.maskedEffectCanvas, w, h);
       const mCtx = this.maskedEffectCanvas.getContext("2d");
       if (!mCtx) throw new Error("UnifiedWebGLCompositor: effect scratch canvas has no 2D context");
       mCtx.clearRect(0, 0, w, h);
       drawTargetCtx = mCtx;
+    } else if (shouldClipToTargets) {
+      clippedCtx2d = this.clipToTargetLayers(ctx2d, targets, w, h, resolveMedia);
     }
 
     if (isGlsl) {
@@ -2587,8 +2596,65 @@ export class UnifiedWebGLCompositor {
         drawTargetCtx.drawImage(aligned.mask, -p.drawW / 2, -p.drawH / 2, p.drawW, p.drawH);
         drawTargetCtx.restore();
       }
+      const clipApplied = shouldClipToTargets
+        ? this.clipToTargetLayers(ctx2d, targets, w, h, resolveMedia)
+        : false;
       ctx2d.drawImage(this.maskedEffectCanvas, 0, 0, w, h);
+      if (clipApplied) ctx2d.restore();
+    } else if (clippedCtx2d) {
+      ctx2d.restore();
     }
+  }
+
+  /**
+   * Clips `ctx2d` to the union of `targets` stage-space media rects so effects
+   * only affect actual video/image pixels and never bleed into empty letterbox bars.
+   */
+  private clipToTargetLayers(
+    ctx2d: CanvasRenderingContext2D,
+    targets: readonly PlannedClipLayer[],
+    w: number,
+    h: number,
+    resolveMedia: (clipId: string) => MediaSource | null
+  ): boolean {
+    const placements: LayerStagePlacement[] = [];
+    for (const target of targets) {
+      const media = resolveMedia(target.clip.id);
+      if (!media || !isTexImageReady(media)) continue;
+      const { w: mw, h: mh } = mediaDims(media);
+      if (mw <= 0 || mh <= 0) continue;
+      placements.push(computeLayerStagePlacement(target, w, h, mw, mh));
+    }
+    if (placements.length === 0) return false;
+
+    ctx2d.save();
+    if (
+      placements.length > 1 &&
+      typeof Path2D !== "undefined" &&
+      typeof DOMMatrix !== "undefined"
+    ) {
+      const union = new Path2D();
+      for (const p of placements) {
+        const rectPath = new Path2D();
+        rectPath.rect(p.crop.x, p.crop.y, p.crop.w, p.crop.h);
+        const m = new DOMMatrix()
+          .translate(p.translateX, p.translateY)
+          .rotate((p.rotationRad * 180) / Math.PI)
+          .scale(p.scaleX, p.scaleY);
+        union.addPath(rectPath, m);
+      }
+      ctx2d.clip(union);
+      return true;
+    }
+
+    const p = placements[0];
+    UnifiedWebGLCompositor.applyPlacement(ctx2d, p);
+    ctx2d.beginPath();
+    ctx2d.rect(p.crop.x, p.crop.y, p.crop.w, p.crop.h);
+    ctx2d.clip();
+    // Reset transform so subsequent drawImage(..., 0, 0, w, h) stays in stage space.
+    ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+    return true;
   }
 
   /** The aligned clip matte drawn into stage space, for shaders that sample `u_mask`. */

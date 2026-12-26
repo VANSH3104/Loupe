@@ -2133,18 +2133,18 @@ function StudioEditorPage() {
         const mediaOffset = activeAudioClip.offset || 0;
         const audioTarget = activeAudioClip.start + Math.max(0, (audio.currentTime - mediaOffset) / audioSpeed);
         const drift = audioTarget - nextTime;
-        if (Math.abs(drift) > 0.18) {
+        if (Math.abs(drift) > 0.25) {
           nextTime = audioTarget;
-        } else if (Math.abs(drift) > 0.03) {
-          nextTime += drift * 0.12;
+        } else if (Math.abs(drift) > 0.07) {
+          nextTime = Math.max(currentTimeRef.current, nextTime + drift * 0.08);
         }
       } else if (video && !video.paused && activeVideoClip && Number.isFinite(video.currentTime) && !video.seeking) {
         const videoTarget = resolveTimelineTimeFromSourceTime(activeVideoClip, video.currentTime);
         const drift = videoTarget - nextTime;
-        if (Math.abs(drift) > 0.2) {
+        if (Math.abs(drift) > 0.25) {
           nextTime = videoTarget;
-        } else if (Math.abs(drift) > 0.04) {
-          nextTime += drift * 0.1;
+        } else if (Math.abs(drift) > 0.08) {
+          nextTime = Math.max(currentTimeRef.current, nextTime + drift * 0.08);
         }
       }
 

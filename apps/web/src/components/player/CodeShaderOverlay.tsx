@@ -228,11 +228,38 @@ function ClipCanvas({
       ctx2d.globalCompositeOperation = "source-over";
     };
 
+    const getContainedMediaRect = (media: TexImageSource | null) => {
+      if (!media) return null;
+      let sw = 0;
+      let sh = 0;
+      if (typeof HTMLVideoElement !== "undefined" && media instanceof HTMLVideoElement) {
+        sw = media.videoWidth;
+        sh = media.videoHeight;
+      } else if (typeof HTMLImageElement !== "undefined" && media instanceof HTMLImageElement) {
+        sw = media.naturalWidth || media.width;
+        sh = media.naturalHeight || media.height;
+      } else if (typeof HTMLCanvasElement !== "undefined" && media instanceof HTMLCanvasElement) {
+        sw = media.width;
+        sh = media.height;
+      }
+      if (sw <= 0 || sh <= 0 || width <= 0 || height <= 0) return null;
+      const scale = Math.min(width / sw, height / sh);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      return {
+        dx: (width - dw) * 0.5,
+        dy: (height - dh) * 0.5,
+        dw,
+        dh,
+      };
+    };
+
     const blitToVisible2d = (
       sourceCanvas: HTMLCanvasElement,
       applyTo: string,
       maskEl: HTMLCanvasElement | null,
-      alpha = 1
+      alpha = 1,
+      mediaRect: { dx: number; dy: number; dw: number; dh: number } | null = null
     ) => {
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
@@ -241,10 +268,16 @@ function ClipCanvas({
       const ctx2d = canvas.getContext("2d");
       if (!ctx2d) return;
       ctx2d.clearRect(0, 0, width, height);
+      ctx2d.save();
+      if (mediaRect) {
+        ctx2d.beginPath();
+        ctx2d.rect(mediaRect.dx, mediaRect.dy, mediaRect.dw, mediaRect.dh);
+        ctx2d.clip();
+      }
       ctx2d.globalCompositeOperation = "source-over";
       ctx2d.globalAlpha = Math.max(0, Math.min(1, alpha));
       ctx2d.drawImage(sourceCanvas, 0, 0, width, height);
-      ctx2d.globalAlpha = 1;
+      ctx2d.restore();
       if (maskEl && maskEl.width > 0 && maskEl.height > 0 && (applyTo === "subject" || applyTo === "background")) {
         drawContainedMask(ctx2d, maskEl, applyTo === "subject" ? "destination-in" : "destination-out");
       }
@@ -338,7 +371,11 @@ function ClipCanvas({
             ctx2d?.clearRect(0, 0, width, height);
             return false;
           }
-          blitToVisible2d(glCanvas, applyTo, maskEl, amountNorm);
+          const mediaRect =
+            clip.effectConfig?.category !== "backgrounds"
+              ? getContainedMediaRect(src)
+              : null;
+          blitToVisible2d(glCanvas, applyTo, maskEl, amountNorm, mediaRect);
           return isTexImageReady(src);
         }
         if (clip.type === "shader") {
