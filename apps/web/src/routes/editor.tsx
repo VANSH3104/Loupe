@@ -1014,7 +1014,8 @@ function StudioEditorPage() {
     async (asset: StockMediaAsset, addToTimeline = false) => {
       try {
         const file = await downloadStockAssetFile(asset);
-        const inspected = await inspectMediaFile(file);
+        const stockId = `stock_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const inspected = await inspectMediaFile(file, stockId);
         const expectedType =
           asset.category === "music" || asset.category === "sound_effects"
             ? "audio"
@@ -1028,7 +1029,7 @@ function StudioEditorPage() {
             Number.isFinite(inspected.duration) && inspected.duration > 0
               ? inspected.duration
               : asset.duration || (expectedType === "audio" ? 10 : 5),
-          id: `stock_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: stockId,
         };
         setUploadedMedia((prev) => [media, ...prev]);
         void persistMediaToLoupeBundle(media.id, file.name, { blob: file })
@@ -1566,14 +1567,20 @@ function StudioEditorPage() {
         if (cancelled) return;
         setUploadedMedia((prev) => {
           const diskNames = new Set(diskFiles.map((f) => f.name));
-          const isAlreadyTracked = (f: (typeof diskFiles)[number]) =>
-            prev.some(
+          const stripMediaPrefix = (name: string) =>
+            name.replace(/^(?:m|stock|vid|aud)_[0-9a-z]+(?:_[0-9a-z]+)*-/i, "");
+          const isAlreadyTracked = (f: (typeof diskFiles)[number]) => {
+            const baseDiskName = stripMediaPrefix(f.name);
+            return prev.some(
               (m) =>
                 m.name === f.name ||
+                m.name === baseDiskName ||
+                stripMediaPrefix(m.name) === baseDiskName ||
                 f.name.startsWith(`${m.id}-`) ||
                 m.filePath === f.relPath ||
                 m.filePath?.endsWith(`/${f.name}`)
             );
+          };
           const missing = diskFiles.filter(
             (f) => !isAlreadyTracked(f) && !deletedMediaNamesRef.current.has(f.name)
           );
