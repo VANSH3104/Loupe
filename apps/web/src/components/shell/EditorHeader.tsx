@@ -119,7 +119,7 @@ export function EditorHeader({
         {/* Studio Badge */}
         <div className="flex items-center gap-2">
           <img
-            src="/favicon.svg"
+            src="/favicon.svg?v=2"
             alt="Loupe"
             className="w-6 h-6 rounded-md select-none"
           />
