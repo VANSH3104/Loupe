@@ -14,7 +14,16 @@ import {
 
 const GITHUB_ISSUES_URL = "https://github.com/VANSH3104/Loupe/issues/new";
 
-function openBugReportPage() {
+async function openBugReportPage() {
+  if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external_url", { url: GITHUB_ISSUES_URL });
+      return;
+    } catch {
+      // Fallback to window.open
+    }
+  }
   if (typeof window !== "undefined") {
     window.open(GITHUB_ISSUES_URL, "_blank", "noopener,noreferrer");
   }
@@ -109,9 +118,8 @@ export function EditorHeader({
 
   return (
     <header
-      data-tauri-drag-region
       suppressHydrationWarning
-      className={`h-[44px] border-b border-[#24252d] bg-[#0e0f13] pr-3 flex items-center justify-between text-xs shrink-0 relative z-50 titlebar-drag select-none ${
+      className={`h-[44px] border-b border-[#24252d] bg-[#0e0f13] pr-3 flex items-center justify-between text-xs shrink-0 relative z-50 select-none ${
         isMac ? "pl-[82px]" : "pl-3"
       }`}
     >
@@ -162,8 +170,11 @@ export function EditorHeader({
         </div>
       </div>
 
+      {/* Drag Spacer Left */}
+      <div data-tauri-drag-region className="flex-1 h-full titlebar-drag" />
+
       {/* Center: Floating Toolbar */}
-      <div className="titlebar-no-drag flex items-center bg-[#14151a] border border-[#24252d] rounded-lg px-2 py-1 gap-2">
+      <div className="titlebar-no-drag flex items-center bg-[#14151a] border border-[#24252d] rounded-lg px-2 py-1 gap-2 shrink-0">
 
         {/* Aspect Ratio Dropdown */}
         <div className="relative">
@@ -269,6 +280,9 @@ export function EditorHeader({
           </button>
         </div>
       </div>
+
+      {/* Drag Spacer Right */}
+      <div data-tauri-drag-region className="flex-1 h-full titlebar-drag" />
 
       {/* Right: Panel Layout Toggles & Bug Report */}
       <div className="flex items-center gap-1 titlebar-no-drag">

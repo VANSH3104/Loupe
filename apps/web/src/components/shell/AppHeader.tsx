@@ -6,7 +6,16 @@ import { useIsMacOS } from "@/lib/platform";
 
 const GITHUB_ISSUES_URL = "https://github.com/VANSH3104/Loupe/issues/new";
 
-function openBugReportPage() {
+async function openBugReportPage() {
+  if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external_url", { url: GITHUB_ISSUES_URL });
+      return;
+    } catch {
+      // Fallback to window.open
+    }
+  }
   if (typeof window !== "undefined") {
     window.open(GITHUB_ISSUES_URL, "_blank", "noopener,noreferrer");
   }
@@ -38,9 +47,8 @@ export function AppHeader() {
 
   return (
     <header
-      data-tauri-drag-region
       suppressHydrationWarning
-      className={`h-[44px] border-b border-[#24252d] bg-[#0e0f13] pr-3.5 flex items-center justify-between text-xs shrink-0 z-30 select-none titlebar-drag font-sans ${
+      className={`h-[44px] border-b border-[#24252d] bg-[#0e0f13] pr-3.5 flex items-center justify-between text-xs shrink-0 z-30 select-none font-sans ${
         isMac ? "pl-[82px]" : "pl-3.5"
       }`}
     >
@@ -56,7 +64,7 @@ export function AppHeader() {
       </div>
 
       {/* Center Drag Area */}
-      <div className="flex-1 h-full titlebar-drag" />
+      <div data-tauri-drag-region className="flex-1 h-full titlebar-drag" />
 
       {/* Right: Storage Directory Badge & Settings */}
       <div className="flex items-center gap-2 titlebar-no-drag">
