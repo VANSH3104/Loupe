@@ -1566,9 +1566,16 @@ function StudioEditorPage() {
         if (cancelled) return;
         setUploadedMedia((prev) => {
           const diskNames = new Set(diskFiles.map((f) => f.name));
-          const existingNames = new Set(prev.map((m) => m.name));
+          const isAlreadyTracked = (f: (typeof diskFiles)[number]) =>
+            prev.some(
+              (m) =>
+                m.name === f.name ||
+                f.name.startsWith(`${m.id}-`) ||
+                m.filePath === f.relPath ||
+                m.filePath?.endsWith(`/${f.name}`)
+            );
           const missing = diskFiles.filter(
-            (f) => !existingNames.has(f.name) && !deletedMediaNamesRef.current.has(f.name)
+            (f) => !isAlreadyTracked(f) && !deletedMediaNamesRef.current.has(f.name)
           );
           const kept = prev.filter((m) => !m.id.startsWith("disk_") || diskNames.has(m.name));
           if (missing.length === 0 && kept.length === prev.length) return prev;
