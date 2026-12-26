@@ -2544,6 +2544,7 @@ export class UnifiedWebGLCompositor {
       });
       if (!res.ok) {
         this.lastFrameWarnings.push(`Effect ${fx.clip.id} shader failed: ${res.error ?? "unknown error"}`);
+        if (clippedCtx2d) ctx2d.restore();
         return;
       }
       if (res.inputError) {
@@ -2566,6 +2567,7 @@ export class UnifiedWebGLCompositor {
       const { fn, error } = compileCodeClip(code);
       if (!fn) {
         this.lastFrameWarnings.push(`Effect ${fx.clip.id} code failed to compile: ${error ?? "unknown error"}`);
+        if (clippedCtx2d) ctx2d.restore();
         return;
       }
       const dur = Math.max(0.001, fx.clip.duration);

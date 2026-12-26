@@ -141,6 +141,10 @@ export function CompositorStage(props: CompositorStageProps) {
     let maskSignature = "";
     let maskClips: readonly TimelineClip[] | null = null;
     let drawnSignature = "";
+    let avgRenderMs = 8;
+    let adaptiveScale = 1.5;
+    let slowStreak = 0;
+    let fastStreak = 0;
 
     const setReady = (next: boolean) => {
       if (next === ready) return;
@@ -230,10 +234,16 @@ export function CompositorStage(props: CompositorStageProps) {
       }
 
       const hasMotion = plan.visualLayers.some((l) => Boolean(l.motion));
-      const dpr =
-        p.isPlaying && plan.effectLayers.length === 0 && !hasMotion
-          ? 1
-          : Math.min(window.devicePixelRatio || 1, MAX_PREVIEW_EDGE / Math.max(cssW, cssH));
+      const maxDpr = Math.min(
+        window.devicePixelRatio || 1,
+        MAX_PREVIEW_EDGE / Math.max(cssW, cssH)
+      );
+      const dpr = p.isPlaying
+        ? Math.min(
+            maxDpr,
+            plan.effectLayers.length === 0 && !hasMotion ? 1 : adaptiveScale
+          )
+        : maxDpr;
       const w = Math.max(1, Math.round(cssW * dpr));
       const h = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -245,6 +255,7 @@ export function CompositorStage(props: CompositorStageProps) {
 
       const grade = resolveClipGrades(p.clips, plan, p.computeGrade);
       try {
+        const t0 = performance.now();
         compositor.renderFrame(
           canvas,
           plan,
@@ -255,6 +266,28 @@ export function CompositorStage(props: CompositorStageProps) {
           (id) => grade(id).filterCss,
           { resolveCurveTables: (id) => grade(id).curveTables }
         );
+        const renderMs = performance.now() - t0;
+        if (p.isPlaying) {
+          avgRenderMs = avgRenderMs * 0.7 + renderMs * 0.3;
+          if (avgRenderMs > 18) {
+            slowStreak += 1;
+            fastStreak = 0;
+            if (slowStreak >= 4 && adaptiveScale > 0.85) {
+              adaptiveScale = adaptiveScale > 1.25 ? 1.25 : adaptiveScale > 1.0 ? 1.0 : 0.85;
+              slowStreak = 0;
+            }
+          } else if (avgRenderMs < 8) {
+            fastStreak += 1;
+            slowStreak = 0;
+            if (fastStreak >= 20 && adaptiveScale < 1.5) {
+              adaptiveScale = adaptiveScale < 1.0 ? 1.0 : adaptiveScale < 1.25 ? 1.25 : 1.5;
+              fastStreak = 0;
+            }
+          } else {
+            slowStreak = 0;
+            fastStreak = 0;
+          }
+        }
         canvas.style.visibility = "visible";
         setReady(true);
       } catch (err) {
