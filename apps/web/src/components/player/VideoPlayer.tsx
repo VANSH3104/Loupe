@@ -508,7 +508,7 @@ export function VideoPlayer({
         }
       }
       const now = performance.now();
-      const minInterval = needsSmoothUi ? 33 : 200;
+      const minInterval = compositorReadyRef.current ? 100 : needsSmoothUi ? 33 : 200;
       if (boundaryKey !== lastBoundaryKey || now - lastPushAt >= minInterval) {
         lastBoundaryKey = boundaryKey;
         lastPushAt = now;
@@ -703,6 +703,8 @@ export function VideoPlayer({
   const needsSubjectMask = hasBehindSubjectText || hasScopedTrackEffect || hasClipMatteCutout;
   // Set by CompositorStage once it draws; editing modes switch back to the DOM preview.
   const [compositorReady, setCompositorReady] = useState(false);
+  const compositorReadyRef = useRef(compositorReady);
+  compositorReadyRef.current = compositorReady;
   const latestClipsRef = useRef(clips);
   latestClipsRef.current = clips;
   const [matteReadyForMask, setMatteReadyForMask] = useState(true);
@@ -3555,7 +3557,8 @@ export function VideoPlayer({
                               const isOutsideActiveWindow =
                                 effectiveTime < clip.start || effectiveTime >= clip.start + clip.duration;
                               if (isOutsideActiveWindow) {
-                                if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.04) {
+                                // Seek only on significant drift (>0.25s) so transition pre-roll doesn't stall decoders every render.
+                                if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - targetT) > 0.25) {
                                   el.currentTime = targetT;
                                 }
                                 if (!el.paused) el.pause();

@@ -163,7 +163,7 @@ export function CompositorStage(props: CompositorStageProps) {
 
       const timeSec = p.isPlaying ? getPlaybackTime() : p.timeSec;
       const plan = buildFramePlan(p.clips, timeSec, p.trackOrderIds);
-      if (!planNeedsCompositor(plan)) {
+      if (!planNeedsCompositor(plan) && !(p.isPlaying && ready)) {
         if (ready) {
           // Notify VideoPlayer to reveal native <video> first; keep canvas visible for this tick so there is no 1-frame black gap.
           setReady(false);
