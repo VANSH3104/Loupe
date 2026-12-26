@@ -2655,7 +2655,13 @@ export class UnifiedWebGLCompositor {
     ctx2d.rect(p.crop.x, p.crop.y, p.crop.w, p.crop.h);
     ctx2d.clip();
     // Reset transform so subsequent drawImage(..., 0, 0, w, h) stays in stage space.
-    ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+    if (typeof ctx2d.setTransform === "function") {
+      ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+    } else {
+      ctx2d.scale(p.scaleX !== 0 ? 1 / p.scaleX : 1, p.scaleY !== 0 ? 1 / p.scaleY : 1);
+      ctx2d.rotate(-p.rotationRad);
+      ctx2d.translate(-p.translateX, -p.translateY);
+    }
     return true;
   }
 
