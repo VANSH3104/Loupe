@@ -18,6 +18,7 @@ import {
   EyeOff,
   ChevronDown,
 } from "lucide-react";
+import { openExternalUrl } from "@/lib/app-updater";
 import {
   getCustomStockProviders,
   saveCustomStockProviders,
@@ -399,16 +400,7 @@ export function SettingsShell() {
   };
 
   const handleOpenExternalUrl = async (url: string) => {
-    if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("plugin:opener|open_url", { url });
-        return;
-      } catch {
-        // fall through to window.open
-      }
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
+    await openExternalUrl(url);
   };
 
   const navItems = [
