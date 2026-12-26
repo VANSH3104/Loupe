@@ -30,6 +30,7 @@ import {
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import type { CaptionCue, CaptionStyleId } from "@/lib/captions-engine";
 import { getActiveProject } from "@/lib/project-store";
+import { persistMediaToLoupeBundle, resolveActiveBundleDir } from "@/lib/loupe-bundle-fs";
 import { getStoredUserSettings } from "@/lib/ai-service";
 import { buildStreamAudioClips, runOfflineStreamExport } from "@/lib/offline-stream-export";
 import { renderBrowserWebmExport } from "./browser-export";
@@ -79,7 +80,10 @@ function normalizeDecodedFilePath(raw: string): string {
   return `/${decoded}`;
 }
 
-function resolveAbsoluteClipFilePath(rawPath?: string | null): string | null {
+function resolveAbsoluteClipFilePath(
+  rawPath?: string | null,
+  activeBundleDir?: string | null
+): string | null {
   if (!rawPath || !rawPath.trim()) return null;
   const p = rawPath.trim();
 
@@ -104,7 +108,9 @@ function resolveAbsoluteClipFilePath(rawPath?: string | null): string | null {
   if (p.startsWith("/") || p.startsWith("~") || /^[A-Za-z]:[\\/]/.test(p)) {
     return p;
   }
-  const activeLoc = getActiveProject()?.location?.trim().replace(/[/\\]+$/, "");
+  const activeLoc = (
+    activeBundleDir || getActiveProject()?.location
+  )?.trim().replace(/[/\\]+$/, "");
   if (!activeLoc) return p;
   const cleanedRel = p.replace(/^[/\\]+/, "");
   return `${activeLoc}/${cleanedRel}`;
@@ -526,13 +532,52 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       flatOverlaysResult = flat;
     }
 
-    const audioSourceClips = clips.map((c) =>
-      c.filePath?.trim() ? c : { ...c, filePath: c.url ?? c.filePath }
+    const activeBundleDir = await resolveActiveBundleDir().catch(() => null);
+    const resolveExportPath = (p?: string | null) =>
+      resolveAbsoluteClipFilePath(p, activeBundleDir);
+
+    const audioSourceClips = await Promise.all(
+      clips.map(async (c) => {
+        const candidatePath = c.filePath?.trim() ? c.filePath : c.url;
+        if (resolveExportPath(candidatePath)) {
+          return candidatePath === c.filePath ? c : { ...c, filePath: candidatePath };
+        }
+        if (
+          isDesktopApp() &&
+          !c.disabled &&
+          !c.muted &&
+          (c.type === "audio" || c.type === "video") &&
+          c.url &&
+          /^(blob:|data:|https?:)/i.test(c.url)
+        ) {
+          try {
+            const res = await fetch(c.url);
+            if (res.ok) {
+              const blob = await res.blob();
+              const ext = c.type === "audio" ? "wav" : "mp4";
+              const safeName =
+                (c.name || c.id).replace(/[^a-z0-9._-]+/gi, "_") +
+                (/\.[a-z0-9]{2,5}$/i.test(c.name || "") ? "" : `.${ext}`);
+              const relPath = await persistMediaToLoupeBundle(
+                c.id,
+                safeName,
+                { blob }
+              );
+              if (relPath) {
+                return { ...c, filePath: relPath };
+              }
+            }
+          } catch {
+            // Fall through to normal path check
+          }
+        }
+        return c.filePath?.trim() ? c : { ...c, filePath: c.url ?? c.filePath };
+      })
     );
     const streamAudioClips = buildStreamAudioClips(
       audioSourceClips,
       tracks,
-      resolveAbsoluteClipFilePath
+      resolveExportPath
     );
     if (
       streamAudioClips.length === 0 &&
@@ -548,7 +593,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
     const visibleClips = selectVisibleClips(clips, tracks);
 
-    const compositorRoute = requiresCanvasCompositorExport(visibleClips, resolveAbsoluteClipFilePath);
+    const compositorRoute = requiresCanvasCompositorExport(visibleClips, resolveExportPath);
     if (!compositorRoute.needed && captionCues?.length) {
       compositorRoute.needed = true;
       compositorRoute.reason = "Captions require the canvas compositor";
@@ -620,7 +665,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             color: c.color || "#3b82f6",
             muted: c.muted || false,
             disabled: c.disabled || false,
-            file_path: resolveAbsoluteClipFilePath(c.filePath),
+            file_path: resolveExportPath(c.filePath),
             transform: c.transform || null,
             motion_transition: c.motionTransition || null,
             motion_samples:
