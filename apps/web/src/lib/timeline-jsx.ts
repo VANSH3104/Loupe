@@ -221,6 +221,12 @@ export function serializeTimelineToTsx(payload: TimelineTsxPayload): string {
       if (c.transform) attrs.push(`transform={${JSON.stringify(c.transform)}}`);
       if (c.matte) attrs.push(`matte={${JSON.stringify(c.matte)}}`);
       if (c.motionTransition) attrs.push(`motionTransition={${JSON.stringify(c.motionTransition)}}`);
+      if (typeof (c as any).motionPresetId === "string") {
+        attrs.push(`motionPresetId="${escAttr((c as any).motionPresetId)}"`);
+      }
+      if ((c as any).motionOptions && typeof (c as any).motionOptions === "object") {
+        attrs.push(`motionOptions={${JSON.stringify((c as any).motionOptions)}}`);
+      }
       if (c.colorGrade) attrs.push(`colorGrade={${JSON.stringify(c.colorGrade)}}`);
       if (c.effectConfig) attrs.push(`effectConfig={${JSON.stringify(c.effectConfig)}}`);
       if (c.codeConfig?.composition) attrs.push(`composition="${escAttr(c.codeConfig.composition)}"`);
@@ -563,6 +569,12 @@ export function parseTimelineTsx(
 
       if (attrs.motionTransition && typeof attrs.motionTransition === "object") {
         nextClip.motionTransition = attrs.motionTransition as any;
+      }
+      if (typeof attrs.motionPresetId === "string") {
+        (nextClip as any).motionPresetId = attrs.motionPresetId;
+      }
+      if (attrs.motionOptions && typeof attrs.motionOptions === "object") {
+        (nextClip as any).motionOptions = attrs.motionOptions;
       }
       if (attrs.colorGrade && typeof attrs.colorGrade === "object") {
         nextClip.colorGrade = attrs.colorGrade as any;
