@@ -170,12 +170,12 @@ export const TITLE_CARD_PRESETS: TitleCardPreset[] = [
     color: "#F4F4F5",
     position: "bottom",
     defaultDuration: 4.0,
-    motionPresetId: "slide-up-fade",
+    motionPresetId: "rise-up",
     fontFamily: "'Inter', system-ui, sans-serif",
     fontWeight: 500,
     previewText: "Alex Rivera\nCreative Director",
     shadow: "0 2px 10px rgba(0, 0, 0, 0.55)",
-    defaultAnimation: "slide-up-fade",
+    defaultAnimation: "rise-up",
   },
   {
     id: "speaker-tag",
@@ -204,12 +204,12 @@ export const TITLE_CARD_PRESETS: TitleCardPreset[] = [
     color: "#FACC15",
     position: "center",
     defaultDuration: 2.5,
-    motionPresetId: "kinetic-reveal",
+    motionPresetId: "cinematic-rise",
     fontFamily: "'Space Grotesk', 'Inter', system-ui, sans-serif",
     fontWeight: 900,
     previewText: "CHAPTER\n01",
     shadow: "0 6px 28px rgba(250, 204, 21, 0.25), 0 3px 12px rgba(0, 0, 0, 0.7)",
-    defaultAnimation: "kinetic-reveal",
+    defaultAnimation: "cinematic-rise",
   },
   {
     id: "callout-pill",
@@ -238,13 +238,13 @@ export const TITLE_CARD_PRESETS: TitleCardPreset[] = [
     color: "#FFFFFF",
     position: "center",
     defaultDuration: 4.0,
-    motionPresetId: "word-rise",
+    motionPresetId: "settle-up",
     fontFamily: "'DM Serif Display', 'Georgia', serif",
     fontWeight: 400,
     italic: true,
     previewText: "“Simplicity\nis key.”",
     shadow: "0 4px 20px rgba(0, 0, 0, 0.7)",
-    defaultAnimation: "word-rise",
+    defaultAnimation: "settle-up",
   },
   {
     id: "pop-hook",
@@ -872,7 +872,8 @@ export function exportCuesToAss(
     CAPTION_STYLE_PRESETS.find((p) => p.id === styleId) ??
     CAPTION_STYLE_PRESETS[0];
 
-  const primaryFont = preset.fontFamily.split(",")[0]?.trim() || "Inter";
+  const primaryFont =
+    preset.fontFamily.split(",")[0]?.trim().replace(/^['"]+|['"]+$/g, "") || "Inter";
   const primaryColor = cssColorToAss(preset.color);
   const secondaryColor = cssColorToAss(preset.highlightColor);
   const outlineColor = cssColorToAss(preset.outlineColor);

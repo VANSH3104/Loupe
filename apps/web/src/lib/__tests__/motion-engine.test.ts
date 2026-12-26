@@ -230,14 +230,14 @@ describe("Camera Motion & Keyframe Interpolation Engine", () => {
   });
 
   describe("Cover-mode overflow clamping", () => {
-    it("clamps offsets to |(scale - 1) / (2 * scale)|", () => {
+    it("clamps offsets to |(scale - 1) / (2 * scale)| when unrotated and expands scale when rotated", () => {
       const clampedAt1 = clampMotionToCoverBounds({
         scale: 1.0,
         offsetX: 0.1,
         offsetY: -0.1,
-        rotation: 1.5,
+        rotation: 0,
       });
-      expect(clampedAt1).toEqual({ scale: 1.0, offsetX: 0, offsetY: 0, rotation: 1.5 });
+      expect(clampedAt1).toEqual({ scale: 1.0, offsetX: 0, offsetY: 0, rotation: 0 });
 
       const scale = 1.12;
       const expectedMax = (scale - 1) / (2 * scale);
@@ -245,11 +245,21 @@ describe("Camera Motion & Keyframe Interpolation Engine", () => {
         scale,
         offsetX: 0.2,
         offsetY: -0.2,
-        rotation: -0.5,
+        rotation: 0,
       });
       expect(clampedAt112.offsetX).toBeCloseTo(expectedMax, 8);
       expect(clampedAt112.offsetY).toBeCloseTo(-expectedMax, 8);
-      expect(clampedAt112.rotation).toBe(-0.5);
+
+      const rotated = clampMotionToCoverBounds({
+        scale: 1.0,
+        offsetX: 0.1,
+        offsetY: -0.1,
+        rotation: 1.5,
+      });
+      expect(rotated.scale).toBeGreaterThan(1.0);
+      expect(rotated.offsetX).toBe(0);
+      expect(rotated.offsetY).toBe(0);
+      expect(rotated.rotation).toBe(1.5);
     });
 
     it("respects coverClamp option in evaluateMotionAtTime", () => {

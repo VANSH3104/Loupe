@@ -157,7 +157,11 @@ export function evaluateEasing(
 export function clampMotionToCoverBounds(evalResult: MotionEvaluation): MotionEvaluation {
   const safeScale =
     Number.isFinite(evalResult.scale) && evalResult.scale > 0 ? evalResult.scale : 1;
-  const maxOffset = Math.max(0, (safeScale - 1) / (2 * safeScale));
+  const safeRotation = Number.isFinite(evalResult.rotation) ? normalizeZero(evalResult.rotation) : 0;
+  const rad = (Math.abs(safeRotation) * Math.PI) / 180;
+  const minScaleForRotation = Math.abs(Math.cos(rad)) + Math.abs(Math.sin(rad));
+  const clampedScale = Math.max(safeScale, minScaleForRotation);
+  const maxOffset = Math.max(0, (clampedScale - minScaleForRotation) / (2 * clampedScale));
 
   const clampOffset = (val: number) => {
     if (!Number.isFinite(val)) return 0;
@@ -167,10 +171,10 @@ export function clampMotionToCoverBounds(evalResult: MotionEvaluation): MotionEv
   };
 
   return {
-    scale: safeScale,
+    scale: clampedScale,
     offsetX: clampOffset(evalResult.offsetX),
     offsetY: clampOffset(evalResult.offsetY),
-    rotation: Number.isFinite(evalResult.rotation) ? normalizeZero(evalResult.rotation) : 0,
+    rotation: safeRotation,
     ...(evalResult.opacity !== undefined ? { opacity: clamp01(evalResult.opacity) } : {}),
     ...(evalResult.clipPath !== undefined ? { clipPath: evalResult.clipPath } : {}),
   };
@@ -661,7 +665,7 @@ export function evaluateCutTransition(
 ): MotionEvaluation {
   const alignment = options?.alignment ?? "between";
   const span = alignment === "between" ? Math.max(0.05, durationSec / 2) : Math.max(0.05, durationSec);
-  const intensity = Math.max(0.1, options?.intensity ?? 1);
+  const intensity = Math.max(0, options?.intensity ?? 1);
   const coverClamp = options?.coverClamp ?? true;
 
   const rawProgress =
@@ -735,7 +739,7 @@ export function evaluateCutTransition(
           ? 1 - t
           : t
         : phase === "outgoing"
-          ? 1 - Math.sin(Math.PI * rawProgress)
+          ? 1 - t
           : t;
     result = { scale: 1, offsetX: 0, offsetY: 0, rotation: 0, opacity: clamp01(opacity) };
   } else if (presetId === "motion-fly") {

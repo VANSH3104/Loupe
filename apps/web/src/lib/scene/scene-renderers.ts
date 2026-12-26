@@ -104,15 +104,16 @@ class DocOptionsCardPrimitive implements IScenePrimitiveRenderer {
     const y = Math.max(24, height * 0.14);
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.fillStyle = surface;
-    ctx.globalAlpha *= 0.92;
+    ctx.globalAlpha = baseAlpha * 0.92;
     drawRoundedRect(ctx, x, y, cardW, cardH, 14);
     ctx.fill();
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = baseAlpha;
     ctx.fillStyle = accent;
     ctx.font = `700 ${Math.max(11, Math.round(height * 0.018))}px ${font}`;
     ctx.fillText(String(props.kicker ?? "CASE STUDY").toUpperCase(), x + 20, y + 30);
@@ -163,7 +164,8 @@ class DocDepthRulerPrimitive implements IScenePrimitiveRenderer {
         ? countBeat.progress
         : 0
       : clamp01(localTime / Math.max(0.5, duration * 0.7));
-    const currentVal = Math.round(targetVal * evaluateEasing(progress, "ease-out"));
+    const easedProgress = evaluateEasing(progress, "ease-out");
+    const currentVal = Math.round(targetVal * easedProgress);
 
     const rx = width - Math.max(140, width * 0.16);
     const topY = height * 0.15;
@@ -187,7 +189,7 @@ class DocDepthRulerPrimitive implements IScenePrimitiveRenderer {
       ctx.stroke();
     }
 
-    const markerY = topY + rulerH * progress;
+    const markerY = topY + rulerH * easedProgress;
     ctx.fillStyle = accent;
     ctx.beginPath();
     ctx.arc(rx, markerY, 6, 0, Math.PI * 2);
@@ -223,13 +225,14 @@ class StoryBeatSlidePrimitive implements IScenePrimitiveRenderer {
     const subtitle = String(props.subtitle ?? "");
 
     ctx.save();
+    ctx.font = `700 ${Math.max(12, Math.round(height * 0.02))}px ${font}`;
+    const badgeTextW = typeof ctx.measureText === "function" ? ctx.measureText(badge).width : badge.length * 14;
+    const badgeW = Math.max(96, badgeTextW + 32);
     ctx.fillStyle = accent;
-    const badgeW = Math.max(96, badge.length * 14 + 32);
     drawRoundedRect(ctx, width * 0.1, height * 0.28, badgeW, 34, 17);
     ctx.fill();
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = `700 ${Math.max(12, Math.round(height * 0.02))}px ${font}`;
     ctx.fillText(badge, width * 0.1 + 16, height * 0.28 + 23);
 
     ctx.fillStyle = text;
@@ -311,8 +314,9 @@ class ThreeDepthGridPrimitive implements IScenePrimitiveRenderer {
     const vanishX = width * 0.5;
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.35;
+    ctx.globalAlpha = baseAlpha * 0.35;
     ctx.lineWidth = 1.2;
 
     for (let i = -density; i <= density; i++) {
@@ -327,7 +331,7 @@ class ThreeDepthGridPrimitive implements IScenePrimitiveRenderer {
     for (let j = 0; j < 10; j++) {
       const z = (j + phase) / 10;
       const py = horizonY + Math.pow(z, 2) * (height - horizonY);
-      ctx.globalAlpha = 0.15 + z * 0.55;
+      ctx.globalAlpha = baseAlpha * (0.15 + z * 0.55);
       ctx.beginPath();
       ctx.moveTo(0, py);
       ctx.lineTo(width, py);
@@ -335,7 +339,7 @@ class ThreeDepthGridPrimitive implements IScenePrimitiveRenderer {
     }
 
     if (headline) {
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
       ctx.fillStyle = text;
       ctx.textAlign = "center";
       ctx.font = `800 ${Math.max(24, Math.round(height * 0.065))}px ${font}`;
@@ -432,15 +436,16 @@ class StatCounterCardPrimitive implements IScenePrimitiveRenderer {
     const y = height * 0.68;
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.fillStyle = surface;
-    ctx.globalAlpha *= 0.94;
+    ctx.globalAlpha = baseAlpha * 0.94;
     drawRoundedRect(ctx, x, y, cardW, cardH, 14);
     ctx.fill();
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = baseAlpha;
     ctx.fillStyle = accent;
     ctx.font = `700 ${Math.max(11, Math.round(height * 0.018))}px ${font}`;
     ctx.fillText(label.toUpperCase(), x + 20, y + 32);
@@ -474,6 +479,7 @@ class PptBulletSlidePrimitive implements IScenePrimitiveRenderer {
       .filter(Boolean);
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.fillStyle = accent;
     ctx.fillRect(width * 0.08, height * 0.14, 48, 4);
 
@@ -489,7 +495,7 @@ class PptBulletSlidePrimitive implements IScenePrimitiveRenderer {
       const alpha = clamp01((localTime - delay) / 0.35);
       if (alpha <= 0.02) return;
       const by = height * 0.4 + idx * Math.max(44, height * 0.09);
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = baseAlpha * alpha;
       ctx.fillStyle = accent;
       ctx.beginPath();
       ctx.arc(width * 0.095, by - 6, 5, 0, Math.PI * 2);
@@ -531,6 +537,7 @@ class PptComparisonSplitPrimitive implements IScenePrimitiveRenderer {
     const rightX = leftX + colW + gap;
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.fillStyle = surface;
     drawRoundedRect(ctx, leftX, topY, colW, colH, 16);
     ctx.fill();
@@ -542,13 +549,13 @@ class PptComparisonSplitPrimitive implements IScenePrimitiveRenderer {
     ctx.stroke();
 
     ctx.fillStyle = text;
-    ctx.globalAlpha = 0.75;
+    ctx.globalAlpha = baseAlpha * 0.75;
     ctx.font = `700 ${Math.max(18, Math.round(height * 0.036))}px ${font}`;
     ctx.fillText(leftTitle, leftX + 24, topY + 46);
     ctx.font = `500 ${Math.max(14, Math.round(height * 0.026))}px ${font}`;
     ctx.fillText(leftBody, leftX + 24, topY + 94, colW - 48);
 
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = baseAlpha;
     ctx.fillStyle = accent;
     ctx.font = `700 ${Math.max(18, Math.round(height * 0.036))}px ${font}`;
     ctx.fillText(rightTitle, rightX + 24, topY + 46);
@@ -628,15 +635,16 @@ class SocialQuoteCardPrimitive implements IScenePrimitiveRenderer {
     const y = height * 0.64;
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.fillStyle = surface;
-    ctx.globalAlpha *= 0.9;
+    ctx.globalAlpha = baseAlpha * 0.9;
     drawRoundedRect(ctx, x, y, cardW, cardH, 16);
     ctx.fill();
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = baseAlpha;
     ctx.fillStyle = accent;
     ctx.font = `800 32px ${font}`;
     ctx.fillText('"', x + 22, y + 42);
@@ -685,6 +693,7 @@ class DocArchiveMarkPrimitive implements IScenePrimitiveRenderer {
     const y = (height - cardH) / 2;
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.fillStyle = paperBg;
     drawRoundedRect(ctx, x, y, cardW, cardH, 8);
     ctx.fill();
@@ -693,11 +702,11 @@ class DocArchiveMarkPrimitive implements IScenePrimitiveRenderer {
     ctx.stroke();
 
     ctx.fillStyle = textColor;
-    ctx.globalAlpha = 0.65;
+    ctx.globalAlpha = baseAlpha * 0.65;
     ctx.font = `700 ${Math.max(10, Math.round(height * 0.017))}px ${font}`;
     ctx.fillText(source.toUpperCase(), x + 28, y + 36);
 
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = baseAlpha;
     ctx.font = `500 ${Math.max(16, Math.round(height * 0.032))}px ${font}`;
     ctx.fillText(quote, x + 28, y + 84, cardW - 56);
 
@@ -707,7 +716,8 @@ class DocArchiveMarkPrimitive implements IScenePrimitiveRenderer {
       ctx.font = `700 ${Math.max(14, Math.round(height * 0.026))}px ${font}`;
       ctx.fillText(highlightText, x + 28, hlY);
 
-      const hlW = Math.min(cardW - 56, highlightText.length * 12 + 12);
+      const hlTextW = typeof ctx.measureText === "function" ? ctx.measureText(highlightText).width : highlightText.length * 12;
+      const hlW = Math.min(cardW - 56, hlTextW + 12);
       ctx.strokeStyle = accent;
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -800,7 +810,10 @@ class DocPillHeadlinePrimitive implements IScenePrimitiveRenderer {
     const symbol = icon === "cross" ? "✕" : icon === "check" ? "✓" : "";
 
     ctx.save();
-    const pillW = Math.min(width * 0.72, Math.max(200, pillText.length * 12 + 64));
+    ctx.font = `800 14px ${font}`;
+    const pillLabel = `${symbol ? `${symbol} ` : ""}${pillText.toUpperCase()}`;
+    const pillTextW = typeof ctx.measureText === "function" ? ctx.measureText(pillLabel).width : pillText.length * 12;
+    const pillW = Math.min(width * 0.72, Math.max(200, pillTextW + 64));
     const px = (width - pillW) / 2;
     const py = height * 0.1;
 
@@ -812,17 +825,18 @@ class DocPillHeadlinePrimitive implements IScenePrimitiveRenderer {
     ctx.stroke();
 
     ctx.fillStyle = badgeColor;
-    ctx.font = `800 14px ${font}`;
     ctx.textAlign = "center";
-    ctx.fillText(`${symbol ? `${symbol} ` : ""}${pillText.toUpperCase()}`, width / 2, py + 25);
+    ctx.fillText(pillLabel, width / 2, py + 25);
 
     if (headline) {
       ctx.fillStyle = config.theme.text ?? "#f8fafc";
       ctx.font = `800 ${Math.max(22, Math.round(height * 0.048))}px ${font}`;
       const hy = height * 0.86;
-      ctx.fillText(headline.toUpperCase(), width / 2, hy);
+      const headlineUpper = headline.toUpperCase();
+      ctx.fillText(headlineUpper, width / 2, hy);
 
-      const uw = Math.min(width * 0.6, headline.length * 16);
+      const headlineW = typeof ctx.measureText === "function" ? ctx.measureText(headlineUpper).width : headline.length * 16;
+      const uw = Math.min(width * 0.6, headlineW);
       ctx.strokeStyle = accent;
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -960,9 +974,18 @@ function renderBlocks(renderCtx: SceneRenderContext): void {
   drawSceneBlocks(ctx, renderCtx);
 }
 
-function sceneTemplateParams(config: SceneNodeConfig): Record<string, unknown> {
+function sceneTemplateParams(
+  config: SceneNodeConfig,
+  renderCtx?: Pick<SceneRenderContext, "localTime" | "duration">
+): Record<string, unknown> {
+  const t = renderCtx?.localTime ?? 0;
+  const duration = renderCtx?.duration ?? 0;
+  const progress = duration > 0 ? clamp01(t / duration) : 0;
   return {
     ...config.props,
+    t,
+    duration,
+    progress,
     themeBg: config.theme.bg,
     themeSurface: config.theme.surface,
     themeAccent: config.theme.accent,
@@ -1018,7 +1041,7 @@ class SvgMarkupPrimitive implements IScenePrimitiveRenderer {
     const y = frac(block.props.y, 0) * height;
     const w = frac(block.props.w, 1) * width;
     const h = frac(block.props.h, 1) * height;
-    drawSvgMarkup(ctx, markup, { ...sceneTemplateParams(config), ...block.props }, { x, y, w, h });
+    drawSvgMarkup(ctx, markup, { ...sceneTemplateParams(config, renderCtx), ...block.props }, { x, y, w, h });
   }
 }
 
@@ -1173,7 +1196,7 @@ export class SvgCanvasSceneRenderer implements ISceneRenderer {
       this.lastError = drawSvgMarkup(
         ctx,
         config.codeOverride ?? "",
-        sceneTemplateParams(config),
+        sceneTemplateParams(config, renderCtx),
         { x: 0, y: 0, w: width, h: height },
         this.createPath
       );

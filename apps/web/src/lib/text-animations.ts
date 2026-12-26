@@ -544,30 +544,39 @@ export function evaluateTextAnimation(
   const outStart = clipDurationSec - outDur;
   if (hasOut && outDur > 0 && t >= outStart) {
     const raw = clamp01((t - outStart) / outDur);
-    const easedOut = applyEasing(raw, config.easing);
+    const outEasing = !config.easing || config.easing === "ease-out" ? "ease-in" : config.easing;
+    const easedOut = applyEasing(raw, outEasing);
     return evaluatePresetAtVisibility(animOut, raw, 1 - easedOut, "out");
   }
 
   // Hold phase
+  const holdT = Math.max(0, t - inDur);
+  const holdDur = Math.max(0, outStart - inDur);
+  const taperWindow = Math.min(0.25, holdDur * 0.25);
+  const outTaper =
+    hasOut && outDur > 0 && taperWindow > 0
+      ? clamp01((outStart - t) / taperWindow)
+      : 1;
+
   if (animIn === "breathe") {
     return {
       ...IDENTITY_FRAME,
-      scale: 1 + Math.sin(t * 2.2) * 0.025,
-      translateY: Math.sin(t * 2.2 - Math.PI / 2) * 4,
+      scale: 1 + Math.sin(holdT * 2.2) * 0.025 * outTaper,
+      translateY: Math.sin(holdT * 2.2) * 4 * outTaper,
     };
   }
   if (animIn === "pulse") {
-    const beat = Math.pow(Math.max(0, Math.sin(t * Math.PI * 2)), 4);
+    const beat = Math.pow(Math.abs(Math.sin(holdT * Math.PI)), 4);
     return {
       ...IDENTITY_FRAME,
-      scale: 1 + beat * 0.08,
+      scale: 1 + beat * 0.08 * outTaper,
     };
   }
 
   if (animIn === "float") {
     return {
       ...IDENTITY_FRAME,
-      translateY: Math.sin(t * 1.6) * 6,
+      translateY: Math.sin(holdT * 1.6) * 6 * outTaper,
     };
   }
 

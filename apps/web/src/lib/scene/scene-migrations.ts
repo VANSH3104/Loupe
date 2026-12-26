@@ -46,9 +46,33 @@ export class SceneMigrationRegistry {
   }
 }
 
+const DEFAULT_ANIMATION_IN: NonNullable<SceneNodeConfig["animationIn"]> = {
+  kind: "slide-up",
+  duration: 0.35,
+  easing: "expo-out",
+};
+
+const DEFAULT_ANIMATION_OUT: NonNullable<SceneNodeConfig["animationOut"]> = {
+  kind: "fade",
+  duration: 0.25,
+  easing: "ease-in",
+};
+
 export function normalizeSceneConfig(raw: Record<string, unknown>): SceneNodeConfig {
   const ref = (raw.templateRef as Record<string, unknown> | undefined) ?? {};
   const theme = (raw.theme as Record<string, unknown> | undefined) ?? {};
+  const animationIn: NonNullable<SceneNodeConfig["animationIn"]> =
+    raw.animationIn === "none"
+      ? { kind: "none", duration: 0, easing: "linear" }
+      : raw.animationIn && typeof raw.animationIn === "object"
+        ? (raw.animationIn as NonNullable<SceneNodeConfig["animationIn"]>)
+        : DEFAULT_ANIMATION_IN;
+  const animationOut: NonNullable<SceneNodeConfig["animationOut"]> =
+    raw.animationOut === "none"
+      ? { kind: "none", duration: 0, easing: "linear" }
+      : raw.animationOut && typeof raw.animationOut === "object"
+        ? (raw.animationOut as NonNullable<SceneNodeConfig["animationOut"]>)
+        : DEFAULT_ANIMATION_OUT;
   return {
     schemaVersion:
       typeof raw.schemaVersion === "number" ? raw.schemaVersion : CURRENT_SCENE_SCHEMA_VERSION,
@@ -88,12 +112,8 @@ export function normalizeSceneConfig(raw: Record<string, unknown>): SceneNodeCon
       ? (raw.paramsSchema as SceneNodeConfig["paramsSchema"])
       : [],
     ...(typeof raw.codeOverride === "string" ? { codeOverride: raw.codeOverride } : {}),
-    ...(raw.animationIn && typeof raw.animationIn === "object"
-      ? { animationIn: raw.animationIn as SceneNodeConfig["animationIn"] }
-      : {}),
-    ...(raw.animationOut && typeof raw.animationOut === "object"
-      ? { animationOut: raw.animationOut as SceneNodeConfig["animationOut"] }
-      : {}),
+    animationIn,
+    animationOut,
   };
 }
 
