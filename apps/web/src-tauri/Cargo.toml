@@ -1,6 +1,6 @@
 [package]
 name = "loupe-studio"
-version = "0.1.0"
+version = "0.1.2"
 description = "Loupe Studio — One space. Infinite ways to create."
 authors = ["you"]
 license = ""
