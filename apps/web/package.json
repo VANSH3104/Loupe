@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "vite dev --port 5173",
-    "build": "vite build",
+    "build": "vite build && node -e \"const fs=require('fs');if(fs.existsSync('dist/client/_shell.html'))fs.copyFileSync('dist/client/_shell.html','dist/client/index.html')\"",
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri",

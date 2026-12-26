@@ -33,7 +33,17 @@ const config = defineConfig({
     include: ['use-sync-external-store/shim/with-selector.js'],
   },
   plugins: [
-    ...(isVitest ? [] : [devtools(), tanstackStart(), loupeBundleFsPlugin(path.resolve(__dirname, '../..'))]),
+    ...(isVitest
+      ? []
+      : [
+          devtools(),
+          tanstackStart({
+            spa: {
+              enabled: true,
+            },
+          }),
+          loupeBundleFsPlugin(path.resolve(__dirname, '../..')),
+        ]),
     tailwindcss(),
     viteReact(),
   ],

@@ -4,7 +4,7 @@
   "version": "0.1.2",
   "identifier": "app.loupe.studio",
   "build": {
-    "frontendDist": "../dist",
+    "frontendDist": "../dist/client",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "pnpm dev",
     "beforeBuildCommand": "pnpm build"
