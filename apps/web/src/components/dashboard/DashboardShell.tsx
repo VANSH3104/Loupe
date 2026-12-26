@@ -271,25 +271,45 @@ export function DashboardShell() {
       <main className="flex-1 overflow-y-auto px-6 py-6 sm:px-10 sm:py-8">
         <div className="max-w-5xl mx-auto w-full space-y-6">
           {/* Header & Search */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-center gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[#24252d]/80">
+            <div className="flex items-baseline gap-3">
               <h1 className="text-2xl font-semibold text-zinc-100 tracking-tight">
                 Welcome back
               </h1>
-              <span className="px-2 py-0.5 rounded-md bg-[#14151a] border border-[#24252d] text-[11px] font-mono text-zinc-400 tabular-nums">
-                {projects.length}
+              <span className="px-2 py-0.5 rounded-full bg-[#14151a] border border-[#24252d] text-[11px] font-mono text-zinc-400 tabular-nums">
+                {projects.length} {projects.length === 1 ? "project" : "projects"}
               </span>
             </div>
 
-            <div className="relative flex-1 sm:flex-initial">
-              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search projects"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full sm:w-56 h-8 bg-[#14151a] border border-[#24252d] rounded-lg pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-              />
+            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-60">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search projects..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full h-8 bg-[#14151a] border border-[#24252d] rounded-lg pl-8 pr-7 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(true)}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Project</span>
+              </button>
             </div>
           </div>
 
