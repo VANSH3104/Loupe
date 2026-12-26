@@ -37,11 +37,13 @@ export interface StudioProject {
 const STORAGE_KEY = "ai_editor_projects_v2";
 const ACTIVE_PROJECT_KEY = "ai_editor_active_project_id";
 const CUSTOM_DIR_KEY = "ai_editor_custom_save_directory";
-export const DEFAULT_DISK_PATH = "~/.ai-editor/projects";
+export const DEFAULT_DISK_PATH = "~/.loupe/projects";
 
 export function getCustomSaveDirectory(): string {
   try {
-    return localStorage.getItem(CUSTOM_DIR_KEY) || DEFAULT_DISK_PATH;
+    const saved = localStorage.getItem(CUSTOM_DIR_KEY);
+    if (!saved || saved === "~/.ai-editor/projects") return DEFAULT_DISK_PATH;
+    return saved;
   } catch {
     return DEFAULT_DISK_PATH;
   }
@@ -233,6 +235,16 @@ export function setActiveProjectId(id: string) {
   localStorage.setItem(ACTIVE_PROJECT_KEY, id);
 }
 
+function toProjectSlug(name: string): string {
+  const cleaned = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return cleaned || "untitled-project";
+}
+
 // Create New Project with Name, Aspect Ratio & Custom Location
 export function createNewProject(
   name: string,
@@ -240,11 +252,16 @@ export function createNewProject(
   customLocation?: string
 ): StudioProject {
   const projects = getSavedProjects();
-  const id = `proj_${Date.now()}`;
+  const displayName = name.trim() || "Untitled Project";
+  const baseSlug = toProjectSlug(displayName);
+  let id = baseSlug;
+  for (let n = 2; projects.some((p) => p.id === id); n++) {
+    id = `${baseSlug}-${n}`;
+  }
   const baseDir = (customLocation || getCustomSaveDirectory()).replace(/\/+$/, "");
   const newProject: StudioProject = {
     id,
-    name: name.trim() || "Untitled Project",
+    name: displayName,
     aspectRatio,
     clips: [],
     uploadedMedia: [],

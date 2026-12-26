@@ -175,6 +175,55 @@ export function DashboardShell() {
     }
   };
 
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  const handleBrowseSaveLocation = async () => {
+    if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const chosen = await invoke<string | null>("pick_directory", {
+          defaultPath: projectLocation,
+        });
+        if (chosen) {
+          setProjectLocation(chosen);
+          setCustomSaveDirectory(chosen);
+        }
+      } catch (err) {
+        console.warn("Save location picker failed:", err);
+      }
+      return;
+    }
+
+    if (typeof window !== "undefined" && typeof (window as any).showDirectoryPicker === "function") {
+      try {
+        const handle = await (window as any).showDirectoryPicker({ mode: "readwrite" });
+        if (handle?.name) {
+          const next = `~/${handle.name}`;
+          setProjectLocation(next);
+          setCustomSaveDirectory(next);
+        }
+      } catch {
+        // User cancelled directory picker
+      }
+      return;
+    }
+
+    folderInputRef.current?.click();
+  };
+
+  const handleFolderInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const first = e.target.files?.[0] as (File & { webkitRelativePath?: string }) | undefined;
+    if (!first) return;
+    const rel = first.webkitRelativePath || "";
+    const topDir = rel.split("/").filter(Boolean)[0];
+    if (topDir) {
+      const next = `~/${topDir}`;
+      setProjectLocation(next);
+      setCustomSaveDirectory(next);
+    }
+    e.target.value = "";
+  };
+
   const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -214,6 +263,13 @@ export function DashboardShell() {
         ref={fileInputRef}
         onChange={handleFileInputChange}
         accept=".json,.edit"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={folderInputRef}
+        onChange={handleFolderInputChange}
+        {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
         className="hidden"
       />
 
@@ -522,14 +578,23 @@ export function DashboardShell() {
                       }}
                       className="h-9 px-2.5 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-xs text-zinc-200 cursor-pointer focus:outline-none focus:border-zinc-500 transition-colors shrink-0"
                     >
-                      {![DEFAULT_DISK_PATH, "~/Movies/Projects", "~/Documents/Projects", "~/Desktop/Projects"].includes(projectLocation) && (
+                      {![DEFAULT_DISK_PATH, "~/Movies/Loupe", "~/Documents/Loupe", "~/Desktop/Loupe"].includes(projectLocation) && (
                         <option value={projectLocation} className="bg-[#121318] text-zinc-100">Custom</option>
                       )}
-                      <option value={DEFAULT_DISK_PATH} className="bg-[#121318] text-zinc-100">Default</option>
-                      <option value="~/Movies/Projects" className="bg-[#121318] text-zinc-100">Movies</option>
-                      <option value="~/Documents/Projects" className="bg-[#121318] text-zinc-100">Documents</option>
-                      <option value="~/Desktop/Projects" className="bg-[#121318] text-zinc-100">Desktop</option>
+                      <option value={DEFAULT_DISK_PATH} className="bg-[#121318] text-zinc-100">Default (~/.loupe/projects)</option>
+                      <option value="~/Movies/Loupe" className="bg-[#121318] text-zinc-100">Movies</option>
+                      <option value="~/Documents/Loupe" className="bg-[#121318] text-zinc-100">Documents</option>
+                      <option value="~/Desktop/Loupe" className="bg-[#121318] text-zinc-100">Desktop</option>
                     </select>
+                    <button
+                      type="button"
+                      onClick={handleBrowseSaveLocation}
+                      title="Browse for save folder"
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#14151a] hover:bg-[#1c1e26] border border-[#24252d] text-xs font-medium text-zinc-200 hover:text-white transition-colors shrink-0 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
+                      <span>Browse</span>
+                    </button>
                   </div>
                 </div>
 

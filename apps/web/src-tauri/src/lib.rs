@@ -622,6 +622,10 @@ fn list_saved_projects(custom_dir: Option<String>) -> Result<Value, String> {
     }
     push_dir(get_app_storage_dir());
     for preset in [
+        "~/.loupe/projects",
+        "~/Movies/Loupe",
+        "~/Documents/Loupe",
+        "~/Desktop/Loupe",
         "~/.ai-editor/projects",
         "~/Movies/Projects",
         "~/Documents/Projects",
