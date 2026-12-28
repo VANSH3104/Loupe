@@ -3,6 +3,8 @@ import { persistAssetBinary, setCachedObjectUrl } from "./media-storage";
 import {
   computeFastFileFingerprint,
   copyFileToLoupe,
+  ensureMediaFilenameExtension,
+  isBrowserLoupeFsAvailable,
   isTauriRuntime,
   persistMediaToLoupeBundle,
   persistPeaksToLoupe,
@@ -15,6 +17,30 @@ import {
   writeLoupeText,
 } from "./loupe-bundle-fs";
 import { computeInputHash } from "./loupe-cache-manifest";
+
+const MAX_BUNDLE_CONCURRENCY = 2;
+let activeBundleJobs = 0;
+const bundleJobQueue: Array<() => void> = [];
+
+function enqueueBundleJob<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      activeBundleJobs++;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeBundleJobs--;
+          const next = bundleJobQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeBundleJobs < MAX_BUNDLE_CONCURRENCY) {
+      run();
+    } else {
+      bundleJobQueue.push(run);
+    }
+  });
+}
 
 export async function extractAndPersistVideoAudioToLoupe(
   mediaId: string,
@@ -152,16 +178,22 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
   const size = formatFileSize(file.size);
   const mimeType = file.type || undefined;
 
-  // Persist binary Blob into IndexedDB asynchronously so large video imports never block UI
+  // Persist binary Blob into IndexedDB and .loupe/media/ in throttled background queue so multi-file imports never hang UI
   let resolvedFilePath = filePath;
   let browserBundlePersistPromise: Promise<string | null> | null = null;
+  const canPersistToBundle = isTauriRuntime() || isBrowserLoupeFsAvailable();
+  const normalizedName = ensureMediaFilenameExtension(file.name, mimeType, type);
+  const expectedRelPath = canPersistToBundle ? `media/${normalizedName}` : "";
+
   if (!filePath) {
     setCachedObjectUrl(id, url);
     void persistAssetBinary(id, file.name, type, file, mimeType).catch((err) =>
       console.warn("[media-inspector] IndexedDB persist skipped:", err)
     );
-    if (isTauriRuntime()) {
-      browserBundlePersistPromise = persistMediaToLoupeBundle(id, file.name, { blob: file });
+    if (canPersistToBundle) {
+      browserBundlePersistPromise = enqueueBundleJob(() =>
+        persistMediaToLoupeBundle(id, normalizedName, { blob: file })
+      );
     }
   }
 
@@ -193,34 +225,42 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
         }
 
         // Persist media + probe metadata + poster thumbnail + extracted audio into .loupe bundle without blocking UI
-        const bundleMediaPath =
-          (await persistMediaToLoupeBundle(resolvedId, asset.name || file.name, {
+        const persistedBundlePath = await enqueueBundleJob(() =>
+          persistMediaToLoupeBundle(resolvedId, asset.name || file.name, {
             filePath: resolvedFilePath,
             blob: resolvedFilePath ? undefined : file,
-          })) || resolvedFilePath;
-        void persistProbeMetaToLoupe(resolvedId, meta);
+          })
+        );
+        const bundleMediaPath = persistedBundlePath || resolvedFilePath;
+        if (persistedBundlePath) {
+          void persistProbeMetaToLoupe(resolvedId, meta);
+        }
 
-        if (asset.kind === "video" && bundleMediaPath && !bundleMediaPath.startsWith("blob:")) {
-          void extractAndPersistVideoAudioToLoupe(
-            resolvedId,
-            bundleMediaPath,
-            meta.duration > 0 ? Number(meta.duration.toFixed(2)) : 0,
-            sampleRate || 44100,
-            channels || 2
+        if (persistedBundlePath && asset.kind === "video" && bundleMediaPath && !bundleMediaPath.startsWith("blob:")) {
+          void enqueueBundleJob(() =>
+            extractAndPersistVideoAudioToLoupe(
+              resolvedId,
+              bundleMediaPath,
+              meta.duration > 0 ? Number(meta.duration.toFixed(2)) : 0,
+              sampleRate || 44100,
+              channels || 2
+            )
           );
         }
 
         let bundleThumbPath = asset.thumbnail_path as string | undefined;
-        if (bundleThumbPath) {
+        if (persistedBundlePath && bundleThumbPath) {
           void copyFileToLoupe(
             bundleThumbPath,
             `cache/thumbnails/${sanitizeBundleFilename(resolvedId, "media")}/poster.jpg`
           );
         }
 
-        if (asset.kind === "video" && vStream && vStream.height > 720) {
-          void import("./media-engine").then(({ generateProxyMedia }) =>
-            generateProxyMedia(bundleMediaPath, 720, resolvedId)
+        if (persistedBundlePath && asset.kind === "video" && vStream && vStream.height > 720) {
+          void enqueueBundleJob(() =>
+            import("./media-engine").then(({ generateProxyMedia }) =>
+              generateProxyMedia(bundleMediaPath, 720, resolvedId)
+            )
           );
         }
 
@@ -260,24 +300,25 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
   if (type === "image") {
     return new Promise((resolve) => {
       const img = new Image();
-      img.onload = async () => {
+      img.onload = () => {
         const isSvg = format === "SVG";
         const dimensions = isSvg
           ? "Vector"
           : `${img.naturalWidth}×${img.naturalHeight}`;
 
-        const persistedPath = browserBundlePersistPromise
-          ? await browserBundlePersistPromise
-          : null;
-        const finalFilePath = persistedPath || resolvedFilePath;
-
-        void persistProbeMetaToLoupe(id, {
-          kind: "image",
-          format,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-          fileName: file.name,
-        });
+        if (browserBundlePersistPromise) {
+          void browserBundlePersistPromise.then((persistedPath) => {
+            if (persistedPath) {
+              void persistProbeMetaToLoupe(id, {
+                kind: "image",
+                format,
+                width: img.naturalWidth,
+                height: img.naturalHeight,
+                fileName: file.name,
+              });
+            }
+          });
+        }
 
         resolve({
           id,
@@ -289,8 +330,8 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           duration: 5.0,
           size,
           dimensions,
-          thumbnailUrl: url,
-          filePath: finalFilePath,
+          thumbnailUrl: expectedRelPath ? undefined : url,
+          filePath: expectedRelPath || resolvedFilePath,
           createdAt: Date.now(),
         });
       };
@@ -305,8 +346,8 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           duration: 5.0,
           size,
           dimensions: format === "SVG" ? "Vector" : undefined,
-          thumbnailUrl: url,
-          filePath,
+          thumbnailUrl: expectedRelPath ? undefined : url,
+          filePath: expectedRelPath || filePath,
           createdAt: Date.now(),
         });
       };
@@ -318,18 +359,22 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
     return new Promise((resolve) => {
       const audio = new Audio();
       audio.preload = "metadata";
-      audio.onloadedmetadata = async () => {
+      audio.onloadedmetadata = () => {
         const duration = Number.isFinite(audio.duration) ? Number(audio.duration.toFixed(2)) : 10.0;
-        const persistedPath = browserBundlePersistPromise
-          ? await browserBundlePersistPromise
-          : null;
-        const finalFilePath = persistedPath || resolvedFilePath;
-        void persistProbeMetaToLoupe(id, {
-          kind: "audio",
-          format,
-          duration,
-          fileName: file.name,
-        });
+        if (browserBundlePersistPromise) {
+          void browserBundlePersistPromise.then((persistedPath) => {
+            if (persistedPath) {
+              void persistProbeMetaToLoupe(id, {
+                kind: "audio",
+                format,
+                duration,
+                fileName: file.name,
+              });
+            }
+          });
+        }
+        audio.removeAttribute("src");
+        audio.load();
         resolve({
           id,
           name: file.name,
@@ -338,11 +383,13 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           format,
           duration,
           size,
-          filePath: finalFilePath,
+          filePath: expectedRelPath || resolvedFilePath,
           createdAt: Date.now(),
         });
       };
       audio.onerror = () => {
+        audio.removeAttribute("src");
+        audio.load();
         resolve({
           id,
           name: file.name,
@@ -351,7 +398,7 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
           format,
           duration: 10.0,
           size,
-          filePath: resolvedFilePath,
+          filePath: expectedRelPath || resolvedFilePath,
           createdAt: Date.now(),
         });
       };
@@ -368,27 +415,36 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
 
     let hasResolved = false;
 
-    const finish = async (thumbnailUrl?: string) => {
+    const finish = (thumbnailUrl?: string) => {
       if (hasResolved) return;
       hasResolved = true;
       const duration = Number.isFinite(video.duration) && video.duration > 0 ? Number(video.duration.toFixed(2)) : 10.0;
       const dimensions = video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : "1920×1080";
-      const persistedPath = browserBundlePersistPromise
-        ? await browserBundlePersistPromise
-        : null;
-      const finalFilePath = persistedPath || resolvedFilePath;
-      void persistProbeMetaToLoupe(id, {
-        kind: "video",
-        format,
-        duration,
-        width: video.videoWidth || 1920,
-        height: video.videoHeight || 1080,
-        fileName: file.name,
-      });
-      void persistDataUrlThumbnailToLoupe(id, thumbnailUrl);
-      if (finalFilePath && !finalFilePath.startsWith("blob:")) {
-        void extractAndPersistVideoAudioToLoupe(id, finalFilePath, duration);
+      const vw = video.videoWidth || 1920;
+      const vh = video.videoHeight || 1080;
+
+      // Release decoder immediately
+      video.removeAttribute("src");
+      video.load();
+
+      if (browserBundlePersistPromise) {
+        void browserBundlePersistPromise.then((persistedPath) => {
+          if (!persistedPath) return;
+          void persistProbeMetaToLoupe(id, {
+            kind: "video",
+            format,
+            duration,
+            width: vw,
+            height: vh,
+            fileName: file.name,
+          });
+          void persistDataUrlThumbnailToLoupe(id, thumbnailUrl);
+          if (!persistedPath.startsWith("blob:")) {
+            void enqueueBundleJob(() => extractAndPersistVideoAudioToLoupe(id, persistedPath, duration));
+          }
+        });
       }
+
       resolve({
         id,
         name: file.name,
@@ -399,7 +455,7 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
         size,
         dimensions,
         thumbnailUrl: thumbnailUrl || undefined,
-        filePath: finalFilePath,
+        filePath: expectedRelPath || resolvedFilePath,
         createdAt: Date.now(),
       });
     };
@@ -443,5 +499,45 @@ export async function inspectMediaFile(file: File, existingId?: string): Promise
     };
 
     video.src = url;
+  });
+}
+
+/**
+ * Probes the intrinsic duration (in seconds) of a video or audio URL via metadata loading.
+ */
+export function probeMediaDurationFromUrl(
+  url: string,
+  type: "video" | "audio" | "image"
+): Promise<number | null> {
+  if (type === "image" || !url || typeof document === "undefined") {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const el = document.createElement(type === "audio" ? "audio" : "video");
+    el.preload = "metadata";
+    let settled = false;
+    const finish = (duration: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      try {
+        el.removeAttribute("src");
+        el.load();
+      } catch {
+        // ignore cleanup error
+      }
+      resolve(duration);
+    };
+    const timer = setTimeout(() => finish(null), 8000);
+    el.onloadedmetadata = () => {
+      const dur = Number.isFinite(el.duration) && el.duration > 0
+        ? Number(el.duration.toFixed(2))
+        : null;
+      finish(dur);
+    };
+    el.onerror = () => finish(null);
+    el.src = url;
   });
 }

@@ -30,7 +30,11 @@ import {
 import { isPlaceholderMediaClip } from "@/lib/timeline-wireframe";
 import type { CaptionCue, CaptionStyleId } from "@/lib/captions-engine";
 import { getActiveProject } from "@/lib/project-store";
-import { persistMediaToLoupeBundle, resolveActiveBundleDir } from "@/lib/loupe-bundle-fs";
+import {
+  ensureMediaFilenameExtension,
+  persistMediaToLoupeBundle,
+  resolveActiveBundleDir,
+} from "@/lib/loupe-bundle-fs";
 import { getStoredUserSettings } from "@/lib/ai-service";
 import { buildStreamAudioClips, runOfflineStreamExport } from "@/lib/offline-stream-export";
 import { renderBrowserWebmExport } from "./browser-export";
@@ -555,10 +559,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             const res = await fetch(c.url);
             if (res.ok) {
               const blob = await res.blob();
-              const ext = c.type === "audio" ? "wav" : "mp4";
-              const safeName =
-                (c.name || c.id).replace(/[^a-z0-9._-]+/gi, "_") +
-                (/\.[a-z0-9]{2,5}$/i.test(c.name || "") ? "" : `.${ext}`);
+              const safeName = ensureMediaFilenameExtension(
+                c.name || c.id,
+                blob.type,
+                c.type === "audio" ? "audio" : "video"
+              );
               const relPath = await persistMediaToLoupeBundle(
                 c.id,
                 safeName,

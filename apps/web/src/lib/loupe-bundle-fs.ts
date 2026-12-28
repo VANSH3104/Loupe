@@ -79,6 +79,53 @@ export function sanitizeBundleFilename(name: string, fallback = "asset"): string
   return cleaned || fallback;
 }
 
+export function inferExtensionFromMime(
+  mimeType?: string,
+  fallbackKind?: "video" | "audio" | "image"
+): string {
+  const mime = (mimeType || "").toLowerCase().split(";")[0].trim();
+  if (mime === "video/quicktime") return "mov";
+  if (mime === "video/webm") return "webm";
+  if (mime === "video/x-matroska") return "mkv";
+  if (mime === "video/mp4") return "mp4";
+  if (mime === "audio/mpeg" || mime === "audio/mp3") return "mp3";
+  if (mime === "audio/wav" || mime === "audio/wave" || mime === "audio/x-wav") return "wav";
+  if (mime === "audio/mp4" || mime === "audio/aac" || mime === "audio/x-m4a") return "m4a";
+  if (mime === "audio/ogg") return "ogg";
+  if (mime === "audio/opus") return "opus";
+  if (mime === "audio/flac") return "flac";
+  if (mime === "image/png") return "png";
+  if (mime === "image/webp") return "webp";
+  if (mime === "image/gif") return "gif";
+  if (mime === "image/svg+xml") return "svg";
+  if (mime === "image/avif") return "avif";
+  if (mime === "image/jpeg" || mime === "image/jpg") return "jpg";
+  if (fallbackKind === "audio") return "mp3";
+  if (fallbackKind === "image") return "png";
+  return "mp4";
+}
+
+export function ensureMediaFilenameExtension(
+  fileName: string,
+  mimeType?: string,
+  fallbackKind?: "video" | "audio" | "image"
+): string {
+  const cleaned = sanitizeBundleFilename(fileName, "media");
+  if (/\.[a-z0-9]{2,5}$/i.test(cleaned)) return cleaned;
+  const ext = inferExtensionFromMime(mimeType, fallbackKind);
+  return `${cleaned}.${ext}`;
+}
+
+export function inferMediaTypeFromFilename(name: string): "video" | "audio" | "image" | null {
+  const lower = (name || "").toLowerCase();
+  if (/\.(mp4|mov|webm|mkv|m4v|ogv)$/.test(lower)) return "video";
+  if (/\.(mp3|wav|m4a|aac|ogg|opus|flac)$/.test(lower)) return "audio";
+  if (/\.(png|jpe?g|webp|gif|svg|avif|heic|bmp)$/.test(lower)) return "image";
+  return null;
+}
+
+const TAURI_RAW_CHUNK_BYTES = 4 * 1024 * 1024;
+
 export async function writeLoupeFile(
   relPath: string,
   data: Uint8Array | Blob,
@@ -86,13 +133,9 @@ export async function writeLoupeFile(
 ): Promise<string | null> {
   if (isBrowserLoupeFsAvailable()) {
     try {
-      const bodyBytes =
-        data instanceof Uint8Array
-          ? new Uint8Array(data)
-          : new Uint8Array(await data.arrayBuffer());
       const res = await fetch(resolveBrowserLoupeFileUrl(relPath), {
         method: "PUT",
-        body: bodyBytes.buffer,
+        body: data instanceof Uint8Array ? new Blob([new Uint8Array(data)]) : data,
       });
       if (!res.ok) {
         console.error(`[loupe-bundle-fs] writeLoupeFile(${relPath}) failed: HTTP ${res.status} ${await res.text()}`);
@@ -109,16 +152,37 @@ export async function writeLoupeFile(
   if (!target) return null;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const bytes =
-      data instanceof Uint8Array
-        ? Array.from(data)
-        : Array.from(new Uint8Array(await data.arrayBuffer()));
-    return await invoke<string>("write_loupe_file", {
-      projectId: target.projectId,
-      customDir: target.customDir,
-      relPath,
-      bytes,
-    });
+    const totalSize = data instanceof Uint8Array ? data.byteLength : data.size;
+    let lastResult: string | null = null;
+
+    if (totalSize === 0) {
+      lastResult = await invoke<string>("write_loupe_file_raw", new Uint8Array(0), {
+        headers: {
+          "x-project-id": encodeURIComponent(target.projectId),
+          "x-custom-dir": encodeURIComponent(target.customDir || ""),
+          "x-rel-path": encodeURIComponent(relPath),
+          "x-append": "0",
+        },
+      });
+      return lastResult;
+    }
+
+    for (let offset = 0; offset < totalSize; offset += TAURI_RAW_CHUNK_BYTES) {
+      const end = Math.min(totalSize, offset + TAURI_RAW_CHUNK_BYTES);
+      const chunk =
+        data instanceof Uint8Array
+          ? data.subarray(offset, end)
+          : new Uint8Array(await data.slice(offset, end).arrayBuffer());
+      lastResult = await invoke<string>("write_loupe_file_raw", chunk, {
+        headers: {
+          "x-project-id": encodeURIComponent(target.projectId),
+          "x-custom-dir": encodeURIComponent(target.customDir || ""),
+          "x-rel-path": encodeURIComponent(relPath),
+          "x-append": offset > 0 ? "1" : "0",
+        },
+      });
+    }
+    return lastResult;
   } catch (err) {
     console.warn(`[loupe-bundle-fs] writeLoupeFile(${relPath}) failed:`, err);
     return null;
@@ -504,14 +568,7 @@ export async function listLoupeMediaFiles(
       const out: LoupeMediaFileEntry[] = [];
       for (const name of entries) {
         if (!name || name.startsWith(".") || name.includes(".tmp")) continue;
-        const lower = name.toLowerCase();
-        const type: "video" | "audio" | "image" | null = /\.(mp4|mov|webm|mkv|m4v)$/.test(lower)
-          ? "video"
-          : /\.(mp3|wav|m4a|aac|ogg|flac)$/.test(lower)
-          ? "audio"
-          : /\.(png|jpe?g|webp|gif)$/.test(lower)
-          ? "image"
-          : null;
+        const type = inferMediaTypeFromFilename(name);
         if (!type) continue;
         out.push({ name, relPath: `media/${name}`, type });
       }
@@ -533,14 +590,7 @@ export async function listLoupeMediaFiles(
     const out: LoupeMediaFileEntry[] = [];
     for (const name of entries) {
       if (!name || name.startsWith(".") || name.includes(".tmp")) continue;
-      const lower = name.toLowerCase();
-      const type: "video" | "audio" | "image" | null = /\.(mp4|mov|webm|mkv|m4v)$/.test(lower)
-        ? "video"
-        : /\.(mp3|wav|m4a|aac|ogg|flac)$/.test(lower)
-        ? "audio"
-        : /\.(png|jpe?g|webp|gif)$/.test(lower)
-        ? "image"
-        : null;
+      const type = inferMediaTypeFromFilename(name);
       if (!type) continue;
       out.push({ name, relPath: `media/${name}`, type });
     }
@@ -555,8 +605,8 @@ export async function persistMediaToLoupeBundle(
   fileName: string,
   source: { filePath?: string; blob?: Blob | File }
 ): Promise<string | null> {
-  const safeName = sanitizeBundleFilename(fileName, mediaId);
-  const relPath = `media/${mediaId}-${safeName}`;
+  const safeName = ensureMediaFilenameExtension(fileName, source.blob?.type);
+  const relPath = `media/${safeName}`;
   const written = source.filePath
     ? await copyFileToLoupe(source.filePath, relPath)
     : source.blob

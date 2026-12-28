@@ -1,5 +1,10 @@
 import type { UploadedMedia, TimelineClip } from "@/types/editor";
 import type { CreativeElement, VideoElement, AudioElement, ImageElement } from "./elements/element-types";
+import {
+  isBrowserLoupeFsAvailable,
+  resolveActiveBundleDir,
+  resolveBrowserLoupeFileUrl,
+} from "./loupe-bundle-fs";
 
 const DB_NAME = "loupe_media_store_v1";
 const STORE_NAME = "assets";
@@ -197,12 +202,25 @@ export async function restoreProjectMediaAssets(
     uploadedMedia.map(async (media) => {
       const item: UploadedMedia = { ...media };
 
-      // Desktop: restore from filePath if present
+      // Desktop: restore from filePath if present (resolving relative bundle paths like "media/...")
       if (isDesktop && convertFileSrc && item.filePath) {
         try {
-          const freshUrl = convertFileSrc(item.filePath);
+          let absPath = item.filePath;
+          if (!absPath.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(absPath)) {
+            const bundleDir = await resolveActiveBundleDir();
+            if (bundleDir) {
+              absPath = `${bundleDir.replace(/\/+$/, "")}/${absPath.replace(/^\/+/, "")}`;
+            }
+          }
+          const freshUrl = convertFileSrc(absPath);
           item.url = freshUrl;
-          if (item.type === "image" && (!item.thumbnailUrl || item.thumbnailUrl === "")) {
+          if (
+            item.type === "image" &&
+            (!item.thumbnailUrl ||
+              item.thumbnailUrl === "" ||
+              item.thumbnailUrl.startsWith("blob:") ||
+              item.thumbnailUrl !== freshUrl)
+          ) {
             item.thumbnailUrl = freshUrl;
           }
           item.offline = false;
@@ -212,6 +230,28 @@ export async function restoreProjectMediaAssets(
           item.offline = true;
           return item;
         }
+      }
+
+      // Browser bundle FS: resolve relative "media/..." paths directly
+      if (
+        isBrowserLoupeFsAvailable() &&
+        item.filePath &&
+        !item.filePath.startsWith("/") &&
+        !item.filePath.startsWith("blob:")
+      ) {
+        const bundleUrl = resolveBrowserLoupeFileUrl(item.filePath);
+        item.url = bundleUrl;
+        if (
+          item.type === "image" &&
+          (!item.thumbnailUrl ||
+            item.thumbnailUrl === "" ||
+            item.thumbnailUrl.startsWith("blob:") ||
+            item.thumbnailUrl !== bundleUrl)
+        ) {
+          item.thumbnailUrl = bundleUrl;
+        }
+        item.offline = false;
+        return item;
       }
 
       // Browser / Fallback: check if existing url is still alive
@@ -233,7 +273,10 @@ export async function restoreProjectMediaAssets(
           }
           item.url = liveUrl;
           if (item.type === "image") {
-            item.thumbnailUrl = item.thumbnailUrl || liveUrl;
+            item.thumbnailUrl =
+              !item.thumbnailUrl || item.thumbnailUrl.startsWith("blob:")
+                ? liveUrl
+                : item.thumbnailUrl;
           }
           item.offline = false;
           return item;

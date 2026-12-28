@@ -4,6 +4,30 @@ import { useState, useEffect } from "react";
 const thumbnailCache = new Map<string, string>();
 const activeRequests = new Map<string, Promise<string>>();
 
+const MAX_THUMB_CONCURRENCY = 2;
+let activeThumbJobs = 0;
+const thumbWaitQueue: Array<() => void> = [];
+
+function enqueueThumbJob<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      activeThumbJobs++;
+      fn()
+        .then(resolve, reject)
+        .finally(() => {
+          activeThumbJobs--;
+          const next = thumbWaitQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeThumbJobs < MAX_THUMB_CONCURRENCY) {
+      run();
+    } else {
+      thumbWaitQueue.push(run);
+    }
+  });
+}
+
 /**
  * Extracts a frame from a video URL using an offscreen video element and HTML5 canvas.
  * Caches results in memory so repetitive renders are instantaneous.
@@ -22,7 +46,7 @@ export async function getVideoThumbnail(url?: string, time = 0.5): Promise<strin
     return activeRequests.get(cacheKey)!;
   }
 
-  const promise = new Promise<string>((resolve) => {
+  const promise = enqueueThumbJob(() => new Promise<string>((resolve) => {
     const video = document.createElement("video");
     if (url.startsWith("http://") || url.startsWith("https://")) {
       if (!url.startsWith("http://asset.localhost")) {
@@ -98,7 +122,7 @@ export async function getVideoThumbnail(url?: string, time = 0.5): Promise<strin
     };
 
     video.src = url;
-  });
+  }));
 
   activeRequests.set(cacheKey, promise);
   return promise;

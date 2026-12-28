@@ -21,6 +21,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   copyFileToLoupe,
   listTranscriptsInLoupe,
+  ensureMediaFilenameExtension,
   persistMediaToLoupeBundle,
   persistTranscriptToLoupe,
   sanitizeBundleFilename,
@@ -279,11 +280,15 @@ export function SubtitlesPanel({
               const blobRes = await fetch(mediaUrl);
               if (blobRes.ok) {
                 const blob = await blobRes.blob();
-                const ext = blob.type.includes("quicktime") ? "mov" : "mp4";
+                const fileName = ensureMediaFilenameExtension(
+                  activeClip?.name || "source",
+                  blob.type,
+                  activeClip?.type === "audio" ? "audio" : "video"
+                );
                 resolvedPath =
                   (await persistMediaToLoupeBundle(
                     activeClip?.id || "media",
-                    `${activeClip?.name || "source"}.${ext}`,
+                    fileName,
                     { blob }
                   )) || "";
                 console.info("[SubtitlesPanel] persisted blob to .loupe:", resolvedPath);

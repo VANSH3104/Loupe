@@ -831,6 +831,69 @@ fn save_exported_bytes(output_path: String, bytes: Vec<u8>) -> Result<String, St
     Ok(target.to_string_lossy().to_string())
 }
 
+fn decode_header_component(val: &str) -> String {
+    let bytes = val.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[tauri::command]
+fn write_loupe_file_raw(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let headers = request.headers();
+    let header_str = |name: &str| -> Option<String> {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(decode_header_component)
+    };
+    let project_id = header_str("x-project-id").ok_or("Missing x-project-id header")?;
+    let rel_path = header_str("x-rel-path").ok_or("Missing x-rel-path header")?;
+    let custom_dir = header_str("x-custom-dir").filter(|s| !s.is_empty());
+    let append = header_str("x-append").as_deref() == Some("1");
+
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("write_loupe_file_raw requires binary payload".to_string());
+        }
+    };
+
+    let bundle_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
+    let target = resolve_loupe_subpath(&bundle_dir, &rel_path)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {}", e))?;
+    }
+
+    if append {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&target)
+            .map_err(|e| format!("Failed to open {} for append: {}", target.display(), e))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("Failed to append {}: {}", target.display(), e))?;
+    } else {
+        write_atomic_bytes(&target, bytes)?;
+    }
+
+    Ok(target.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn write_loupe_file(
     project_id: String,
@@ -2328,6 +2391,7 @@ pub fn run() {
         export_audio_only,
         save_exported_bytes,
         write_loupe_file,
+        write_loupe_file_raw,
         write_loupe_text,
         merge_loupe_manifest,
         compute_fast_file_fingerprint,
