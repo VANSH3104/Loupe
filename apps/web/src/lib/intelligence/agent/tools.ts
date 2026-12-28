@@ -50,6 +50,7 @@ import {
   copyFileToLoupe,
   loadTranscriptFromLoupe,
   persistLookFrameToLoupe,
+  ensureMediaFilenameExtension,
   persistMediaToLoupeBundle,
   persistTranscriptToLoupe,
   readLoupeBundleFromDisk,
@@ -516,9 +517,13 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
           const blobRes = await fetch(clip.url);
           if (blobRes.ok) {
             const blob = await blobRes.blob();
-            const ext = blob.type.includes("quicktime") ? "mov" : "mp4";
+            const fileName = ensureMediaFilenameExtension(
+              clip.name || "source",
+              blob.type,
+              clip.type === "audio" ? "audio" : "video"
+            );
             resolvedPath =
-              (await persistMediaToLoupeBundle(clip.id, `${clip.name || "source"}.${ext}`, { blob })) || "";
+              (await persistMediaToLoupeBundle(clip.id, fileName, { blob })) || "";
           }
         }
         if (resolvedPath) {
@@ -3530,7 +3535,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
   }> = {
     name: "place_broll",
     description:
-      "Places a stock asset (by assetId from search_stock_media), downloaded URL, or local media path onto the timeline (defaults to v2 overlay track, muted for video B-roll, 1.5s-3.5s), with optional autoCutout background removal and spatial transform.",
+      "Places a stock asset (by assetId from search_stock_media), downloaded URL, or local media path onto the timeline (defaults to v2 overlay track, muted for video B-roll, 1.5s-3.5s). Use sparingly only when a visual cutaway is genuinely needed; prefer discrete cuts, parametric motion transitions, and effects on primary footage so the timeline stays editable.",
     category: "edit",
     jsonSchema: {
       type: "object",
@@ -3584,10 +3589,17 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
                 ? "audio"
                 : "video");
 
+      let persistedFilePath: string | undefined;
       if (cachedAsset && cachedAsset.downloadUrl && typeof URL !== "undefined") {
         try {
           const file = await downloadStockAssetFile(cachedAsset);
           resolvedUrl = URL.createObjectURL(file);
+          persistedFilePath =
+            (await persistMediaToLoupeBundle(
+              `broll_${Date.now()}`,
+              file.name,
+              { blob: file }
+            )) || undefined;
         } catch {
           // Fall back to direct URL if blob download fails
         }
@@ -3621,6 +3633,7 @@ export function createAgentToolRegistry(options: { includeControlTools?: boolean
             ? "bg-emerald-950/70 border-emerald-400/50"
             : "bg-sky-950/70 border-sky-400/50",
         url: resolvedUrl,
+        ...(persistedFilePath ? { filePath: persistedFilePath } : {}),
         thumbnailUrl: cachedAsset?.thumbnailUrl,
         muted: args.muted ?? inferredType === "video",
         volume: inferredType === "audio" ? 0.35 : 1,

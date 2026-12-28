@@ -455,6 +455,22 @@ export function parseTimelineTsx(
       const id = String(attrs.id || `${tag}_${clips.length + 1}`);
       const prev = existingById.get(id);
       const clipType = clipTypeFromTag(tag);
+      let resolvedTrackId = trackId;
+      if (clipType === "audio") {
+        if (!/^a\d+$/i.test(resolvedTrackId)) resolvedTrackId = "a1";
+      } else if (clipType === "text") {
+        if (kind === "audio" || /^a\d+$/i.test(resolvedTrackId)) resolvedTrackId = "text";
+        else if (/^t1$/i.test(resolvedTrackId)) resolvedTrackId = "text";
+        else if (/^t(\d+)$/i.test(resolvedTrackId)) resolvedTrackId = resolvedTrackId.replace(/^t/i, "text");
+      } else if (clipType === "caption") {
+        if (kind === "audio" || /^a\d+$/i.test(resolvedTrackId)) resolvedTrackId = "caption1";
+      } else if (clipType === "effect" || clipType === "adjustment") {
+        if (kind === "audio" || /^a\d+$/i.test(resolvedTrackId)) resolvedTrackId = "fx1";
+      } else if (clipType === "scene") {
+        if (kind === "audio" || /^a\d+$/i.test(resolvedTrackId)) resolvedTrackId = "scene";
+      } else if (kind === "audio" || /^a\d+$/i.test(resolvedTrackId)) {
+        resolvedTrackId = "v1";
+      }
       const start = typeof attrs.start === "number" ? attrs.start : prev?.start ?? 0;
       const duration =
         typeof attrs.duration === "number"
@@ -469,7 +485,7 @@ export function parseTimelineTsx(
           name: String(attrs.name || id),
           start,
           duration,
-          trackId,
+          trackId: resolvedTrackId,
           color:
             clipType === "caption"
               ? "bg-orange-500/85 border-orange-300/60"
@@ -484,7 +500,7 @@ export function parseTimelineTsx(
         name: String(attrs.name || prev?.name || id),
         start,
         duration,
-        trackId,
+        trackId: resolvedTrackId,
         type: clipType,
       };
 
@@ -496,7 +512,15 @@ export function parseTimelineTsx(
       if (typeof attrs.cornerRadius === "number") nextClip.cornerRadius = attrs.cornerRadius;
       if (typeof attrs.muted === "boolean") nextClip.muted = attrs.muted;
       if (typeof attrs.disabled === "boolean") nextClip.disabled = attrs.disabled;
-      if (typeof attrs.src === "string") nextClip.url = attrs.src;
+      if (typeof attrs.src === "string") {
+        nextClip.url = attrs.src;
+        if (
+          !/^(blob:|data:|https?:|asset:|tauri:|\/__loupe_fs\/|\/@fs\/)/i.test(attrs.src) &&
+          !attrs.src.startsWith("/")
+        ) {
+          nextClip.filePath = attrs.src;
+        }
+      }
       if (typeof attrs.stagePresetId === "string") nextClip.stagePresetId = attrs.stagePresetId;
       if (typeof attrs.stagePresetName === "string") nextClip.stagePresetName = attrs.stagePresetName;
       if (Array.isArray(attrs.stageSlots)) nextClip.stageSlots = attrs.stageSlots as any;
