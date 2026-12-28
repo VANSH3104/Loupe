@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import {
   FileVideo,
@@ -55,10 +55,10 @@ interface MediaCardProps {
   onDelete: (id: string) => void;
   onAddMediaClipAtClientX?: (m: UploadedMedia, trackId: string, clientX: number) => void;
   onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
-  onRelinkClick?: () => void;
+  onRelinkClick?: (id: string) => void;
 }
 
-function MediaCard({
+const MediaCard = memo(function MediaCard({
   media,
   isActive,
   isAudioPlaying = false,
@@ -72,6 +72,11 @@ function MediaCard({
 }: MediaCardProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [imgLoadError, setImgLoadError] = useState(false);
+  const [imgFallbackToUrl, setImgFallbackToUrl] = useState(false);
+  useEffect(() => {
+    setImgLoadError(false);
+    setImgFallbackToUrl(false);
+  }, [media.url, media.thumbnailUrl]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const thumb = useVideoThumbnail(media.url, media.thumbnailUrl);
   const dragData: DragItemPayload = {
@@ -147,18 +152,19 @@ function MediaCard({
           </div>
         ) : media.type === "video" ? (
           <>
-            {/* Live Hover Video Preview */}
-            <video
-              ref={videoRef}
-              src={media.url}
-              muted
-              playsInline
-              loop
-              preload="metadata"
-              className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-200 ${
-                isHovered ? "opacity-100 z-10" : "opacity-0 z-0"
-              }`}
-            />
+            {/* Live Hover Video Preview (mounted only on hover to avoid 500+ DOM <video> decoders) */}
+            {isHovered && (
+              <video
+                ref={videoRef}
+                src={media.url}
+                muted
+                playsInline
+                autoPlay
+                loop
+                preload="metadata"
+                className="absolute inset-0 w-full h-full object-cover pointer-events-none z-10"
+              />
+            )}
             {/* Poster Thumbnail (Shown even when NOT hovered) */}
             {thumb ? (
               <img
@@ -175,12 +181,24 @@ function MediaCard({
           </>
         ) : media.type === "image" ? (
           <div className="w-full h-full p-2 flex items-center justify-center bg-[#0e0f13]">
-            {(media.thumbnailUrl || media.url) && !imgLoadError ? (
+            {(media.url || media.thumbnailUrl) && !imgLoadError ? (
               <img
-                src={media.thumbnailUrl || media.url}
+                src={
+                  imgFallbackToUrl
+                    ? media.url
+                    : media.thumbnailUrl && !media.thumbnailUrl.startsWith("blob:")
+                    ? media.thumbnailUrl
+                    : media.url || media.thumbnailUrl
+                }
                 alt={media.name}
                 draggable={false}
-                onError={() => setImgLoadError(true)}
+                onError={() => {
+                  if (!imgFallbackToUrl && media.url && media.thumbnailUrl && media.url !== media.thumbnailUrl) {
+                    setImgFallbackToUrl(true);
+                  } else {
+                    setImgLoadError(true);
+                  }
+                }}
                 className="max-w-full max-h-full object-contain pointer-events-none select-none drop-shadow-sm"
               />
             ) : (
@@ -195,7 +213,7 @@ function MediaCard({
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onRelinkClick();
+                          onRelinkClick(media.id);
                         }}
                         className="mt-0.5 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-[9px] text-amber-200 border border-amber-500/30 flex items-center gap-1 transition cursor-pointer"
                       >
@@ -303,9 +321,9 @@ function MediaCard({
       </div>
     </div>
   );
-}
+});
 
-export function MediaPanel({
+export const MediaPanel = memo(function MediaPanel({
   mediaList,
   activeMediaUrl,
   onSelectMedia,
@@ -338,13 +356,44 @@ export function MediaPanel({
     };
   }, []);
 
-  const handleToggleAudioPreview = (media: UploadedMedia) => {
+  const handleToggleAudioPreview = async (media: UploadedMedia) => {
     if (playingAudioId === media.id) {
       previewAudioRef.current?.pause();
       setPlayingAudioId(null);
       return;
     }
-    if (!media.url) return;
+    let srcUrl = media.url || media.filePath || "";
+    if (!srcUrl) return;
+
+    const resolveBundleOrLocalPath = async (rawPath: string): Promise<string> => {
+      if (/^(blob:|data:|https?:|asset:|tauri:|\/__loupe_fs\/|\/@fs\/)/i.test(rawPath)) {
+        return rawPath;
+      }
+      const { isBrowserLoupeFsAvailable, isTauriRuntime, resolveActiveBundleDir, resolveBrowserLoupeFileUrl } =
+        await import("@/lib/loupe-bundle-fs");
+      if (isTauriRuntime()) {
+        if (rawPath.startsWith("/")) {
+          const { convertFileSrc } = await import("@tauri-apps/api/core");
+          return convertFileSrc(rawPath);
+        }
+        const bundleDir = await resolveActiveBundleDir();
+        if (bundleDir) {
+          const { convertFileSrc } = await import("@tauri-apps/api/core");
+          return convertFileSrc(`${bundleDir.replace(/\/+$/, "")}/${rawPath.replace(/^\/+/, "")}`);
+        }
+      } else if (isBrowserLoupeFsAvailable()) {
+        if (rawPath.startsWith("media/")) {
+          return resolveBrowserLoupeFileUrl(rawPath);
+        }
+        if (import.meta.env.DEV && rawPath.startsWith("/")) {
+          return `/@fs${rawPath}`;
+        }
+      }
+      return rawPath;
+    };
+
+    srcUrl = await resolveBundleOrLocalPath(srcUrl);
+
     if (!previewAudioRef.current) {
       previewAudioRef.current = new Audio();
       previewAudioRef.current.addEventListener("ended", () => setPlayingAudioId(null));
@@ -352,41 +401,122 @@ export function MediaPanel({
     }
     const audio = previewAudioRef.current;
     audio.pause();
-    audio.src = media.url;
+    audio.src = srcUrl;
     audio.currentTime = 0;
     setPlayingAudioId(media.id);
-    audio.play().catch(() => setPlayingAudioId(null));
+    audio.play().catch(async () => {
+      // If a blob: or stale URL failed, retry via media.filePath if available
+      if (media.filePath && media.filePath !== srcUrl) {
+        const fallbackUrl = await resolveBundleOrLocalPath(media.filePath);
+        if (fallbackUrl && fallbackUrl !== srcUrl) {
+          audio.src = fallbackUrl;
+          audio.currentTime = 0;
+          audio.play().catch(() => setPlayingAudioId(null));
+          return;
+        }
+      }
+      setPlayingAudioId(null);
+    });
   };
 
-  const downloadedTitles = new Set(
-    listDownloadedStockRecords().map((r) => r.title.toLowerCase())
+  const downloadedTitles = useMemo(
+    () => new Set(listDownloadedStockRecords().map((r) => r.title.toLowerCase())),
+    [mediaList.length]
   );
 
-  // Filtered media
-  const filteredMedia = mediaList.filter((item) => {
-    const isDownloaded =
-      item.id.startsWith("stock_") ||
-      Boolean(item.filePath?.includes(".loupe/media/")) ||
-      downloadedTitles.has(item.name.toLowerCase().replace(/\.[a-z0-9]+$/i, ""));
-    const matchesFilter =
-      filter === "all" ||
-      (filter === "downloaded" ? isDownloaded : item.type === filter);
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesFilter && matchesSearch;
-  });
+  // Filtered media & single-pass counts
+  const { filteredMedia, counts } = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    const nextCounts = {
+      all: mediaList.length,
+      video: 0,
+      image: 0,
+      audio: 0,
+      downloaded: 0,
+    };
+    const filtered: UploadedMedia[] = [];
+    for (const item of mediaList) {
+      if (item.type === "video") nextCounts.video += 1;
+      else if (item.type === "image") nextCounts.image += 1;
+      else if (item.type === "audio") nextCounts.audio += 1;
+      const isDownloaded =
+        item.id.startsWith("stock_") ||
+        Boolean(item.filePath?.includes(".loupe/media/")) ||
+        downloadedTitles.has(item.name.toLowerCase().replace(/\.[a-z0-9]+$/i, ""));
+      if (isDownloaded) nextCounts.downloaded += 1;
 
-  const counts = {
-    all: mediaList.length,
-    video: mediaList.filter((m) => m.type === "video").length,
-    image: mediaList.filter((m) => m.type === "image").length,
-    audio: mediaList.filter((m) => m.type === "audio").length,
-    downloaded: mediaList.filter(
-      (m) =>
-        m.id.startsWith("stock_") ||
-        Boolean(m.filePath?.includes(".loupe/media/")) ||
-        downloadedTitles.has(m.name.toLowerCase().replace(/\.[a-z0-9]+$/i, ""))
-    ).length,
-  };
+      const matchesFilter =
+        filter === "all" ||
+        (filter === "downloaded" ? isDownloaded : item.type === filter);
+      if (matchesFilter && (!q || item.name.toLowerCase().includes(q))) {
+        filtered.push(item);
+      }
+    }
+    return { filteredMedia: filtered, counts: nextCounts };
+  }, [mediaList, downloadedTitles, filter, searchQuery]);
+
+  const handleRelinkCard = useCallback((id: string) => {
+    setRelinkTargetId(id);
+    relinkInputRef.current?.click();
+  }, []);
+
+  const scrollBoxRef = useRef<HTMLDivElement | null>(null);
+  const [scrollWindow, setScrollWindow] = useState<{ top: number; height: number }>({
+    top: 0,
+    height: 600,
+  });
+  const scrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = scrollBoxRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      setScrollWindow((prev) =>
+        prev.height !== el.clientHeight ? { ...prev, height: el.clientHeight } : prev
+      );
+    });
+    ro.observe(el);
+    setScrollWindow((prev) => ({ ...prev, height: el.clientHeight || 600 }));
+    return () => ro.disconnect();
+  }, []);
+
+  const shouldWindow = filteredMedia.length > 40;
+  const GRID_ROW_H = 148;
+  const LIST_ROW_H = 54;
+  const gridRange = useMemo(() => {
+    if (!shouldWindow || viewMode !== "grid") {
+      return { start: 0, end: filteredMedia.length, padTop: 0, padBottom: 0 };
+    }
+    const totalRows = Math.ceil(filteredMedia.length / 2);
+    const startRow = Math.max(0, Math.floor(scrollWindow.top / GRID_ROW_H) - 3);
+    const endRow = Math.min(
+      totalRows,
+      Math.ceil((scrollWindow.top + scrollWindow.height) / GRID_ROW_H) + 3
+    );
+    return {
+      start: startRow * 2,
+      end: Math.min(filteredMedia.length, endRow * 2),
+      padTop: startRow * GRID_ROW_H,
+      padBottom: Math.max(0, (totalRows - endRow) * GRID_ROW_H),
+    };
+  }, [shouldWindow, viewMode, filteredMedia.length, scrollWindow]);
+
+  const listRange = useMemo(() => {
+    if (!shouldWindow || viewMode !== "list") {
+      return { start: 0, end: filteredMedia.length, padTop: 0, padBottom: 0 };
+    }
+    const startIdx = Math.max(0, Math.floor(scrollWindow.top / LIST_ROW_H) - 6);
+    const endIdx = Math.min(
+      filteredMedia.length,
+      Math.ceil((scrollWindow.top + scrollWindow.height) / LIST_ROW_H) + 6
+    );
+    return {
+      start: startIdx,
+      end: endIdx,
+      padTop: startIdx * LIST_ROW_H,
+      padBottom: Math.max(0, (filteredMedia.length - endIdx) * LIST_ROW_H),
+    };
+  }, [shouldWindow, viewMode, filteredMedia.length, scrollWindow]);
 
   return (
     <div
@@ -534,7 +664,19 @@ export function MediaPanel({
       </div>
 
       {/* Media Assets List / Grid */}
-      <div className="flex-1 min-h-0 overflow-y-auto pr-1 scrollbar-thin">
+      <div
+        ref={scrollBoxRef}
+        onScroll={(e) => {
+          if (!shouldWindow) return;
+          const el = e.currentTarget;
+          if (scrollRafRef.current) return;
+          scrollRafRef.current = requestAnimationFrame(() => {
+            scrollRafRef.current = null;
+            setScrollWindow({ top: el.scrollTop, height: el.clientHeight });
+          });
+        }}
+        className="flex-1 min-h-0 overflow-y-auto pr-1 scrollbar-thin"
+      >
         {filteredMedia.length === 0 ? (
           <div
             onClick={() => uploadInputRef.current?.click()}
@@ -552,34 +694,36 @@ export function MediaPanel({
           </div>
         ) : viewMode === "grid" ? (
           /* GRID VIEW */
-          <div className="grid grid-cols-2 gap-2.5">
-            {filteredMedia.map((m) => {
-              const isActive = activeMediaUrl === m.url;
+          <div style={{ paddingTop: gridRange.padTop, paddingBottom: gridRange.padBottom }}>
+            <div className="grid grid-cols-2 gap-2.5">
+              {filteredMedia.slice(gridRange.start, gridRange.end).map((m) => {
+                const isActive = activeMediaUrl === m.url;
 
-              return (
-                <MediaCard
-                  key={m.id}
-                  media={m}
-                  isActive={isActive}
-                  isAudioPlaying={playingAudioId === m.id}
-                  onToggleAudioPreview={handleToggleAudioPreview}
-                  onSelect={onSelectMedia}
-                  onAdd={onAddToTimeline}
-                  onDelete={onDeleteMedia}
-                  onRelinkClick={() => {
-                    setRelinkTargetId(m.id);
-                    relinkInputRef.current?.click();
-                  }}
-                  onAddMediaClipAtClientX={onAddMediaClipAtClientX}
-                  onDropMediaOnCanvas={onDropMediaOnCanvas}
-                />
-              );
-            })}
+                return (
+                  <MediaCard
+                    key={m.id}
+                    media={m}
+                    isActive={isActive}
+                    isAudioPlaying={playingAudioId === m.id}
+                    onToggleAudioPreview={handleToggleAudioPreview}
+                    onSelect={onSelectMedia}
+                    onAdd={onAddToTimeline}
+                    onDelete={onDeleteMedia}
+                    onRelinkClick={handleRelinkCard}
+                    onAddMediaClipAtClientX={onAddMediaClipAtClientX}
+                    onDropMediaOnCanvas={onDropMediaOnCanvas}
+                  />
+                );
+              })}
+            </div>
           </div>
         ) : (
           /* LIST VIEW */
-          <div className="flex flex-col space-y-1">
-            {filteredMedia.map((m) => (
+          <div
+            style={{ paddingTop: listRange.padTop, paddingBottom: listRange.padBottom }}
+            className="flex flex-col space-y-1"
+          >
+            {filteredMedia.slice(listRange.start, listRange.end).map((m) => (
               <MediaListRow
                 key={m.id}
                 media={m}
@@ -598,7 +742,7 @@ export function MediaPanel({
       </div>
     </div>
   );
-}
+});
 
 interface MediaListRowProps {
   media: UploadedMedia;
@@ -612,7 +756,7 @@ interface MediaListRowProps {
   onDropMediaOnCanvas?: (media: UploadedMedia, clientX: number, clientY: number) => void;
 }
 
-function MediaListRow({
+const MediaListRow = memo(function MediaListRow({
   media,
   isActive,
   isAudioPlaying,
@@ -701,4 +845,4 @@ function MediaListRow({
       </div>
     </div>
   );
-}
+});
