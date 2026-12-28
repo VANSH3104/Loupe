@@ -3153,6 +3153,17 @@ export class UnifiedWebGLCompositor {
     return this.pboQueue.length;
   }
 
+  public get isLastFrameGlOnly(): boolean {
+    return this.lastFrameGlOnly;
+  }
+
+  public copyGlCanvasTo2d(targetCanvas: HTMLCanvasElement): boolean {
+    const ctx2d = targetCanvas.getContext("2d");
+    if (!ctx2d) return false;
+    ctx2d.drawImage(this.glCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
+    return true;
+  }
+
   /**
    * Awaits the oldest in-flight PBO fenceSync and returns its RGBA bytes.
    *

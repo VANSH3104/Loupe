@@ -16,6 +16,8 @@ export class MediabunnyClipDecoder {
   private currentStart = -Infinity;
   private currentEnd = -Infinity;
   private disposed = false;
+  private orientedCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+  private orientedCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
 
   private constructor(input: Input, sink: VideoSampleSink) {
     this.input = input;
@@ -98,7 +100,34 @@ export class MediabunnyClipDecoder {
     const end = start + Math.max(0, candidate.duration);
     let nextFrame: VideoFrame;
     try {
-      nextFrame = candidate.toVideoFrame();
+      if (candidate.rotation !== 0 || candidate.flip) {
+        const dw = Math.max(1, candidate.displayWidth || candidate.codedWidth);
+        const dh = Math.max(1, candidate.displayHeight || candidate.codedHeight);
+        if (!this.orientedCanvas) {
+          this.orientedCanvas =
+            typeof OffscreenCanvas !== "undefined"
+              ? new OffscreenCanvas(dw, dh)
+              : document.createElement("canvas");
+          this.orientedCtx = this.orientedCanvas.getContext("2d") as
+            | OffscreenCanvasRenderingContext2D
+            | CanvasRenderingContext2D
+            | null;
+        }
+        if (this.orientedCanvas.width !== dw) this.orientedCanvas.width = dw;
+        if (this.orientedCanvas.height !== dh) this.orientedCanvas.height = dh;
+        if (this.orientedCtx) {
+          this.orientedCtx.clearRect(0, 0, dw, dh);
+          candidate.draw(this.orientedCtx, 0, 0, dw, dh);
+          nextFrame = new VideoFrame(this.orientedCanvas, {
+            timestamp: candidate.microsecondTimestamp,
+            duration: candidate.microsecondDuration || undefined,
+          });
+        } else {
+          nextFrame = candidate.toVideoFrame();
+        }
+      } else {
+        nextFrame = candidate.toVideoFrame();
+      }
     } finally {
       candidate.close();
     }
@@ -132,6 +161,8 @@ export class MediabunnyClipDecoder {
     this.disposed = true;
     this.currentFrame?.close();
     this.currentFrame = null;
+    this.orientedCtx = null;
+    this.orientedCanvas = null;
     const it = this.iterator;
     this.iterator = null;
     if (it) {

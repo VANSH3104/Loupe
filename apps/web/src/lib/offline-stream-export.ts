@@ -728,8 +728,15 @@ export async function runOfflineStreamExport(options: OfflineStreamExportOptions
   const slotInFlight: Array<Promise<void> | null> = Array.from({ length: ring.size }, () => null);
   let nextSlot = 0;
   const rowScratch = new Uint8Array(width * 4);
-  let rowOrder: ReadbackRowOrder | null = null;
-  const probeRows = new Map<number, { top: Uint8ClampedArray; bottom: Uint8ClampedArray }>();
+  let rowOrder2d: ReadbackRowOrder | null = null;
+  let rowOrderGl: ReadbackRowOrder | null = null;
+  let probe2dAttempts = 0;
+  let probeGlAttempts = 0;
+  const probeRows = new Map<
+    number,
+    { path: "2d" | "gl"; top: Uint8ClampedArray; bottom: Uint8ClampedArray }
+  >();
+  const framePathByIndex = new Map<number, "2d" | "gl">();
 
   // Frames are pushed strictly in order with at most one IPC call in flight, while drainOne
   // only waits when all ring buffers are occupied so renderAt(i+1) overlaps the previous IPC.
@@ -753,13 +760,23 @@ export async function runOfflineStreamExport(options: OfflineStreamExportOptions
     const target = ring.acquire();
     const drained = await compositor.drainOldestPboReadback(target);
     if (!drained) return;
+    const framePath = framePathByIndex.get(drained.frameIndex) ?? "2d";
+    framePathByIndex.delete(drained.frameIndex);
     const probe = probeRows.get(drained.frameIndex);
     if (probe) {
       probeRows.delete(drained.frameIndex);
-      rowOrder = rowOrder ?? classifyReadbackRowOrder(drained.bytes, width, height, probe.top, probe.bottom);
-      if (rowOrder !== null) probeRows.clear();
+      const detected = classifyReadbackRowOrder(drained.bytes, width, height, probe.top, probe.bottom);
+      if (probe.path === "gl") {
+        rowOrderGl = rowOrderGl ?? detected;
+        if (rowOrderGl === "bottom-up") flipRowsInPlace(drained.bytes, width, height, rowScratch);
+      } else {
+        rowOrder2d = rowOrder2d ?? detected;
+        if (rowOrder2d === "bottom-up") flipRowsInPlace(drained.bytes, width, height, rowScratch);
+      }
+    } else {
+      const activeOrder = framePath === "gl" ? rowOrderGl : rowOrder2d;
+      if (activeOrder === "bottom-up") flipRowsInPlace(drained.bytes, width, height, rowScratch);
     }
-    if (rowOrder === "bottom-up") flipRowsInPlace(drained.bytes, width, height, rowScratch);
     const pushPromise = pushFrame(drained.bytes, drained.frameIndex);
     slotInFlight[slotIndex] = pushPromise;
     void pushPromise.finally(() => {
@@ -771,15 +788,30 @@ export async function runOfflineStreamExport(options: OfflineStreamExportOptions
     for (let i = 0; i < totalFrames; i++) {
       if (isCancelled?.()) throw new Error("Export cancelled by user");
       const t = i / fps;
+      const want2dProbe = rowOrder2d === null && probe2dAttempts < ORIENTATION_PROBE_FRAMES;
+      const wantGlProbe =
+        !want2dProbe && rowOrderGl === null && probeGlAttempts < ORIENTATION_PROBE_FRAMES;
       const need2dCanvas =
-        (rowOrder === null && i < ORIENTATION_PROBE_FRAMES) ||
-        Boolean(onFrame && (i % 4 === 0 || i === totalFrames - 1));
+        want2dProbe || Boolean(onFrame && (i % 4 === 0 || i === totalFrames - 1));
       await renderer.renderAt(t, { skip2dFlushIfGlOnly: !need2dCanvas });
+      const usedGlOnly = Boolean(compositor.isLastFrameGlOnly);
       if (onFrame && (i % 4 === 0 || i === totalFrames - 1)) onFrame(canvas, t);
 
       if (compositor.enqueuePboReadback(canvas, i)) {
-        if (rowOrder === null && i < ORIENTATION_PROBE_FRAMES) {
+        framePathByIndex.set(i, usedGlOnly ? "gl" : "2d");
+        if (usedGlOnly && wantGlProbe) {
+          probeGlAttempts += 1;
+          if (compositor.copyGlCanvasTo2d(canvas)) {
+            probeRows.set(i, {
+              path: "gl",
+              top: ctx2d.getImageData(0, 0, width, 1).data,
+              bottom: ctx2d.getImageData(0, height - 1, width, 1).data,
+            });
+          }
+        } else if (!usedGlOnly && want2dProbe) {
+          probe2dAttempts += 1;
           probeRows.set(i, {
+            path: "2d",
             top: ctx2d.getImageData(0, 0, width, 1).data,
             bottom: ctx2d.getImageData(0, height - 1, width, 1).data,
           });
