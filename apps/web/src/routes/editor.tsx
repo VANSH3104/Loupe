@@ -100,7 +100,11 @@ import {
   setActiveChatSessionId,
 } from "@/lib/chat-store";
 import type { ClipTransform } from "@/types/models";
-import { extractAndPersistVideoAudioToLoupe, inspectMediaFile } from "@/lib/media-inspector";
+import {
+  extractAndPersistVideoAudioToLoupe,
+  inspectMediaFile,
+  probeMediaDurationFromUrl,
+} from "@/lib/media-inspector";
 import {
   restoreProjectMediaAssets,
   synchronizeElementsWithRestoredMedia,
@@ -116,7 +120,6 @@ import {
 } from "@/lib/project-store";
 import {
   createTauriTemplateStorageAdapter,
-  readLoupeText,
   resolveTimelineFrameReference,
   persistMediaToLoupeBundle,
   listLoupeMediaFiles,
@@ -135,7 +138,7 @@ import { computeTimelineSourceTimeMs } from "@/lib/loupe-cache-manifest";
 import {
   TemplateLibrarySyncController,
 } from "@/lib/library/template-library";
-import { parseTimelineTsx, serializeTimelineToTsx } from "@/lib/timeline-jsx";
+import { serializeTimelineToTsx } from "@/lib/timeline-jsx";
 import {
   applyTimelineClipUpdater,
   createElementOp,
@@ -216,6 +219,8 @@ function StudioEditorPage() {
 
   // Media & Timeline
   const [uploadedMedia, setUploadedMedia] = useState<UploadedMedia[]>([]);
+  const uploadedMediaRef = useRef<UploadedMedia[]>(uploadedMedia);
+  uploadedMediaRef.current = uploadedMedia;
   const [relinkRevision, setRelinkRevision] = useState(0);
   const [activeVideoUrl, setActiveVideoUrl] = useState<string | null>(null);
   const [activeMediaItem, setActiveMediaItem] = useState<UploadedMedia | null>(null);
@@ -226,6 +231,20 @@ function StudioEditorPage() {
     setElements((prev) => applyTimelineClipUpdater(prev, updater));
   }, []);
   const timelineVersionRef = useRef<number>(1);
+  const isUserTimelineInteractingRef = useRef(false);
+  const pendingAiEditsRef = useRef<any[]>([]);
+  const handleTimelineInteractionLockChange = useCallback((locked: boolean) => {
+    isUserTimelineInteractingRef.current = locked;
+    if (!locked) {
+      if (pendingAiEditsRef.current.length > 0) {
+        const queued = pendingAiEditsRef.current.splice(0);
+        for (const edits of queued) {
+          applyAgentPlanEditsRef.current(edits, edits?.summary);
+        }
+      }
+      mcpBridge.notifyStateChange();
+    }
+  }, []);
   // Latest caption state, read after an AI run to detect edits made meanwhile.
   const captionCuesRef = useRef(captionCues);
   captionCuesRef.current = captionCues;
@@ -246,11 +265,12 @@ function StudioEditorPage() {
     if (clip.type === "effect" || clip.type === "adjustment" || clip.trackId.startsWith("fx")) return "effects" as const;
     if (clip.type === "stage" || Boolean(clip.stageSlots)) return "stage" as const;
     if (clip.type === "text" || Boolean(clip.textOverlay?.text)) return "inspector" as const;
-    if (Boolean((clip as any).motionPresetId) || clip.id.startsWith("motion_")) return "motion" as const;
+    if (clip.type !== "video" && clip.type !== "image" && clip.type !== "audio" && (Boolean((clip as any).motionPresetId) || clip.id.startsWith("motion_"))) return "motion" as const;
     return "inspector" as const;
   }, []);
 
   const setSelectedClipId = useCallback((id: string | null) => {
+    setInspectedMotionClipId(null);
     setSelectedClipIds(id ? [id] : []);
     if (id) {
       const clip = clips.find((c) => c.id === id);
@@ -1368,7 +1388,6 @@ function StudioEditorPage() {
   // Revision of the last bundle this window wrote.
   const lastSavedRevisionRef = useRef(0);
   const lastEditorBodyRef = useRef<string | null>(null);
-  const lastDiskBodyRef = useRef<string | null>(null);
   const stripRevFromTsx = (tsx: string) =>
     tsx
       .replace(/\/\/\s*loupe:rev\s+\d+/g, "// loupe:rev _")
@@ -1502,8 +1521,8 @@ function StudioEditorPage() {
     };
   }, [currentProject?.id]);
 
-  // Live two-way sync: reload external edits to .loupe/timeline.tsx (on focus + 2.5s poll),
-  // in Tauri and in browser dev mode (served by the Vite .loupe plugin).
+  // Live disk sync for .loupe/media/ only (timeline.tsx is MCP-only / one-way snapshot;
+  // external raw edits to timeline.tsx are ignored so AI must use Loupe MCP tools).
   useEffect(() => {
     if (typeof window === "undefined" || !(isTauriRuntime() || isBrowserLoupeFsAvailable())) return;
     const pid = currentProject?.id;
@@ -1514,90 +1533,120 @@ function StudioEditorPage() {
     const syncFromDisk = () => {
       if (inFlight || cancelled) return;
       inFlight = true;
-      void readLoupeText("timeline.tsx", { projectId: pid })
-        .then((tsx) => {
-          if (cancelled || !tsx || !tsx.includes("</timeline>")) return;
-          const diskBody = stripRevFromTsx(tsx);
-          if (lastDiskBodyRef.current === null) {
-            lastDiskBodyRef.current = diskBody;
-            if (lastEditorBodyRef.current === null) {
-              lastEditorBodyRef.current = diskBody;
-            }
-            return;
-          }
-          if (diskBody === lastDiskBodyRef.current) return;
-          lastDiskBodyRef.current = diskBody;
-          if (diskBody === lastEditorBodyRef.current) return;
 
-          const parsed = parseTimelineTsx(tsx, clipsRef.current);
-          if (parsed.clips.length === 0 && clipsRef.current.length > 0 && tsx.includes("<video")) {
-            return;
-          }
-          for (const c of parsed.clips) {
-            if (c.motionTransition) {
-              const mt = c.motionTransition as any;
-              if (typeof mt.duration !== "number" || !Number.isFinite(mt.duration)) {
-                mt.duration = 0.8;
-              }
-              if (!mt.shortLabel) {
-                mt.shortLabel = String(mt.name || mt.presetId || "MT").slice(0, 3).toUpperCase();
-              }
-            }
-          }
-          lastEditorBodyRef.current = diskBody;
-          recordHistoryRef.current("AI Edit (timeline.tsx)");
-          if (typeof parsed.revision === "number") {
-            lastSavedRevisionRef.current = Math.max(lastSavedRevisionRef.current, parsed.revision);
-            setCurrentProject((prev) => (prev ? { ...prev, revision: parsed.revision } : prev));
-          }
-          setElements(timelineClipsToElements(parsed.clips));
-          setAspectRatio(parsed.aspectRatio);
-          console.info("[Editor] Synced external timeline.tsx edit into editor:", {
-            clipsCount: parsed.clips.length,
-            aspectRatio: parsed.aspectRatio,
-            revision: parsed.revision,
-          });
-        })
-        .catch((err) => console.error("[Editor] timeline.tsx sync read failed:", err))
-        .finally(() => {
-          inFlight = false;
-        });
-
-      void listLoupeMediaFiles({ projectId: pid }).then((diskFiles) => {
+      void Promise.all([
+        listLoupeMediaFiles({ projectId: pid }),
+        isTauriRuntime() ? resolveActiveBundleDir({ projectId: pid }) : Promise.resolve(null),
+      ]).then(async ([diskFiles, bundleDir]) => {
         if (cancelled) return;
+        let convertSrc: ((p: string) => string) | null = null;
+        if (isTauriRuntime() && bundleDir) {
+          try {
+            const core = await import("@tauri-apps/api/core");
+            convertSrc = core.convertFileSrc;
+          } catch {
+            convertSrc = null;
+          }
+        }
+        let syncedMediaForElements: UploadedMedia[] | null = null;
         setUploadedMedia((prev) => {
           const diskNames = new Set(diskFiles.map((f) => f.name));
           const stripMediaPrefix = (name: string) =>
             name.replace(/^(?:m|stock|vid|aud)_[0-9a-z]+(?:_[0-9a-z]+)*-/i, "");
+          const diskByName = new Map(diskFiles.map((f) => [f.name, f]));
+          const diskByRelPath = new Map(diskFiles.map((f) => [f.relPath, f]));
+          const trackedNames = new Set<string>();
+          const trackedRelPaths = new Set<string>();
+          const trackedBaseNames = new Set<string>();
+          const trackedIds = new Set<string>();
+          for (const m of prev) {
+            trackedIds.add(m.id);
+            if (m.name) {
+              trackedNames.add(m.name);
+              trackedBaseNames.add(stripMediaPrefix(m.name));
+            }
+            if (m.filePath) {
+              trackedRelPaths.add(m.filePath);
+              const base = m.filePath.split("/").pop();
+              if (base) trackedNames.add(base);
+            }
+          }
+          const resolveDiskUrl = (f: (typeof diskFiles)[number]) => {
+            const resolvedTauriUrl =
+              convertSrc && bundleDir
+                ? convertSrc(`${bundleDir.replace(/\/+$/, "")}/${f.relPath.replace(/^\/+/, "")}`)
+                : f.relPath;
+            return isTauriRuntime() ? resolvedTauriUrl : resolveBrowserLoupeFileUrl(f.relPath);
+          };
           const isAlreadyTracked = (f: (typeof diskFiles)[number]) => {
             const baseDiskName = stripMediaPrefix(f.name);
-            return prev.some(
-              (m) =>
-                m.name === f.name ||
-                m.name === baseDiskName ||
-                stripMediaPrefix(m.name) === baseDiskName ||
-                f.name.startsWith(`${m.id}-`) ||
-                m.filePath === f.relPath ||
-                m.filePath?.endsWith(`/${f.name}`)
-            );
+            if (
+              trackedNames.has(f.name) ||
+              trackedNames.has(baseDiskName) ||
+              trackedBaseNames.has(baseDiskName) ||
+              trackedRelPaths.has(f.relPath)
+            ) {
+              return true;
+            }
+            for (const id of trackedIds) {
+              if (f.name.startsWith(`${id}-`)) return true;
+            }
+            return false;
           };
           const missing = diskFiles.filter(
             (f) => !isAlreadyTracked(f) && !deletedMediaNamesRef.current.has(f.name)
           );
-          const kept = prev.filter((m) => !m.id.startsWith("disk_") || diskNames.has(m.name));
-          if (missing.length === 0 && kept.length === prev.length) return prev;
+          let changed = false;
+          const kept = prev
+            .filter((m) => !m.id.startsWith("disk_") || diskNames.has(m.name))
+            .map((m) => {
+              const matchedDisk =
+                (m.filePath ? diskByRelPath.get(m.filePath) : undefined) ||
+                diskByName.get(m.name);
+              if (!matchedDisk) return m;
+              const needsUrlRepair =
+                m.offline ||
+                !m.url ||
+                (!/^(blob:|data:|https?:|asset:|tauri:|\/__loupe_fs\/|\/@fs\/)/i.test(m.url));
+              const needsThumbRepair =
+                m.type === "image" &&
+                Boolean(m.thumbnailUrl) &&
+                m.thumbnailUrl!.startsWith("blob:");
+              if (!needsUrlRepair && !needsThumbRepair && m.filePath === matchedDisk.relPath) return m;
+              changed = true;
+              const repairedUrl = needsUrlRepair ? resolveDiskUrl(matchedDisk) : m.url;
+              return {
+                ...m,
+                url: repairedUrl,
+                ...(needsThumbRepair ? { thumbnailUrl: resolveDiskUrl(matchedDisk) } : {}),
+                filePath: matchedDisk.relPath,
+                offline: false,
+              };
+            });
+          if (kept.length !== prev.length) changed = true;
+          if (missing.length === 0 && !changed) return prev;
           const added: UploadedMedia[] = missing.map((f) => ({
             id: `disk_${f.name}_${Date.now().toString(36)}`,
             name: f.name,
             type: f.type,
-            url: isTauriRuntime() ? f.relPath : resolveBrowserLoupeFileUrl(f.relPath),
+            url: resolveDiskUrl(f),
             filePath: f.relPath,
             size: "",
             duration: f.type === "image" ? 5 : 10,
           }));
-          return [...kept, ...added];
+          const next = [...kept, ...added];
+          syncedMediaForElements = next;
+          return next;
         });
-      });
+        if (syncedMediaForElements) {
+          const nextMedia = syncedMediaForElements;
+          setElements((prevEls) => synchronizeElementsWithRestoredMedia(prevEls, nextMedia));
+        }
+      })
+        .catch((err) => console.error("[Editor] media sync failed:", err))
+        .finally(() => {
+          inFlight = false;
+        });
     };
 
     syncFromDisk();
@@ -1613,6 +1662,71 @@ function StudioEditorPage() {
       clearInterval(interval);
     };
   }, [currentProject?.id]);
+
+  // Probe real durations for disk-synced or AI-imported audio/video items missing metadata
+  // Throttled to 2 concurrent probes and batched to prevent main-thread storms on large libraries.
+  const probedMediaDurationIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const candidates = uploadedMedia.filter(
+      (m) =>
+        m.type !== "image" &&
+        Boolean(m.url) &&
+        !m.offline &&
+        !probedMediaDurationIdsRef.current.has(m.id) &&
+        (m.duration <= 0 || m.id.startsWith("disk_"))
+    );
+    if (candidates.length === 0) return;
+    let cancelled = false;
+    for (const item of candidates) {
+      probedMediaDurationIdsRef.current.add(item.id);
+    }
+    const pendingUpdates = new Map<string, number>();
+    let flushTimer: number | null = null;
+    const flushUpdates = () => {
+      flushTimer = null;
+      if (cancelled || pendingUpdates.size === 0) return;
+      const batch = new Map(pendingUpdates);
+      pendingUpdates.clear();
+      setUploadedMedia((prev) => {
+        let anyChanged = false;
+        const next = prev.map((m) => {
+          const probed = batch.get(m.id);
+          if (probed && Math.abs(m.duration - probed) > 0.05) {
+            anyChanged = true;
+            return { ...m, duration: probed };
+          }
+          return m;
+        });
+        return anyChanged ? next : prev;
+      });
+    };
+    const MAX_PROBE_CONCURRENCY = 2;
+    let cursor = 0;
+    const runWorker = async () => {
+      while (!cancelled && cursor < candidates.length) {
+        const item = candidates[cursor++];
+        const probed = await probeMediaDurationFromUrl(item.url, item.type);
+        if (!cancelled && probed && probed > 0) {
+          pendingUpdates.set(item.id, probed);
+          if (!flushTimer) {
+            flushTimer = window.setTimeout(flushUpdates, 250);
+          }
+        }
+      }
+    };
+    void Promise.all(
+      Array.from({ length: Math.min(MAX_PROBE_CONCURRENCY, candidates.length) }, () => runWorker())
+    ).then(() => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+      }
+      flushUpdates();
+    });
+    return () => {
+      cancelled = true;
+      if (flushTimer) clearTimeout(flushTimer);
+    };
+  }, [uploadedMedia]);
 
   // Two-way sync for categorized Templates Library (Loupe <-> Templates folder)
   useEffect(() => {
@@ -1954,36 +2068,23 @@ function StudioEditorPage() {
     [totalDuration, syncAudioPool]
   );
 
-  // Real-time hover skimming preview: seeks video frame point-by-point as cursor glides on timeline
+  // Real-time hover skimming preview: updates skimmerTime & syncs once via the paused-scrub effect
   const handleHoverSeek = useCallback(
     (time: number | null) => {
-      if (isPlaying) return;
-      setSkimmerTime(time);
-
-      const targetTime = time !== null ? time : currentTimeRef.current;
-      const video = videoRef.current;
-      if (video) {
-        const currentClips = clipsRef.current;
-        const activeVideoClip = findPrimaryVideoClip(currentClips, targetTime);
-
-        if (activeVideoClip) {
-          const localTime = resolveClipSourceTime(activeVideoClip, targetTime);
-          const clipSpeed = resolveClipSpeedAtTime(activeVideoClip, targetTime);
-          const mediaKey = resolveMediaIdentity(activeVideoClip);
-          const clipFps = activeVideoClip.fps ?? 30;
-          video.playbackRate = clipSpeed;
-          video.defaultPlaybackRate = clipSpeed;
-          coalescedSeekVideo(video, localTime, (v, settled) => {
-            void videoFrameCache.captureFromVideo(v, mediaKey, settled, clipFps);
-          });
-        } else if (activeVideoUrl) {
-          coalescedSeekVideo(video, Math.min(video.duration || targetTime, targetTime));
-        }
+      if (isPlaying) {
+        setSkimmerTime((prev) => (prev !== null ? null : prev));
+        return;
       }
-      timelineSync.updateTimelineState(targetTime, time !== null ? "hover" : "scrub", false);
+      setSkimmerTime(time);
     },
-    [isPlaying, activeVideoUrl]
+    [isPlaying]
   );
+
+  useEffect(() => {
+    if (isPlaying) {
+      setSkimmerTime((prev) => (prev !== null ? null : prev));
+    }
+  }, [isPlaying]);
 
   // Scrubbing/Seeking/Hover sync effect (Runs when PAUSED to keep elements aligned)
   useEffect(() => {
@@ -2179,6 +2280,13 @@ function StudioEditorPage() {
     }
 
     if (imported.length === 0) return;
+    for (const item of imported) {
+      deletedMediaNamesRef.current.delete(item.name);
+      if (item.filePath) {
+        const base = item.filePath.split("/").pop();
+        if (base) deletedMediaNamesRef.current.delete(base);
+      }
+    }
     setUploadedMedia((prev) => [...prev, ...imported]);
 
     // If no active media preview, preview the first imported asset
@@ -2981,8 +3089,10 @@ function StudioEditorPage() {
     setClips(packed);
   }, [clips, selectedClipId, recordHistory]);
 
-  const handleDuplicateClip = (clipId?: string) => {
-    const sourceId = clipId ?? selectedClipId;
+  const copiedClipRef = useRef<TimelineClip | null>(null);
+
+  const handleDuplicateClip = (clipId?: unknown) => {
+    const sourceId = typeof clipId === "string" && clipId ? clipId : selectedClipId;
     if (!sourceId) return;
     recordHistory("Duplicate Clip");
     const target = clips.find((c) => c.id === sourceId);
@@ -3004,7 +3114,13 @@ function StudioEditorPage() {
   // Desktop pro keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) {
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        !targetEl ||
+        ["INPUT", "TEXTAREA"].includes(targetEl.tagName) ||
+        targetEl.isContentEditable ||
+        Boolean(targetEl.closest(".xterm"))
+      ) {
         return;
       }
 
@@ -3085,6 +3201,33 @@ function StudioEditorPage() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
         e.preventDefault();
         handleDuplicateClip();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
+        const hasTextSel = Boolean(window.getSelection()?.toString());
+        if (!hasTextSel && selectedClipId) {
+          const target = clips.find((c) => c.id === selectedClipId);
+          if (target) {
+            e.preventDefault();
+            copiedClipRef.current = { ...target };
+            toast.success(`Copied "${target.name}"`);
+          }
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") {
+        if (copiedClipRef.current) {
+          e.preventDefault();
+          const src = copiedClipRef.current;
+          recordHistory("Paste Clip");
+          const newId = `clip_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+          const pasteStart = Number(Math.max(0, currentTimeRef.current).toFixed(3));
+          const pasted: TimelineClip = {
+            ...src,
+            id: newId,
+            name: `${src.name.replace(/\s*\(Copy\)/g, "")} (Copy)`,
+            start: pasteStart,
+            motionTransition: undefined,
+          };
+          setClips((prev) => [...prev, pasted]);
+          setSelectedClipId(newId);
+        }
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         handleSeek((t) => Math.max(0, Number((t - 0.04).toFixed(2))));
@@ -5225,14 +5368,24 @@ function StudioEditorPage() {
       onImportMediaFile: async (params) => {
         const filePath = params.filePath;
         const name = params.name || filePath.split("/").pop() || "Imported Media";
+        deletedMediaNamesRef.current.delete(name);
         let resolvedUrl = filePath;
-        if (typeof window !== "undefined" && (window as any).__TAURI_INTERNALS__) {
+        if (isTauriRuntime()) {
           try {
             const { convertFileSrc } = await import("@tauri-apps/api/core");
-            resolvedUrl = convertFileSrc(filePath);
+            if (filePath.startsWith("/")) {
+              resolvedUrl = convertFileSrc(filePath);
+            } else {
+              const bundleDir = await resolveActiveBundleDir({ projectId: currentProject?.id });
+              if (bundleDir) {
+                resolvedUrl = convertFileSrc(`${bundleDir.replace(/\/+$/, "")}/${filePath.replace(/^\/+/, "")}`);
+              }
+            }
           } catch {
             // fallback to raw path
           }
+        } else if (isBrowserLoupeFsAvailable() && !filePath.startsWith("/")) {
+          resolvedUrl = resolveBrowserLoupeFileUrl(filePath);
         } else if (import.meta.env.DEV && filePath.startsWith("/")) {
           resolvedUrl = `/@fs${filePath}`;
         }
@@ -5257,7 +5410,13 @@ function StudioEditorPage() {
         setActiveVideoUrl((prev) => prev || resolvedUrl);
         return { id, url: resolvedUrl, filePath, name };
       },
-      onApplyAgentEdits: (edits) => applyAgentPlanEditsRef.current(edits, edits.summary),
+      onApplyAgentEdits: (edits) => {
+        if (isUserTimelineInteractingRef.current) {
+          pendingAiEditsRef.current.push(edits);
+          return;
+        }
+        applyAgentPlanEditsRef.current(edits, edits.summary);
+      },
     });
   }, [
     clips,
@@ -5278,9 +5437,12 @@ function StudioEditorPage() {
     activeBundleDir,
   ]);
 
-  // Sync state mutations to MCP clients (throttled to structural/selection changes, never 60fps playhead ticks)
+  // Sync state mutations to MCP clients (debounced so 60fps drag/trim does not serialize on every frame)
   useEffect(() => {
-    mcpBridge.notifyStateChange();
+    const timer = window.setTimeout(() => {
+      mcpBridge.notifyStateChange();
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [clips, aspectRatio, isPlaying, selectedClipId, activeBundleDir]);
 
   const formatAttachmentTime = (sec: number) => {
@@ -6176,6 +6338,7 @@ function StudioEditorPage() {
               );
             }}
             onBeginClipDrag={() => recordHistory("Move Clip")}
+            onInteractionLockChange={handleTimelineInteractionLockChange}
             onAddMediaClipAt={handleAddMediaClipAt}
             onDropMotionPreset={(preset, timeSec, trackId) =>
               handleApplyCameraMotion(preset, { startTime: timeSec, trackId })

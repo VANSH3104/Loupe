@@ -48,9 +48,12 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = memo(func
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(10, width * dpr);
-    canvas.height = Math.max(10, height * dpr);
-    ctx.scale(dpr, dpr);
+    const maxBackingWidth = 8192;
+    const backingW = Math.min(maxBackingWidth, Math.max(10, Math.round(width * dpr)));
+    const scaleX = backingW / Math.max(1, width);
+    canvas.width = backingW;
+    canvas.height = Math.max(10, Math.round(height * dpr));
+    ctx.setTransform(scaleX, 0, 0, dpr, 0, 0);
 
     ctx.clearRect(0, 0, width, height);
 
@@ -58,8 +61,9 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = memo(func
       // Clean fallback: organic multi-harmonic waveform envelope
       const barWidth = 2;
       const barGap = 1.5;
-      const step = barWidth + barGap;
-      const totalBars = Math.floor(width / step);
+      const baseStep = barWidth + barGap;
+      const totalBars = Math.min(3500, Math.max(1, Math.floor(width / baseStep)));
+      const step = width / totalBars;
       const midY = height / 2;
 
       ctx.fillStyle = `${barColor}99`;
@@ -98,8 +102,9 @@ export const AudioWaveformCanvas: React.FC<AudioWaveformCanvasProps> = memo(func
 
     const barWidth = 2;
     const barGap = 1.5;
-    const step = barWidth + barGap;
-    const totalBars = Math.max(1, Math.floor(width / step));
+    const baseStep = barWidth + barGap;
+    const totalBars = Math.min(3500, Math.max(1, Math.floor(width / baseStep)));
+    const step = width / totalBars;
     const midY = height / 2;
 
     // Subtle center baseline

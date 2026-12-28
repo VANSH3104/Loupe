@@ -26,6 +26,8 @@ import {
   Type,
   Wand2,
   Paintbrush,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { createDefaultClipMatteState } from "@/lib/matting/types";
@@ -337,8 +339,33 @@ export function ClipInspectorPanel({
           </div>
         </div>
 
-        {/* Right Menu (⋮) & Close (✕) */}
+        {/* Right Visibility (Eye), Menu (⋮) & Close (✕) */}
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateClip?.(selectedClip.id, {
+                disabled: !selectedClip.disabled,
+              })
+            }
+            title={
+              selectedClip.disabled
+                ? "Show node in preview & export"
+                : "Hide node (bypass)"
+            }
+            aria-pressed={Boolean(selectedClip.disabled)}
+            className={`p-1 rounded-md transition cursor-pointer ${
+              selectedClip.disabled
+                ? "text-rose-400 bg-rose-500/15 hover:bg-rose-500/25"
+                : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+            }`}
+          >
+            {selectedClip.disabled ? (
+              <EyeOff className="w-4 h-4" strokeWidth={1.5} />
+            ) : (
+              <Eye className="w-4 h-4" strokeWidth={1.5} />
+            )}
+          </button>
           <div ref={menuRef} className="relative">
             <button
               type="button"

@@ -133,6 +133,7 @@ export interface TimelineProps {
   isCircleFrameActive?: boolean;
   onToggleCircleFrame?: () => void;
   hasAnnotatedRegion?: boolean;
+  onInteractionLockChange?: (locked: boolean) => void;
   onSaveEffectTemplate?: (clip: TimelineClip) => void;
   onSaveTimelineTemplate?: () => void;
   onFillPlaceholderClip?: (clipId: string, media: any) => void;
@@ -275,11 +276,16 @@ export const Timeline = memo(function Timeline({
   onFillPlaceholderClip,
   onToggleTrackProperty,
   onSetTrackDuckRole,
+  onInteractionLockChange,
 }: TimelineProps) {
   // Zoom scale: pixels per second (default 45px/s)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(45);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [activeDragClipId, setActiveDragClipId] = useState<string | null>(null);
+  const [isTrimming, setIsTrimming] = useState(false);
+  useEffect(() => {
+    onInteractionLockChange?.(activeDragClipId !== null || isTrimming || isScrubbing);
+  }, [activeDragClipId, isTrimming, isScrubbing, onInteractionLockChange]);
   const [marqueeRect, setMarqueeRect] = useState<{
     left: number;
     top: number;
@@ -304,8 +310,15 @@ export const Timeline = memo(function Timeline({
     return () => window.removeEventListener("pointerdown", handlePointerDown);
   }, [openDuckMenu]);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
-  const [skimmerTime, setSkimmerTime] = useState<number | null>(null);
+  const skimmerRef = useRef<HTMLDivElement | null>(null);
+  const skimmerLabelRef = useRef<HTMLSpanElement | null>(null);
+  const latestHoverTimeRef = useRef<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
+  const [scrollViewport, setScrollViewport] = useState<{ left: number; width: number }>({
+    left: 0,
+    width: 1400,
+  });
+  const scrollViewportRafRef = useRef<number | null>(null);
 
   // Refs for 60fps imperative playhead & timecode DOM updates without React re-renders
   const currentTimeRef = useRef(currentTime);
@@ -565,7 +578,12 @@ export const Timeline = memo(function Timeline({
       if (!tracks.some((t) => t.id === tId)) {
         const isCaption = tId.startsWith("caption");
         const isEffect = tId.startsWith("fx");
-        const isText = !isCaption && !isEffect && tId.startsWith("text");
+        const isText =
+          !isCaption &&
+          !isEffect &&
+          (tId.startsWith("text") ||
+            /^t\d+$/i.test(tId) ||
+            clips.some((c) => c.trackId === tId && c.type === "text"));
         const isLayout = tId === "layout" || tId === "stage" || tId === "grid" || tId === "scene";
         const isVideo = isLayout || tId.startsWith("v");
         ensureTrackExists(
@@ -1239,19 +1257,25 @@ export const Timeline = memo(function Timeline({
     };
   }, [getTimeFromPointer, resolveTrackAndHover, ensureTrackExists, handleAddTrack, handleDeleteTrack, snapMotionDropTime, resolveMotionTargetTrack, onDropMotionPreset, onFillPlaceholderClip]);
 
-  // Keep selected clip in view when playhead moves (NEVER auto-scroll while dragging or scrubbing!)
+  // Scroll newly selected clip into view only when selection changes and the clip is completely off-screen
+  const lastAutoScrolledIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedClipId || !tracksScrollRef.current) return;
+    if (!selectedClipId || !tracksScrollRef.current) {
+      lastAutoScrolledIdRef.current = null;
+      return;
+    }
+    if (lastAutoScrolledIdRef.current === selectedClipId) return;
     if (activeDragClipId !== null || isScrubbing) return;
     const clip = clips.find((c) => c.id === selectedClipId);
     if (!clip) return;
+    lastAutoScrolledIdRef.current = selectedClipId;
     const clipLeft = clip.start * pixelsPerSecond;
     const clipRight = (clip.start + clip.duration) * pixelsPerSecond;
     const container = tracksScrollRef.current;
     const viewLeft = container.scrollLeft;
     const viewRight = viewLeft + container.clientWidth;
 
-    if (clipLeft < viewLeft || clipRight > viewRight) {
+    if (clipRight < viewLeft || clipLeft > viewRight) {
       container.scrollTo({
         left: Math.max(0, clipLeft - 60),
         behavior: "smooth",
@@ -1263,6 +1287,7 @@ export const Timeline = memo(function Timeline({
   const handleClipDragStart = (e: React.PointerEvent, clip: TimelineClip) => {
     e.stopPropagation();
     e.preventDefault();
+    setIsTrimming(true);
     const captureEl = lanesContainerRef.current ?? (e.currentTarget as HTMLElement);
     try {
       captureEl.setPointerCapture(e.pointerId);
@@ -1453,6 +1478,7 @@ export const Timeline = memo(function Timeline({
       setActiveDragClipId(null);
       setHoverDropTrackId(null);
       setSnapGuideTime(null);
+      setIsTrimming(false);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", cleanupClipDrag);
@@ -1494,6 +1520,7 @@ export const Timeline = memo(function Timeline({
       setActiveDragClipId(null);
       setHoverDropTrackId(null);
       setSnapGuideTime(null);
+      setIsTrimming(false);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", cleanupClipDrag);
@@ -1609,6 +1636,7 @@ export const Timeline = memo(function Timeline({
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    setIsTrimming(true);
     const captureEl = lanesContainerRef.current ?? (e.currentTarget as HTMLElement);
     try {
       captureEl.setPointerCapture(e.pointerId);
@@ -1712,6 +1740,7 @@ export const Timeline = memo(function Timeline({
         onUpdateClip?.(clip.id, pendingTrim, false);
       }
       setSnapGuideTime(null);
+      setIsTrimming(false);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
     };
@@ -1723,7 +1752,7 @@ export const Timeline = memo(function Timeline({
   // Zoom Fit + Centered Zoom
   const applyTimelineZoom = useCallback((computeNext: (prev: number) => number) => {
     setPixelsPerSecond((prev) => {
-      const next = Math.max(15, Math.min(120, Number(computeNext(prev).toFixed(1))));
+      const next = Math.max(2, Math.min(120, Number(computeNext(prev).toFixed(1))));
       const scroller = tracksScrollRef.current;
       if (scroller && next !== prev) {
         const anchorTime = currentTimeRef.current;
@@ -1739,7 +1768,7 @@ export const Timeline = memo(function Timeline({
   const handleFit = useCallback(() => {
     if (!tracksScrollRef.current) return;
     const availableWidth = tracksScrollRef.current.clientWidth - 40;
-    const idealScale = Math.max(15, Math.min(100, availableWidth / Math.max(10, totalDuration)));
+    const idealScale = Math.max(2, Math.min(100, availableWidth / Math.max(10, totalDuration)));
     setPixelsPerSecond(Number(idealScale.toFixed(1)));
   }, [totalDuration]);
 
@@ -1829,9 +1858,30 @@ export const Timeline = memo(function Timeline({
   // Timeline width
   const timelineContentWidth = Math.max(1200, totalDuration * pixelsPerSecond + 300);
 
-  // Ruler ticks
-  const rulerStep = pixelsPerSecond < 25 ? 5 : pixelsPerSecond < 50 ? 2 : 1;
+  // Ruler ticks (scaled cleanly for long timelines + viewport-culled)
+  const rulerStep =
+    pixelsPerSecond < 5
+      ? 30
+      : pixelsPerSecond < 10
+      ? 15
+      : pixelsPerSecond < 25
+      ? 5
+      : pixelsPerSecond < 50
+      ? 2
+      : 1;
   const numMarkers = Math.ceil(totalDuration / rulerStep);
+  const firstVisibleMarker = Math.max(
+    0,
+    Math.floor((scrollViewport.left - 240) / Math.max(1, rulerStep * pixelsPerSecond))
+  );
+  const lastVisibleMarker = Math.min(
+    numMarkers - 1,
+    Math.ceil((scrollViewport.left + scrollViewport.width + 240) / Math.max(1, rulerStep * pixelsPerSecond))
+  );
+  const visibleMarkerIndices: number[] = [];
+  for (let idx = firstVisibleMarker; idx <= lastVisibleMarker; idx++) {
+    visibleMarkerIndices.push(idx);
+  }
 
   return (
     <div
@@ -2051,7 +2101,7 @@ export const Timeline = memo(function Timeline({
                 <Button
                   variant="outline"
                   size="icon-sm"
-                  onClick={onDuplicateClip}
+                  onClick={() => onDuplicateClip()}
                   disabled={!selectedClipId}
                   aria-label="Duplicate"
                   className="h-7 w-7 rounded-md bg-[#14161d] hover:bg-[#1c1f29] border-white/[0.08] text-zinc-300 hover:text-white disabled:opacity-30 active:scale-95 cursor-pointer"
@@ -2876,9 +2926,18 @@ export const Timeline = memo(function Timeline({
           ref={setTracksScrollNodeRef}
           data-timeline-canvas="true"
           onScroll={(e) => {
-            if (syncingVerticalScrollRef.current) return;
             const target = e.currentTarget;
-            if (headersScrollRef.current) {
+            if (!scrollViewportRafRef.current) {
+              scrollViewportRafRef.current = requestAnimationFrame(() => {
+                scrollViewportRafRef.current = null;
+                setScrollViewport((prev) =>
+                  Math.abs(prev.left - target.scrollLeft) > 80 || prev.width !== target.clientWidth
+                    ? { left: target.scrollLeft, width: target.clientWidth }
+                    : prev
+                );
+              });
+            }
+            if (headersScrollRef.current && !syncingVerticalScrollRef.current) {
               syncingVerticalScrollRef.current = true;
               headersScrollRef.current.scrollTop = target.scrollTop;
               requestAnimationFrame(() => {
@@ -2887,21 +2946,37 @@ export const Timeline = memo(function Timeline({
             }
           }}
           onPointerMove={(e) => {
+            if (activeDragClipId !== null || isScrubbing) {
+              if (skimmerRef.current) skimmerRef.current.style.display = "none";
+              return;
+            }
             const time = getTimeFromPointer(e.clientX);
-            setSkimmerTime(time);
+            latestHoverTimeRef.current = time;
+            if (skimmerRef.current) {
+              skimmerRef.current.style.display = "flex";
+              skimmerRef.current.style.transform = `translate3d(${time * pixelsPerSecond}px, 0, 0)`;
+            }
+            if (skimmerLabelRef.current) {
+              skimmerLabelRef.current.textContent = formatHighPrecision(time);
+            }
             if (!onHoverSeek) return;
             if (hoverRafRef.current) return;
             hoverRafRef.current = window.setTimeout(() => {
               hoverRafRef.current = null;
-              onHoverSeek(time);
-            }, 45);
+              if (latestHoverTimeRef.current !== null) {
+                onHoverSeek(latestHoverTimeRef.current);
+              }
+            }, 60);
           }}
           onPointerLeave={() => {
+            latestHoverTimeRef.current = null;
             if (hoverRafRef.current) {
               clearTimeout(hoverRafRef.current);
               hoverRafRef.current = null;
             }
-            setSkimmerTime(null);
+            if (skimmerRef.current) {
+              skimmerRef.current.style.display = "none";
+            }
             onHoverSeek?.(null);
           }}
           onDragOver={(e) => {
@@ -2922,15 +2997,22 @@ export const Timeline = memo(function Timeline({
               onDropFiles?.(e.dataTransfer.files);
             }
           }}
+          style={{
+            backgroundColor: "#090a0f",
+            backgroundImage:
+              "radial-gradient(55% 65% at 15% 0%, rgba(219, 39, 119, 0.06) 0%, transparent 70%), radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px)",
+            backgroundSize: "100% 100%, 24px 24px",
+            backgroundAttachment: "local",
+          }}
           className="flex-1 h-full overflow-x-auto overflow-y-auto overscroll-contain will-change-scroll relative bg-[#090a0f] scrollbar-thin"
         >
           <div style={{ width: `${timelineContentWidth}px` }} className="min-h-full relative flex flex-col">
             {/* TIME RULER (28px) */}
             <div
               onPointerDown={handleRulerPointerDown}
-              className="h-7 sticky top-0 z-30 border-b border-[#181a24] relative text-[10px] font-mono text-slate-500 cursor-pointer select-none bg-[#090a0f] shrink-0"
+              className="h-7 sticky top-0 z-30 border-b border-[#181a24] relative text-[10px] font-mono text-slate-500 cursor-pointer select-none bg-[#090a0f]/90 backdrop-blur-sm shrink-0"
             >
-              {Array.from({ length: numMarkers }).map((_, idx) => {
+              {visibleMarkerIndices.map((idx) => {
                 const sec = idx * rulerStep;
                 const leftPos = sec * pixelsPerSecond;
                 return (
@@ -2981,17 +3063,17 @@ export const Timeline = memo(function Timeline({
               ))}
             </div>
 
-            {/* HOVER SKIMMER GUIDE LINE & POINT-BY-POINT TIMECODE BADGE */}
-            {skimmerTime !== null && !isScrubbing && (
-              <div
-                style={{ left: `${skimmerTime * pixelsPerSecond}px` }}
-                className="absolute top-0 bottom-0 w-[1.5px] bg-sky-400/80 pointer-events-none z-30 shadow-[0_0_6px_rgba(56,189,248,0.7)] flex flex-col items-center"
-              >
-                <div className="absolute top-1 px-1.5 py-0.5 rounded bg-[#090a10]/95 border border-sky-400/50 text-[9px] font-mono font-semibold text-sky-300 shadow-md whitespace-nowrap pointer-events-none">
-                  {formatHighPrecision(skimmerTime)}
-                </div>
-              </div>
-            )}
+            {/* HOVER SKIMMER GUIDE LINE & POINT-BY-POINT TIMECODE BADGE (Imperative DOM transform, 0 re-renders) */}
+            <div
+              ref={skimmerRef}
+              style={{ left: 0, display: "none", willChange: "transform" }}
+              className="absolute top-0 bottom-0 w-[1.5px] bg-sky-400/80 pointer-events-none z-40 shadow-[0_0_6px_rgba(56,189,248,0.7)] flex-col items-center"
+            >
+              <span
+                ref={skimmerLabelRef}
+                className="absolute top-7 px-1.5 py-0.5 rounded bg-[#090a10]/95 border border-sky-400/50 text-[9px] font-mono font-semibold text-sky-300 shadow-md whitespace-nowrap pointer-events-none"
+              />
+            </div>
 
             {/* FULL HEIGHT SOLID PLAYHEAD NEEDLE */}
             <div
@@ -3230,7 +3312,9 @@ export const Timeline = memo(function Timeline({
                         ? track.type === "audio"
                           ? "bg-emerald-950/40 ring-1 ring-emerald-500/80"
                           : "bg-indigo-950/40 ring-1 ring-indigo-500/80"
-                        : "bg-[#090a0f]"
+                        : trackIdx % 2 === 1
+                        ? "bg-white/[0.015]"
+                        : "bg-transparent"
                     } ${
                       track.hidden
                         ? "opacity-35 saturate-50"
@@ -3391,9 +3475,9 @@ export const Timeline = memo(function Timeline({
                               </span>
                             </div>
                           ) : clip.type === "scene" ? (
-                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-pink-500/90 via-rose-500/85 to-pink-600/90 border border-pink-300/60 rounded-md shadow-sm">
+                            <div className="w-full h-full relative flex items-center justify-between gap-1.5 px-2.5 overflow-hidden pointer-events-none select-none bg-gradient-to-r from-cyan-600/90 via-teal-500/85 to-sky-600/90 border border-cyan-300/60 rounded-md shadow-sm">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="px-1 py-0.2 rounded bg-black/30 text-[8.5px] font-mono font-bold text-pink-100 uppercase shrink-0">
+                                <span className="px-1 py-0.2 rounded bg-black/30 text-[8.5px] font-mono font-bold text-cyan-100 uppercase shrink-0">
                                   {clip.sceneConfig?.renderer === "three-3d"
                                     ? "3D"
                                     : clip.sceneConfig?.renderer === "svg-canvas"
@@ -3407,7 +3491,7 @@ export const Timeline = memo(function Timeline({
                                 </span>
                               </div>
                               {clip.sceneConfig?.codeOverride?.trim() && (
-                                <span className="px-1 py-0.2 rounded bg-black/25 text-[8.5px] font-mono text-pink-100 shrink-0">
+                                <span className="px-1 py-0.2 rounded bg-black/25 text-[8.5px] font-mono text-cyan-100 shrink-0">
                                   Code
                                 </span>
                               )}

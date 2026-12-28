@@ -6,6 +6,8 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  Eye,
+  EyeOff,
   Layers,
   Play,
   Plus,
@@ -724,6 +726,31 @@ export function EffectsPanel({
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateClip?.(selectedEffectClip.id, {
+                              disabled: !selectedEffectClip.disabled,
+                            })
+                          }
+                          title={
+                            selectedEffectClip.disabled
+                              ? "Show effect in preview & export"
+                              : "Hide effect (bypass)"
+                          }
+                          aria-pressed={Boolean(selectedEffectClip.disabled)}
+                          className={`p-1.5 rounded-md transition cursor-pointer ${
+                            selectedEffectClip.disabled
+                              ? "text-rose-400 bg-rose-500/15 hover:bg-rose-500/25"
+                              : "text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                          }`}
+                        >
+                          {selectedEffectClip.disabled ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
                         {isNewOrCustomEffect && (
                           <button
                             type="button"
