@@ -249,17 +249,17 @@ export function EditorHeader({
         </div>
 
         {/* Export Split Button */}
-        <div className="flex items-center rounded-md bg-gradient-to-b from-white to-zinc-200 text-[#0e0f13] shadow-xs overflow-hidden">
+        <div className="flex items-center rounded-md bg-[linear-gradient(125deg,#be185d_0%,#e11d48_45%,#ea580c_100%)] text-white shadow-[0_4px_16px_rgba(225,29,72,0.28)] overflow-hidden">
           <button
             onClick={onExport || (() => alert("Exporting master video..."))}
-            className="flex items-center gap-1.5 px-2.5 py-1 hover:bg-white/60 text-[#0e0f13] font-semibold text-[11px] transition cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 hover:bg-white/10 text-white font-semibold text-[11px] transition cursor-pointer"
           >
             <Download className="w-3 h-3" />
             <span>Export</span>
           </button>
           <button
             onClick={() => alert("Export formats: MP4 4K, ProRes 422, H.264 Web")}
-            className="px-1.5 py-1 border-l border-black/15 hover:bg-white/60 text-[#0e0f13] transition cursor-pointer"
+            className="px-1.5 py-1 border-l border-white/20 hover:bg-white/10 text-white transition cursor-pointer"
             title="Export options"
           >
             <ChevronDown className="w-3 h-3" />

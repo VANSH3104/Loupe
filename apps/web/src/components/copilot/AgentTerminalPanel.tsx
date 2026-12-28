@@ -8,7 +8,7 @@ import {
   type PlaygroundAgentMode,
   type PlaygroundDraft,
 } from "@/lib/ai/playground-store";
-import { useEffect, useRef, useState, useCallback } from "react";
+import { memo, useEffect, useRef, useState, useCallback } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -88,7 +88,7 @@ function resolveBrowserBridgeToken(): string | null {
   }
 }
 
-export function AgentTerminalPanel({
+export const AgentTerminalPanel = memo(function AgentTerminalPanel({
   projectId,
   projectName,
   projectLocation,
@@ -301,6 +301,7 @@ export function AgentTerminalPanel({
     const transport = transportRef.current;
     const dataDisp = term.onData((data) => {
       if (data.includes("\r") || data.includes("\n")) {
+        setRecentAttachments((prev) => (prev.length > 0 ? [] : prev));
         try {
           localStorage.setItem(
             `loupe_cli_has_session_${projectId}_${activeAgentIdRef.current}`,
@@ -369,28 +370,34 @@ export function AgentTerminalPanel({
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     let lastCols = term.cols;
     let lastRows = term.rows;
+    const refitTerminal = () => {
+      if (!el || el.clientWidth < 120 || el.clientHeight < 80) return;
+      try {
+        fit.fit();
+        if (term.rows > 0) {
+          term.refresh(0, term.rows - 1);
+        }
+        if (
+          term.cols >= 20 &&
+          term.rows >= 5 &&
+          (term.cols !== lastCols || term.rows !== lastRows)
+        ) {
+          lastCols = term.cols;
+          lastRows = term.rows;
+          void transport
+            .resize(sessionIdRef.current, term.cols, term.rows)
+            .catch(() => {});
+        }
+      } catch {
+        // ignore resize errors before mount settles
+      }
+    };
     const observer = new ResizeObserver(() => {
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         resizeTimer = null;
-        if (!el || el.clientWidth < 120 || el.clientHeight < 80) return;
-        try {
-          fit.fit();
-          if (
-            term.cols >= 20 &&
-            term.rows >= 5 &&
-            (term.cols !== lastCols || term.rows !== lastRows)
-          ) {
-            lastCols = term.cols;
-            lastRows = term.rows;
-            void transport
-              .resize(sessionIdRef.current, term.cols, term.rows)
-              .catch(() => {});
-          }
-        } catch {
-          // ignore resize errors before mount settles
-        }
-      }, 120);
+        requestAnimationFrame(refitTerminal);
+      }, 60);
     });
     observer.observe(el);
 
@@ -434,6 +441,35 @@ export function AgentTerminalPanel({
     [projectId, writeToPty]
   );
 
+  const latestContextRef = useRef({
+    projectName,
+    currentTime,
+    selectedClips,
+    captureFrame,
+  });
+  latestContextRef.current = {
+    projectName,
+    currentTime,
+    selectedClips,
+    captureFrame,
+  };
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const term = termRef.current;
+      const fit = fitRef.current;
+      const el = containerRef.current;
+      if (!term || !fit || !el || el.clientWidth < 120 || el.clientHeight < 80) return;
+      try {
+        fit.fit();
+        if (term.rows > 0) term.refresh(0, term.rows - 1);
+      } catch {
+        // ignore
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [rawMode, recentAttachments.length]);
+
   const handleSendTimelineContext = useCallback(
     async (override?: {
       note?: string;
@@ -441,33 +477,35 @@ export function AgentTerminalPanel({
       clips?: TimelineClip[];
       screenshotDataUrl?: string;
     }) => {
+      const {
+        projectName: curProjectName,
+        currentTime: curTime,
+        selectedClips: curSelectedClips,
+        captureFrame: curCaptureFrame,
+      } = latestContextRef.current;
       let screenshotRelPath: string | undefined;
       let screenshotAbsPath: string | null | undefined;
       const dataUrl =
         override?.screenshotDataUrl ||
-        (captureFrame ? (await captureFrame(currentTime).catch(() => undefined))?.dataUrl : undefined);
+        (curCaptureFrame ? (await curCaptureFrame(curTime).catch(() => undefined))?.dataUrl : undefined);
       if (dataUrl) {
         try {
           const saved = await saveDataUrlAttachmentToLoupe(
             dataUrl,
-            `frame_${currentTime.toFixed(2)}s`,
+            `frame_${curTime.toFixed(2)}s`,
             projectId
           );
           screenshotRelPath = saved?.relPath;
           screenshotAbsPath = saved?.absPath;
-          if (screenshotRelPath || screenshotAbsPath) {
-            const ref = screenshotAbsPath || screenshotRelPath!;
-            setRecentAttachments((prev) => [...prev.slice(-4), ref]);
-          }
         } catch (err) {
           console.warn("[AgentTerminalPanel] attachment save failed:", err);
         }
       }
 
       const contextText = formatTimelineSelectionContext({
-        projectName,
-        currentTime,
-        selectedClips: override?.clips ?? selectedClips,
+        projectName: curProjectName,
+        currentTime: curTime,
+        selectedClips: override?.clips ?? curSelectedClips,
         range: override?.range,
         screenshotRelPath,
         screenshotAbsPath,
@@ -475,9 +513,10 @@ export function AgentTerminalPanel({
       });
 
       await writeToPty(`${contextText}\n`);
+      setRecentAttachments([]);
       termRef.current?.focus();
     },
-    [captureFrame, currentTime, projectId, projectName, selectedClips, writeToPty]
+    [projectId, writeToPty]
   );
 
   // Listen for global "Send to Agent" events from timeline / clip inspector
@@ -646,8 +685,8 @@ export function AgentTerminalPanel({
 
       {/* xterm.js viewport */}
       <div className="relative flex-1 min-h-0 flex flex-col p-2 bg-[#0e0f13]">
-        <div className="relative flex-1 min-h-0 w-full rounded-lg border border-[#1f212b] bg-[#0b0c11] overflow-hidden shadow-inner [&_.xterm]:h-full [&_.xterm-viewport]:scrollbar-thin [&_.xterm-viewport]:scrollbar-thumb-zinc-700/60 [&_.xterm-viewport]:scrollbar-track-transparent">
-          <div ref={containerRef} className="w-full h-full px-2 py-1.5" />
+        <div className="relative flex-1 min-h-0 w-full rounded-lg border border-[#1f212b] bg-[#0b0c11] px-2 py-1.5 overflow-hidden shadow-inner [&_.xterm]:h-full [&_.xterm-viewport]:scrollbar-thin [&_.xterm-viewport]:scrollbar-thumb-zinc-700/60 [&_.xterm-viewport]:scrollbar-track-transparent">
+          <div ref={containerRef} className="w-full h-full" />
           {cliCheck && !cliCheck.installed && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center bg-[#0e0f13]/95 backdrop-blur-sm">
               <div className="w-10 h-10 rounded-xl bg-[#14151a] border border-[#24252d] flex items-center justify-center text-zinc-300 mb-3">
@@ -720,10 +759,10 @@ export function AgentTerminalPanel({
               <button
                 type="button"
                 onClick={() => void handleSendTimelineContext()}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-zinc-100 hover:bg-white text-[11px] font-medium text-[#0e0f13] transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[linear-gradient(125deg,#be185d_0%,#e11d48_45%,#ea580c_100%)] hover:brightness-110 text-[11px] font-semibold text-white shadow-[0_4px_14px_rgba(225,29,72,0.25)] transition cursor-pointer shrink-0"
                 title="Capture full preview (video + text + overlays) & send selected clips/playhead to the CLI"
               >
-                <Send className="w-3 h-3 text-[#0e0f13]" />
+                <Send className="w-3 h-3 text-white" />
                 <span>
                   Send to Agent
                   {selectedClips.length > 0 ? ` (${selectedClips.length})` : ""}
@@ -811,4 +850,4 @@ export function AgentTerminalPanel({
       />
     </div>
   );
-}
+});

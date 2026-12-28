@@ -298,7 +298,7 @@ export function DashboardShell() {
           <button
             type="button"
             onClick={() => setIsCreateModalOpen(true)}
-            className="w-full h-9 px-3 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="w-full h-9 px-3 rounded-lg bg-[linear-gradient(125deg,#be185d_0%,#e11d48_45%,#ea580c_100%)] hover:brightness-110 text-white font-semibold text-xs shadow-[0_6px_20px_rgba(225,29,72,0.25)] flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New project</span>
@@ -367,8 +367,8 @@ export function DashboardShell() {
         style={{
           backgroundColor: "#0e0f13",
           backgroundImage:
-            "radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px), linear-gradient(180deg, #13151c 0%, #0d0e13 42%, #0b0c10 100%)",
-          backgroundSize: "24px 24px, 100% 100%",
+            "radial-gradient(62% 45% at 50% 0%, rgba(219, 39, 119, 0.18) 0%, rgba(234, 88, 12, 0.09) 46%, transparent 78%), radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px), linear-gradient(180deg, #13151c 0%, #0d0e13 42%, #0b0c10 100%)",
+          backgroundSize: "100% 100%, 24px 24px, 100% 100%",
         }}
       >
         <div className="max-w-5xl mx-auto w-full space-y-6">
@@ -407,7 +407,7 @@ export function DashboardShell() {
               <button
                 type="button"
                 onClick={() => setIsCreateModalOpen(true)}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-zinc-100 hover:bg-white text-[#0e0f13] font-semibold text-xs transition-colors shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[linear-gradient(125deg,#be185d_0%,#e11d48_45%,#ea580c_100%)] hover:brightness-110 text-white font-semibold text-xs shadow-[0_6px_20px_rgba(225,29,72,0.25)] transition shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>New Project</span>
