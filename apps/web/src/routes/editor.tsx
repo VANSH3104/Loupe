@@ -5413,9 +5413,9 @@ function StudioEditorPage() {
       onApplyAgentEdits: (edits) => {
         if (isUserTimelineInteractingRef.current) {
           pendingAiEditsRef.current.push(edits);
-          return;
+          return null;
         }
-        applyAgentPlanEditsRef.current(edits, edits.summary);
+        return applyAgentPlanEditsRef.current(edits, edits.summary);
       },
     });
   }, [

@@ -313,6 +313,7 @@ export const Timeline = memo(function Timeline({
   const skimmerRef = useRef<HTMLDivElement | null>(null);
   const skimmerLabelRef = useRef<HTMLSpanElement | null>(null);
   const latestHoverTimeRef = useRef<number | null>(null);
+  const lastPointerClientXRef = useRef<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
   const [scrollViewport, setScrollViewport] = useState<{ left: number; width: number }>({
     left: 0,
@@ -2927,6 +2928,21 @@ export const Timeline = memo(function Timeline({
           data-timeline-canvas="true"
           onScroll={(e) => {
             const target = e.currentTarget;
+            if (
+              lastPointerClientXRef.current !== null &&
+              activeDragClipId === null &&
+              !isScrubbing
+            ) {
+              const time = getTimeFromPointer(lastPointerClientXRef.current);
+              latestHoverTimeRef.current = time;
+              if (skimmerRef.current) {
+                skimmerRef.current.style.display = "flex";
+                skimmerRef.current.style.transform = `translate3d(${time * pixelsPerSecond}px, 0, 0)`;
+              }
+              if (skimmerLabelRef.current) {
+                skimmerLabelRef.current.textContent = formatHighPrecision(time);
+              }
+            }
             if (!scrollViewportRafRef.current) {
               scrollViewportRafRef.current = requestAnimationFrame(() => {
                 scrollViewportRafRef.current = null;
@@ -2946,6 +2962,7 @@ export const Timeline = memo(function Timeline({
             }
           }}
           onPointerMove={(e) => {
+            lastPointerClientXRef.current = e.clientX;
             if (activeDragClipId !== null || isScrubbing) {
               if (skimmerRef.current) skimmerRef.current.style.display = "none";
               return;
@@ -2969,6 +2986,7 @@ export const Timeline = memo(function Timeline({
             }, 60);
           }}
           onPointerLeave={() => {
+            lastPointerClientXRef.current = null;
             latestHoverTimeRef.current = null;
             if (hoverRafRef.current) {
               clearTimeout(hoverRafRef.current);
