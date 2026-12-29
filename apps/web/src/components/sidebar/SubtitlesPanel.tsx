@@ -24,6 +24,7 @@ import {
   ensureMediaFilenameExtension,
   persistMediaToLoupeBundle,
   persistTranscriptToLoupe,
+  resolveActiveBundleDir,
   sanitizeBundleFilename,
   type BundleTranscriptRecord,
 } from "@/lib/loupe-bundle-fs";
@@ -198,7 +199,13 @@ export function SubtitlesPanel({
   const handleAutoTranscribe = async () => {
     setTranscribeError(null);
     setTranscribeStatus(null);
-    const filePath = activeClip?.filePath;
+    let filePath = activeClip?.filePath;
+    if (filePath && !filePath.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(filePath)) {
+      const bundleDir = await resolveActiveBundleDir().catch(() => null);
+      if (bundleDir) {
+        filePath = `${bundleDir.replace(/[\\/]+$/, "")}/${filePath.replace(/^[\\/]+/, "")}`;
+      }
+    }
     const mediaUrl = activeClip?.url;
     const transcriptAssetKey = activeClip?.id || "timeline";
     await persistTranscriptToLoupe(transcriptAssetKey, { words: [], cues: [] }, { status: "pending", origin: "user" });
@@ -295,6 +302,12 @@ export function SubtitlesPanel({
               }
             }
             if (resolvedPath) {
+              if (!resolvedPath.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(resolvedPath)) {
+                const bundleDir = await resolveActiveBundleDir().catch(() => null);
+                if (bundleDir) {
+                  resolvedPath = `${bundleDir.replace(/[\\/]+$/, "")}/${resolvedPath.replace(/^[\\/]+/, "")}`;
+                }
+              }
               const { convertFileSrc, invoke } = await import("@tauri-apps/api/core");
               const mp3Path = await invoke<string>("extract_audio_to_mp3", { filePath: resolvedPath });
               console.info("[SubtitlesPanel] extract_audio_to_mp3 result:", mp3Path);
