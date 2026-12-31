@@ -98,6 +98,7 @@ function getLoupeMediaDir() {
   return dir;
 }
 
+const BRIDGE_ONLY_MODE = process.argv.includes("--bridge-only");
 const BRIDGE_PORT = Number(process.env.LOUPE_MCP_BRIDGE_PORT) || 9876;
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_NAME = "loupe-studio";
@@ -425,6 +426,10 @@ server.on("upgrade", (req, socket) => {
 
 server.on("error", (err) => {
   if (err && err.code === "EADDRINUSE") {
+    if (BRIDGE_ONLY_MODE) {
+      logErr(`[MCP Bridge] Port ${BRIDGE_PORT} already in use; existing bridge stays active.`);
+      process.exit(0);
+    }
     isRelayMode = true;
     logErr(`[MCP Bridge] Port ${BRIDGE_PORT} already in use; relaying MCP calls to primary bridge.`);
     return;
@@ -1587,11 +1592,13 @@ async function runMediaQc(filePath, targetLufs = -14) {
 }
 
 // 4. MCP JSON-RPC Stdio Protocol Handler
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout,
-  terminal: false,
-});
+const rl = BRIDGE_ONLY_MODE
+  ? null
+  : readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+      terminal: false,
+    });
 
 function sendMcpResponse(id, result, error = null) {
   const msg = { jsonrpc: "2.0", id };
@@ -1603,7 +1610,7 @@ function sendMcpResponse(id, result, error = null) {
   process.stdout.write(JSON.stringify(msg) + "\n");
 }
 
-rl.on("line", async (line) => {
+rl?.on("line", async (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
 

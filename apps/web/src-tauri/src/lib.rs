@@ -1694,7 +1694,14 @@ fn prepare_cli_agent_workspace(
         if let Some(parent) = config_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Failed to create MCP config parent dir: {}", e))?;
         }
-        let rendered = mcp_config_content.replace("{{MCP_SERVER_PATH}}", &mcp_server_str);
+        let mut rendered = mcp_config_content.replace("{{MCP_SERVER_PATH}}", &mcp_server_str);
+        if let Some(node_bin) = pty_manager::resolve_cli_binary("node") {
+            let escaped = node_bin.replace('\\', "\\\\").replace('"', "\\\"");
+            rendered = rendered
+                .replace("\"command\": \"node\"", &format!("\"command\": \"{}\"", escaped))
+                .replace("[\"node\",", &format!("[\"{}\",", escaped))
+                .replace("command = \"node\"", &format!("command = \"{}\"", escaped));
+        }
         fs::write(&config_path, rendered).map_err(|e| format!("Failed to write MCP config: {}", e))?;
     }
 
@@ -1821,9 +1828,11 @@ fn ensure_cli_loupe_mcp_registered(command: &str, mcp_script: &str) {
     let Some(resolved) = pty_manager::resolve_cli_binary(command) else {
         return;
     };
+    let aug_path = pty_manager::build_augmented_path().unwrap_or_else(extended_path_env);
     let node_bin = pty_manager::resolve_cli_binary("node")
         .unwrap_or_else(|| "node".to_string());
     let list_out = std::process::Command::new(&resolved)
+        .env("PATH", &aug_path)
         .args(["mcp", "list"])
         .output();
     if let Ok(out) = list_out {
@@ -1837,6 +1846,7 @@ fn ensure_cli_loupe_mcp_registered(command: &str, mcp_script: &str) {
             }
             // Stale or old-repo path registered: remove before re-adding the active path.
             let mut rm_cmd = std::process::Command::new(&resolved);
+            rm_cmd.env("PATH", &aug_path);
             if base == "claude" {
                 rm_cmd.args(["mcp", "remove", "loupe", "-s", "user"]);
             } else {
@@ -1846,6 +1856,7 @@ fn ensure_cli_loupe_mcp_registered(command: &str, mcp_script: &str) {
         }
     }
     let mut add_cmd = std::process::Command::new(&resolved);
+    add_cmd.env("PATH", &aug_path);
     if base == "claude" {
         add_cmd.args(["mcp", "add", "--scope", "user", "loupe", "--", &node_bin, mcp_script]);
     } else {
@@ -1998,10 +2009,28 @@ fn ensure_loupe_skills_synced(app: Option<&tauri::AppHandle>) {
     }
 }
 
+fn start_mcp_bridge_daemon(mcp_script: &str) {
+    if std::net::TcpStream::connect("127.0.0.1:9876").is_ok() {
+        return;
+    }
+    let Some(node_bin) = pty_manager::resolve_cli_binary("node") else {
+        return;
+    };
+    let aug_path = pty_manager::build_augmented_path().unwrap_or_else(extended_path_env);
+    let _ = std::process::Command::new(&node_bin)
+        .env("PATH", &aug_path)
+        .args([mcp_script, "--bridge-only"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 fn auto_setup_loupe_cli_and_skills(app: tauri::AppHandle) {
     ensure_loupe_skills_synced(Some(&app));
     if let Ok(mcp_script) = resolve_mcp_server_script(Some(&app)) {
         let script_str = mcp_script.to_string_lossy().to_string();
+        start_mcp_bridge_daemon(&script_str);
         ensure_cli_loupe_mcp_registered("agy", &script_str);
         ensure_cli_loupe_mcp_registered("claude", &script_str);
     }

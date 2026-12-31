@@ -233,7 +233,7 @@ fn user_home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn build_augmented_path() -> Option<String> {
+pub fn build_augmented_path() -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(existing) = std::env::var_os("PATH") {
         parts.push(existing.to_string_lossy().to_string());
