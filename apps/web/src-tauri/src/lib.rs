@@ -1196,7 +1196,15 @@ fn read_template_library_text(rel_path: String) -> Result<Option<String>, String
 }
 
 #[tauri::command]
-fn resolve_mcp_server_path() -> Result<Option<String>, String> {
+fn resolve_mcp_server_path(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let candidate = res_dir.join("scripts").join("mcp-server.mjs");
+        if candidate.is_file() {
+            let raw = candidate.to_string_lossy().to_string();
+            let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+            return Ok(Some(clean));
+        }
+    }
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd);
@@ -1605,7 +1613,17 @@ fn resolve_cli_binary(binary: &str) -> Option<PathBuf> {
     None
 }
 
-fn resolve_mcp_server_script() -> Result<PathBuf, String> {
+fn resolve_mcp_server_script(app: Option<&tauri::AppHandle>) -> Result<PathBuf, String> {
+    if let Some(app_handle) = app {
+        if let Ok(res_dir) = app_handle.path().resource_dir() {
+            let res_candidate = res_dir.join("scripts").join("mcp-server.mjs");
+            if res_candidate.is_file() {
+                let raw = res_candidate.to_string_lossy().to_string();
+                let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+                return Ok(PathBuf::from(clean));
+            }
+        }
+    }
     if let Ok(explicit) = std::env::var("LOUPE_MCP_SERVER_PATH") {
         let p = PathBuf::from(explicit);
         if p.is_file() {
@@ -1658,6 +1676,7 @@ fn detect_cli_agents(agents: Vec<CliAgentProbe>) -> Result<Vec<CliAgentProbeResu
 
 #[tauri::command]
 fn prepare_cli_agent_workspace(
+    app: tauri::AppHandle,
     project_id: String,
     custom_dir: Option<String>,
     mcp_config_relative_path: String,
@@ -1666,7 +1685,7 @@ fn prepare_cli_agent_workspace(
     let project_dir = resolve_loupe_bundle_dir(&project_id, custom_dir);
     fs::create_dir_all(&project_dir).map_err(|e| format!("Failed to create .loupe dir: {}", e))?;
 
-    let mcp_server = resolve_mcp_server_script()?;
+    let mcp_server = resolve_mcp_server_script(Some(&app))?;
     let mcp_server_str = mcp_server.to_string_lossy().to_string();
 
     let rel = mcp_config_relative_path.trim_start_matches('/');
@@ -1802,20 +1821,35 @@ fn ensure_cli_loupe_mcp_registered(command: &str, mcp_script: &str) {
     let Some(resolved) = pty_manager::resolve_cli_binary(command) else {
         return;
     };
+    let node_bin = pty_manager::resolve_cli_binary("node")
+        .unwrap_or_else(|| "node".to_string());
     let list_out = std::process::Command::new(&resolved)
         .args(["mcp", "list"])
         .output();
     if let Ok(out) = list_out {
         let stdout = String::from_utf8_lossy(&out.stdout);
-        if stdout.lines().any(|l| l.split_whitespace().next() == Some("loupe")) {
-            return;
+        if let Some(loupe_line) = stdout
+            .lines()
+            .find(|l| l.split_whitespace().next().map(|k| k.trim_end_matches(':')) == Some("loupe"))
+        {
+            if loupe_line.contains(mcp_script) {
+                return;
+            }
+            // Stale or old-repo path registered: remove before re-adding the active path.
+            let mut rm_cmd = std::process::Command::new(&resolved);
+            if base == "claude" {
+                rm_cmd.args(["mcp", "remove", "loupe", "-s", "user"]);
+            } else {
+                rm_cmd.args(["mcp", "remove", "loupe"]);
+            }
+            let _ = rm_cmd.output();
         }
     }
     let mut add_cmd = std::process::Command::new(&resolved);
     if base == "claude" {
-        add_cmd.args(["mcp", "add", "--scope", "user", "loupe", "--", "node", mcp_script]);
+        add_cmd.args(["mcp", "add", "--scope", "user", "loupe", "--", &node_bin, mcp_script]);
     } else {
-        add_cmd.args(["mcp", "add", "loupe", "node", mcp_script]);
+        add_cmd.args(["mcp", "add", "loupe", &node_bin, mcp_script]);
     }
     let _ = add_cmd.output();
 }
@@ -1942,8 +1976,12 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::
     Ok(())
 }
 
-fn ensure_loupe_skills_synced() {
-    let Some(src_dir) = resolve_skills_pack_dir() else {
+fn ensure_loupe_skills_synced(app: Option<&tauri::AppHandle>) {
+    let res_skills = app
+        .and_then(|h| h.path().resource_dir().ok())
+        .map(|d| d.join("skills").join("loupe"))
+        .filter(|d| d.is_dir());
+    let Some(src_dir) = res_skills.or_else(resolve_skills_pack_dir) else {
         return;
     };
     let Ok(home) = std::env::var("HOME") else {
@@ -1960,9 +1998,9 @@ fn ensure_loupe_skills_synced() {
     }
 }
 
-fn auto_setup_loupe_cli_and_skills() {
-    ensure_loupe_skills_synced();
-    if let Ok(mcp_script) = resolve_mcp_server_script() {
+fn auto_setup_loupe_cli_and_skills(app: tauri::AppHandle) {
+    ensure_loupe_skills_synced(Some(&app));
+    if let Ok(mcp_script) = resolve_mcp_server_script(Some(&app)) {
         let script_str = mcp_script.to_string_lossy().to_string();
         ensure_cli_loupe_mcp_registered("agy", &script_str);
         ensure_cli_loupe_mcp_registered("claude", &script_str);
@@ -1984,7 +2022,7 @@ fn spawn_agent_pty(
     extra_env: Option<HashMap<String, String>>,
 ) -> Result<pty_manager::PtySessionInfo, String> {
     let cwd = resolve_loupe_bundle_dir(&project_id, custom_dir);
-    if let Ok(mcp_script) = resolve_mcp_server_script() {
+    if let Ok(mcp_script) = resolve_mcp_server_script(Some(&app)) {
         let cmd_clone = command.clone();
         let mcp_str = mcp_script.to_string_lossy().to_string();
         std::thread::spawn(move || {
@@ -2597,8 +2635,9 @@ pub fn run() {
 
       app.set_menu(menu)?;
 
-      std::thread::spawn(|| {
-          auto_setup_loupe_cli_and_skills();
+      let setup_handle = app.handle().clone();
+      std::thread::spawn(move || {
+          auto_setup_loupe_cli_and_skills(setup_handle);
       });
 
       Ok(())

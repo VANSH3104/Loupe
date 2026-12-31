@@ -134,6 +134,7 @@ function isAllowedOrigin(origin) {
   if (!origin) return true;
   return (
     /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+    /^https?:\/\/tauri\.localhost(:\d+)?$/i.test(origin) ||
     /^tauri:\/\/localhost$/i.test(origin)
   );
 }
