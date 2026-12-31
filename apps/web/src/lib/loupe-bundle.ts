@@ -527,6 +527,12 @@ export function generateAgentsMd(options: {
     "- **`cache/attachments/`:** Reserved exclusively for files attached from outside the project.",
     "",
     "## 6. Timeline Safety & MCP-Only Edits",
+    "- **NEVER Bake Montages / Multi-Photo Edits into a Single `.mp4` (CRITICAL):** When the user gives you images, videos, or asks for an edit/montage/zoom/effects/text, **NEVER** run Swift/FFmpeg/Python scripts to pre-render everything into one opaque `.mp4` and drop it on `v1`. Every edit MUST stay **100% live and editable on the Loupe timeline**:",
+    "  - Place each photo/video as its own discrete clip on `v1`/`v2` (`add_clip` / `split_clip` / `apply_timeline_patch`),",
+    "  - Add per-clip camera motions via `apply_camera_motion` / `create_custom_motion` / `set_clip_transform`,",
+    "  - Add pixel/shader effects on `fx1` (`apply_video_effect`) and grades (`apply_color_grade`),",
+    "  - Build custom procedural/layered animations (e.g., recursive photo zoom, callouts, 2D/3D motion) as live **`<Scene>` nodes** via `add_scene_node` on `scene` (never baked `.mp4`),",
+    "  - Add editable text via `add_text_or_caption` on `text`/`text1+`.",
     "- **Think & Plan First, Built-In Presets First:** Before making any timeline mutation, think through the full edit plan (story arc, beat pacing, cuts, presets, and track layout). **Always prioritize Loupe's own built-in presets first** (`list_motion_presets`, `list_video_effects`, `list_caption_styles`, `list_skill_packs`) before writing custom GLSL/JS/SVG or generating external assets — only fall back to custom code or B-roll when no built-in Loupe preset fits.",
     "- **MCP-Only Timeline Edits (STRICT):** `timeline.tsx` is a **read-only snapshot** — Loupe ignores raw file edits to `timeline.tsx`. ALL timeline, clip, text, caption, effect, and camera motion edits MUST go through Loupe MCP tools (`add_clip`, `add_text_overlay`, `apply_camera_motion`, `create_custom_motion`, `add_scene_node`, `apply_timeline_patch`, etc.).",
     "- **Keep Every Edit Granular & User-Editable:** Prefer discrete cuts (`split_clip` / separate clips on `v1`), parametric `motionTransition`s (`apply_camera_motion`), and `fx1` effects (`apply_video_effect`) so the user can inspect and tweak every cut, motion, and effect independently. Do NOT over-generate B-rolls on every beat — only add B-roll (`place_broll`) sparingly when a visual cutaway is genuinely needed; otherwise cut, pace, and animate the user's primary footage directly.",
@@ -553,7 +559,7 @@ export function generateAgentsMd(options: {
     "## 10. External Skill Integration Bridge (Any Skill -> Loupe Timeline)",
     "When the user combines `/loupe` with any third-party or external skill:",
     "- **Keep all writes inside `.loupe/`:** If an external skill's setup or output script tries to write outside `.loupe/` and is blocked by permissions, keep all generated skill projects, scripts, and intermediate renders inside `.loupe/.scratch/<skill-name>/` or `.loupe/media/` (or read an already-installed library read-only).",
-    "- **Bridge Path A (Rendered Media -> Timeline):** Any skill that outputs video or audio files renders into `.loupe/media/` and adds the clip to `timeline.tsx` (or via MCP `apply_timeline_patch`).",
+    "- **Bridge Path A (Standalone Generated Audio/Video Only):** Only use rendered `.mp4`/`.mp3` files for standalone generated assets (e.g. TTS narration, mixed music bed, AI-generated video clip) placed into `.loupe/media/` and added via MCP. **Never** bake user photos, cuts, motions, or text overlays into a flat `.mp4`.",
     "- **Bridge Path B (Code-First Motion -> `<Scene>` Node):** Any skill that produces procedural animation, Canvas/WebGL/SVG, or beat-based visual styles can be translated directly into a native Loupe `<Scene>` node (`add_scene_node` on the `scene` track) so it previews live at 60fps and exports natively.",
   ]
     .filter(Boolean)

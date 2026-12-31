@@ -663,7 +663,13 @@ const MCP_TOOLS = [
         startTime: { type: "number", description: "Start time in seconds" },
         duration: { type: "number", description: "Duration in seconds" },
         fontSize: { type: "number", description: "Font size in pixels" },
+        fontFamily: { type: "string", description: "Optional font family id (e.g. 'Inter', 'dm-serif-display', 'bebas-neue', 'anton', 'permanent-marker')" },
         color: { type: "string", description: "Text color hex (e.g. #ffffff)" },
+        position: { type: "string", enum: ["top", "center", "bottom"], description: "Vertical placement preset (defaults to center if x/y given, else bottom)" },
+        x: { type: "number", description: "Optional horizontal offset from stage center (reference px)" },
+        y: { type: "number", description: "Optional vertical offset from stage center (reference px)" },
+        animationIn: { type: "string", description: "Optional entrance animation preset (e.g. 'fade', 'pop-in', 'cinematic-rise', 'slam')" },
+        animationOut: { type: "string", description: "Optional exit animation preset (e.g. 'fade', 'none')" },
         behindSubject: { type: "boolean", description: "If true, positions text behind the speaker/person using AI matting" },
       },
       required: ["text"],
@@ -911,7 +917,7 @@ const MCP_TOOLS = [
   },
   {
     name: "replace_clip_media",
-    description: "Replace the source media on one clip or all reference clips while preserving cuts, effects, color grades, motion presets, captions, and scene overlays.",
+    description: "Replace the source media on one clip or all reference clips while preserving cuts, effects, color grades, motion presets, captions, and scene overlays. Never use this to swap timeline edits with a pre-rendered/baked montage .mp4.",
     inputSchema: {
       type: "object",
       properties: {

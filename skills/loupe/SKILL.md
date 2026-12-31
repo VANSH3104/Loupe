@@ -94,6 +94,7 @@ Loupe is the parent orchestrator for **all** sub-skills in `skills/loupe/sub-ski
 | Layered SFX, thunder/clicks/whooshes, audio sync | `sub-skills/sound-design-sfx/SKILL.md` (`sound-design-sfx`) | Transient + tail cue splitting, `±0.03s` sync, music ducking |
 
 ## Core Rules
+0. **Timeline-Native Composition (NEVER Bake Montages into Flat `.mp4`)**: Never write Swift/FFmpeg/Python scripts to pre-render multiple photos, clips, zooms, transitions, or text into a single opaque `.mp4` on `v1`. Place each image/video individually on `v1`/`v2`, animate with `apply_camera_motion` / `create_custom_motion` / `set_clip_transform`, layer `fx1` effects (`apply_video_effect`) and `add_text_or_caption`, and build procedural/recursive visuals as live `scene` nodes (`add_scene_node`) so every element stays editable in Loupe.
 1. **Load Sub-Skills Selectively (Save Tokens & Latency)**: Load at most 1–2 sub-skills via `load_skill({ name })` and **only** when specialized multi-step rules are needed. Load `references/*.md` via `load_skill({ name, reference })` only when deeper tables/contracts are required. Handle direct single-step edits (`split`, `trim`, `delete_range`, `mute`, `volume`, single property tweaks) without loading any sub-skill.
 2. **Reuse Cached Assets & Patch Instead of Rewriting (Save Tokens)**:
    - Check `.loupe/cache/transcripts/`, `list_resources({ type: "motions" | "text_animations" | "library" | "templates" | "fonts" })`, `list_skill_packs`, or `suggest_assets` before running `transcribe` or writing custom shaders/Canvas code.

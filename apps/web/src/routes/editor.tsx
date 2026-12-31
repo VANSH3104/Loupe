@@ -4662,7 +4662,19 @@ function StudioEditorPage() {
   );
 
   const handleAddTextOverlay = useCallback(
-    ({ text, startTime, duration = 3, fontSize = 36, color = "#ffffff" }: any) => {
+    ({
+      text,
+      startTime,
+      duration = 3,
+      fontSize = 36,
+      fontFamily,
+      color = "#ffffff",
+      position,
+      x,
+      y,
+      animationIn,
+      animationOut,
+    }: any) => {
       recordHistory("Add Text: " + text);
       const start = startTime !== undefined ? startTime : currentTime;
       const textTrackId = resolveCompatibleTrackId({
@@ -4670,6 +4682,12 @@ function StudioEditorPage() {
         tracks: timelineTracks,
       });
       const newId = `txt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const resolvedPosition =
+        position === "top" || position === "center" || position === "bottom"
+          ? position
+          : typeof x === "number" || typeof y === "number"
+          ? "center"
+          : "bottom";
       setClips((prev) => {
         const placed = resolveNonOverlappingTrackAndStart({
           clips: prev,
@@ -4688,11 +4706,30 @@ function StudioEditorPage() {
           start: placed.start,
           duration,
           offset: 0,
+          ...(typeof x === "number" || typeof y === "number"
+            ? {
+                transform: {
+                  scale: { x: 1, y: 1 },
+                  position: {
+                    x: typeof x === "number" ? x : 0,
+                    y: typeof y === "number" ? y : 0,
+                  },
+                  rotation: 0,
+                  opacity: 1,
+                  anchor: { x: 0.5, y: 0.5 },
+                  blendMode: "normal" as const,
+                  mirror: { horizontal: false, vertical: false },
+                },
+              }
+            : {}),
           textOverlay: {
             text,
             fontSize,
+            ...(fontFamily ? { fontFamily } : {}),
             color,
-            position: "bottom",
+            position: resolvedPosition,
+            ...(animationIn ? { animationIn } : {}),
+            ...(animationOut ? { animationOut } : {}),
           },
         };
         return [...prev, newClip];
